@@ -4,6 +4,29 @@
 
 **Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace.
 
+## Table of contents
+
+- [How to read the matrix](#how-to-read-the-matrix)
+  - [Levels](#levels)
+  - [Who does it](#who-does-it)
+  - [Other labels](#other-labels)
+- [The matrix](#the-matrix)
+- [Conditions for the plan](#conditions-for-the-plan)
+- [What the matrix shows](#what-the-matrix-shows)
+- [Notes for each requirement](#notes-for-each-requirement)
+  - [1. Approve MCP servers](#1-approve-mcp-servers)
+  - [2. Control model access](#2-control-model-access)
+  - [3. Limit tools by user, product and model](#3-limit-tools-by-user-product-and-model)
+  - [4. Inspect inputs](#4-inspect-inputs)
+  - [5. Inspect outputs and actions](#5-inspect-outputs-and-actions)
+  - [6. Audit by person](#6-audit-by-person)
+  - [7. Detect risky behavior](#7-detect-risky-behavior)
+  - [8. Respond immediately](#8-respond-immediately)
+  - [9. Sandbox test of MCP servers and skills](#9-sandbox-test-of-mcp-servers-and-skills)
+- [Notes on the conditions](#notes-on-the-conditions)
+- [Questions and tests](#questions-and-tests)
+- [Sources](#sources)
+
 ## How to read the matrix
 
 Each cell gives a **level**, then who does the control or makes the record.

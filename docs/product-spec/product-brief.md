@@ -4,6 +4,45 @@ AI security harness · Product and engineering · 28 November 2026 · Version 3
 
 **Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The [coverage matrix](coverage-matrix.md) gives the detail and the sources.
 
+## Table of contents
+
+- [Summary](#summary)
+- [Decision for the team](#decision-for-the-team)
+- [Words used in this document](#words-used-in-this-document)
+- [Customer and requirements](#customer-and-requirements)
+  - [Three facts about one action](#three-facts-about-one-action)
+- [Phase 0: checks without code](#phase-0-checks-without-code)
+- [MVP (Phase 1)](#mvp-phase-1)
+  - [Goal](#goal)
+  - [Scope](#scope)
+  - [Who does what](#who-does-what)
+  - [How it works for each vendor](#how-it-works-for-each-vendor)
+  - [What each requirement gets](#what-each-requirement-gets)
+  - [Limits](#limits)
+  - [What Phase 1 needs](#what-phase-1-needs)
+  - [Tests](#tests)
+  - [Open decisions](#open-decisions)
+- [Phase 2: remote browser](#phase-2-remote-browser)
+  - [What it is](#what-it-is)
+  - [When it is necessary](#when-it-is-necessary)
+  - [What it needs](#what-it-needs)
+  - [What it costs](#what-it-costs)
+  - [Open decision](#open-decision)
+  - [Other approaches](#other-approaches)
+- [Later](#later)
+- [Risks](#risks)
+- [Changes from version 2](#changes-from-version-2)
+- [Related documents](#related-documents)
+- [Appendix: competitor analysis](#appendix-competitor-analysis)
+  - [What the analysis shows](#what-the-analysis-shows)
+  - [Controls in the AI products](#controls-in-the-ai-products)
+  - [The five nearest competitors](#the-five-nearest-competitors)
+  - [Other companies to monitor](#other-companies-to-monitor)
+  - [Sandbox tests of skills and MCP servers](#sandbox-tests-of-skills-and-mcp-servers)
+  - [What this means for Lucidio](#what-this-means-for-lucidio)
+  - [Limits of this analysis](#limits-of-this-analysis)
+  - [Sources for the appendix](#sources-for-the-appendix)
+
 ## Summary
 
 Lucidio helps a security team to control and to record how employees use AI products. The first products are ChatGPT Enterprise and WRITER.
