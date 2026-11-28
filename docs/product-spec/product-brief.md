@@ -118,6 +118,32 @@ An AI agent asks to change a record in another system. There are three different
 
 Phase 1 records fact 1. It records fact 2 only when the vendor's log shows it. It does not record fact 3.
 
+## Principles
+
+These principles guide the product. The table says if each one is an advantage over competitors and over the vendors' own controls. The appendix gives the evidence.
+
+| # | Principle | Advantage? | Why |
+|---|---|---|---|
+| 1 | The employee keeps the vendor's own interface. Lucidio does not replace it. | No. It is necessary. | Browsers, extensions and gateways also keep the vendor's interface. |
+| 2 | The customer installs nothing on employee devices. | Yes, against enterprise browsers and browser extensions. | Gateway vendors also sell remote browsers, thus this is not an advantage against them. |
+| 3 | In Phase 2, sensitive data and the signed-in state stay in Lucidio's cloud. | Yes. | Extensions and enterprise browsers put the data on the device. This helps most for contractors and for devices without company management. |
+| 4 | Lucidio has one integration for each AI product, in depth. | Yes, if we keep each integration current. | Gateways use general checks for thousands of products. Lucidio can use the product's own terms: models, tools and skills. |
+| 5 | One policy and one log for all vendors. | Yes, for products that competitors do not include. | For ChatGPT, the log is not new. WRITER is a product that no competitor names. |
+| 6 | The vendor enforces where it can. Lucidio adds only what the vendor cannot do. | This is a rule, not an advantage. | The vendors enforce group rules at the source. Lucidio adds rules for one person, rules by content, and rules that link a tool to a model. These need Phase 2. |
+
+### What we must not claim
+
+- **"We see everything."** Lucidio sees what the employee sends and reads. It does not see tool calls or connector data in the vendor's cloud.
+- **"Nothing on the device" for desktop agents.** A view of the device needs software on the device. Without that software, Lucidio can only use the customer's device management to send model traffic through Lucidio.
+- **"No proxy."** In Phase 2, Lucidio is the service between the employee and the vendor. The customer installs nothing, but must trust Lucidio with the signed-in state.
+- **"We change employees to a less expensive model."** This is not possible for web products with a price for each seat. It is possible for agents with a price for each use, which is a later topic.
+
+### What can remove the advantage
+
+- **Vendor hooks.** Claude Enterprise lets a customer server permit or refuse each prompt and tool call. If OpenAI and WRITER add a hook, the remote browser is not necessary.
+- **Vendor permission.** No vendor has said that it permits a remote browser.
+- **An existing gateway.** A customer with a web gateway already has a proxy. Principle 2 is less important for that customer.
+
 ## Phase 0: checks without code
 
 Phase 0 uses only what the customer has today. We do these checks with Charles.
@@ -125,7 +151,7 @@ Phase 0 uses only what the customer has today. We do these checks with Charles.
 | # | Check | What we do | What it tells us |
 |---|---|---|---|
 | 1 | Plans | Confirm that the customer has the enterprise plan of each product, with single sign-on and group sync. | If the vendor controls in this plan are available. |
-| 2 | Priorities | Ask Charles to rank the nine requirements. Ask for one real task that is blocked, slow or examined by hand today. | Which checks are most important. |
+| 2 | Priorities | Ask Charles to rank the nine requirements. Ask for one real task that is blocked, slow or examined by hand today. Ask if devices without company management are important. Ask if rules for groups are sufficient. | Which checks are most important. Which principles are important to this customer. |
 | 3 | Control by hand | Write a test policy for two groups. Set it by hand in both products. Try each permitted and each refused tool and model. | If the vendor settings can do the control. |
 | 4 | Logs by hand | Do a scripted test in both products. Get the logs. In each record, look for the person, the conversation, the model, the tool and the text. | If WRITER's logs show who did what. |
 | 5 | Web gateway | Do checks 3 and 4 again with only the customer's web gateway. | If the gateway is already sufficient. |
@@ -324,6 +350,7 @@ Where does the employee sign in to the identity provider? In the remote browser,
 | There is one scope table, one test list and one risk table. | Version 2 repeated them, and the copies did not agree. |
 | Each word has one meaning. | "Session" had four meanings in version 2. |
 | No test of the remote browser before the vendor agrees. | Version 2 put the test before the permission. |
+| The "Principles" section is new. | It says which principles are advantages, and which claims we must not make. |
 
 ## Related documents
 
