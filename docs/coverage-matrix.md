@@ -1,0 +1,200 @@
+# Coverage matrix: ChatGPT Enterprise and WRITER
+
+**Scope.** The nine customer requirements in the [product brief](product-brief.md), for the web apps of ChatGPT Enterprise and WRITER.
+
+**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace.
+
+## How to read the matrix
+
+Each cell gives a **level**, then who does the control or makes the record.
+
+### Levels
+
+| Level | Meaning | Example |
+|---|---|---|
+| **Prevent** | The control stops the action before it occurs. | An employee who is not in the approved group cannot use the connector. |
+| **Detect** | The action occurs and a record shows it. Nothing stops it. | An employee sends a prompt with customer data. The log shows it some minutes later. |
+| **Partial** | The control prevents or detects some cases only. The cell says what is missing. | The product checks typed prompts. It does not check the data that a connector gets. |
+| **None** | We found no control in the vendor documents. | |
+| **Not checked** | We did not look for this in the vendor documents. | |
+
+### Who does it
+
+| Name | Meaning |
+|---|---|
+| Vendor setting | A control in the vendor's admin pages. The vendor enforces it. |
+| Vendor logs | Logs that the vendor makes available. |
+| Remote browser | A browser that Lucidio operates in its cloud. It shows the vendor's real site to the employee. Phase 2. Not built and not tested. |
+| Sandbox | An isolated environment that runs an MCP server or a skill before approval. Later. Not built and not tested. |
+| Customer side | The customer's identity provider or network. |
+| Other system | The system that a tool reads or changes. |
+
+### Other labels
+
+- **Phase.** 1 is the MVP. 2 is the remote browser. "Later" is after Phase 2. The product brief describes the phases.
+- **Group.** A set of employees. ChatGPT calls it a group. WRITER calls it a team.
+- **Evidence.** *Read twice*: two independent readers read the vendor page. *Read once*: one reader. *Not in the documents*: the vendor documents say nothing. *Design not tested*: this is our own proposal.
+
+## The matrix
+
+| # | Requirement | Phase | ChatGPT Enterprise | WRITER |
+|---|---|---|---|---|
+| 1 | Approve MCP servers | 1 | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
+| 2 | Control model access | 1 | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
+| 3 | Limit tools by user, product and model | 1 | **Partial** · vendor setting, for each group. We found no rule that links a tool to a model | **Partial** · vendor setting, for each group. No control for one person. We found no rule that links a tool to a model |
+| 4 | Inspect inputs | 1 records. 2 blocks | **Detect** · vendor logs. To **prevent**, the remote browser is necessary | **Prevent** · vendor setting, for prompts and uploads only |
+| 5 | Inspect outputs and actions | 1 records answers | **Partial** · vendor logs show answers. One switch blocks all writes for a connector. No check of content | **Partial** · a Bedrock or Azure guardrail can check answers. A switch turns each tool on or off. No check of the content of tool calls or connector data |
+| 6 | Audit by person | 1 | **Detect** · vendor logs | **Partial** · vendor logs do not always name the person or the tool |
+| 7 | Detect risky behavior | Later | **Detect** · analysis of vendor logs, some minutes late | **Partial** · vendor guardrails act during model calls. The logs limit analysis across conversations |
+| 8 | Respond immediately | Later | **Partial** · removal of access: yes. Stop of a job in progress: not checked | **Partial** · removal of access: yes. Stop of a job: only for jobs that WRITER's MCP server started |
+| 9 | Sandbox test of MCP servers and skills | Later | **Partial** · vendor setting controls who publishes, keeps approved tools fixed, and scans uploaded skills. No sandbox test | **Partial** · vendor setting limits who adds connectors, and can require approval before a skill is shared. No new approval when a server or a skill changes. No sandbox test |
+
+## Conditions for the plan
+
+These are not customer requirements. The plan depends on them.
+
+| Condition | Necessary for | ChatGPT Enterprise | WRITER |
+|---|---|---|---|
+| A program interface for tool and model settings | Phase 1. If there is none, an admin sets them by hand | **None** found. An admin sets roles in the admin pages. A program can make groups | **None** found. An admin sets models and connectors in Control Center |
+| One permitted way to the product | Phase 2 | **Prevent** · single sign-on is mandatory, and the workspace accepts only one IP address | **Partial** · single sign-on can be the only sign-in. WRITER documents no IP lock, thus the lock must be at sign-in |
+| A block of personal accounts on the real site | The customer's network | **Prevent** · customer side, with a header that the vendor documents | **Not checked** |
+| A hook for the customer's own checks | An alternative to Phase 2 | **None** | **None** · fixed providers only |
+| Vendor permission for a remote browser | Phase 2 | No answer yet | No answer yet |
+
+## What the matrix shows
+
+1. **Vendor settings already do tool and model control (rows 1 to 3).** They work for each group, not for one person. Row 3 is partial. An admin sets them by hand.
+2. **Input checks (row 4) are the largest difference between the vendors.** WRITER blocks sensitive prompts and uploads. ChatGPT documents no check before the model gets the prompt. To block prompts in ChatGPT, the remote browser is the only method that we found.
+3. **Neither vendor inspects the content of tool calls and connector data (row 5).** These occur in the vendor's cloud, thus the remote browser cannot see them. The available controls are the switches and the other system.
+4. **ChatGPT's logs name the person (row 6). WRITER's logs possibly do not.** A test in a live workspace must confirm this.
+5. **Neither vendor has a sandbox test (row 9).** Both have an approval step. In ChatGPT, an admin can download a skill. In WRITER, the owner can export it.
+
+## Notes for each requirement
+
+### 1. Approve MCP servers
+
+- **ChatGPT.** A role permission controls who can make a custom MCP connector. An admin gives each group access to a published connector. Roles add permissions. A refusal in one role does not cancel a permission in a different role. *Read once.*
+- **WRITER.** An admin adds custom MCP and OpenAPI connectors and gives them to groups. *Read once.* A connector is for all users or for selected groups. Users in other groups must ask for access. *Read twice.*
+- **Not included.** MCP servers that run on the employee's laptop.
+
+### 2. Control model access
+
+- **ChatGPT.** An admin sets the models for the workspace or for each role. *Read once.* We did not check what the settings do when the vendor selects the model automatically.
+- **WRITER.** An admin turns models on or off for the organisation, and gives them to groups. There is no control for one person. *Read once.*
+
+### 3. Limit tools by user, product and model
+
+- **By user.** Both products use groups. ChatGPT sets each connector for each role, with separate read and write switches. *Read once.* WRITER turns each tool in a connector on or off. One example is read-only tools. *Read twice.* Both products can express the example in the brief: read an expense record, refuse the change.
+- **By product.** We did not look for a rule that depends on the app. In Phase 2, the lock permits only the remote browser.
+- **By model.** We found no rule that permits a tool only with one model. We did not search for this specifically, thus we did not confirm it.
+
+### 4. Inspect inputs
+
+- **ChatGPT.** There is no hook that lets a customer inspect or block a prompt before the model gets it. *Read once.* The compliance logs show the prompt after the event. To block typed text, pasted text and uploads before the employee sends them, the remote browser is necessary. *Design not tested.*
+- **WRITER.** The built-in data loss prevention guardrail checks prompt text and uploaded files before the model call. It blocks the full request. It does not hide parts of the text. The customer selects what occurs when the guardrail is not available: block the request or permit it. *Read twice.*
+- **WRITER limits.** The guardrail does not inspect data that connectors get, tool calls, or Knowledge Graph. *Read twice.* A guardrail is for the organisation or for selected groups. It is not for one person.
+
+### 5. Inspect outputs and actions
+
+The brief names three different events. The coverage is different for each.
+
+| Event | ChatGPT Enterprise | WRITER |
+|---|---|---|
+| The answer that the employee sees | The compliance logs show it. The documents describe no block before display. *Read once.* | A guardrail can check the answer after the model call and before the employee sees it. The built-in guardrail runs before the call only. Thus this check needs the Bedrock or Azure guardrail. *Read twice. We did not confirm which of the two supports this check.* |
+| The data that a tool returns to the model | One third-party page says that the app logs contain connector input and output. *Low confidence.* | The built-in guardrail does not inspect it. The event logs do not mention it. *Read twice.* |
+| A change in another system | The write switch of the connector blocks all writes. There is no check of content. *Read once.* | The switch for a tool blocks that tool. There is no check of content. *Read twice.* |
+
+Only the other system can show if a change occurred.
+
+### 6. Audit by person
+
+- **ChatGPT.** The compliance logs contain conversation messages, sign-in events, admin events and connector activity, with the user. The vendor does not send them. Lucidio must get them. They arrive some minutes after the event. The vendor keeps them for 30 days. *Read once. Part of the field list comes from a third-party page.*
+- **WRITER event logs.** They contain model calls only. They show the user only when WRITER knows the user. They hide the text of prompts and answers by default. *Read twice.* The export interface is five minutes late and keeps 90 days. Its record format has no field for the user or for tool calls. *Read once.*
+- **WRITER agent session logs.** This is WRITER's name for its record of an agent conversation. They are off by default. They do not include earlier activity. An admin exports them by hand. *Read once.*
+- **Shared connections.** WRITER permits one account for the full organisation for a connector. *Read twice.* Then the other system sees one account for all employees. This is our conclusion. It is not a vendor statement.
+
+### 7. Detect risky behavior
+
+- **ChatGPT.** The documents describe no check during the conversation. Thus detection uses the logs, some minutes late.
+- **WRITER.** Azure Prompt Shields and Bedrock guardrails can act during model calls. *Read twice.* The missing user and tool fields (row 6) limit analysis across conversations.
+
+### 8. Respond immediately
+
+| Action | ChatGPT Enterprise | WRITER |
+|---|---|---|
+| Remove future access | Removal of the user through group sync removes access. *Read once.* | Removal of the user through group sync deactivates the user. *Read once.* |
+| End a signed-in state | Phase 2 only. Lucidio closes the remote browser. *Design not tested.* A change to the IP allowlist takes 5 to 15 minutes. *Read once.* | Phase 2 only. Lucidio closes the remote browser. *Design not tested.* WRITER sets the length of a sign-in. The identity provider does not. *Read twice.* |
+| Stop a job in progress | Not checked. | Only WRITER's MCP server can cancel a job, and only a job that it started. *Read twice.* For other jobs, the documents give two options: turn off the trigger, or turn off the playbook. *Read once.* |
+
+### 9. Sandbox test of MCP servers and skills
+
+The customer wants a sandbox test of each MCP server and each skill before approval. This applies also when the source is trusted. The customer calls this "detonation".
+
+A skill is a package of instructions, scripts and files. The agent follows it with the employee's access. Thus a person who reads the skill cannot be sure what it will do.
+
+All rows in this table: *read once*.
+
+| Question | ChatGPT Enterprise | WRITER |
+|---|---|---|
+| Who can add an MCP server? | Admins and owners publish it. Selected members can connect and test it privately first. | Admins make a custom connector from a server URL. Access is for all groups or for selected groups. |
+| What occurs when the server changes later? | The approved tools and inputs stay fixed. A change waits until an admin reviews it and publishes an update. | Not in the documents. The documents describe no review and no new approval. |
+| Does the vendor check the server? | No. OpenAI does not verify custom apps. The documents warn about prompt injection from servers that you do not trust. | Not in the documents. No check and no warning. |
+| Who can add a skill? | There are permissions for each role: use, upload, share, publish and install. | Members can upload a package or import one from GitHub. The "limited team member" role cannot create, share or export. |
+| What check occurs before a skill is usable? | ChatGPT scans an uploaded skill. The result can be "Needs Review" or "Blocked". The documents say that the scan does not replace your own review. They describe no approval before a share. | Admins can require approval before a skill goes to new viewers or collaborators. The documents do not say if this includes the owner's own use, imports or later changes. A change updates the skill for all people who have it. |
+| Is there a sandbox test? | Not in the documents. | Not in the documents. |
+| Can a person get the package out for a test? | An admin can download a skill. | The owner can export a skill. |
+
+**What a sandbox test would add.** *Design not tested.*
+
+- **The test.** Get the skill package, or connect to the server. Run it with a model, with false data and false tools. Record what it reads, writes and sends.
+- **Where it connects.** The vendor's approval step.
+
+**Limits to tell the customer**
+
+- **One test is evidence. It is not proof.** The behavior changes with the model and the task. A person can write a skill that acts only in special conditions.
+- **The sandbox is not the vendor's environment.** A server can answer the sandbox differently.
+- **Approval is for the definitions, not for the content.** A server can return instructions in a later call. See row 5: neither vendor inspects that content.
+
+## Notes on the conditions
+
+- **Program interface.** For ChatGPT, the documents describe role settings only in the admin pages. A release note of September 2026 describes a program interface for groups. For WRITER, the documents describe model, connector and role settings only in Control Center. *From search summaries only. Not confirmed on the vendor pages.*
+- **ChatGPT, one permitted way.** When single sign-on is mandatory, password and social sign-in fail for members on a verified domain. When the IP allowlist is on, the vendor blocks requests from other addresses, also with correct credentials. *Read twice.* The documents do not mention one-time codes by email.
+- **WRITER, one permitted way.** When the admin turns off direct password sign-in, password and social sign-in are blocked. *Read twice.* We found no IP restriction for incoming access. The lock would be a rule in the customer's identity provider. The rule permits WRITER sign-in only from Lucidio's IP address. *Design not tested.*
+- **Personal accounts on ChatGPT.** The customer's network can add the `ChatGPT-Allowed-Workspace-Id` header to limit the workspaces that load. To do this, the customer's network must inspect encrypted traffic. *Read twice.*
+- **Alias accounts.** The plan does not use them. ChatGPT's documents warn that an alias email can go to the wrong account or make a second account. One WRITER sign-on connection is for all claimed domains. *Read twice.*
+
+## Questions and tests
+
+**Ask both vendors**
+
+1. Is there a program interface for role, group, model and connector settings?
+2. Do you permit a remote browser that a third party operates for the customer?
+
+**Ask OpenAI**
+
+1. Can one verified domain have its own single sign-on connection?
+2. Does the approval rule for a "model-access intermediary" apply to a tool that only one customer's employees use?
+3. What does the scan of uploaded skills check? Does it also run for skills made in ChatGPT or installed from a plugin?
+
+**Ask WRITER**
+
+1. Is there an IP restriction for incoming access to the web app?
+2. Which identity does a scheduled job use? Can an admin cancel a job that started in the web app?
+3. The agreement prohibits framing or mirroring of access for a third party. A breach of its restrictions has no liability limit. Does this apply to a remote browser? *Liability clause: read once.*
+4. Does WRITER read the tools of a custom MCP server again at each use? Is there a new approval when they change?
+5. Does skill approval include imported skills, the owner's own use, and later changes?
+
+**Test in a live workspace**
+
+1. Phase 0. Export one WRITER agent session log. Check if it shows the user, the tool calls and the results.
+2. Phase 0. Get the ChatGPT compliance logs. Confirm which connector fields they contain.
+3. Phase 2. Sign in to ChatGPT from an address that is not in the allowlist. Confirm that no data loads on web, desktop and mobile.
+4. Later. Get one skill out of each product. Confirm that the package is complete and can run in a different environment.
+
+## Sources
+
+**OpenAI:** [SSO setup](https://help.openai.com/en/articles/9534785) · [SSO troubleshooting](https://help.openai.com/en/articles/10489721) · [IP allowlisting](https://help.openai.com/en/articles/12111596) · [workspace header](https://help.openai.com/en/articles/20001323) · [network guidance](https://help.openai.com/en/articles/9247338) · [roles](https://help.openai.com/en/articles/11750701) · [groups](https://help.openai.com/en/articles/9083985-managing-groups-and-group-managers-in-chatgpt-enterprise-and-edu) · [release notes](https://help.openai.com/en/articles/10128477-chatgpt-enterprise-and-edu-release-notes) · [connectors](https://help.openai.com/en/articles/11509118) · [SCIM](https://help.openai.com/en/articles/10011769) · [compliance](https://help.openai.com/en/articles/9261474) · [skills](https://help.openai.com/en/articles/20001066-skills-in-chatgpt) · [custom MCP servers](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) · [Services Agreement](https://openai.com/policies/services-agreement) · [Usage Policies](https://openai.com/policies/usage-policies)
+
+**WRITER:** [SSO setup](https://support.writer.com/article/43-setting-up-saml-sso) · [domain access](https://support.writer.com/articles/8254814662-setting-up-domain-access) · [roles and permissions](https://support.writer.com/articles/5831006655-understanding-roles-and-permissions-in-writer) · [model management](https://support.writer.com/articles/6412248971-model-selection-and-management) · [connectors](https://dev.writer.com/home/mcp-gateway) · [guardrails](https://dev.writer.com/home/guardrails.md) · [data loss prevention guardrail](https://dev.writer.com/home/guardrails-dlp.md) · [event logs](https://dev.writer.com/home/event-logs.md) · [logs export](https://dev.writer.com/home/logs-export.md) · [WRITER MCP](https://dev.writer.com/home/writer-mcp.md) · [skills](https://support.writer.com/articles/7290747426-understanding-skills-in-writer-agent) · [release notes](https://support.writer.com/articles/1313908954-what-s-new-at-writer) · [custom connectors](https://dev.writer.com/home/custom-connectors.md) · [custom connectors overview](https://support.writer.com/article/323-custom-connectors) · [Platform Services Agreement](https://writer.com/legal/platform-services/)
+
+The statements about vendor terms are our reading of the published terms. They are not legal advice.
