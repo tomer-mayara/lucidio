@@ -1,0 +1,23 @@
+{
+  "entry": [
+    "test/acceptance/**/*.steps.ts",
+    "test/**/*.test.ts"
+  ],
+  "project": [
+    "src/**/*.ts",
+    "test/**/*.ts"
+  ],
+  "ignoreBinaries": [
+    "habit-hooks"
+  ],
+  "ignoreDependencies": [
+    "@types/better-sqlite3",
+    "@typespec/http",
+    "@typespec/json-schema",
+    "@typespec/openapi3",
+    "ajv",
+    "ajv-formats",
+    "better-sqlite3",
+    "ts-morph"
+  ]
+}

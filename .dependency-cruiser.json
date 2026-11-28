@@ -1,0 +1,14 @@
+{
+  "forbidden": [
+    {
+      "name": "production-must-not-import-tests",
+      "severity": "error",
+      "from": { "path": "^src/" },
+      "to": { "path": "^test/" }
+    }
+  ],
+  "options": {
+    "doNotFollow": { "path": "node_modules" },
+    "tsConfig": { "fileName": "tsconfig.json" }
+  }
+}

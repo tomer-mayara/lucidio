@@ -1,0 +1,4 @@
+name: lucidio
+entry: src/index.ts
+tests: test
+boundaries: .dependency-cruiser.json

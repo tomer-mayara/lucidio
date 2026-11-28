@@ -1,0 +1,14 @@
+output-dir: "{project-root}/dist/contracts"
+emit:
+  - "@typespec/openapi3"
+  - "@typespec/json-schema"
+options:
+  "@typespec/openapi3":
+    emitter-output-dir: "{output-dir}"
+    openapi-versions:
+      - 3.1.0
+    file-type: json
+    output-file: openapi.json
+  "@typespec/json-schema":
+    emitter-output-dir: "{output-dir}"
+    file-type: json

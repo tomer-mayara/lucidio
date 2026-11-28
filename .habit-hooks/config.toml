@@ -1,0 +1,2 @@
+plugins = ["typescript", "generic"]
+files = ["src/**/*.ts", "test/**/*.ts", "!**/node_modules/**"]
