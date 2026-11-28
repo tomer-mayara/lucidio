@@ -14,8 +14,8 @@ rule, contract, or collaboration with a focused test. Apply red–green–refact
 
 ## Test locations
 
-Place each component's `test/` directory beside its `src/` directory. Every test
-must live in the subdirectory for its type.
+Keep production code under the top-level `src/` directory. Place each test in
+the top-level `test/` subdirectory for its type.
 
 | Test type | Required directory |
 | --- | --- |
@@ -24,18 +24,14 @@ must live in the subdirectory for its type.
 | Interface | `test/interface/` |
 | Acceptance | `test/acceptance/` |
 
-For example, unit tests for `apps/collector/src/history/` belong in
-`apps/collector/test/unit/history/`. Keep step definitions with their suites.
-Name Node test files `*.test.ts`.
+For example, `test/acceptance/hello.test.ts` exercises `src/index.ts`.
+Keep step definitions with their suites. Name Node test files `*.test.ts`.
 
 All test fixtures must live under `test/fixtures/`, including shared fixture
-code, mock adapters, and fixture data. For example, place the collector's
-rollout fixture at `apps/collector/test/fixtures/codex-rollout-fixture.ts`.
+code, mock adapters, and fixture data.
 Production code must never import or call test fixtures.
 
-Acceptance suites that span components may use a higher-level `test/acceptance/` directory.
-For example, a repository-wide scenario can live at
-`test/acceptance/collector-api.test.ts` with its fixtures under `test/fixtures/`.
+Acceptance suites in `test/acceptance/` can exercise more than one component.
 
 ## Test Levels
 

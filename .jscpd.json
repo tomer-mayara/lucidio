@@ -1,0 +1,5 @@
+{
+  "path": ["src", "test"],
+  "format": ["typescript"],
+  "threshold": 0
+}
