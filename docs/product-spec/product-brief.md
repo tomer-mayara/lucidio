@@ -1,6 +1,6 @@
 # Lucidio product brief
 
-AI security harness · Product and engineering · 28 November 2026 · Version 8
+AI security harness · Product and engineering · 28 November 2026 · Version 9
 
 **Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The [coverage matrix](coverage-matrix.md) gives the detail and the sources.
 
@@ -26,6 +26,7 @@ AI security harness · Product and engineering · 28 November 2026 · Version 8
   - [How each check works](#how-each-check-works)
   - [How the two parts work together](#how-the-two-parts-work-together)
   - [Where the data is](#where-the-data-is)
+  - [The admin screen](#the-admin-screen)
   - [Response levels](#response-levels)
   - [Detections](#detections)
   - [Who does what](#who-does-what)
@@ -33,15 +34,17 @@ AI security harness · Product and engineering · 28 November 2026 · Version 8
   - [What each requirement gets](#what-each-requirement-gets)
   - [The Corp AI app: needs and costs](#the-corp-ai-app-needs-and-costs)
   - [The tool gateway: needs and costs](#the-tool-gateway-needs-and-costs)
+  - [Updates of the app](#updates-of-the-app)
   - [Limits](#limits)
   - [What the product needs](#what-the-product-needs)
   - [Build order](#build-order)
   - [Tests](#tests)
   - [Open decisions](#open-decisions)
   - [Other approaches](#other-approaches)
+- [Console add-on](#console-add-on)
 - [Later](#later)
 - [Risks](#risks)
-- [Changes from version 7](#changes-from-version-7)
+- [Changes from version 8](#changes-from-version-8)
 - [Related documents](#related-documents)
 - [Appendix: competitor analysis](#appendix-competitor-analysis)
   - [What the analysis shows](#what-the-analysis-shows)
@@ -73,11 +76,13 @@ The design keeps the decisions and the data on the employee's device. Lucidio ha
 
 The records go to the company's own log tools, through OTEL. Lucidio holds the policy. It does not hold the data.
 
+A later add-on, the console, gives an investigation screen and detections that compare many employees. The customer selects where it runs.
+
 When a detection finds risky use in one product, Lucidio can restrict or suspend the person in all AI products.
 
 The claim for the first commercial offer:
 
-> One app gives employees secure access to all AI products of the company. For each action of an AI agent, the app checks the person, the model, the action and the approval. Your data stays on your devices and in your own log tools.
+> One app gives employees secure access to all AI products of the company. For each action of an AI agent, the app checks the person, the model, the action and the approval. By default, your data stays on your devices and in your own systems. You choose if Lucidio hosts the console.
 
 Eight facts shape the plan:
 
@@ -92,12 +97,13 @@ Eight facts shape the plan:
 
 ## Decision for the team
 
-On 28 November 2026, the team decided six things:
+On 28 November 2026, the team decided seven things:
 
 - The five checks are the core of the product.
 - The first delivery is the Corp AI app on each employee device.
 - The checks, the detections and the records are on the device. The records go to the company's OTEL.
 - Two small parts are central: the tool gateway and the control service. The customer can operate them.
+- A later add-on, the console, gives an investigation screen and central detections. It runs at the customer or at Lucidio.
 - Lucidio uses the vendor's hook where there is one.
 - The product protects against a rogue agent and against an employee's mistake. It does not protect against an employee who attacks the app.
 
@@ -124,6 +130,8 @@ Each word has one meaning in this document.
 | Corp AI app | The Lucidio app on the employee's device. It has its own browser. The employee uses the company's AI products in it. "Corp AI app" is a working name. |
 | Tool gateway | A small central service between the AI product and the tools. The customer adds it as a custom connector. |
 | Control service | A small central service. It holds the policy and the response level of each person. It sends app updates. |
+| Admin screen | The screen of the control service. It shows the policy, the detection events and the response levels. It shows no conversation text. |
+| Console | A later add-on to the control service. It gets a copy of the records. It has an investigation screen and central detections. |
 | Desktop agent | An AI agent that runs on the employee's device, for example a coding agent. |
 | Box | A closed environment on the device. The Corp AI app runs a desktop agent in it. This is a later part. |
 | Skill | A package of instructions, scripts and files that an AI agent follows. |
@@ -193,7 +201,7 @@ These principles guide the product. The table says if each one is an advantage o
 |---|---|---|---|
 | 1 | The employee keeps the vendor's own interface. Lucidio does not replace it. | No. It is necessary. | Browsers, extensions and gateways also keep the vendor's interface. |
 | 2 | One installation gives access to all approved AI products. Later, it also controls desktop agents. | Possibly. | An extension cannot control a desktop agent. Island also has products for the browser and for the device. |
-| 3 | The customer's data stays on its devices and in its own log tools. Lucidio holds the policy, not the data. | Yes, against gateways and remote browsers. | Their clouds get the customer's AI traffic. We did not check where enterprise browsers do their checks. |
+| 3 | By default, the customer's data stays on its devices and in its own log tools. Lucidio holds the policy, not the data. | Yes, against gateways and remote browsers. | Their clouds get the customer's AI traffic. We did not check where enterprise browsers do their checks. |
 | 4 | The checks in the app do not depend on Lucidio's cloud. | Yes, against gateways. | If Lucidio's service stops, the app continues with the last policy. An inline gateway is in the path of each request. |
 | 5 | Lucidio has one integration for each AI product, in depth. | Yes, if we keep each integration current. | Gateways use general checks for thousands of products. Lucidio can use the product's own terms: models, actions and approvals. |
 | 6 | One record format and one response for all vendors. | Yes, for products that competitors do not include. Possibly for the response. | No competitor names WRITER. We did not look for a response across vendors in the competitor research. |
@@ -207,7 +215,7 @@ Principle 3 is the main message for a buyer. A customer does not want its AI con
 
 - **"Nothing to install."** The Corp AI app needs an installation on each device.
 - **"All parts are on the device."** Two small parts are central: the tool gateway and the control service.
-- **"We never see your data."** This is true for the sign-in state, the conversation text and the records. Tool data goes through the tool gateway. If Lucidio operates it, Lucidio sees that data on its way.
+- **"We never see your data."** By default, this is true for the sign-in state, the conversation text and the records. Tool data goes through the tool gateway. If Lucidio operates the tool gateway or the console, Lucidio gets that data.
 - **"We see everything."** The app sees what the employee sends and reads. It sees the tool calls that go through the tool gateway. It does not see built-in connectors.
 - **"We make the product ask for approval."** The vendor decides when the product asks. The tool gateway can put a write mark on a tool, and the vendor can use that mark. The mark is not a guarantee.
 - **"We stop each risky action immediately."** This is possible in the Corp AI app and at the tool gateway. A change of group takes some minutes, and a job in progress continues.
@@ -227,7 +235,7 @@ Phase 0 uses what the customer has today. We do these checks with Charles.
 
 | # | Check | What we do | What it tells us |
 |---|---|---|---|
-| 1 | Plans, devices and log tools | Confirm the enterprise plan of each product, with single sign-on and group sync. Ask which operating systems employees use. Ask how the customer installs software. Ask which log tools the customer uses. | If the vendor controls are available. Which operating system is first. If the log tools accept OTEL. |
+| 1 | Plans, devices and log tools | Confirm the enterprise plan of each product, with single sign-on and group sync. Ask which operating systems employees use. Ask how the customer installs software. Ask which log tools the customer uses. Ask if the customer prefers to operate the central parts. | If the vendor controls are available. Which operating system is first. If the log tools accept OTEL. Who operates the central parts. |
 | 2 | Priorities | Ask Charles to rank the nine requirements. Ask which actions must have approval. Ask which tools the agents use. Ask which desktop agents are important, and when. | Which checks, detections and tools are most important. How soon the box for desktop agents is necessary. |
 | 3 | Control by hand | Write a test policy for two groups. Set it by hand in both products. Make a restricted group. Set one write tool to "always ask". | If the vendor settings can do the control, the approval and the Restricted level. |
 | 4 | Logs by hand | Do a scripted test in both products. Get the logs. In each record, look for the person, the conversation, the model, the tool and the text. | What the vendor's logs add to an investigation. |
@@ -313,7 +321,7 @@ No vendor can express these rules across products. "How each check works" says w
 | Devices | Computers with the Corp AI app. The first operating system is open decision 5 | Phones and tablets |
 | Tools | Tools that connect through the tool gateway | Built-in connectors. Tools that the vendor operates, for example web search |
 | Checks | The five checks, for each action that the app can see. For a job with no session, the policy at the tool gateway only | |
-| Records | A record of each action and each detection. The records go to the customer's log tools | A store of records at Lucidio. An investigation screen at Lucidio |
+| Records | A record of each action and each detection. The records go to the customer's log tools | A store of records and an investigation screen. They are in the console add-on |
 | Response | Restrict or suspend a person in all products. An immediate block in the Corp AI app and at the tool gateway | A stop of a job that is in progress |
 | Requirements | 1 to 7, and parts of 8 and 9 | The sandbox test in 9 |
 
@@ -323,7 +331,7 @@ No vendor can express these rules across products. "How each check works" says w
 |---|---|---|
 | Corp AI app | On each employee device | It has its own browser and its own sign-in state. It shows all approved AI products. It does the checks and the detections. It makes the records. It can block one request and end a session. |
 | Tool gateway | Central, small | It is between the AI product and the tools. For each call, it asks the app for the decision. It can refuse a call. It keeps the tool list of each MCP server fixed. It stores no tool data. |
-| Control service | Central, small | It holds the policy and the response level of each person. It changes groups in the identity provider. It sends app updates. |
+| Control service | Central, small | It holds the policy and the response level of each person. It changes groups in the identity provider. It sends app updates. It has the admin screen. |
 | Policy | Control service, with a copy in each app | The rules. Each rule names a group, an AI product, the models, the actions, and the approval for each action. |
 | Records | The customer's log tools | One record for each action and each detection. The app and the tool gateway send them through OTEL. |
 | Detections | In the app and at the tool gateway | A list of specific rules. Each rule finds one event or pattern. |
@@ -368,7 +376,7 @@ A tool call does not name the model or the approval. The Corp AI app knows them.
 |---|---|---|
 | The sign-in state for the AI products | In the Corp AI app, on the device | No |
 | Conversation text: prompts, uploads and answers | On the device | No |
-| The records | The customer's log tools | No |
+| The records | The customer's log tools. With the console add-on, a copy goes to the console | No, unless Lucidio hosts the console |
 | Tool calls and tool data | They go through the tool gateway. It does not store them | No, if the customer operates the tool gateway. If Lucidio operates it, Lucidio sees them on their way |
 | The access to the tools | The tool gateway | The same |
 | The policy, and the response level of each person | The control service | Yes, if Lucidio operates the control service |
@@ -378,6 +386,17 @@ A tool call does not name the model or the approval. The Corp AI app knows them.
 - **The customer selects what a record contains.** A record can have the facts only, or the facts and the text. See open decision 10.
 - **The lock uses a Lucidio address.** The app sends its traffic to the AI products through that address. Lucidio sees only encrypted traffic.
 - **Vendor logs go directly to the customer's log tools.** Lucidio does not get them.
+
+### The admin screen
+
+The control service has a screen for the security admin. It is part of the first product. It shows four things:
+
+- **The policy.** The admin writes and changes the rules.
+- **Detection events.** Each event names the person, the detection and the time.
+- **Response levels.** The admin sees the level of each person and approves each change.
+- **The apps.** The screen shows the version of each app, and if it is online.
+
+The admin screen shows no conversation text and no tool data. For these, the admin uses the company's log tools. Later, the console add-on gives an investigation screen.
 
 ### Response levels
 
@@ -409,8 +428,8 @@ This is the first list. It is a proposal. Phase 0 and the customer set the final
 | A change in the tools of an MCP server | No | Yes | Refuse calls to that server. |
 
 - **What the app cannot see.** It cannot see what the agent does in the vendor's cloud. It sees the tool calls that go through the tool gateway.
-- **Vendor logs.** They are a second source for an investigation. The detections do not use them.
-- **Detections that compare many employees.** They are not in the product. The customer's log tools can do them with the records.
+- **Vendor logs.** They are a second source for an investigation. The detections do not use them. The console add-on can use them later.
+- **Detections that compare many employees.** They are not in the first product. The customer's log tools can do them with the records. The console add-on has them later.
 
 ### Who does what
 
@@ -485,7 +504,7 @@ The app has the logic of the product: the checks, the detections and the records
 **Costs**
 
 - **The build is large.** Each operating system needs its own build, its own installer and its own tests.
-- **A bad update can stop AI use on all devices.** Each update must go to a small group first.
+- **A bad update can stop AI use on all devices.** See "Updates of the app".
 - **Lucidio must keep the browser in the app secure.** How much work this is depends on open decision 1.
 - **Sign-in is a risk.** Google blocks its sign-in in embedded browsers. Passkeys possibly do not work.
 - **Employees change how they work.** The AI products are in a separate window. A link from a different app must open in the Corp AI app.
@@ -518,10 +537,22 @@ The tool gateway is an MCP server. The AI product calls it as a custom connector
 - **A change of the tool list needs an admin in ChatGPT.** The approved list stays fixed until an admin publishes an update.
 - **The tool gateway alone is not new.** Many companies sell MCP gateways. The new part is the join with the Corp AI app.
 
+### Updates of the app
+
+The lock sends all AI use through the Corp AI app. Thus a bad update can stop AI use in the company. These safeguards are part of the first product:
+
+- **A small group first.** Each update goes to a small group of devices. It goes to all devices only when that group has no problem.
+- **The customer can hold a version.** The customer decides when a new version goes to its devices.
+- **The rules that read the vendor's page are separate from the app.** Lucidio signs them and sends them as data. A change of these rules does not need a new app version.
+- **A quick way back.** The app keeps the last version of the app and of the rules. It can go back to them without a new installation.
+- **An emergency procedure.** The admin can remove the lock for a short time. Then employees can use the AI products without the app.
+
+The emergency procedure removes the checks for that time. Thus the control service makes a record of each use.
+
 ### Limits
 
-- **Lucidio has no investigation screen.** The admin uses the company's log tools.
-- **Detections that compare many employees are not in the product.**
+- **The first product has no investigation screen.** The admin uses the company's log tools. The console add-on gives a screen later.
+- **Detections that compare many employees are not in the first product.** The console add-on has them later.
 - **An employee with admin rights can change the app.** This is not in the threat list.
 - **Only tools that connect through the tool gateway get the action check.** Built-in connectors and the vendor's own tools do not.
 - **The approval check needs the vendor to ask.** If the product does not ask the person, there is no approval to check.
@@ -548,7 +579,7 @@ The tool gateway is an MCP server. The AI product calls it as a custom connector
 |---|---|---|---|
 | 1 | The tool gateway for one tool, with records to OTEL | 1 and 3, from the policy | Phase 0 checks 1, 2 and 6 |
 | 2 | The control service: the policy and the response levels | The response for check 5 | Phase 0 check 7 |
-| 3 | The Corp AI app for one operating system: sign-in, the list of products, and the lock | 1, for the web apps | Open decisions 1 and 5. Phase 0 checks 1 and 11 |
+| 3 | The Corp AI app for one operating system: sign-in, the list of products, the lock and the update safeguards | 1, for the web apps | Open decisions 1 and 5. Phase 0 checks 1 and 11 |
 | 4 | The input, model and approval checks in the app, with records to OTEL | 2 and 4 | Step 3 and Phase 0 check 5 |
 | 5 | The join: the tool gateway asks the app for the decision | 2, 3 and 4 together | Steps 1 and 4 |
 | 6 | Detections | 5 | Steps 1 to 5 |
@@ -575,6 +606,7 @@ The numbers are proposals. Confirm them with the customer.
 | Immediate block | The Corp AI app ends the test user's sessions in 1 minute or less. The tool gateway refuses the next call. |
 | No data at Lucidio | After a scripted test, Lucidio's services have no conversation text and no stored tool data. The customer's log tools have the records. |
 | Lucidio's service stops | We stop the control service. The checks in the app continue with the last policy. |
+| Bad update | We send a bad update to a test group. Those devices go back to the last version. Other devices do not get the update. |
 | Incorrect alarms | We count the alarms that the admin rejects in one week of normal use. The customer sets the limit. |
 | Investigation | An admin finds each action of one person on one date in the company's log tools. This takes 10 minutes or less. |
 
@@ -583,7 +615,7 @@ The numbers are proposals. Confirm them with the customer.
 1. **Which browser is in the Corp AI app?** Lucidio can put a full browser in the app. Then the control is the same on each operating system, but Lucidio must release each browser security fix. Or the app can use the browser part of the operating system. Then the operating system keeps it secure, but the control is weaker on some systems.
 2. **What does the app do when it cannot read the model or the approval question?** It can block the request, or it can permit it and give an alarm.
 3. **What does the tool gateway do for a call with no session?** Our proposal: it permits read actions and refuses write actions.
-4. **Who operates the tool gateway and the control service?** If the customer operates them, Lucidio holds no customer data. If Lucidio operates them, the customer has less work.
+4. **Who operates the central parts?** These are the tool gateway, the control service and, later, the console. If the customer operates them, Lucidio holds no customer data. If Lucidio operates them, the customer has less work.
 5. Which operating system is first?
 6. Which tools connect through the tool gateway first?
 7. Does the tool gateway hold the access to each tool, or does each employee sign in to each tool?
@@ -607,9 +639,44 @@ The numbers are proposals. Confirm them with the customer.
 
 We write the code that reads the vendor's page one time. The Corp AI app uses it now. An extension or a remote browser can use it later.
 
+## Console add-on
+
+The console is a later add-on. It is not in the first product.
+
+The first product has two costs. The admin has no investigation screen, and no detection compares many employees. The console removes both.
+
+| Topic | Console add-on |
+|---|---|
+| What it is | The top level of the control service. It adds a store of records, an investigation screen and central detections. |
+| How it gets the records | The Corp AI app and the tool gateway already send records through OTEL. The console gets a copy. The app does not change. |
+| Vendor logs | The console also gets the vendors' logs. Thus it shows jobs with no session, and built-in connectors. |
+| Investigation screen | It shows the actions of one person in order: the model, the approval, the tool call and the result. |
+| Central detections | They compare many employees and many conversations. Some of them use an LLM. |
+| Response | A detection in the console changes the response level, in the same way as a detection in the app. |
+| Where it runs | At the customer, or at Lucidio. The customer selects. |
+
+**Where it runs**
+
+| Topic | At the customer | At Lucidio |
+|---|---|---|
+| Who holds the records | The customer | Lucidio |
+| The data claim | It stays true. | It is not true for this customer. The customer must agree to this. |
+| Work for the customer | The customer operates the console. | None |
+| The LLM for detections | A model that the customer provides | A model that Lucidio provides |
+| What Lucidio must have | A package that the customer can install and update | Security certificates and data agreements |
+
+**Rules for the design**
+
+- **The screen is narrow.** It shows AI actions. It does not replace the company's log tools.
+- **A detection in the console is after the event.** It can restrict a person. It cannot block the first action.
+- **A detection LLM reads text that an attacker can write.** It has no tools. Its result is a signal. A rule or an admin makes the decision.
+- **One hosting option first.** Two options double the support work. Phase 0 check 1 asks the customer which one it prefers.
+- **The name is "console".** In security, "C&C" is the name for the servers of an attacker.
+
 ## Later
 
 - **Desktop agents, in a box.** The Corp AI app starts each desktop agent in a box. The box makes a local part of the tool gateway the only MCP endpoint. The box limits the agent's network to the model and the tool gateway. The operating system must enforce the box, because the agent is on the same device as the app.
+- **The console add-on.** See "Console add-on".
 - **Ready searches for common log tools.** They help the admin to investigate in the company's own tools.
 - **Sandbox tests** of MCP servers and skills. Other companies already offer this for skills. Find a partner before we build.
 - **More operating systems, and phones.**
@@ -624,10 +691,12 @@ We write the code that reads the vendor's page one time. The Corp AI app uses it
 | Risk | Effect | Action |
 |---|---|---|
 | The app is a large build | Each operating system is work. The first release takes longer than an extension. | Start with one operating system. Build the tool gateway first. |
-| A bad update of the app | It can stop AI use on all devices. | Send each update to a small group first. Keep a quick way back to the last version. |
+| A bad update of the app | It can stop AI use on all devices. | The safeguards in "Updates of the app". |
 | Sign-in in the app's browser | Employees cannot sign in, or passkeys do not work. | Phase 0 check 11 tests this. The launcher is the fallback. |
 | The browser in the app | An old browser has known security problems. | Open decision 1. Release fixes quickly, or use the browser part of the operating system. |
-| The product is not visible | Lucidio has no investigation screen. The admin works in other tools. | Give ready searches for common log tools. Measure this with the customer. |
+| The first product is less visible | It has the admin screen, but no investigation screen. | Give ready searches for common log tools. Build the console add-on later. |
+| The console at Lucidio | Lucidio holds the customer's records. This is different from the main message. | The customer selects this. Lucidio gets security certificates and data agreements first. |
+| A detection LLM in the console | It reads text that an attacker can write. | It has no tools. Its result is only a signal. |
 | Employees do not use the app | They try their usual browser and the lock stops them. | Make links open in the app. Measure this with the customer. |
 | Built-in connectors | They do not go through the tool gateway. They get no action check. | The admin turns off the built-in connector for each tool that needs the check. Phase 0 check 2 lists them. |
 | The vendor's site changes | A check can stop without notice. | The app gives an alarm when it cannot read the model or the approval question. |
@@ -638,18 +707,15 @@ We write the code that reads the vendor's page one time. The Corp AI app uses it
 | One customer | The plan depends on Charles. | Interview five more customers during Phase 0. |
 | Laws about employees | The product records what each person does, and makes decisions about one person. | Do a legal check in each country. |
 
-## Changes from version 7
+## Changes from version 8
 
 | Change | Reason |
 |---|---|
-| The checks, the detections and the records are all in the Corp AI app. | The customer's data stays on its devices. The checks do not depend on Lucidio's cloud. |
-| The records go to the company's log tools, through OTEL. Lucidio has no store of records. | The customer already has log tools. Lucidio holds the policy, not the data. |
-| The tool gateway asks the app for the decision. | The app has the session, the model and the approval in one place. |
-| The control service is a new, small central part. | The policy and the response across vendors need one place. |
-| The customer can operate the tool gateway and the control service. | Then Lucidio holds no customer data. |
-| The detections do not use vendor logs. | Vendor logs go directly to the customer's log tools. |
-| There is a new principle: the checks in the app do not depend on Lucidio's cloud. | An inline gateway is in the path of each request. |
-| "Other approaches" has the tool gateway on each device. | The team examined it. It needs a central relay, and it stops jobs with no person present. |
+| The console add-on is a new, later part. | It gives an investigation screen and detections that compare many employees. Version 8 had neither. |
+| The customer selects where the console runs. | At the customer, the data claim stays true. At Lucidio, the customer has less work. |
+| "Updates of the app" is a new section. | A bad update can stop AI use in the company. |
+| "The admin screen" is a new section. | The first product has a screen for the policy and the detection events. Version 8 did not say this. |
+| The claim now says "by default". | A customer can select that Lucidio hosts the console. |
 
 ## Related documents
 
@@ -735,7 +801,7 @@ These are recommendations. They are not decisions.
 
 1. **Say clearly what is new.** The log, detection on vendor data, an enterprise browser and an MCP gateway are not new. The possible new parts are the join of the Corp AI app with the tool gateway, and the response across vendors. The WRITER records are also new.
 2. **Check the new parts against competitors before we claim them.** We did not look for them in this analysis.
-3. **Do not claim "no installation".** The Corp AI app needs an installation. The claim is now different. The customer's data stays on its devices and in its own log tools.
+3. **Do not claim "no installation".** The Corp AI app needs an installation. The claim is now different. By default, the customer's data stays on its devices and in its own log tools.
 4. **Find a partner for sandbox tests.** Do not build them first.
 5. **Say where the data is.** Gateway vendors get the customer's AI traffic in their cloud. Lucidio does not. We did not check where enterprise browsers do their checks.
 
