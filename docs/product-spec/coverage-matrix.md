@@ -47,29 +47,29 @@ Each cell gives a **level**, then who does the control or makes the record.
 |---|---|
 | Vendor setting | A control in the vendor's admin pages. The vendor enforces it. |
 | Vendor logs | Logs that the vendor makes available. |
-| Remote browser | A browser that Lucidio operates in its cloud. It shows the vendor's real site to the employee. Phase 2. Not built and not tested. |
+| Remote browser | A browser that Lucidio operates in its cloud. It shows the vendor's real site to the employee. Not built and not tested. |
 | Sandbox | An isolated environment that runs an MCP server or a skill before approval. Later. Not built and not tested. |
 | Customer side | The customer's identity provider or network. |
 | Other system | The system that a tool reads or changes. |
 
 ### Other labels
 
-- **Phase.** 1 is the MVP. 2 is the remote browser. "Later" is after Phase 2. The product brief describes the phases.
+- **In the product.** "Yes": the first product includes the requirement. "Partly": it includes a part. "Later": a later version includes it. The product brief gives the detail.
 - **Group.** A set of employees. ChatGPT calls it a group. WRITER calls it a team.
 - **Evidence.** *Read twice*: two independent readers read the vendor page. *Read once*: one reader. *Not in the documents*: the vendor documents say nothing. *Design not tested*: this is our own proposal.
 
 ## The matrix
 
-| # | Requirement | Phase | ChatGPT Enterprise | WRITER |
+| # | Requirement | In the product | ChatGPT Enterprise | WRITER |
 |---|---|---|---|---|
-| 1 | Approve MCP servers | 1 | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
-| 2 | Control model access | 1 | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
-| 3 | Limit tools by user, product and model | 1 | **Partial** · vendor setting, for each group. We found no rule that links a tool to a model | **Partial** · vendor setting, for each group. No control for one person. We found no rule that links a tool to a model |
-| 4 | Inspect inputs | 1 records. 2 blocks | **Detect** · vendor logs. To **prevent**, the remote browser is necessary | **Prevent** · vendor setting, for prompts and uploads only |
-| 5 | Inspect outputs and actions | 1 records answers | **Partial** · vendor logs show answers. One switch blocks all writes for a connector. No check of content | **Partial** · a Bedrock or Azure guardrail can check answers. A switch turns each tool on or off. No check of the content of tool calls or connector data |
-| 6 | Audit by person | 1 | **Detect** · vendor logs | **Partial** · vendor logs do not always name the person or the tool |
-| 7 | Detect risky behavior | Later | **Detect** · analysis of vendor logs, some minutes late | **Partial** · vendor guardrails act during model calls. The logs limit analysis across conversations |
-| 8 | Respond immediately | Later | **Partial** · removal of access: yes. Stop of a job in progress: not checked | **Partial** · removal of access: yes. Stop of a job: only for jobs that WRITER's MCP server started |
+| 1 | Approve MCP servers | Yes | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
+| 2 | Control model access | Yes | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
+| 3 | Limit tools by user, product and model | Yes | **Partial** · vendor setting, for each group. We found no rule that links a tool to a model | **Partial** · vendor setting, for each group. No control for one person. We found no rule that links a tool to a model |
+| 4 | Inspect inputs | Yes | **Detect** · vendor logs. To **prevent**, the remote browser is necessary | **Prevent** · vendor setting, for prompts and uploads only |
+| 5 | Inspect outputs and actions | Partly. Answers only | **Partial** · vendor logs show answers. One switch blocks all writes for a connector. No check of content | **Partial** · a Bedrock or Azure guardrail can check answers. A switch turns each tool on or off. No check of the content of tool calls or connector data |
+| 6 | Audit by person | Yes | **Detect** · vendor logs | **Partial** · vendor logs do not always name the person or the tool |
+| 7 | Detect risky behavior | Yes | **Detect** · analysis of vendor logs, some minutes late | **Partial** · vendor guardrails act during model calls. The logs limit analysis across conversations |
+| 8 | Respond immediately | Partly. No stop of a job | **Partial** · removal of access: yes. Stop of a job in progress: not checked | **Partial** · removal of access: yes. Stop of a job: only for jobs that WRITER's MCP server started |
 | 9 | Sandbox test of MCP servers and skills | Later | **Partial** · vendor setting controls who publishes, keeps approved tools fixed, and scans uploaded skills. No sandbox test | **Partial** · vendor setting limits who adds connectors, and can require approval before a skill is shared. No new approval when a server or a skill changes. No sandbox test |
 
 ## Conditions for the plan
@@ -78,11 +78,14 @@ These are not customer requirements. The plan depends on them.
 
 | Condition | Necessary for | ChatGPT Enterprise | WRITER |
 |---|---|---|---|
-| A program interface for tool and model settings | Phase 1. If there is none, an admin sets them by hand | **None** found. An admin sets roles in the admin pages. A program can make groups | **None** found. An admin sets models and connectors in Control Center |
-| One permitted way to the product | Phase 2 | **Prevent** · single sign-on is mandatory, and the workspace accepts only one IP address | **Partial** · single sign-on can be the only sign-in. WRITER documents no IP lock, thus the lock must be at sign-in |
+| A program interface for tool and model settings | Control of tools and models. If there is none, an admin sets them by hand | **None** found. An admin sets roles in the admin pages. A program can make groups | **None** found. An admin sets models and connectors in Control Center |
+| One permitted way to the product | The remote browser | **Prevent** · single sign-on is mandatory, and the workspace accepts only one IP address | **Partial** · single sign-on can be the only sign-in. WRITER documents no IP lock, thus the lock must be at sign-in |
 | A block of personal accounts on the real site | The customer's network | **Prevent** · customer side, with a header that the vendor documents | **Not checked** |
-| A hook for the customer's own checks | An alternative to Phase 2 | **None** | **None** · fixed providers only |
-| Vendor permission for a remote browser | Phase 2 | No answer yet | No answer yet |
+| A hook for the customer's own checks | An alternative to the remote browser | **None** | **None** · fixed providers only |
+| Vendor permission for a remote browser | The remote browser | No answer yet | No answer yet |
+| Group sync from the identity provider | The response across vendors | **Yes** · the identity provider syncs users and groups. Roles attach to synced groups | **Yes** · the identity provider syncs users. Each group maps to a WRITER group and a role |
+| A setting that makes the product ask before an action | The approval check | **Yes** · a permission for each app: always ask, permit read actions, or permit low-risk actions | **Partial** · approval steps for playbook steps. Not checked for the agent chat |
+| The site shows the model and the approval question | The model check and the approval check | **Not checked** | **Not checked** |
 
 ## What the matrix shows
 
@@ -108,7 +111,7 @@ These are not customer requirements. The plan depends on them.
 ### 3. Limit tools by user, product and model
 
 - **By user.** Both products use groups. ChatGPT sets each connector for each role, with separate read and write switches. *Read once.* WRITER turns each tool in a connector on or off. One example is read-only tools. *Read twice.* Both products can express the example in the brief: read an expense record, refuse the change.
-- **By product.** We did not look for a rule that depends on the app. In Phase 2, the lock permits only the remote browser.
+- **By product.** We did not look for a rule that depends on the app. With the remote browser, the lock permits only the remote browser.
 - **By model.** We found no rule that permits a tool only with one model. We did not search for this specifically, thus we did not confirm it.
 
 ### 4. Inspect inputs
@@ -146,7 +149,7 @@ Only the other system can show if a change occurred.
 | Action | ChatGPT Enterprise | WRITER |
 |---|---|---|
 | Remove future access | Removal of the user through group sync removes access. *Read once.* | Removal of the user through group sync deactivates the user. *Read once.* |
-| End a signed-in state | Phase 2 only. Lucidio closes the remote browser. *Design not tested.* A change to the IP allowlist takes 5 to 15 minutes. *Read once.* | Phase 2 only. Lucidio closes the remote browser. *Design not tested.* WRITER sets the length of a sign-in. The identity provider does not. *Read twice.* |
+| End a signed-in state | With the remote browser only. Lucidio closes the remote browser. *Design not tested.* A change to the IP allowlist takes 5 to 15 minutes. *Read once.* | With the remote browser only. Lucidio closes the remote browser. *Design not tested.* WRITER sets the length of a sign-in. The identity provider does not. *Read twice.* |
 | Stop a job in progress | Not checked. | Only WRITER's MCP server can cancel a job, and only a job that it started. *Read twice.* For other jobs, the documents give two options: turn off the trigger, or turn off the playbook. *Read once.* |
 
 ### 9. Sandbox test of MCP servers and skills
@@ -184,6 +187,8 @@ All rows in this table: *read once*.
 - **ChatGPT, one permitted way.** When single sign-on is mandatory, password and social sign-in fail for members on a verified domain. When the IP allowlist is on, the vendor blocks requests from other addresses, also with correct credentials. *Read twice.* The documents do not mention one-time codes by email.
 - **WRITER, one permitted way.** When the admin turns off direct password sign-in, password and social sign-in are blocked. *Read twice.* We found no IP restriction for incoming access. The lock would be a rule in the customer's identity provider. The rule permits WRITER sign-in only from Lucidio's IP address. *Design not tested.*
 - **Personal accounts on ChatGPT.** The customer's network can add the `ChatGPT-Allowed-Workspace-Id` header to limit the workspaces that load. To do this, the customer's network must inspect encrypted traffic. *Read twice.*
+- **Group sync.** ChatGPT syncs users and groups from the identity provider. An admin attaches roles to synced groups. WRITER maps each identity provider group to a WRITER group and a role. *Read once.* In ChatGPT, roles add permissions. Thus a person must leave the usual group to get less access. The program interface for group members is in the customer's identity provider. We did not check it.
+- **Approval setting.** ChatGPT has a permission that controls when it asks before it uses an app. The options are: always ask, permit read actions, and permit low-risk actions. Some apps also have "permit all actions". The workspace has a default, and each app can be different. *Read once.* A WRITER release note of September 2026 describes approval steps for playbook steps. *Read once.*
 - **Alias accounts.** The plan does not use them. ChatGPT's documents warn that an alias email can go to the wrong account or make a second account. One WRITER sign-on connection is for all claimed domains. *Read twice.*
 
 ## Questions and tests
@@ -192,6 +197,7 @@ All rows in this table: *read once*.
 
 1. Is there a program interface for role, group, model and connector settings?
 2. Do you permit a remote browser that a third party operates for the customer?
+3. Do you plan a hook that asks a customer server before a prompt or a tool call?
 
 **Ask OpenAI**
 
@@ -211,8 +217,9 @@ All rows in this table: *read once*.
 
 1. Phase 0. Export one WRITER agent session log. Check if it shows the user, the tool calls and the results.
 2. Phase 0. Get the ChatGPT compliance logs. Confirm which connector fields they contain.
-3. Phase 2. Sign in to ChatGPT from an address that is not in the allowlist. Confirm that no data loads on web, desktop and mobile.
+3. Remote browser. Sign in to ChatGPT from an address that is not in the allowlist. Confirm that no data loads on web, desktop and mobile.
 4. Later. Get one skill out of each product. Confirm that the package is complete and can run in a different environment.
+5. Phase 0. In each product, select a model and cause an approval question. Record what the site sends and shows.
 
 ## Sources
 
