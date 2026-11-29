@@ -1,6 +1,6 @@
 # Lucidio product brief
 
-AI security harness · Product and engineering · 28 November 2026 · Version 9
+AI security harness · Product and engineering · 29 November 2026 · Version 10
 
 **Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The [coverage matrix](coverage-matrix.md) gives the detail and the sources.
 
@@ -42,9 +42,14 @@ AI security harness · Product and engineering · 28 November 2026 · Version 9
   - [Open decisions](#open-decisions)
   - [Other approaches](#other-approaches)
 - [Console add-on](#console-add-on)
+- [Go-to-market](#go-to-market)
+  - [Why this design fits](#why-this-design-fits)
+  - [Free and paid](#free-and-paid)
+  - [Pilot mode](#pilot-mode)
+  - [How we measure it](#how-we-measure-it)
 - [Later](#later)
 - [Risks](#risks)
-- [Changes from version 8](#changes-from-version-8)
+- [Changes from version 9](#changes-from-version-9)
 - [Related documents](#related-documents)
 - [Appendix: competitor analysis](#appendix-competitor-analysis)
   - [What the analysis shows](#what-the-analysis-shows)
@@ -78,6 +83,8 @@ The records go to the company's own log tools, through OTEL. Lucidio holds the p
 
 A later add-on, the console, gives an investigation screen and detections that compare many employees. The customer selects where it runs.
 
+The go-to-market plan is a free product with a paid tier. A frontline security person can start without a budget. See "Go-to-market".
+
 When a detection finds risky use in one product, Lucidio can restrict or suspend the person in all AI products.
 
 The claim for the first commercial offer:
@@ -107,6 +114,8 @@ On 28 November 2026, the team decided seven things:
 - Lucidio uses the vendor's hook where there is one.
 - The product protects against a rogue agent and against an employee's mistake. It does not protect against an employee who attacks the app.
 
+On 29 November 2026, the team decided the go-to-market plan: a free product, with a paid tier. See "Go-to-market".
+
 Phase 0 starts first. It needs no product code. Its results decide the details of the build. See "What Phase 0 can change".
 
 One decision is open and is urgent: which browser is in the Corp AI app? See "Open decisions". The tool gateway does not wait for that decision.
@@ -132,6 +141,9 @@ Each word has one meaning in this document.
 | Control service | A small central service. It holds the policy and the response level of each person. It sends app updates. |
 | Admin screen | The screen of the control service. It shows the policy, the detection events and the response levels. It shows no conversation text. |
 | Console | A later add-on to the control service. It gets a copy of the records. It has an investigation screen and central detections. |
+| Free product | The parts that a customer can use with no payment. |
+| Paid tier | The parts that a customer pays for. The console is one of them. |
+| Pilot mode | A free start for one team. The Corp AI app is on the devices of that team, with no lock. |
 | Desktop agent | An AI agent that runs on the employee's device, for example a coding agent. |
 | Box | A closed environment on the device. The Corp AI app runs a desktop agent in it. This is a later part. |
 | Skill | A package of instructions, scripts and files that an AI agent follows. |
@@ -214,6 +226,7 @@ Principle 3 is the main message for a buyer. A customer does not want its AI con
 ### What we must not claim
 
 - **"Nothing to install."** The Corp AI app needs an installation on each device.
+- **"One person can deploy it."** In pilot mode, one person can start with one team. The full product needs IT and the vendor admins.
 - **"All parts are on the device."** Two small parts are central: the tool gateway and the control service.
 - **"We never see your data."** By default, this is true for the sign-in state, the conversation text and the records. Tool data goes through the tool gateway. If Lucidio operates the tool gateway or the console, Lucidio gets that data.
 - **"We see everything."** The app sees what the employee sends and reads. It sees the tool calls that go through the tool gateway. It does not see built-in connectors.
@@ -236,7 +249,7 @@ Phase 0 uses what the customer has today. We do these checks with Charles.
 | # | Check | What we do | What it tells us |
 |---|---|---|---|
 | 1 | Plans, devices and log tools | Confirm the enterprise plan of each product, with single sign-on and group sync. Ask which operating systems employees use. Ask how the customer installs software. Ask which log tools the customer uses. Ask if the customer prefers to operate the central parts. | If the vendor controls are available. Which operating system is first. If the log tools accept OTEL. Who operates the central parts. |
-| 2 | Priorities | Ask Charles to rank the nine requirements. Ask which actions must have approval. Ask which tools the agents use. Ask which desktop agents are important, and when. | Which checks, detections and tools are most important. How soon the box for desktop agents is necessary. |
+| 2 | Priorities | Ask Charles to rank the nine requirements. Ask which actions must have approval. Ask which tools the agents use. Ask which desktop agents are important, and when. Ask who must approve a free tool, and who can install it. | Which checks, detections and tools are most important. How soon the box for desktop agents is necessary. If pilot mode is possible at this customer. |
 | 3 | Control by hand | Write a test policy for two groups. Set it by hand in both products. Make a restricted group. Set one write tool to "always ask". | If the vendor settings can do the control, the approval and the Restricted level. |
 | 4 | Logs by hand | Do a scripted test in both products. Get the logs. In each record, look for the person, the conversation, the model, the tool and the text. | What the vendor's logs add to an investigation. |
 | 5 | Model and approval in the site | In each product, select a model and cause an approval question. Look at what the site sends and shows. | If the Corp AI app can read the model and the approval question. |
@@ -622,6 +635,8 @@ The numbers are proposals. Confirm them with the customer.
 8. Which changes of level are automatic, and which need the approval of an admin?
 9. The final list of detections, and the list of actions that need approval.
 10. Does a record contain the conversation text, or the facts only? Also the pass numbers.
+11. The final split between the free product and the paid tier. Is there a limit on free use, for example a number of devices?
+12. Do we publish the source code of the Corp AI app? Then customers can check the data claim. But competitors can copy it.
 
 ### Other approaches
 
@@ -654,6 +669,7 @@ The first product has two costs. The admin has no investigation screen, and no d
 | Central detections | They compare many employees and many conversations. Some of them use an LLM. |
 | Response | A detection in the console changes the response level, in the same way as a detection in the app. |
 | Where it runs | At the customer, or at Lucidio. The customer selects. |
+| Price | It is part of the paid tier. See "Go-to-market". |
 
 **Where it runs**
 
@@ -672,6 +688,63 @@ The first product has two costs. The admin has no investigation screen, and no d
 - **A detection LLM reads text that an attacker can write.** It has no tools. Its result is a signal. A rule or an admin makes the decision.
 - **One hosting option first.** Two options double the support work. Phase 0 check 1 asks the customer which one it prefers.
 - **The name is "console".** In security, "C&C" is the name for the servers of an attacker.
+
+## Go-to-market
+
+This plan is a proposal. It comes from the team's talks with security people. We did not test it with customers.
+
+Some security people do not get the budget for the vendors that they want. Application security tools often get the budget first. A free product lets a frontline security person start without a budget. When the use covers the company, the security leader buys the paid tier.
+
+### Why this design fits
+
+- **A free user costs Lucidio little.** The checks and the data are on the customer's devices. Lucidio stores no records.
+- **The data claim makes a free tool acceptable.** Security teams often distrust free tools, because such tools send data out. Lucidio does not.
+- **The path from free to paid is natural.** A frontline team shows the value on its own. Then the security leader buys the paid tier for the company.
+
+### Free and paid
+
+This split is a proposal. See open decision 11.
+
+| Part | Free product | Paid tier |
+|---|---|---|
+| The Corp AI app, with the five checks | Yes | |
+| Detections in the app and at the tool gateway | Yes | |
+| Records to the company's OTEL | Yes | |
+| The control service and the admin screen, operated by Lucidio | Yes | |
+| The tool gateway, operated by the customer | Yes | |
+| The response in the app and at the tool gateway | Yes | |
+| The response through the identity provider | | Yes |
+| The console add-on | | Yes |
+| Lucidio operates the tool gateway and the console | | Yes |
+| Support with response times | | Yes |
+
+- **The control service is free, and Lucidio operates it.** It holds the policy and the detection events, but no conversation text. Thus the data claim stays true. Without it, a frontline person must operate a server before the first use.
+- **The response across vendors is free in the app.** The app shows all AI products. Thus a block in the app applies to all of them. The paid tier adds the identity provider. Then the response also reaches built-in connectors and devices without the app.
+- **The console must give what the customer's log tools cannot.** These are the AI actions of one person in order, detections across employees, and the vendors' logs. If not, the customer's own log tools are sufficient.
+
+### Pilot mode
+
+The full product needs IT and the vendor admins. A person who cannot get a budget possibly cannot get these rights either. Pilot mode is a free start that one security person can do.
+
+| Step | Who does it | In pilot mode? |
+|---|---|---|
+| Install the Corp AI app on the devices of one team | The security person, or the team | Yes |
+| Write the policy in the admin screen | The security person | Yes |
+| Send the records to a log tool | The security team | Yes |
+| The lock in each vendor | The workspace owner and the identity provider admin | No |
+| Add the tool gateway as a custom connector | The workspace admin | No |
+| The response through the identity provider | The identity provider admin | No |
+
+- **What pilot mode gives.** The person, model and approval checks. The input check. The detections in the app. Records for each person who uses the app.
+- **What pilot mode does not give.** Without the lock, employees can use the AI products outside the app. Without the tool gateway, there is no action check at the tool.
+- **The purpose of pilot mode is evidence.** The security person uses it to get approval for the lock and the tool gateway.
+- **One group only.** We did not check if a vendor lock can apply to one group only.
+
+### How we measure it
+
+- The number of pilots that start.
+- The number of pilots that add the lock and the tool gateway, and the time to do it.
+- The number of companies that buy the paid tier.
 
 ## Later
 
@@ -697,6 +770,10 @@ The first product has two costs. The admin has no investigation screen, and no d
 | The first product is less visible | It has the admin screen, but no investigation screen. | Give ready searches for common log tools. Build the console add-on later. |
 | The console at Lucidio | Lucidio holds the customer's records. This is different from the main message. | The customer selects this. Lucidio gets security certificates and data agreements first. |
 | A detection LLM in the console | It reads text that an attacker can write. | It has no tools. Its result is only a signal. |
+| The free product costs Lucidio | The app is a large build. Free users need browser security fixes and support. | Give free users support through documents. Measure the cost of each free customer. |
+| A free tool can stop AI use in a company | A bad update affects free customers too. | The safeguards in "Updates of the app" apply to free customers too. |
+| Trust in a free app from a new vendor | Security teams examine a free app on each device closely. | Publish the security design. See open decision 12. |
+| The paid tier does not sell | The customer's own log tools can be sufficient. | The console must give what log tools cannot. See "Free and paid". |
 | Employees do not use the app | They try their usual browser and the lock stops them. | Make links open in the app. Measure this with the customer. |
 | Built-in connectors | They do not go through the tool gateway. They get no action check. | The admin turns off the built-in connector for each tool that needs the check. Phase 0 check 2 lists them. |
 | The vendor's site changes | A check can stop without notice. | The app gives an alarm when it cannot read the model or the approval question. |
@@ -704,18 +781,18 @@ The first product has two costs. The admin has no investigation screen, and no d
 | Vendor terms | Both vendors prohibit some types of access. The app reads the vendor's page. | Ask both vendors. Phase 0 check 10. |
 | An incorrect detection | It stops a person's work. | An admin approves each change of level at the start. |
 | The central parts have much access | The tool gateway holds access to tools. The control service can change groups in the identity provider. | Limit the access to the AI groups and to the necessary tools. The customer can operate both parts. |
-| One customer | The plan depends on Charles. | Interview five more customers during Phase 0. |
+| One customer | The plan depends on Charles. | Interview five more customers during Phase 0. Ask them about the free product. |
 | Laws about employees | The product records what each person does, and makes decisions about one person. | Do a legal check in each country. |
 
-## Changes from version 8
+## Changes from version 9
 
 | Change | Reason |
 |---|---|
-| The console add-on is a new, later part. | It gives an investigation screen and detections that compare many employees. Version 8 had neither. |
-| The customer selects where the console runs. | At the customer, the data claim stays true. At Lucidio, the customer has less work. |
-| "Updates of the app" is a new section. | A bad update can stop AI use in the company. |
-| "The admin screen" is a new section. | The first product has a screen for the policy and the detection events. Version 8 did not say this. |
-| The claim now says "by default". | A customer can select that Lucidio hosts the console. |
+| "Go-to-market" is a new section. | The team decided a free product with a paid tier on 29 November 2026. |
+| Pilot mode is new. | One security person can start it without IT. |
+| The control service is free, and Lucidio operates it. | A frontline person must not need to operate a server before the first use. |
+| Phase 0 check 2 asks about the free product. | We do not know who must approve a free tool. |
+| There are two new open decisions. | The split between free and paid, and the source code of the app, decide the plan. |
 
 ## Related documents
 
