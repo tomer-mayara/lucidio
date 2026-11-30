@@ -71,6 +71,14 @@ AI security harness · Product and engineering · 29 November 2026 · Version 12
 
 Lucidio helps a security team to see and control what employees do with AI agents. The first AI products are ChatGPT Enterprise and WRITER.
 
+**Lucidio in one picture**
+
+![One app for your AI products. Five checks on each agent action. Your conversations and tool tokens stay with you.](images/lucidio-in-one-picture.png)
+
+The green area is your company. The employee laptop runs the Corp AI app, with its browser and its MCP proxy. The app checks each action that passes through it. Tool calls pass through Lucidio's relay, which keeps no tool inputs or results. "How the parts connect" shows the full flow of a tool call.
+
+The picture comes from [lucidio-in-one-picture.svg](images/lucidio-in-one-picture.svg). Edit that file, and then make the PNG again at double size.
+
 An AI agent acts for a person. Thus access control must check more than the person. For each action, Lucidio checks five things:
 
 1. **The right person.**
