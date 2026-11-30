@@ -21,7 +21,7 @@ For each prompt, the app writes one record to a local event log. ChatGPT operate
 | Open decision 1 | The spike tests the first option: Lucidio ships the browser, with Electron. It does not decide the question. |
 | Observe mode | The brief puts each check in the path of the request from step 1. The spike only observes, so it cannot delay or break the page. Build item 3 moves the capture into the path with the CDP `Fetch` domain, and measures the delay. |
 
-**Assumptions.** The product owner must accept these before item 1 starts:
+**Assumptions.** The product owner accepted these on 29 November 2026:
 
 1. The spike observes only. It is not in the path of the request.
 2. The spike uses a personal ChatGPT test account. ChatGPT Enterprise can send different requests. Phase 0 shows this.
