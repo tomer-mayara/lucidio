@@ -15,7 +15,7 @@
     "typecheck": "tsrs --project tsconfig.json --noEmit",
     "test:node": "node --test 'dist/test/**/*.test.js'",
     "test:bun": "bun test",
-    "test:acceptance": "cucumber-js --tags 'not @wip and not @live' --import 'dist/test/acceptance/**/*.steps.js' 'test/acceptance/**/*.feature'",
+    "test:acceptance": "cucumber-js --tags 'not @wip' --import 'dist/test/acceptance/**/*.steps.js' 'test/acceptance/**/*.feature'",
     "test": "bun run build && bun run contracts && bun run test:node && bun run test:bun && bun run test:acceptance",
     "lint": "oxlint --deny-warnings src test && eslint --max-warnings 0 src test",
     "boundaries": "depcruise --config .dependency-cruiser.json src test",

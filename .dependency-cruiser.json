@@ -7,39 +7,18 @@
       "to": { "path": "^test/" }
     },
     {
-      "name": "corp-ai-app-only-shell-imports-electron",
-      "comment": "The shell wraps Electron and the DevTools protocol. The other parts of the Corp AI app use project-owned types.",
+      "name": "production-uses-no-dev-packages-except-electron",
+      "comment": "Development packages, for example Playwright, stay in tests. Electron is a development package because the installer bundles it.",
       "severity": "error",
-      "from": { "path": "^src/", "pathNot": "^src/corp-ai-app/shell/" },
-      "to": { "path": "^(node_modules/)?(electron|devtools-protocol)(/|$)" }
+      "from": { "path": "^src/" },
+      "to": { "dependencyTypes": ["npm-dev"], "pathNot": "node_modules/electron/" }
     },
     {
-      "name": "corp-ai-app-vendor-readers-do-no-io",
-      "comment": "A vendor reader changes network events into capture records. It does no input or output. It can use node:crypto to make file fingerprints.",
-      "severity": "error",
-      "from": { "path": "^src/corp-ai-app/vendors/" },
-      "to": { "dependencyTypes": ["core"], "pathNot": "^(node:)?crypto$" }
-    },
-    {
-      "name": "corp-ai-app-capture-is-a-leaf",
-      "comment": "The capture types and port do not depend on vendors, records or the shell.",
+      "name": "corp-ai-app-capture-is-pure",
+      "comment": "The capture part has no input or output. It imports only its own files and node:crypto, for file fingerprints.",
       "severity": "error",
       "from": { "path": "^src/corp-ai-app/capture/" },
-      "to": { "path": "^src/corp-ai-app/(vendors|records|shell)/" }
-    },
-    {
-      "name": "corp-ai-app-records-is-a-leaf",
-      "comment": "The record types and the event log do not depend on capture, vendors or the shell.",
-      "severity": "error",
-      "from": { "path": "^src/corp-ai-app/records/" },
-      "to": { "path": "^src/corp-ai-app/(capture|vendors|shell)/" }
-    },
-    {
-      "name": "corp-ai-app-shell-is-the-root",
-      "comment": "The shell connects the parts. No other part imports it.",
-      "severity": "error",
-      "from": { "path": "^src/corp-ai-app/(capture|vendors|records)/" },
-      "to": { "path": "^src/corp-ai-app/shell/" }
+      "to": { "pathNot": ["^src/corp-ai-app/capture/", "^(node:)?crypto$"] }
     }
   ],
   "options": {

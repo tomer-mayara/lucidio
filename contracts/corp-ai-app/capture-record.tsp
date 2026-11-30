@@ -21,7 +21,6 @@ enum Vendor {
 union CaptureRecord {
   turn: ConversationTurn,
   gap: CaptureGap,
-  status: CaptureStatus,
 }
 
 /** The properties that each record has. */
@@ -29,8 +28,11 @@ model RecordBase {
   /** The version of the record format. */
   formatVersion: 1;
 
-  /** The time when the app wrote the record. */
-  recordedAt: utcDateTime;
+  /** When it occurred: the time when the browser sent the request, or when the capture stopped. */
+  time: utcDateTime;
+
+  /** The AI product. */
+  vendor: Vendor;
 }
 
 /** One prompt that the employee sent, and the answer that the AI product returned. */
@@ -38,7 +40,6 @@ model ConversationTurn {
   ...Record<never>;
   ...RecordBase;
   kind: "conversation.turn";
-  vendor: Vendor;
 
   /** The ID of the conversation, if the request names it. */
   conversationId?: string;
@@ -46,26 +47,23 @@ model ConversationTurn {
   /** The model that the request names. The value is "auto" or similar when the AI product selects the model. */
   `model`?: string;
 
-  /** The text that the employee sent. */
-  prompt: string;
+  /** The text that the employee sent. Absent when the request has no new text, for example when the employee asks for a new answer. */
+  prompt?: string;
 
   /** The files that the employee attached to this prompt. The list is empty when there are none. */
   attachments: Attachment[];
 
-  /** The text of the answer, as far as the app received it. Absent when the status is "unavailable". */
+  /** The full text of the answer. Absent when the app did not get the full answer. */
   answer?: string;
 
-  /**
-   * "complete": the AI product finished the answer.
-   * "incomplete": the answer stopped before the end, for example because the employee stopped it.
-   * "unavailable": the app could not read the answer. A capture gap record gives the reason.
-   */
-  answerStatus: "complete" | "incomplete" | "unavailable";
+  /** Why the answer is absent, as the browser reports it. Present only when `answer` is absent. */
+  answerGap?: string;
 }
 
 /** One file that the employee attached. The record never contains the content of the file. */
 model Attachment {
   ...Record<never>;
+
   /** The file name that the AI product received. */
   name: string;
 
@@ -76,42 +74,33 @@ model Attachment {
   /** The media type that the AI product received, for example "text/csv". */
   mediaType?: string;
 
-  /** The SHA-256 of the file content, in lowercase hexadecimal. Absent when the app could not read the content. A capture gap record then gives the reason. */
+  /** The SHA-256 of the file content, in lowercase hexadecimal. Absent when the app could not read the content. */
   @pattern("^[0-9a-f]{64}$")
   sha256?: string;
+
+  /** Why the SHA-256 is absent. Present only when `sha256` is absent. */
+  contentGap?: string;
 }
 
-/** Why the app could not read a request or a response. */
-enum CaptureGapReason {
-  /** The request goes to a conversation endpoint, but its body does not have the expected form. */
-  unknownRequestShape: "unknown-request-shape",
+/** Why the app wrote a gap record. */
+enum GapReason {
+  /** A POST request to the AI product got a streamed answer, but the app could not read it as a conversation turn. */
+  unreadableRequest: "unreadable-request",
 
-  /** The browser did not give the body of the request or the response. */
-  bodyUnavailable: "body-unavailable",
-
-  /** The app found an attachment, but could not read its content. */
-  attachmentContentUnavailable: "attachment-content-unavailable",
+  /** The capture stopped, for example because the page crashed. */
+  captureStopped: "capture-stopped",
 }
 
-/** The app expected to read a conversation turn and could not. The page continues as usual. */
+/** Something that the app missed, with no conversation turn to put it on. The page continues as usual. */
 model CaptureGap {
   ...Record<never>;
   ...RecordBase;
   kind: "capture.gap";
-  vendor: Vendor;
-  reason: CaptureGapReason;
+  reason: GapReason;
 
-  /** The method, origin and path of the request, for example "POST https://chatgpt.example/api/conversation". The query is not included, because it can contain tokens. */
-  endpoint: string;
-}
+  /** The method, origin and path of the request, for example "POST https://chatgpt.example/api/conversation". There is no query, because it can contain tokens. Absent for "capture-stopped". */
+  endpoint?: string;
 
-/** The capture started or stopped. */
-model CaptureStatus {
-  ...Record<never>;
-  ...RecordBase;
-  kind: "capture.status";
-  state: "started" | "stopped";
-
-  /** Why the capture stopped, as the browser reports it. */
-  reason?: string;
+  /** More detail from the browser, for example its error text. */
+  detail?: string;
 }
