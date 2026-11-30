@@ -7,7 +7,7 @@
 ## Table of contents
 
 - [How to read the matrix](#how-to-read-the-matrix)
-  - [Levels](#levels)
+  - [Coverage](#coverage)
   - [Who does it](#who-does-it)
   - [Other labels](#other-labels)
 - [The matrix](#the-matrix)
@@ -29,11 +29,11 @@
 
 ## How to read the matrix
 
-Each cell gives a **level**, then who does the control or makes the record.
+Each cell gives the **coverage**, then who does the control or makes the record.
 
-### Levels
+### Coverage
 
-| Level | Meaning | Example |
+| Coverage | Meaning | Example |
 |---|---|---|
 | **Prevent** | The control stops the action before it occurs. | An employee who is not in the approved group cannot use the connector. |
 | **Detect** | The action occurs and a record shows it. Nothing stops it. | An employee sends a prompt with customer data. The log shows it some minutes later. |
@@ -48,14 +48,14 @@ Each cell gives a **level**, then who does the control or makes the record.
 | Vendor setting | A control in the vendor's admin pages. The vendor enforces it. |
 | Vendor logs | Logs that the vendor makes available. |
 | Corp AI app | The Lucidio app on the employee's device. It has its own browser, which shows the vendor's real site. It does the checks. Not built and not tested. |
-| Tool gateway | A small central service between the AI product and the tools. The customer adds it as a custom connector. Not built and not tested. |
+| MCP proxy | Part of the Corp AI app on each laptop. The AI product reaches it through Lucidio's relay. Each tool server is a custom connector. Not built and not tested. |
 | Sandbox | An isolated environment that runs an MCP server or a skill before approval. Later. Not built and not tested. |
 | Customer side | The customer's identity provider or network. |
 | Other system | The system that a tool reads or changes. |
 
 ### Other labels
 
-- **In the product.** "Yes": the first product includes the requirement. "Partly": it includes a part. "Later": a later version includes it. The product brief gives the detail.
+- **In the product.** "Yes": the product includes the requirement. "Partly": it includes a part. "Later": a later version includes it. The product brief gives the detail.
 - **Group.** A set of employees. ChatGPT calls it a group. WRITER calls it a team.
 - **Evidence.** *Read twice*: two independent readers read the vendor page. *Read once*: one reader. *Not in the documents*: the vendor documents say nothing. *Design not tested*: this is our own proposal.
 
@@ -67,11 +67,11 @@ Each cell gives a **level**, then who does the control or makes the record.
 | 2 | Control model access | Yes | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
 | 3 | Limit tools by user, product and model | Yes | **Partial** · vendor setting, for each group. We found no rule that links a tool to a model | **Partial** · vendor setting, for each group. No control for one person. We found no rule that links a tool to a model |
 | 4 | Inspect inputs | Yes | **Detect** · vendor logs. To **prevent**, the Corp AI app is necessary | **Prevent** · vendor setting, for prompts and uploads only |
-| 5 | Inspect outputs and actions | Partly. Answers only | **Partial** · vendor logs show answers. One switch blocks all writes for a connector. No check of content | **Partial** · a Bedrock or Azure guardrail can check answers. A switch turns each tool on or off. No check of the content of tool calls or connector data |
+| 5 | Inspect outputs and actions | Yes. Answers, and tool calls through the MCP proxy | **Partial** · vendor logs show answers. One switch blocks all writes for a connector. No check of content | **Partial** · a Bedrock or Azure guardrail can check answers. A switch turns each tool on or off. No check of the content of tool calls or connector data |
 | 6 | Audit by person | Yes | **Detect** · vendor logs | **Partial** · vendor logs do not always name the person or the tool |
-| 7 | Detect risky behavior | Yes | **Detect** · analysis of vendor logs, some minutes late | **Partial** · vendor guardrails act during model calls. The logs limit analysis across conversations |
+| 7 | Detect risky behavior | Partly. Analysis across conversations is in the console add-on | **Detect** · analysis of vendor logs, some minutes late | **Partial** · vendor guardrails act during model calls. The logs limit analysis across conversations |
 | 8 | Respond immediately | Partly. No stop of a job | **Partial** · removal of access: yes. Stop of a job in progress: not checked | **Partial** · removal of access: yes. Stop of a job: only for jobs that WRITER's MCP server started |
-| 9 | Sandbox test of MCP servers and skills | Later | **Partial** · vendor setting controls who publishes, keeps approved tools fixed, and scans uploaded skills. No sandbox test | **Partial** · vendor setting limits who adds connectors, and can require approval before a skill is shared. No new approval when a server or a skill changes. No sandbox test |
+| 9 | Sandbox test of MCP servers and skills | Partly. One place to accept each tool server. No sandbox test | **Partial** · vendor setting controls who publishes, keeps approved tools fixed, and scans uploaded skills. No sandbox test | **Partial** · vendor setting limits who adds connectors, and can require approval before a skill is shared. No new approval when a server or a skill changes. No sandbox test |
 
 ## Conditions for the plan
 
@@ -88,16 +88,16 @@ These are not customer requirements. The plan depends on them.
 | Group sync from the identity provider | The response across vendors | **Yes** · the identity provider syncs users and groups. Roles attach to synced groups | **Yes** · the identity provider syncs users. Each group maps to a WRITER group and a role |
 | A setting that makes the product ask before an action | The approval check | **Yes** · a permission for each app: always ask, permit read actions, or permit low-risk actions | **Partial** · approval steps for playbook steps. Not checked for the agent chat |
 | The site shows the model and the approval question | The model check and the approval check | **Not checked** | **Not checked** |
-| A custom MCP server as a connector, with a sign-in for each employee | The tool gateway | **Yes** · an admin or an owner publishes it for the workspace | **Yes** · an admin adds it by URL. The sign-in is for each user or for the organization |
-| The admin can turn off built-in connectors | The tool gateway | **Yes** · off by default. An admin turns each one on for a role | **Yes** · an admin gives each connector to all users or to selected groups |
-| A tool call names the person, the conversation and the model | The join of the tool gateway with the Corp AI app | **Partial** · an anonymous user ID. We found no conversation and no model | **Not checked** |
+| A custom MCP server as a connector, with a sign-in for each employee | The MCP proxy | **Yes** · an admin or an owner publishes it for the workspace | **Yes** · an admin adds it by URL. The sign-in is for each user or for the organization |
+| The admin can turn off built-in connectors | The MCP proxy | **Yes** · off by default. An admin turns each one on for a role | **Yes** · an admin gives each connector to all users or to selected groups |
+| A tool call names the person, the conversation and the model | The join of the MCP proxy with the browser | **Partial** · an anonymous user ID. We found no conversation and no model | **Not checked** |
 | The product asks before a tool that has a write mark | The approval check | **Partial** · the product uses the mark. The mark is not a guarantee | **Not checked** |
 
 ## What the matrix shows
 
 1. **Vendor settings already do tool and model control (rows 1 to 3).** They work for each group, not for one person. Row 3 is partial. An admin sets them by hand.
 2. **Input checks (row 4) are the largest difference between the vendors.** WRITER blocks sensitive prompts and uploads. ChatGPT documents no check before the model gets the prompt. To block prompts in ChatGPT, a check in the employee's browser is the only method that we found.
-3. **Neither vendor inspects the content of tool calls and connector data (row 5).** These occur in the vendor's cloud, thus a browser on the device cannot see them. The vendors' controls are the switches. A tool gateway can inspect them, for tools that connect through it.
+3. **Neither vendor inspects the content of tool calls and connector data (row 5).** These occur in the vendor's cloud, thus a browser on the device cannot see them. The vendors' controls are the switches. The MCP proxy can inspect them, for tools that connect through it.
 4. **ChatGPT's logs name the person (row 6). WRITER's logs possibly do not.** A test in a live workspace must confirm this.
 5. **Neither vendor has a sandbox test (row 9).** Both have an approval step. In ChatGPT, an admin can download a skill. In WRITER, the owner can export it.
 
@@ -196,7 +196,7 @@ All rows in this table: *read once*.
 - **Group sync.** ChatGPT syncs users and groups from the identity provider. An admin attaches roles to synced groups. WRITER maps each identity provider group to a WRITER group and a role. *Read once.* In ChatGPT, roles add permissions. Thus a person must leave the usual group to get less access. The program interface for group members is in the customer's identity provider. We did not check it.
 - **Approval setting.** ChatGPT has a permission that controls when it asks before it uses an app. The options are: always ask, permit read actions, and permit low-risk actions. Some apps also have "permit all actions". The workspace has a default, and each app can be different. *Read once.* A WRITER release note of September 2026 describes approval steps for playbook steps. *Read once.*
 - **Custom MCP server.** In ChatGPT, an admin or an owner publishes a custom MCP server for the workspace. The approved tool list stays fixed until an admin publishes an update. *Read once.* In WRITER, an admin adds a custom connector from an MCP server URL. The sign-in options are: none, an API key, or OAuth for each user or for the organization. *Read once.* ChatGPT also has a tunnel to an MCP server in a private network. *From search summaries only.*
-- **Data in a tool call.** ChatGPT sends an anonymous user ID with a tool call. We found no conversation ID and no model. *From search summaries only.* Thus the tool gateway must get the person from the sign-in of each employee.
+- **Data in a tool call.** ChatGPT sends an anonymous user ID with a tool call. We found no conversation ID and no model. *From search summaries only.* Thus the MCP proxy gets the person from the connector token that Lucidio issues.
 - **Write mark.** An MCP server can mark a tool as read-only or as destructive. OpenAI says that the marks change only how ChatGPT shows the call to the person. The server must enforce its own rules. *From search summaries only.*
 - **Sign-in in an embedded browser.** Google blocks its sign-in in embedded webviews. We did not check if this applies to an app with a full browser. *From search summaries only.*
 - **Alias accounts.** The plan does not use them. ChatGPT's documents warn that an alias email can go to the wrong account or make a second account. One WRITER sign-on connection is for all claimed domains. *Read twice.*
