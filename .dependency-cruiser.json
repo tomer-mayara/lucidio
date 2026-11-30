@@ -5,10 +5,46 @@
       "severity": "error",
       "from": { "path": "^src/" },
       "to": { "path": "^test/" }
+    },
+    {
+      "name": "corp-ai-app-only-shell-imports-electron",
+      "comment": "The shell wraps Electron and the DevTools protocol. The other parts of the Corp AI app use project-owned types.",
+      "severity": "error",
+      "from": { "path": "^src/", "pathNot": "^src/corp-ai-app/shell/" },
+      "to": { "path": "^(node_modules/)?(electron|devtools-protocol)(/|$)" }
+    },
+    {
+      "name": "corp-ai-app-vendor-readers-do-no-io",
+      "comment": "A vendor reader changes network events into capture records. It does no input or output. It can use node:crypto to make file fingerprints.",
+      "severity": "error",
+      "from": { "path": "^src/corp-ai-app/vendors/" },
+      "to": { "dependencyTypes": ["core"], "pathNot": "^(node:)?crypto$" }
+    },
+    {
+      "name": "corp-ai-app-capture-is-a-leaf",
+      "comment": "The capture types and port do not depend on vendors, records or the shell.",
+      "severity": "error",
+      "from": { "path": "^src/corp-ai-app/capture/" },
+      "to": { "path": "^src/corp-ai-app/(vendors|records|shell)/" }
+    },
+    {
+      "name": "corp-ai-app-records-is-a-leaf",
+      "comment": "The record types and the event log do not depend on capture, vendors or the shell.",
+      "severity": "error",
+      "from": { "path": "^src/corp-ai-app/records/" },
+      "to": { "path": "^src/corp-ai-app/(capture|vendors|shell)/" }
+    },
+    {
+      "name": "corp-ai-app-shell-is-the-root",
+      "comment": "The shell connects the parts. No other part imports it.",
+      "severity": "error",
+      "from": { "path": "^src/corp-ai-app/(capture|vendors|records)/" },
+      "to": { "path": "^src/corp-ai-app/shell/" }
     }
   ],
   "options": {
     "doNotFollow": { "path": "node_modules" },
-    "tsConfig": { "fileName": "tsconfig.json" }
+    "tsConfig": { "fileName": "tsconfig.json" },
+    "tsPreCompilationDeps": true
   }
 }
