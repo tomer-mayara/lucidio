@@ -1,5 +1,5 @@
 name: corp-ai-app
-plan: ../../docs/plans/corp-ai-app-browser-capture.md
+plan: ../../docs/tracks/browser-capture/corp-ai-app-browser-capture.md
 entry: shell/main.ts
 tests: ../../test
 scenarios: ../../test/acceptance/browser-capture.feature

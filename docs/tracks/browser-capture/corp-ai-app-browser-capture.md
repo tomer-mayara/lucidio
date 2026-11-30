@@ -6,13 +6,13 @@ Plan · 29 November 2026 · Version 1 · No code yet
 
 The Corp AI app opens ChatGPT in its own browser, on macOS. Below the page, the app reads what the employee sends, the files that the employee attaches, and the answers. For each prompt, the app writes one record to a local event log. ChatGPT operates as it does in Chrome.
 
-This spike is the first part of build items 1 and 3 in the [product brief](../brief/product-brief.md): the browser, and the browser checks in observe mode. It also gives the test app for Phase 0 tasks 5 and 11.
+This spike is the first part of build items 1 and 3 in the [product brief](../../brief/product-brief.md): the browser, and the browser checks in observe mode. It also gives the test app for Phase 0 tasks 5 and 11.
 
 **Not in this spike:** sign-in to the app with the work account (check 1), the policy, the five checks, records to OTEL, WRITER, the MCP proxy, the relay, the lock, an installer, signing for release, updates, and Windows.
 
 ## Components
 
-All parts are in `src/corp-ai-app/`. The [component map](../../src/corp-ai-app/component.yaml) lists the paths.
+All parts are in `src/corp-ai-app/`. The [component map](../../../src/corp-ai-app/component.yaml) lists the paths.
 
 | Part | Path | What it does |
 |---|---|---|
@@ -64,10 +64,10 @@ The data goes in one direction: Chromium network stack → `NetworkTap` → `Net
 
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
-| Behavior | Six scenarios run in CI against a local test site. One `@live` scenario runs by hand against chatgpt.com, with a test account. | [browser-capture.feature](../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. CI skips `@wip` and `@live`. Remove `@wip` from a scenario when you start to implement it. |
-| Observability | The event log is the signal. A `capture.status` record shows when the capture starts and stops. A `capture.gap` record shows each request that the reader expected to read and could not. The spike has no service objective, because it is a local app with no service and no users. The first indicator comes with build item 3: the share of conversation requests that make a turn record. | The status and gap records in the [contract](../../contracts/corp-ai-app/capture-record.tsp) | Scenarios 1 and 6 check these records. |
-| Architecture | The shell connects the parts. Vendors use capture and records. Capture and records depend on no other part. Only the shell imports Electron and `devtools-protocol`. Vendor readers do no input or output. | [.dependency-cruiser.json](../../.dependency-cruiser.json), five new rules. [Component map](../../src/corp-ai-app/component.yaml) | `bun run boundaries`. Each new rule was tested with temporary files that break it. |
-| Interface | The event log line is the project-owned boundary. `NetworkEvent` is an internal port: TypeScript types, with interface tests of `NetworkTap`. The vendor's requests are external. The recorded fixtures are their contract. | [capture-record.tsp](../../contracts/corp-ai-app/capture-record.tsp) | `bun run contracts` compiles it, with warnings as errors. `bun run test` runs it after the build. An interface test validates each line that `EventLog` writes against the generated JSON Schema. |
+| Behavior | Six scenarios run in CI against a local test site. One `@live` scenario runs by hand against chatgpt.com, with a test account. | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. CI skips `@wip` and `@live`. Remove `@wip` from a scenario when you start to implement it. |
+| Observability | The event log is the signal. A `capture.status` record shows when the capture starts and stops. A `capture.gap` record shows each request that the reader expected to read and could not. The spike has no service objective, because it is a local app with no service and no users. The first indicator comes with build item 3: the share of conversation requests that make a turn record. | The status and gap records in the [contract](../../../contracts/corp-ai-app/capture-record.tsp) | Scenarios 1 and 6 check these records. |
+| Architecture | The shell connects the parts. Vendors use capture and records. Capture and records depend on no other part. Only the shell imports Electron and `devtools-protocol`. Vendor readers do no input or output. | [.dependency-cruiser.json](../../../.dependency-cruiser.json), five new rules. [Component map](../../../src/corp-ai-app/component.yaml) | `bun run boundaries`. Each new rule was tested with temporary files that break it. |
+| Interface | The event log line is the project-owned boundary. `NetworkEvent` is an internal port: TypeScript types, with interface tests of `NetworkTap`. The vendor's requests are external. The recorded fixtures are their contract. | [capture-record.tsp](../../../contracts/corp-ai-app/capture-record.tsp) | `bun run contracts` compiles it, with warnings as errors. `bun run test` runs it after the build. An interface test validates each line that `EventLog` writes against the generated JSON Schema. |
 
 ## Tests at each level
 
@@ -109,7 +109,7 @@ Do one scenario at a time. The manager reviews the change after each item.
 
 ## Instructions for workers
 
-- Follow the [coding principles](../engineering-guidelines/coding-principles.md): classes, a project-owned wrapper for each library, and red–green–refactor at each test level.
+- Follow the [coding principles](../../engineering-guidelines/coding-principles.md): classes, a project-owned wrapper for each library, and red–green–refactor at each test level.
 - Pin exact versions. Add no package that is not in the stack table. Ask the manager first.
 - Keep the hello world starter working. `bun run check` must pass after each scenario.
 - If a step of this plan does not work, stop and report. Do not change a constraint without the manager.
