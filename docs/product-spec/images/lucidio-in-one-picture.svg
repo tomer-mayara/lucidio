@@ -1,30 +1,37 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif">
   <title>Lucidio in one picture</title>
   <defs>
+    <radialGradient id="bg" cx="0.45" cy="0.40" r="0.85">
+      <stop offset="0" stop-color="#131D35"/>
+      <stop offset="1" stop-color="#070B16"/>
+    </radialGradient>
     <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
-      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.10"/>
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.45"/>
     </filter>
     <filter id="shadow-strong" x="-10%" y="-10%" width="120%" height="130%">
-      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0F172A" flood-opacity="0.22"/>
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000000" flood-opacity="0.60"/>
+    </filter>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0" stdDeviation="10" flood-color="#3B82F6" flood-opacity="0.35"/>
     </filter>
     <marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse">
-      <path d="M1,1 L11,6 L1,11 Z" fill="#475569"/>
+      <path d="M1,1 L11,6 L1,11 Z" fill="#CBD5E1"/>
     </marker>
     <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#2563EB"/>
-      <stop offset="1" stop-color="#4F46E5"/>
+      <stop offset="1" stop-color="#7C3AED"/>
     </linearGradient>
   </defs>
 
   <!-- Background -->
-  <rect width="1600" height="1000" fill="#FFFFFF"/>
+  <rect width="1600" height="1000" fill="url(#bg)"/>
 
   <!-- Title -->
-  <text x="60" y="70" font-size="36" font-weight="700" fill="#0F172A">One app for your AI products</text>
-  <text x="60" y="106" font-size="21" fill="#475569">Five checks on each agent action. Your conversations and tool tokens stay with you.</text>
+  <text x="60" y="70" font-size="36" font-weight="700" fill="#F8FAFC">One app for your AI products</text>
+  <text x="60" y="106" font-size="21" fill="#94A3B8">Five checks on each agent action. Your conversations and tool tokens stay with you.</text>
 
   <!-- Company boundary -->
-  <rect x="40" y="150" width="900" height="770" rx="28" fill="#F0FDF4" stroke="#16A34A" stroke-width="3" stroke-dasharray="12 8"/>
+  <rect x="40" y="150" width="900" height="770" rx="28" fill="#22C55E" fill-opacity="0.07" stroke="#22C55E" stroke-width="3" stroke-dasharray="12 8"/>
   <rect x="68" y="130" width="236" height="40" rx="20" fill="#16A34A"/>
   <g transform="translate(88,139)" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round">
     <path d="M4,10 V7 a6,6 0 0 1 12,0 V10"/>
@@ -33,20 +40,20 @@
   <text x="118" y="157" font-size="17" font-weight="700" fill="#FFFFFF" letter-spacing="1.6">YOUR COMPANY</text>
 
   <!-- Employee -->
-  <g fill="#334155">
+  <g fill="#CBD5E1">
     <circle cx="150" cy="392" r="26"/>
     <path d="M102,478 a48,48 0 0 1 96,0 v8 h-96 z"/>
   </g>
-  <text x="150" y="514" font-size="18" font-weight="700" fill="#334155" text-anchor="middle">Employee</text>
-  <line x1="204" y1="440" x2="262" y2="440" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="150" y="514" font-size="18" font-weight="700" fill="#E2E8F0" text-anchor="middle">Employee</text>
+  <line x1="204" y1="440" x2="262" y2="440" stroke="#CBD5E1" stroke-width="2.5" marker-end="url(#arrow)"/>
 
   <!-- Laptop -->
   <g filter="url(#shadow-strong)">
-    <rect x="270" y="200" width="560" height="400" rx="18" fill="#1E293B"/>
-    <polygon points="240,600 860,600 900,630 200,630" fill="#334155"/>
+    <rect x="270" y="200" width="560" height="400" rx="18" fill="#020617" stroke="#475569" stroke-width="2"/>
+    <polygon points="240,600 860,600 900,630 200,630" fill="#1E293B" stroke="#475569" stroke-width="2" stroke-linejoin="round"/>
   </g>
-  <rect x="500" y="600" width="100" height="8" rx="4" fill="#1E293B"/>
-  <rect x="284" y="214" width="532" height="372" rx="8" fill="#F8FAFC"/>
+  <rect x="500" y="601" width="100" height="7" rx="3.5" fill="#0F172A"/>
+  <rect x="284" y="214" width="532" height="372" rx="8" fill="#0F172A" filter="url(#glow)"/>
 
   <!-- App window header -->
   <rect x="284" y="214" width="532" height="46" rx="8" fill="url(#header)"/>
@@ -57,120 +64,120 @@
   <text x="356" y="244" font-size="20" font-weight="700" fill="#FFFFFF">Corp AI app</text>
 
   <!-- MCP proxy panel -->
-  <rect x="302" y="276" width="496" height="132" rx="12" fill="#EEF2FF" stroke="#6366F1" stroke-width="2"/>
-  <text x="324" y="308" font-size="20" font-weight="700" fill="#3730A3">MCP proxy</text>
-  <text x="324" y="336" font-size="16" fill="#4338CA">Checks each tool call that the AI agent makes</text>
+  <rect x="302" y="276" width="496" height="132" rx="12" fill="#1E1B4B" stroke="#818CF8" stroke-width="2"/>
+  <text x="324" y="308" font-size="20" font-weight="700" fill="#E0E7FF">MCP proxy</text>
+  <text x="324" y="336" font-size="16" fill="#A5B4FC">Checks each tool call that the AI agent makes</text>
   <g transform="translate(324,358)">
-    <circle cx="9" cy="10" r="8" fill="none" stroke="#D97706" stroke-width="3"/>
-    <path d="M17,10 H34 M28,10 V17 M33,10 V15" stroke="#D97706" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <circle cx="9" cy="10" r="8" fill="none" stroke="#FBBF24" stroke-width="3"/>
+    <path d="M17,10 H34 M28,10 V17 M33,10 V15" stroke="#FBBF24" stroke-width="3" fill="none" stroke-linecap="round"/>
   </g>
-  <text x="368" y="375" font-size="16" font-weight="700" fill="#92400E">Your tool tokens stay here</text>
+  <text x="368" y="375" font-size="16" font-weight="700" fill="#FCD34D">Your tool tokens stay here</text>
 
   <!-- Browser panel -->
-  <rect x="302" y="424" width="496" height="146" rx="12" fill="#EFF6FF" stroke="#3B82F6" stroke-width="2"/>
-  <text x="324" y="456" font-size="20" font-weight="700" fill="#1E40AF">Browser</text>
-  <rect x="324" y="472" width="182" height="30" rx="15" fill="#FFFFFF" stroke="#93C5FD"/>
-  <text x="415" y="492" font-size="15" fill="#1D4ED8" text-anchor="middle">ChatGPT Enterprise</text>
-  <rect x="516" y="472" width="96" height="30" rx="15" fill="#FFFFFF" stroke="#93C5FD"/>
-  <text x="564" y="492" font-size="15" fill="#1D4ED8" text-anchor="middle">WRITER</text>
-  <text x="324" y="540" font-size="16" fill="#1D4ED8">Sees each prompt, the model and each approval</text>
+  <rect x="302" y="424" width="496" height="146" rx="12" fill="#172554" stroke="#60A5FA" stroke-width="2"/>
+  <text x="324" y="456" font-size="20" font-weight="700" fill="#DBEAFE">Browser</text>
+  <rect x="324" y="472" width="182" height="30" rx="15" fill="#0F172A" stroke="#3B82F6"/>
+  <text x="415" y="492" font-size="15" fill="#BFDBFE" text-anchor="middle">ChatGPT Enterprise</text>
+  <rect x="516" y="472" width="96" height="30" rx="15" fill="#0F172A" stroke="#3B82F6"/>
+  <text x="564" y="492" font-size="15" fill="#BFDBFE" text-anchor="middle">WRITER</text>
+  <text x="324" y="540" font-size="16" fill="#93C5FD">Sees each prompt, the model and each approval</text>
 
-  <text x="550" y="664" font-size="18" font-weight="700" fill="#334155" text-anchor="middle">Employee laptop</text>
+  <text x="550" y="664" font-size="18" font-weight="700" fill="#E2E8F0" text-anchor="middle">Employee laptop</text>
 
   <!-- Five checks -->
-  <text x="592" y="704" font-size="14" font-weight="700" fill="#64748B" text-anchor="middle" letter-spacing="1.4">FIVE CHECKS ON EACH AGENT ACTION</text>
-  <g font-size="16" font-weight="600" fill="#1E3A8A" text-anchor="middle">
-    <rect x="296" y="716" width="100" height="40" rx="20" fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+  <text x="592" y="704" font-size="14" font-weight="700" fill="#94A3B8" text-anchor="middle" letter-spacing="1.4">FIVE CHECKS ON EACH AGENT ACTION</text>
+  <g font-size="16" font-weight="600" fill="#DBEAFE" text-anchor="middle">
+    <rect x="296" y="716" width="100" height="40" rx="20" fill="#0B1220" stroke="#3B82F6" stroke-width="2"/>
     <text x="346" y="742">✓ Person</text>
-    <rect x="408" y="716" width="92" height="40" rx="20" fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+    <rect x="408" y="716" width="92" height="40" rx="20" fill="#0B1220" stroke="#3B82F6" stroke-width="2"/>
     <text x="454" y="742">✓ Model</text>
-    <rect x="512" y="716" width="100" height="40" rx="20" fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+    <rect x="512" y="716" width="100" height="40" rx="20" fill="#0B1220" stroke="#3B82F6" stroke-width="2"/>
     <text x="562" y="742">✓ Action</text>
-    <rect x="624" y="716" width="120" height="40" rx="20" fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+    <rect x="624" y="716" width="120" height="40" rx="20" fill="#0B1220" stroke="#3B82F6" stroke-width="2"/>
     <text x="684" y="742">✓ Approval</text>
-    <rect x="756" y="716" width="136" height="40" rx="20" fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+    <rect x="756" y="716" width="136" height="40" rx="20" fill="#0B1220" stroke="#3B82F6" stroke-width="2"/>
     <text x="824" y="742">✓ Detections</text>
   </g>
 
   <!-- Log tools -->
-  <path d="M80,812 V878 a110,14 0 0 0 220,0 V812" fill="#DCFCE7" stroke="#16A34A" stroke-width="2"/>
-  <ellipse cx="190" cy="812" rx="110" ry="14" fill="#BBF7D0" stroke="#16A34A" stroke-width="2"/>
-  <text x="190" y="854" font-size="18" font-weight="700" fill="#14532D" text-anchor="middle">Your log tools</text>
-  <text x="190" y="878" font-size="14" fill="#166534" text-anchor="middle">A record of each action</text>
-  <path d="M205,632 C196,690 190,740 190,794" fill="none" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow)"/>
-  <rect x="84" y="684" width="96" height="28" rx="14" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="132" y="703" font-size="14" fill="#334155" text-anchor="middle">Records</text>
+  <path d="M80,812 V878 a110,14 0 0 0 220,0 V812" fill="#052E16" stroke="#22C55E" stroke-width="2"/>
+  <ellipse cx="190" cy="812" rx="110" ry="14" fill="#14532D" stroke="#22C55E" stroke-width="2"/>
+  <text x="190" y="854" font-size="18" font-weight="700" fill="#DCFCE7" text-anchor="middle">Your log tools</text>
+  <text x="190" y="878" font-size="14" fill="#86EFAC" text-anchor="middle">A record of each action</text>
+  <path d="M205,632 C196,690 190,740 190,794" fill="none" stroke="#CBD5E1" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="84" y="684" width="96" height="28" rx="14" fill="#1E293B" stroke="#475569"/>
+  <text x="132" y="703" font-size="14" fill="#E2E8F0" text-anchor="middle">Records</text>
 
   <!-- Your tools -->
-  <rect x="1010" y="170" width="540" height="150" rx="20" fill="#F8FAFC" stroke="#94A3B8" stroke-width="2" filter="url(#shadow)"/>
-  <text x="1036" y="208" font-size="22" font-weight="700" fill="#0F172A">Your tools</text>
-  <rect x="1474" y="186" width="56" height="26" rx="13" fill="#E2E8F0"/>
-  <text x="1502" y="204" font-size="13" font-weight="700" fill="#475569" text-anchor="middle">SaaS</text>
-  <g font-size="15" fill="#334155" text-anchor="middle">
-    <rect x="1036" y="228" width="92" height="34" rx="17" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <rect x="1010" y="170" width="540" height="150" rx="20" fill="#1E293B" stroke="#475569" stroke-width="2" filter="url(#shadow)"/>
+  <text x="1036" y="208" font-size="22" font-weight="700" fill="#F1F5F9">Your tools</text>
+  <rect x="1474" y="186" width="56" height="26" rx="13" fill="#334155"/>
+  <text x="1502" y="204" font-size="13" font-weight="700" fill="#CBD5E1" text-anchor="middle">SaaS</text>
+  <g font-size="15" fill="#E2E8F0" text-anchor="middle">
+    <rect x="1036" y="228" width="92" height="34" rx="17" fill="#0F172A" stroke="#475569"/>
     <text x="1082" y="250">Gmail</text>
-    <rect x="1140" y="228" width="80" height="34" rx="17" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <rect x="1140" y="228" width="80" height="34" rx="17" fill="#0F172A" stroke="#475569"/>
     <text x="1180" y="250">CRM</text>
-    <rect x="1232" y="228" width="112" height="34" rx="17" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <rect x="1232" y="228" width="112" height="34" rx="17" fill="#0F172A" stroke="#475569"/>
     <text x="1288" y="250">Data lake</text>
   </g>
-  <text x="1036" y="300" font-size="15" fill="#64748B">The real tool servers</text>
+  <text x="1036" y="300" font-size="15" fill="#94A3B8">The real tool servers</text>
 
   <!-- Lucidio cloud -->
-  <rect x="1010" y="390" width="540" height="250" rx="20" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2" filter="url(#shadow)"/>
-  <text x="1036" y="428" font-size="22" font-weight="700" fill="#5B21B6">Lucidio cloud</text>
-  <rect x="1036" y="446" width="236" height="118" rx="12" fill="#FFFFFF" stroke="#A78BFA" stroke-width="2"/>
-  <text x="1056" y="480" font-size="19" font-weight="700" fill="#4C1D95">Relay</text>
-  <text x="1056" y="506" font-size="15" fill="#5B21B6">Sends each tool call</text>
-  <text x="1056" y="528" font-size="15" fill="#5B21B6">to the right laptop</text>
-  <rect x="1288" y="446" width="236" height="118" rx="12" fill="#FFFFFF" stroke="#A78BFA" stroke-width="2"/>
-  <text x="1308" y="480" font-size="19" font-weight="700" fill="#4C1D95">Control service</text>
-  <text x="1308" y="506" font-size="15" fill="#5B21B6">Policy and tool lists</text>
-  <text x="1308" y="528" font-size="15" fill="#5B21B6">for each app</text>
-  <text x="1288" y="596" font-size="14" fill="#6D28D9">Keeps no conversation text,</text>
-  <text x="1288" y="616" font-size="14" fill="#6D28D9">and no tool inputs or results.</text>
+  <rect x="1010" y="390" width="540" height="250" rx="20" fill="#2E1065" fill-opacity="0.85" stroke="#A78BFA" stroke-width="2" filter="url(#shadow)"/>
+  <text x="1036" y="428" font-size="22" font-weight="700" fill="#EDE9FE">Lucidio cloud</text>
+  <rect x="1036" y="446" width="236" height="118" rx="12" fill="#1A0B3B" stroke="#8B5CF6" stroke-width="2"/>
+  <text x="1056" y="480" font-size="19" font-weight="700" fill="#F5F3FF">Relay</text>
+  <text x="1056" y="506" font-size="15" fill="#C4B5FD">Sends each tool call</text>
+  <text x="1056" y="528" font-size="15" fill="#C4B5FD">to the right laptop</text>
+  <rect x="1288" y="446" width="236" height="118" rx="12" fill="#1A0B3B" stroke="#8B5CF6" stroke-width="2"/>
+  <text x="1308" y="480" font-size="19" font-weight="700" fill="#F5F3FF">Control service</text>
+  <text x="1308" y="506" font-size="15" fill="#C4B5FD">Policy and tool lists</text>
+  <text x="1308" y="528" font-size="15" fill="#C4B5FD">for each app</text>
+  <text x="1288" y="596" font-size="14" fill="#DDD6FE">Keeps no conversation text,</text>
+  <text x="1288" y="616" font-size="14" fill="#DDD6FE">and no tool inputs or results.</text>
 
   <!-- AI products -->
-  <rect x="1010" y="710" width="540" height="170" rx="20" fill="#F8FAFC" stroke="#94A3B8" stroke-width="2" filter="url(#shadow)"/>
-  <text x="1036" y="748" font-size="22" font-weight="700" fill="#0F172A">AI products</text>
-  <rect x="1424" y="726" width="106" height="26" rx="13" fill="#E2E8F0"/>
-  <text x="1477" y="744" font-size="13" font-weight="700" fill="#475569" text-anchor="middle">Vendor cloud</text>
-  <g font-size="15" fill="#334155" text-anchor="middle">
-    <rect x="1036" y="768" width="186" height="34" rx="17" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <rect x="1010" y="710" width="540" height="170" rx="20" fill="#1E293B" stroke="#475569" stroke-width="2" filter="url(#shadow)"/>
+  <text x="1036" y="748" font-size="22" font-weight="700" fill="#F1F5F9">AI products</text>
+  <rect x="1424" y="726" width="106" height="26" rx="13" fill="#334155"/>
+  <text x="1477" y="744" font-size="13" font-weight="700" fill="#CBD5E1" text-anchor="middle">Vendor cloud</text>
+  <g font-size="15" fill="#E2E8F0" text-anchor="middle">
+    <rect x="1036" y="768" width="186" height="34" rx="17" fill="#0F172A" stroke="#475569"/>
     <text x="1129" y="790">ChatGPT Enterprise</text>
-    <rect x="1234" y="768" width="96" height="34" rx="17" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <rect x="1234" y="768" width="96" height="34" rx="17" fill="#0F172A" stroke="#475569"/>
     <text x="1282" y="790">WRITER</text>
   </g>
-  <text x="1036" y="850" font-size="15" fill="#64748B">The AI agents run here</text>
+  <text x="1036" y="850" font-size="15" fill="#94A3B8">The AI agents run here</text>
 
   <!-- Arrows between the company and the outside -->
   <!-- D: MCP proxy to your tools -->
-  <path d="M836,318 C920,318 920,245 1004,245" fill="none" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow)"/>
-  <rect x="808" y="266" width="196" height="28" rx="14" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="906" y="285" font-size="14" fill="#334155" text-anchor="middle">Tool calls, with your tokens</text>
+  <path d="M836,318 C920,318 920,245 1004,245" fill="none" stroke="#CBD5E1" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="808" y="266" width="196" height="28" rx="14" fill="#1E293B" stroke="#475569"/>
+  <text x="906" y="285" font-size="14" fill="#E2E8F0" text-anchor="middle">Tool calls, with your tokens</text>
 
   <!-- C: Relay to MCP proxy -->
-  <path d="M1032,505 C940,505 920,362 840,362" fill="none" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow)"/>
-  <rect x="822" y="420" width="184" height="28" rx="14" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="914" y="439" font-size="14" fill="#334155" text-anchor="middle">To the person's laptop</text>
+  <path d="M1032,505 C940,505 920,362 840,362" fill="none" stroke="#CBD5E1" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="822" y="420" width="184" height="28" rx="14" fill="#1E293B" stroke="#475569"/>
+  <text x="914" y="439" font-size="14" fill="#E2E8F0" text-anchor="middle">To the person's laptop</text>
 
   <!-- B: AI products to relay -->
-  <path d="M1154,706 V572" fill="none" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow)"/>
-  <rect x="1012" y="660" width="132" height="28" rx="14" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="1078" y="679" font-size="14" fill="#334155" text-anchor="middle">Agent tool calls</text>
+  <path d="M1154,706 V572" fill="none" stroke="#CBD5E1" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="1012" y="660" width="132" height="28" rx="14" fill="#1E293B" stroke="#475569"/>
+  <text x="1078" y="679" font-size="14" fill="#E2E8F0" text-anchor="middle">Agent tool calls</text>
 
   <!-- A: Browser to and from AI products -->
-  <path d="M840,500 C920,500 920,790 1004,790" fill="none" stroke="#475569" stroke-width="2.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-  <rect x="820" y="632" width="172" height="28" rx="14" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="906" y="651" font-size="14" fill="#334155" text-anchor="middle">Prompts and answers</text>
+  <path d="M840,500 C920,500 920,790 1004,790" fill="none" stroke="#CBD5E1" stroke-width="2.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <rect x="820" y="632" width="172" height="28" rx="14" fill="#1E293B" stroke="#475569"/>
+  <text x="906" y="651" font-size="14" fill="#E2E8F0" text-anchor="middle">Prompts and answers</text>
 
   <!-- Legend -->
-  <g font-size="15" fill="#334155">
-    <rect x="1010" y="938" width="22" height="22" rx="6" fill="#F0FDF4" stroke="#16A34A" stroke-width="2" stroke-dasharray="4 3"/>
+  <g font-size="15" fill="#CBD5E1">
+    <rect x="1010" y="938" width="22" height="22" rx="6" fill="#22C55E" fill-opacity="0.12" stroke="#22C55E" stroke-width="2" stroke-dasharray="4 3"/>
     <text x="1042" y="955">Inside your company</text>
-    <rect x="1214" y="938" width="22" height="22" rx="6" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+    <rect x="1214" y="938" width="22" height="22" rx="6" fill="#2E1065" stroke="#A78BFA" stroke-width="2"/>
     <text x="1246" y="955">Lucidio</text>
-    <rect x="1330" y="938" width="22" height="22" rx="6" fill="#F8FAFC" stroke="#94A3B8" stroke-width="2"/>
+    <rect x="1330" y="938" width="22" height="22" rx="6" fill="#1E293B" stroke="#475569" stroke-width="2"/>
     <text x="1362" y="955">AI vendors and SaaS</text>
   </g>
 </svg>
