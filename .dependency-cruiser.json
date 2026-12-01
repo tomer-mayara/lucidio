@@ -15,7 +15,7 @@
     },
     {
       "name": "lucidio-app-capture-is-pure",
-      "comment": "The capture part has no input or output. It imports only its own files. The shell computes file hashes.",
+      "comment": "The capture part has no input or output. It imports only its own files.",
       "severity": "error",
       "from": { "path": "^src/lucidio-app/capture/" },
       "to": { "pathNot": "^src/lucidio-app/capture/" }

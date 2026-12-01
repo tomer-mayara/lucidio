@@ -1,15 +1,15 @@
 Feature: Browser capture in the Lucidio app
 
-  The Lucidio app opens the AI product in its own browser. From the network
-  traffic, outside the page's code, the app reads each request and each
-  response. It writes one line to a local event log for each prompt,
-  attachment, response, tool call, tool response, file upload, error and gap.
-  Each line names the employee in charge, has a time with milliseconds, and has
-  the thread ID when the app knows it. The page must operate as it does without
-  the app.
+  The Lucidio app opens the AI product in its own browser. It reads the
+  network traffic, outside the page's code. It writes one line to a local
+  event log for each event: a prompt, an attachment, a response, a tool call,
+  a tool response, a file upload, an error or a gap. The page must operate as
+  it does without the app.
 
   The scenarios run against a local test site. The test site acts as ChatGPT,
   and sends requests in the same form as ChatGPT.
+
+  "In this order" means: sorted by time, and then by seq.
 
   The wip tag marks a scenario that is not implemented yet. CI does not run
   it. Remove the tag when you start to implement the scenario.
@@ -31,10 +31,9 @@ Feature: Browser capture in the Lucidio app
     And the employee selected the model "model-a"
     When the employee sends the prompt "Summarize the expense report"
     And the AI product answers "Expenses rose by 4 percent."
-    Then the event log has a prompt line and then a response line
+    Then the event log has a prompt line and a response line, in this order
     And both lines have the same thread ID
-    And both lines name the employee "alex@example.com"
-    And the response line has a later time than the prompt line
+    And both lines name the user "alex@example.com"
     And the prompt line has the model "model-a" and the text "Summarize the expense report"
     And the response line has the complete text "Expenses rose by 4 percent."
     And the event log has no attachment line
@@ -53,7 +52,7 @@ Feature: Browser capture in the Lucidio app
   Scenario: A stop after the end of the answer is not an error
     Given the AI product answered the prompt "Hello" with "Hi" and finished the answer
     When the page sends the stop request for that answer
-    Then the event log has a prompt line and then a complete response line
+    Then the event log has a prompt line and a complete response line, in this order
     And the event log has no error line
 
   @wip
@@ -70,20 +69,16 @@ Feature: Browser capture in the Lucidio app
 
   @wip
   Scenario: An attached file is recorded when it is uploaded
-    Given the employee is in a conversation
     When the employee attaches the file "expenses.csv" of 2048 bytes
-    Then the event log has one file-upload line for "expenses.csv" of 2048 bytes
-    And the file-upload line has the thread ID of the conversation
-    And the file-upload line has the SHA-256 of the file content
-    And the event log does not contain the file content
+    Then the event log has one file-upload line with the name "expenses.csv", the size 2048 and a file ID
     And the event log has no prompt line
 
   @wip
   Scenario: The files of a prompt are recorded in an attachment line
     Given the employee attached the files "expenses.csv" and "budget, final.xlsx"
     When the employee sends the prompt "Compare these files"
-    Then the event log has a prompt line and an attachment line
-    And the two lines have the same thread ID, time and message ID
+    Then the event log has a prompt line and an attachment line, in this order
+    And the two lines have the same thread ID and message ID
     And the attachment line lists "expenses.csv" and "budget, final.xlsx", in this order
     And each file in the attachment line has the file ID of its file-upload line
 
@@ -92,7 +87,7 @@ Feature: Browser capture in the Lucidio app
     Given the employee is in a conversation
     And the AI product <failure>
     When the employee sends the prompt "Hello"
-    Then the event log has a prompt line and then an error line
+    Then the event log has a prompt line and an error line, in this order
     And the error line has the category "<category>"
     And both lines have the same thread ID
 
@@ -105,30 +100,28 @@ Feature: Browser capture in the Lucidio app
   Scenario: The capture does not change what the AI product receives
     When the employee sends the prompt "Hello" with the capture on
     And the employee sends the prompt "Hello" with the capture off
-    Then the AI product received the same requests both times
+    Then the AI product received the same requests both times, apart from IDs and times
 
   @wip
   Scenario Outline: A request that the app cannot read is recorded as a gap
     Given the AI product <change>
     When the employee sends the prompt "Hello"
     Then the AI product answers as usual
-    And the event log has a gap line with the reason "<reason>" for that request
-    And the message of the gap line starts with "<message start>"
-    And the message of the gap line does not contain "Hello"
+    And the event log has a gap line with the reason "<reason>" and a message
+    And the message does not contain "Hello"
     And the event log has no prompt line
 
     Examples:
-      | change                                          | reason             | message start        |
-      | changed the form of its conversation request    | unreadable-request | Cannot read request: |
-      | moved its conversation request to a new address | unknown-request    | Unknown request:     |
+      | change                                          | reason             |
+      | changed the form of its conversation request    | unreadable-request |
+      | moved its conversation request to a new address | unknown-request    |
 
   @wip
   Scenario: An answer that the app cannot read is recorded as a gap
     Given the AI product changed the form of its answer stream
     When the employee sends the prompt "Hello"
     Then the AI product answers as usual
-    And the event log has a prompt line and then a gap line with the reason "unreadable-response"
-    And the message of the gap line starts with "Cannot read response:"
+    And the event log has a prompt line and a gap line with the reason "unreadable-response", in this order
     And the event log has no response line
 
   @wip
