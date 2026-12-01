@@ -1,0 +1,20 @@
+name: Prepare Linux for Electron
+description: >-
+  Gives Electron what it needs on a GitHub Linux runner: a virtual display
+  (Xvfb), and the user namespaces that Electron's sandbox uses.
+
+runs:
+  using: composite
+  steps:
+    - name: Install Xvfb if it is missing
+      shell: bash
+      run: command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb)
+
+    - name: Allow the user namespaces of Electron's sandbox
+      shell: bash
+      run: |
+        # Ubuntu 24.04 blocks unprivileged user namespaces with AppArmor.
+        # Older images do not have this setting, so the step skips it there.
+        if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
