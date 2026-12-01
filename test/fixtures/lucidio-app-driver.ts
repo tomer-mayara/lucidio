@@ -9,7 +9,8 @@ import { _electron, type ElectronApplication, type Page } from "playwright";
  * app gets a new data folder, and close() deletes it.
  */
 export class LucidioAppDriver {
-  private static readonly mainFile = fileURLToPath(new URL("../../src/lucidio-app/shell/main.js", import.meta.url));
+  /** The folder of package.json. Electron reads the name, the version and the main file of the app there. */
+  private static readonly appFolder = fileURLToPath(new URL("../../../", import.meta.url));
   /** Shorter than the step timeout, so that a failed start shows the log of the app. */
   private static readonly startTimeout = 30_000;
 
@@ -24,7 +25,7 @@ export class LucidioAppDriver {
     let driver: LucidioAppDriver | undefined;
     try {
       const application = await _electron.launch({
-        args: [LucidioAppDriver.mainFile],
+        args: [LucidioAppDriver.appFolder],
         env: {
           ...LucidioAppDriver.inheritedEnvironment(),
           LUCIDIO_PRODUCT_URL: productUrl.href,
