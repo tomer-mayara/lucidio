@@ -8,9 +8,11 @@ import { VendorWindow } from "./vendor-window.ts";
 
 /**
  * The hosts that the sign-in to ChatGPT uses. The person who signs in to
- * chatgpt.com in the app completes this list.
+ * chatgpt.com in the app completes this list. "Continue with Google" goes to
+ * accounts.google.com, and after 2-Step Verification to accounts.youtube.com
+ * (seen on 1 December 2026).
  */
-const chatGptSignInHosts = ["auth.openai.com"];
+const chatGptSignInHosts = ["auth.openai.com", "accounts.google.com", "accounts.youtube.com"];
 
 // The product name gives the name of the data folder.
 app.setName("Lucidio");

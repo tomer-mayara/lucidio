@@ -1,6 +1,6 @@
 # Browser capture spike for the Lucidio app
 
-Plan · 1 December 2026 · Version 5 · Items 0 and 0b done, no code yet
+Plan · 1 December 2026 · Version 5 · Items 0, 0b and 1 done
 
 ## Goal
 
@@ -160,6 +160,15 @@ Do one scenario at a time. The manager reviews the change after each item.
 | 10 | Start the capture again after a crash or a detach. | The capture starts again after the page crashes |
 | 11 | Do the live run, by hand. See below. | None |
 
+### Item 1: the sign-in result
+
+On 1 December 2026, the owner signed in to chatgpt.com in the app, with "Continue with Google".
+
+1. **Sign-in works with Electron's default user agent.** Google showed its sign-in page and its 2-Step Verification in the app, and did not refuse the embedded browser. Then OpenAI asked for the code of the owner's authenticator app, because the app is a new browser to OpenAI.
+2. **The sign-in uses three hosts:** `auth.openai.com`, `accounts.google.com`, and `accounts.youtube.com`. Google goes to `accounts.youtube.com` after its 2-Step Verification. `main.ts` has these hosts.
+
+A sign-in host that is not on the list breaks the sign-in in a way that confuses the employee. The app sends that step to the default browser, which has no sign-in state, and the sign-in fails there. Each sign-in method needs its own hosts, for example Microsoft, Apple, or the company's single sign-on. Later, the policy gives the hosts.
+
 ### Item 11: the live run
 
 A person does these steps on macOS. Start the app with `bun run app` and a new data folder. Do not use Playwright, because it changes what the page sees.
@@ -191,7 +200,8 @@ A person does these steps on macOS. Start the app with `bun run app` and a new d
 
 | Risk | Action |
 |---|---|
-| Sign-in fails in Electron. Google blocks its sign-in in embedded browsers. | Write it in this plan. This is Phase 0 task 11. The launcher in the brief is the fallback. |
+| Sign-in fails in Electron. Google can block its sign-in in embedded browsers. On 1 December 2026, Google sign-in worked in the app. | Phase 0 task 11 tests the sign-in method that the employees use. The launcher in the brief is the fallback. |
+| A sign-in host is missing from the list, so a sign-in step goes to the default browser and the sign-in fails. | The app prints each blocked host in development. Add the hosts of each sign-in method. Later, the policy gives them. |
 | Passkeys. Synced passkeys in the app need the relying party (OpenAI or the identity provider) to name the app in its `apple-app-site-association` file. They are not likely to do this for Lucidio. | Use an account with no passkey. Phase 0 task 11 tests the sign-in method that the employees use. |
 | `streamResourceContent` is experimental. The local tests used Chromium 158, but Electron 45 has Chromium 156. | The interface test of `NetworkTap` checks it in Electron. Run it for each Electron update. |
 | ChatGPT changes its requests. | Gap lines show it (rule 10). Later, the reading rules become signed data, as "Updates of the app" in the brief says. |
