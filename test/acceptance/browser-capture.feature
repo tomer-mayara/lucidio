@@ -1,6 +1,6 @@
-Feature: Browser capture in the Corp AI app
+Feature: Browser capture in the Lucidio app
 
-  The Corp AI app opens the AI product in its own browser. From the network
+  The Lucidio app opens the AI product in its own browser. From the network
   traffic, outside the page's code, the app reads each request and each
   response. It writes records to a local event log. The page must operate as
   it does without the app.
@@ -13,13 +13,13 @@ Feature: Browser capture in the Corp AI app
 
   @wip
   Scenario: The app opens the AI product
-    When the employee starts the Corp AI app
+    When the employee starts the Lucidio app
     Then the app shows the start page of the AI product
 
   @wip
   Scenario: The app keeps the sign-in state after a restart
-    Given the employee signed in to the AI product in the Corp AI app
-    When the employee restarts the Corp AI app
+    Given the employee signed in to the AI product in the Lucidio app
+    When the employee restarts the Lucidio app
     Then the AI product shows that the employee is signed in
 
   @wip
@@ -77,7 +77,7 @@ Feature: Browser capture in the Corp AI app
 
   @wip
   Scenario: The capture starts again after the page crashes
-    Given the employee uses the AI product in the Corp AI app
+    Given the employee uses the AI product in the Lucidio app
     When the page crashes
     Then the event log has a capture-stopped gap
     And the app shows the AI product again

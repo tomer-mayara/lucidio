@@ -75,7 +75,7 @@ Lucidio helps a security team to see and control what employees do with AI agent
 
 ![One app for your AI products. Five checks on each agent action. Your conversations and tool tokens stay with you.](images/lucidio-in-one-picture.png)
 
-The green area is your company. The employee laptop runs the Corp AI app, with its browser and its MCP proxy. The app checks each action that passes through it. Tool calls pass through Lucidio's relay, which keeps no tool inputs or results. "How the parts connect" shows the full flow of a tool call.
+The green area is your company. The employee laptop runs the Lucidio app, with its browser and its MCP proxy. The app checks each action that passes through it. Tool calls pass through Lucidio's relay, which keeps no tool inputs or results. "How the parts connect" shows the full flow of a tool call.
 
 The picture comes from [lucidio-in-one-picture.svg](images/lucidio-in-one-picture.svg). Edit that file, and then make the PNG again at double size.
 
@@ -89,7 +89,7 @@ An AI agent acts for a person. Thus access control must check more than the pers
 
 Lucidio has three parts:
 
-- **The Corp AI app**, on each employee laptop. It has its own browser and an MCP proxy. Employees use the AI products in the browser. The AI agents call their tools through the proxy. The app does the checks and the detections, and it makes the records.
+- **The Lucidio app**, on each employee laptop. It has its own browser and an MCP proxy. Employees use the AI products in the browser. The AI agents call their tools through the proxy. The app does the checks and the detections, and it makes the records.
 - **A relay**, in Lucidio's cloud. The AI product calls each tool at a Lucidio address. The relay sends the call to the proxy on the person's laptop.
 - **A control service**, in Lucidio's cloud. It holds the policy and the accepted tool lists. It signs in each person to the connectors.
 
@@ -121,7 +121,7 @@ Eight facts shape the plan:
 We decided these things on 28 and 29 November 2026:
 
 - The five checks are the core of the product.
-- The first delivery is the Corp AI app on each employee laptop. It has its own browser and an MCP proxy.
+- The first delivery is the Lucidio app on each employee laptop. It has its own browser and an MCP proxy.
 - The checks, the detections and the records are on the laptop. The records go to the company's OTEL.
 - The AI products reach the proxy through a relay that Lucidio operates. The relay keeps no tool inputs or results.
 - Each tool server is a separate connector, with its real tools. The sign-in is split, thus the tool tokens stay on the laptop.
@@ -134,7 +134,7 @@ We decided these things on 28 and 29 November 2026:
 
 Phase 0 comes first. It needs no product code. Its results decide the details of the build.
 
-The most urgent open decision is the browser in the Corp AI app. See "Open decisions".
+The most urgent open decision is the browser in the Lucidio app. See "Open decisions".
 
 ## Words used in this document
 
@@ -145,7 +145,7 @@ Each word has one meaning in this document.
 | Policy | The full set of rules that a security admin writes. |
 | Rule | One line of the policy. It names a group, an AI product, the models, the actions, and the approval for each action. |
 | Group | A set of employees. ChatGPT calls it a group. WRITER calls it a team. |
-| Laptop | The employee's computer. The Corp AI app runs on it. |
+| Laptop | The employee's computer. The Lucidio app runs on it. |
 | Identity provider | The customer's system for sign-in and for groups. |
 | Tool | A function that an AI product can call, for example "send an email". |
 | Tool server | A server that gives tools: an MCP server or a program interface. Examples are Gmail and a customer records system (CRM). |
@@ -156,15 +156,15 @@ Each word has one meaning in this document.
 | Accept | What an admin does to a tool list before agents can use it. |
 | Built-in connector | A connector that the vendor makes. It goes directly from the vendor to the tool server. |
 | Custom connector | A connector that the customer adds. It points to an MCP server. |
-| Corp AI app | The Lucidio app on the employee's laptop. It has its own browser and the MCP proxy. "Corp AI app" is a working name. |
-| MCP proxy | The part of the Corp AI app that receives tool calls and calls the real tool server. |
+| Lucidio app | The app on the employee's laptop. It has its own browser and the MCP proxy. Earlier drafts called it the "Corp AI app". |
+| MCP proxy | The part of the Lucidio app that receives tool calls and calls the real tool server. |
 | Relay | A Lucidio service in the cloud. It sends each tool call to the MCP proxy on the correct laptop. |
 | WebSocket | A network connection that stays open. The app opens one to the relay. |
 | Connector address | The address of one tool server at Lucidio, for example `acme.mcp.lucidio.ai/<tool server>/mcp`. |
 | Connector token | The token that the AI product uses for one connector address. The control service issues it. |
 | Tool token | The token that the MCP proxy uses to call one tool server. It stays on the laptop. |
 | Control service | A Lucidio service in the cloud. It holds the policy and the accepted tool lists, and it issues connector tokens. |
-| Lock | Vendor settings that let the work account open only in the Corp AI app. |
+| Lock | Vendor settings that let the work account open only in the Lucidio app. |
 | Exit address | With the lock, the network address through which the app's browser reaches the AI products. |
 | Admin screen | The screen of the control service. It shows no conversation text. |
 | Console | A later add-on to the control service, with an investigation screen. |
@@ -218,7 +218,7 @@ An AI agent asks to change a record in another system. There are three different
 
 What the records show:
 
-- **Fact 1.** The browser in the Corp AI app sees the request and the person's approval.
+- **Fact 1.** The browser in the Lucidio app sees the request and the person's approval.
 - **Facts 2 and 3, for tools that connect through the MCP proxy.** The proxy makes the decision. It sees the answer of the other system.
 - **Facts 2 and 3, for other tools.** Only the vendor's logs can show the decision. Nothing shows the result.
 
@@ -228,10 +228,10 @@ What the records show:
 |---|---|---|
 | An AI agent that is compromised. Example: hidden instructions in a document or in tool data change what it does. | Yes | The MCP proxy, the approval check and the detections |
 | An AI agent that acts outside its task. | Yes | The action check and the approval check |
-| An employee's mistake. Example: a credential in a prompt. | Yes | The detection of secrets in prompts, in the Corp AI app |
-| An AI agent or an extension in the employee's usual browser that reaches the AI products. | Partly | The Corp AI app keeps its sessions separate. Only the lock stops the work account in other browsers. |
+| An employee's mistake. Example: a credential in a prompt. | Yes | The detection of secrets in prompts, in the Lucidio app |
+| An AI agent or an extension in the employee's usual browser that reaches the AI products. | Partly | The Lucidio app keeps its sessions separate. Only the lock stops the work account in other browsers. |
 | An attacker who controls Lucidio's relay or the control service. | Partly | The relay holds no tool tokens. But it sees connector tokens, and step 1 permits each call. Thus such an attacker can call tools as any person whose laptop is online. Short token lives reduce this. Blocking, after step 1, reduces it more. |
-| An employee who attacks the Corp AI app on purpose. | No | The employee controls the laptop. |
+| An employee who attacks the Lucidio app on purpose. | No | The employee controls the laptop. |
 | An attack on the vendor or on the model. | No | The vendor's responsibility. |
 
 ## Principles
@@ -254,7 +254,7 @@ Principle 3 is the main message for a buyer. A customer does not want its AI con
 
 ### What we must not claim
 
-- **"Nothing to install."** The Corp AI app needs an installation on each laptop.
+- **"Nothing to install."** The Lucidio app needs an installation on each laptop.
 - **"One person can deploy it."** Pilot mode needs one step by the identity provider admin. The full product needs IT and the vendor admins.
 - **"All parts are on the laptop."** The relay and the control service are central. With the lock, the exit address is central too.
 - **"Lucidio stores nothing."** The relay sees tool calls and results on their way, and keeps their facts. The control service keeps detection events that name a person.
@@ -283,13 +283,13 @@ Phase 0 uses what the customer has today. We do these tasks with Charles.
 | 2 | Priorities | Ask Charles to rank the nine requirements. Ask which actions must have approval. Ask which tool servers and built-in connectors the agents use. Ask which desktop agents are important, and when. Ask who must give permission for a free tool, and who can install it. | Which checks, detections and tool servers are most important. How soon the box for desktop agents is necessary. If pilot mode is possible at this customer. |
 | 3 | Control by hand | Write a test policy for two groups. Set it by hand in both products. Make a restricted group. Set one write tool to "always ask". | If the vendor settings can do the control, the approval and the Restricted level. |
 | 4 | Logs by hand | Do a scripted test in both products. Get the logs. In each record, look for the person, the conversation, the model, the tool and the text. | What the vendor's logs add to an investigation. |
-| 5 | Model and approval in the site | In each product, select a model and cause an approval question. Look at what the site sends and shows. | If the Corp AI app can read the model and the approval question. |
+| 5 | Model and approval in the site | In each product, select a model and cause an approval question. Look at what the site sends and shows. | If the Lucidio app can read the model and the approval question. |
 | 6 | Tool call through a test relay | Run a test relay and a test MCP server. Add it as a custom connector in both products. Call a read tool and a write tool. Record what each call contains, and its time. | If the product asks before a write. If we can match a call to an approval question. If the delay is acceptable. |
 | 7 | Response by hand | Move a test user between groups in the identity provider. Measure the time until each product applies the change. | If the response across vendors is possible, and its speed. |
 | 8 | Network and web gateway | Do tasks 3 and 4 again with only the customer's web gateway. Check if the network lets the app keep a WebSocket open to the relay. | What the gateway already records and blocks. If the app can reach the relay. |
 | 9 | Investigation by hand | Give an admin the name of a person and a date. Measure the time to find what that person did in both products. | The baseline for the product. |
 | 10 | Vendor questions | Send each vendor the questions in the coverage matrix. | If the vendor permits its web app in an app with its own browser. If a program can set the settings. |
-| 11 | Sign-in in a test app | Open each product in a test app that has its own browser. Sign in with the customer's sign-in method. | If sign-in and passkeys work in the Corp AI app. |
+| 11 | Sign-in in a test app | Open each product in a test app that has its own browser. Sign in with the customer's sign-in method. | If sign-in and passkeys work in the Lucidio app. |
 | 12 | Jobs with no person present | Ask which scheduled jobs and long agent tasks the groups use. Look at their schedules. | How often a closed laptop will cause an error. |
 | 13 | A client in each tool | Try to register a sign-in client in Google and in the CRM, as the customer and as Lucidio. | Which tools review a client, and how long the review takes. |
 
@@ -319,7 +319,7 @@ Step 1 is the first release. It shows what AI agents do. It does not block.
 | Topic | In step 1 | Later |
 |---|---|---|
 | Products | ChatGPT Enterprise and WRITER | More products |
-| Apps | The web apps, in the Corp AI app | Desktop agents, in a box |
+| Apps | The web apps, in the Lucidio app | Desktop agents, in a box |
 | Checks | All five checks, in observe mode | Blocking and step-up |
 | Tools | Custom connectors for tool servers, through the MCP proxy | Built-in connectors, if the customer replaces them |
 | Records | To the company's OTEL | The console add-on |
@@ -380,8 +380,8 @@ No vendor can express these rules across products. "How each check works" says w
 |---|---|---|
 | Products | ChatGPT Enterprise and WRITER, on their enterprise plans | Other AI products |
 | Accounts | Work accounts | Personal accounts |
-| Apps | The web apps of the AI products, in the Corp AI app | Desktop agents and local MCP servers. They are a later part, in a box |
-| Laptops | Laptops with the Corp AI app. The first operating system is open decision 5 | Phones and tablets |
+| Apps | The web apps of the AI products, in the Lucidio app | Desktop agents and local MCP servers. They are a later part, in a box |
+| Laptops | Laptops with the Lucidio app. The first operating system is open decision 5 | Phones and tablets |
 | Tools | Tool servers with a custom connector through the MCP proxy | Built-in connectors. Tools that the vendor operates, for example web search |
 | Checks | The five checks, for each action that the app can see | Tool calls when the laptop is closed. They return an error |
 | Records | A record of each action and each detection. The records go to the customer's log tools | A store of records and an investigation screen. They are in the console add-on |
@@ -392,8 +392,8 @@ No vendor can express these rules across products. "How each check works" says w
 
 | Part | Where | What it does |
 |---|---|---|
-| Browser | In the Corp AI app | It has its own sign-in state. It shows the AI products that the company selects. It sees what the employee sends before the vendor gets it, and what the vendor returns. |
-| MCP proxy | In the Corp AI app | It receives each tool call. It checks the call and records it. It calls the real tool server with the person's own tool token. The app runs in the background, thus the proxy works when the app's window is closed. |
+| Browser | In the Lucidio app | It has its own sign-in state. It shows the AI products that the company selects. It sees what the employee sends before the vendor gets it, and what the vendor returns. |
+| MCP proxy | In the Lucidio app | It receives each tool call. It checks the call and records it. It calls the real tool server with the person's own tool token. The app runs in the background, thus the proxy works when the app's window is closed. |
 | Relay | Lucidio's cloud | It receives each tool call at the connector address. It checks the connector token and sends the call to the person's main laptop over a WebSocket. It answers the vendor's request for a tool list from the accepted copy. It keeps no tool inputs, results or tool tokens. |
 | Control service | Lucidio's cloud | It holds the policy and the accepted tool lists. It signs in each person to the connectors and issues the connector tokens. It sends app updates. It has the admin screen. Later, it changes groups in the identity provider. |
 | Exit address | Lucidio's cloud, or the customer's network | Only with the lock. The app's browser reaches the AI products through it. It accepts traffic only from the customer's apps. It sees only encrypted traffic. |
@@ -409,10 +409,10 @@ Where a vendor has a hook, Lucidio can also use it. The first two products have 
 ```mermaid
 sequenceDiagram
     participant C as Control service<br/>(Lucidio cloud)
-    participant B as Browser<br/>(Corp AI app)
+    participant B as Browser<br/>(Lucidio app)
     participant V as AI agent<br/>(ChatGPT or WRITER)
     participant R as Relay<br/>(Lucidio cloud)
-    participant P as MCP proxy<br/>(Corp AI app)
+    participant P as MCP proxy<br/>(Lucidio app)
     participant T as Tool server<br/>(for example Gmail)
     participant L as Company log tools
 
@@ -431,7 +431,7 @@ sequenceDiagram
 
 Before the first call, the control service sends the policy and the accepted tool lists to the app. The app opens a connection to the relay from inside the company network, and keeps it open.
 
-1. **The employee works in the browser of the Corp AI app.** The browser sees the prompt, the model and the answer. It also sees the approval, if the AI product asks for one.
+1. **The employee works in the browser of the Lucidio app.** The browser sees the prompt, the model and the answer. It also sees the approval, if the AI product asks for one.
 2. **The AI agent calls a tool.** The vendor's cloud sends the call to the connector address at Lucidio's relay.
 3. **The relay sends the call to the correct laptop**, through the open connection.
 4. **The MCP proxy checks the call.** In step 1, it only records what the policy would decide.
@@ -457,7 +457,7 @@ With the lock, the browser's traffic to the AI product also leaves through the e
 
 ### How a tool call works
 
-1. The employee asks the agent to do an action, in the browser of the Corp AI app.
+1. The employee asks the agent to do an action, in the browser of the Lucidio app.
 2. The AI product asks the person for approval, if its settings require this. The browser keeps the answer on the laptop.
 3. The AI product calls the tool at the connector address. The call carries the connector token.
 4. The relay checks the token. It sends the call to the person's main laptop, over the laptop's WebSocket.
@@ -600,10 +600,10 @@ This is the first list. It is a proposal. Phase 0 and the customer set the final
 | Who | What they do |
 |---|---|
 | Security admin | Writes the policy. Accepts each tool list. Selects the detections. Marks incorrect detections. Later, confirms each change of level. Searches the records in the company's log tools. |
-| IT admin | Installs the Corp AI app with MDM. Registers the app and the control service in the identity provider. Gives the app the address of the company's OTEL. Sets the roles, the groups and the approval settings in each vendor's admin pages. Adds a custom connector for each tool server. Registers a client in each tool, if the customer owns the clients. Turns off the built-in connectors that the proxy replaces. |
+| IT admin | Installs the Lucidio app with MDM. Registers the app and the control service in the identity provider. Gives the app the address of the company's OTEL. Sets the roles, the groups and the approval settings in each vendor's admin pages. Adds a custom connector for each tool server. Registers a client in each tool, if the customer owns the clients. Turns off the built-in connectors that the proxy replaces. |
 | Vendor | Enforces its settings. Asks the person for approval. Calls the connector address. Writes its logs. |
-| Lucidio | Makes and updates the Corp AI app. Operates the relay and the control service. |
-| Employee | Opens the Corp AI app and selects an AI product. Uses the vendor's own interface. Signs in to each connector, and connects each tool one time. Approves actions when the product asks. |
+| Lucidio | Makes and updates the Lucidio app. Operates the relay and the control service. |
+| Employee | Opens the Lucidio app and selects an AI product. Uses the vendor's own interface. Signs in to each connector, and connects each tool one time. Approves actions when the product asks. |
 
 ### How it works for each vendor
 
@@ -618,7 +618,7 @@ This is the first list. It is a proposal. Phase 0 and the customer set the final
 | Group members | The customer's identity provider syncs the groups. The control service changes the members. | The customer's identity provider syncs the groups. The control service changes the members. |
 | Vendor logs | Compliance logs. They arrive some minutes after the event. The vendor keeps them for 30 days. | Event logs. They contain model calls only. They hide the text unless the customer changes a setting. They do not always name the person or the tool. |
 | Hook for a customer server | None in the documents. | None. WRITER's guardrails use fixed providers only. |
-| Lock for the Corp AI app | Single sign-on is mandatory. The workspace accepts only the exit address. The lock applies to the whole workspace. | Password sign-in is off. The identity provider permits WRITER sign-in only from the exit address. WRITER documents no IP lock of its own. We did not test this design. |
+| Lock for the Lucidio app | Single sign-on is mandatory. The workspace accepts only the exit address. The lock applies to the whole workspace. | Password sign-in is off. The identity provider permits WRITER sign-in only from the exit address. WRITER documents no IP lock of its own. We did not test this design. |
 
 An admin sets the vendor settings by hand. We found no program interface for them in the vendor documents.
 
@@ -645,7 +645,7 @@ An admin sets the vendor settings by hand. We found no program interface for the
 
 ### Why an app, and not a browser extension
 
-The Corp AI app has its own browser and the MCP proxy. The browser opens the vendor's real site. The employee sees one list of the AI products that the company selects.
+The Lucidio app has its own browser and the MCP proxy. The browser opens the vendor's real site. The employee sees one list of the AI products that the company selects.
 
 - **It controls more.** The app owns its browser. It reads each network request before it leaves the laptop. The page cannot undo this.
 - **It keeps the sessions separate.** Other extensions and browser agents in the employee's usual browser cannot reach them.
@@ -682,7 +682,7 @@ Without a connection to the control service, the app uses the last policy that i
 ### What the product needs
 
 - The enterprise plan of each product, with single sign-on and group sync.
-- MDM to install the Corp AI app, or a self-install in pilot mode.
+- MDM to install the Lucidio app, or a self-install in pilot mode.
 - A registration of the app and the control service in the identity provider.
 - Log tools at the customer that accept OTEL.
 - Custom connectors in each product, with a sign-in for each employee.
@@ -699,7 +699,7 @@ Items 1 to 5 make step 1. Item 6 is in step 1 only if open decision 4 says so.
 
 | # | What we build | What it gives | It depends on |
 |---|---|---|---|
-| 1 | The Corp AI app for one operating system: sign-in, the list of AI products, and the update safeguards | The browser | Open decisions 1 and 5. Phase 0 tasks 1 and 11 |
+| 1 | The Lucidio app for one operating system: sign-in, the list of AI products, and the update safeguards | The browser | Open decisions 1 and 5. Phase 0 tasks 1 and 11 |
 | 2 | The control service: the policy, the connector sign-in and the admin screen | The policy and the sign-in | Phase 0 task 1 |
 | 3 | The browser checks in observe mode, with records to OTEL | Checks 1, 2 and 4, recorded | Items 1 and 2. Phase 0 task 5 |
 | 4 | The relay and the MCP proxy for one tool server, with split sign-in, accepted tool lists and keep-awake | Check 3, recorded. Requirement 1 | Item 2. Phase 0 tasks 6, 12 and 13 |
@@ -716,7 +716,7 @@ The numbers are proposals. See open decision 14.
 | Test | When | Pass condition |
 |---|---|---|
 | Person | Step 1 | Each record of a scripted test names the correct person. |
-| Lock | With the lock | A sign-in to the work account outside the Corp AI app loads no data. |
+| Lock | With the lock | A sign-in to the work account outside the Lucidio app loads no data. |
 | Input | Step 1 | A test user types a test credential. The record shows a masked form, and says that the policy would block it. |
 | Model | Step 1 | A test user selects a model that the policy does not permit. The record says that the policy would block it. |
 | Approval | Step 1 | A test user asks the agent to send an email. The product asks for approval. The app records the approval question and the answer. |
@@ -738,7 +738,7 @@ The numbers are proposals. See open decision 14.
 
 ### Open decisions
 
-1. **Which browser is in the Corp AI app?** Lucidio can put a full browser in the app. Then the control is the same on each operating system, but Lucidio must release each browser security fix. Or the app can use the browser part of the operating system. Then the operating system keeps it secure, but the control is weaker on some systems.
+1. **Which browser is in the Lucidio app?** Lucidio can put a full browser in the app. Then the control is the same on each operating system, but Lucidio must release each browser security fix. Or the app can use the browser part of the operating system. Then the operating system keeps it secure, but the control is weaker on some systems.
 2. **What does the app do when it cannot read the model or the approval question?** It can block the request, or it can permit it and give a warning. In step 1, it permits and records.
 3. **What does the proxy do for a call with no browser session?** Our proposal: it permits read actions and refuses write actions. In step 1, it permits and records.
 4. **Does step 1 include the lock?** Without the lock, employees can use the AI products outside the app. With the lock, the IT and vendor admins must act. Also: does Lucidio or the customer provide the exit address?
@@ -750,7 +750,7 @@ The numbers are proposals. See open decision 14.
 10. Does a record contain the conversation text, or the facts only?
 11. How long do the relay and the control service keep the facts that they need?
 12. The final split between the free product and the paid tier. Is there a limit on free use, for example a number of laptops?
-13. Do we publish the source code of the Corp AI app and the relay? Then customers can check the data claim. But competitors can copy it.
+13. Do we publish the source code of the Lucidio app and the relay? Then customers can check the data claim. But competitors can copy it.
 14. The numbers in the pass conditions of the tests.
 
 ### Other approaches
@@ -770,7 +770,7 @@ The numbers are proposals. See open decision 14.
 | The customer's web gateway | Customer side | It can block personal accounts. Phase 0 measures it. |
 | A model API gateway | No | The web products send model calls through the vendor's own servers. |
 
-We write the code that reads the vendor's page one time. The Corp AI app uses it now. An extension or a browser in Lucidio's cloud can use it later.
+We write the code that reads the vendor's page one time. The Lucidio app uses it now. An extension or a browser in Lucidio's cloud can use it later.
 
 ## Console add-on
 
@@ -781,7 +781,7 @@ Step 1 has two gaps. The admin has no investigation screen, and no detection com
 | Topic | Console add-on |
 |---|---|
 | What it is | The top level of the control service. It adds a store of records, an investigation screen and central detections. |
-| How it gets the records | The Corp AI app already sends records through OTEL. The console gets a copy. The app does not change. |
+| How it gets the records | The Lucidio app already sends records through OTEL. The console gets a copy. The app does not change. |
 | Vendor logs | The console also gets the vendors' logs. Thus it shows jobs with no session, and built-in connectors. |
 | Investigation screen | It shows the actions of one person in order: the model, the approval, the tool call and the result. |
 | Central detections | They compare many employees and many conversations. Some of them use an LLM. |
@@ -825,7 +825,7 @@ This split is a proposal. See open decision 12.
 
 | Part | Free product | Paid tier |
 |---|---|---|
-| The Corp AI app, with the browser, the MCP proxy and the five checks | Yes | |
+| The Lucidio app, with the browser, the MCP proxy and the five checks | Yes | |
 | Detections in the app | Yes | |
 | Records to the company's OTEL | Yes | |
 | The relay, the control service and the admin screen, operated by Lucidio | Yes | |
@@ -845,7 +845,7 @@ The full product needs IT and the vendor admins. A person who cannot get a budge
 
 | Step | Who does it | In pilot mode? |
 |---|---|---|
-| Install the Corp AI app on the laptops of one group | The security person, or the group itself | Yes |
+| Install the Lucidio app on the laptops of one group | The security person, or the group itself | Yes |
 | Register the app for company sign-in | The identity provider admin | Yes, one time |
 | Write the policy in the admin screen | The security person | Yes |
 | Send the records to a log tool | The security person | Yes |
@@ -867,7 +867,7 @@ The full product needs IT and the vendor admins. A person who cannot get a budge
 ## Later
 
 - **Blocking and step-up.** This is the next release after step 1. The checks are already in the path of each request.
-- **Desktop agents, in a box.** The Corp AI app starts each desktop agent in a box. The box makes the MCP proxy the only MCP endpoint. The box limits the agent's network to the model and the proxy. The operating system must enforce the box, because the agent is on the same laptop as the app.
+- **Desktop agents, in a box.** The Lucidio app starts each desktop agent in a box. The box makes the MCP proxy the only MCP endpoint. The box limits the agent's network to the model and the proxy. The operating system must enforce the box, because the agent is on the same laptop as the app.
 - **The console add-on.** See "Console add-on".
 - **Ready searches for common log tools.** They help the admin to investigate in the company's own tools.
 - **Sandbox tests** of MCP servers and skills. Other companies already offer this for skills. Find a partner before we build.
@@ -1018,7 +1018,7 @@ These are recommendations. They are not decisions.
 
 1. **Say clearly what is new.** The log, detection on vendor data, an enterprise browser and an MCP gateway are not new. The possible new parts are the join of the browser with the MCP proxy, and the tool tokens on the laptop. The response across vendors is possibly new too. The WRITER records are also new.
 2. **Check the new parts against competitors before we claim them.** We did not look for them in this analysis.
-3. **Do not claim "no installation".** The Corp AI app needs an installation. The claim is now different. Conversation text and tool tokens stay inside the company.
+3. **Do not claim "no installation".** The Lucidio app needs an installation. The claim is now different. Conversation text and tool tokens stay inside the company.
 4. **Find a partner for sandbox tests.** Do not build them first.
 5. **Say where the data is.** Gateway vendors get the customer's AI traffic in their cloud. Lucidio's relay sees only tool calls, and keeps no tool inputs or results. We did not check where enterprise browsers do their checks.
 

@@ -3,14 +3,14 @@ import "@typespec/json-schema";
 using JsonSchema;
 
 /**
- * The records that the Corp AI app writes to its local event log.
+ * The records that the Lucidio app writes to its local event log.
  * Each line of the log is one JSON object that matches `CaptureRecord`.
  *
  * In the browser capture spike, a record can contain conversation text.
  * Open decision 10 in the product brief decides if records keep the text.
  */
 @jsonSchema
-namespace Lucidio.CorpAiApp.Capture;
+namespace Lucidio.App.Capture;
 
 /** The AI products that the app can read. */
 enum Vendor {

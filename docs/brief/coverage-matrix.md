@@ -47,8 +47,8 @@ Each cell gives the **coverage**, then who does the control or makes the record.
 |---|---|
 | Vendor setting | A control in the vendor's admin pages. The vendor enforces it. |
 | Vendor logs | Logs that the vendor makes available. |
-| Corp AI app | The Lucidio app on the employee's device. It has its own browser, which shows the vendor's real site. It does the checks. Not built and not tested. |
-| MCP proxy | Part of the Corp AI app on each laptop. The AI product reaches it through Lucidio's relay. Each tool server is a custom connector. Not built and not tested. |
+| Lucidio app | The app on the employee's device. It has its own browser, which shows the vendor's real site. It does the checks. Not built and not tested. |
+| MCP proxy | Part of the Lucidio app on each laptop. The AI product reaches it through Lucidio's relay. Each tool server is a custom connector. Not built and not tested. |
 | Sandbox | An isolated environment that runs an MCP server or a skill before approval. Later. Not built and not tested. |
 | Customer side | The customer's identity provider or network. |
 | Other system | The system that a tool reads or changes. |
@@ -66,7 +66,7 @@ Each cell gives the **coverage**, then who does the control or makes the record.
 | 1 | Approve MCP servers | Yes | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
 | 2 | Control model access | Yes | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
 | 3 | Limit tools by user, product and model | Yes | **Partial** · vendor setting, for each group. We found no rule that links a tool to a model | **Partial** · vendor setting, for each group. No control for one person. We found no rule that links a tool to a model |
-| 4 | Inspect inputs | Yes | **Detect** · vendor logs. To **prevent**, the Corp AI app is necessary | **Prevent** · vendor setting, for prompts and uploads only |
+| 4 | Inspect inputs | Yes | **Detect** · vendor logs. To **prevent**, the Lucidio app is necessary | **Prevent** · vendor setting, for prompts and uploads only |
 | 5 | Inspect outputs and actions | Yes. Answers, and tool calls through the MCP proxy | **Partial** · vendor logs show answers. One switch blocks all writes for a connector. No check of content | **Partial** · a Bedrock or Azure guardrail can check answers. A switch turns each tool on or off. No check of the content of tool calls or connector data |
 | 6 | Audit by person | Yes | **Detect** · vendor logs | **Partial** · vendor logs do not always name the person or the tool |
 | 7 | Detect risky behavior | Partly. Analysis across conversations is in the console add-on | **Detect** · analysis of vendor logs, some minutes late | **Partial** · vendor guardrails act during model calls. The logs limit analysis across conversations |
@@ -80,11 +80,11 @@ These are not customer requirements. The plan depends on them.
 | Condition | Necessary for | ChatGPT Enterprise | WRITER |
 |---|---|---|---|
 | A program interface for tool and model settings | Control of tools and models. If there is none, an admin sets them by hand | **None** found. An admin sets roles in the admin pages. A program can make groups | **None** found. An admin sets models and connectors in Control Center |
-| One permitted way to the product | The Corp AI app | **Prevent** · single sign-on is mandatory, and the workspace accepts only one IP address | **Partial** · single sign-on can be the only sign-in. WRITER documents no IP lock, thus the lock must be at sign-in |
+| One permitted way to the product | The Lucidio app | **Prevent** · single sign-on is mandatory, and the workspace accepts only one IP address | **Partial** · single sign-on can be the only sign-in. WRITER documents no IP lock, thus the lock must be at sign-in |
 | A block of personal accounts on the real site | The customer's network | **Prevent** · customer side, with a header that the vendor documents | **Not checked** |
-| A hook for the customer's own checks | An alternative to the checks in the Corp AI app | **None** | **None** · fixed providers only |
-| The vendor's answer about an app that has its own browser | The Corp AI app | No answer yet | No answer yet |
-| Sign-in works in an app that has its own browser | The Corp AI app | **Not checked** | **Not checked** |
+| A hook for the customer's own checks | An alternative to the checks in the Lucidio app | **None** | **None** · fixed providers only |
+| The vendor's answer about an app that has its own browser | The Lucidio app | No answer yet | No answer yet |
+| Sign-in works in an app that has its own browser | The Lucidio app | **Not checked** | **Not checked** |
 | Group sync from the identity provider | The response across vendors | **Yes** · the identity provider syncs users and groups. Roles attach to synced groups | **Yes** · the identity provider syncs users. Each group maps to a WRITER group and a role |
 | A setting that makes the product ask before an action | The approval check | **Yes** · a permission for each app: always ask, permit read actions, or permit low-risk actions | **Partial** · approval steps for playbook steps. Not checked for the agent chat |
 | The site shows the model and the approval question | The model check and the approval check | **Not checked** | **Not checked** |
@@ -117,12 +117,12 @@ These are not customer requirements. The plan depends on them.
 ### 3. Limit tools by user, product and model
 
 - **By user.** Both products use groups. ChatGPT sets each connector for each role, with separate read and write switches. *Read once.* WRITER turns each tool in a connector on or off. One example is read-only tools. *Read twice.* Both products can express the example in the brief: read an expense record, refuse the change.
-- **By product.** We did not look for a rule that depends on the app. The lock permits the work account only in the Corp AI app.
+- **By product.** We did not look for a rule that depends on the app. The lock permits the work account only in the Lucidio app.
 - **By model.** We found no rule that permits a tool only with one model. We did not search for this specifically, thus we did not confirm it.
 
 ### 4. Inspect inputs
 
-- **ChatGPT.** There is no hook that lets a customer inspect or block a prompt before the model gets it. *Read once.* The compliance logs show the prompt after the event. To block typed text, pasted text and uploads before the employee sends them, the Corp AI app is necessary. *Design not tested.*
+- **ChatGPT.** There is no hook that lets a customer inspect or block a prompt before the model gets it. *Read once.* The compliance logs show the prompt after the event. To block typed text, pasted text and uploads before the employee sends them, the Lucidio app is necessary. *Design not tested.*
 - **WRITER.** The built-in data loss prevention guardrail checks prompt text and uploaded files before the model call. It blocks the full request. It does not hide parts of the text. The customer selects what occurs when the guardrail is not available: block the request or permit it. *Read twice.*
 - **WRITER limits.** The guardrail does not inspect data that connectors get, tool calls, or Knowledge Graph. *Read twice.* A guardrail is for the organisation or for selected groups. It is not for one person.
 
@@ -155,7 +155,7 @@ Only the other system can show if a change occurred.
 | Action | ChatGPT Enterprise | WRITER |
 |---|---|---|
 | Remove future access | Removal of the user through group sync removes access. *Read once.* | Removal of the user through group sync deactivates the user. *Read once.* |
-| End a signed-in state | With the Corp AI app only. The app ends the session. *Design not tested.* A change to the IP allowlist takes 5 to 15 minutes. *Read once.* | With the Corp AI app only. The app ends the session. *Design not tested.* WRITER sets the length of a sign-in. The identity provider does not. *Read twice.* |
+| End a signed-in state | With the Lucidio app only. The app ends the session. *Design not tested.* A change to the IP allowlist takes 5 to 15 minutes. *Read once.* | With the Lucidio app only. The app ends the session. *Design not tested.* WRITER sets the length of a sign-in. The identity provider does not. *Read twice.* |
 | Stop a job in progress | Not checked. | Only WRITER's MCP server can cancel a job, and only a job that it started. *Read twice.* For other jobs, the documents give two options: turn off the trigger, or turn off the playbook. *Read once.* |
 
 ### 9. Sandbox test of MCP servers and skills

@@ -1,10 +1,10 @@
-# Browser capture spike for the Corp AI app
+# Browser capture spike for the Lucidio app
 
 Plan · 30 November 2026 · Version 3 · Item 0 done, no code yet
 
 ## Goal
 
-The Corp AI app opens ChatGPT in its own browser. From the network traffic, outside the page's code, the app reads:
+The Lucidio app opens ChatGPT in its own browser. From the network traffic, outside the page's code, the app reads:
 
 - the prompts that the employee sends,
 - the files that the employee attaches,
@@ -53,7 +53,7 @@ Two tests on a local page, with Chromium 158 and CDP, decided rules 4 and 5:
 
 ## Parts
 
-The app has two parts in `src/corp-ai-app/`. The [component map](../../../src/corp-ai-app/component.yaml) lists the paths.
+The app has two parts in `src/lucidio-app/`. The [component map](../../../src/lucidio-app/component.yaml) lists the paths.
 
 | Part | What it does |
 |---|---|
@@ -107,9 +107,9 @@ Pin exact versions. Add no other package.
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
 | Behavior | Nine scenarios run in CI against the test site. One of them has two examples. A person runs a checklist against chatgpt.com at the end (item 9). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. CI skips the `@wip` tag. Remove the tag from a scenario when its work starts. |
-| Observability | The event log is the signal. A turn shows each prompt that the app read. An upload shows each file that went to the AI product. A gap shows each thing that the app missed, and why. There is no service objective, because the spike is a local app with no service. Build item 3 adds the first one: the share of prompts that the app records with no gap. | The [contract](../../../contracts/corp-ai-app/capture-record.tsp) | All scenarios except 1, 2 and 7 check the records. Unit tests check the gaps that no scenario covers. |
-| Architecture | `capture/` has no input or output. It imports only its own files. Production code uses no development package except `electron`. | Two rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/corp-ai-app/component.yaml) | `bun run boundaries`. Both rules were tested with Electron and Playwright installed. |
-| Interface | The event log line is the boundary that the project owns. `NetworkEvent` stays inside the app, and the interface tests of `NetworkTap` and `UploadListener` check it. The fixtures are the contract for ChatGPT's requests. | The [contract](../../../contracts/corp-ai-app/capture-record.tsp) | `bun run contracts` compiles it, with warnings as errors. An interface test checks each line that `EventLog` writes against the JSON Schema. |
+| Observability | The event log is the signal. A turn shows each prompt that the app read. An upload shows each file that went to the AI product. A gap shows each thing that the app missed, and why. There is no service objective, because the spike is a local app with no service. Build item 3 adds the first one: the share of prompts that the app records with no gap. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | All scenarios except 1, 2 and 7 check the records. Unit tests check the gaps that no scenario covers. |
+| Architecture | `capture/` has no input or output. It imports only its own files. Production code uses no development package except `electron`. | Two rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/lucidio-app/component.yaml) | `bun run boundaries`. Both rules were tested with Electron and Playwright installed. |
+| Interface | The event log line is the boundary that the project owns. `NetworkEvent` stays inside the app, and the interface tests of `NetworkTap` and `UploadListener` check it. The fixtures are the contract for ChatGPT's requests. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | `bun run contracts` compiles it, with warnings as errors. An interface test checks each line that `EventLog` writes against the JSON Schema. |
 
 ## Tests
 

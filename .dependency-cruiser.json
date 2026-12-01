@@ -14,11 +14,11 @@
       "to": { "dependencyTypes": ["npm-dev"], "pathNot": "node_modules/electron/" }
     },
     {
-      "name": "corp-ai-app-capture-is-pure",
+      "name": "lucidio-app-capture-is-pure",
       "comment": "The capture part has no input or output. It imports only its own files. The shell computes file hashes.",
       "severity": "error",
-      "from": { "path": "^src/corp-ai-app/capture/" },
-      "to": { "pathNot": "^src/corp-ai-app/capture/" }
+      "from": { "path": "^src/lucidio-app/capture/" },
+      "to": { "pathNot": "^src/lucidio-app/capture/" }
     }
   ],
   "options": {

@@ -1,6 +1,6 @@
 # ChatGPT traffic fixtures
 
-These files come from the traffic sample of item 0 in the [browser capture plan](../../../docs/tracks/browser-capture/corp-ai-app-browser-capture.md), taken on 30 November 2026 in ChatGPT's Chat mode.
+These files come from the traffic sample of item 0 in the [browser capture plan](../../../docs/tracks/browser-capture/lucidio-app-browser-capture.md), taken on 30 November 2026 in ChatGPT's Chat mode.
 
 - The structure of each body is real.
 - All IDs, tokens and URLs are fake.

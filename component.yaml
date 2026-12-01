@@ -3,4 +3,4 @@ entry: src/index.ts
 tests: test
 boundaries: .dependency-cruiser.json
 components:
-  - src/corp-ai-app/component.yaml
+  - src/lucidio-app/component.yaml
