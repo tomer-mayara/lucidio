@@ -15,10 +15,10 @@
     },
     {
       "name": "corp-ai-app-capture-is-pure",
-      "comment": "The capture part has no input or output. It imports only its own files and node:crypto, for file fingerprints.",
+      "comment": "The capture part has no input or output. It imports only its own files. The shell computes file hashes.",
       "severity": "error",
       "from": { "path": "^src/corp-ai-app/capture/" },
-      "to": { "pathNot": ["^src/corp-ai-app/capture/", "^(node:)?crypto$"] }
+      "to": { "pathNot": "^src/corp-ai-app/capture/" }
     }
   ],
   "options": {

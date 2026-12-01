@@ -1,0 +1,16 @@
+{
+  "entry_surface": "chat_composer",
+  "file_name": "expenses.csv",
+  "file_size": 2048,
+  "client_resolved_mime_type": "text/csv",
+  "mime_resolution_source": "filename_extension",
+  "mime_type": "text/csv",
+  "reset_rate_limits": false,
+  "supports_direct_azure_multipart": true,
+  "supports_web_upload_transport_layer": true,
+  "supports_direct_azure_multipart_connection_sharding": false,
+  "timezone_offset_min": 0,
+  "use_case": "ace_upload",
+  "store_in_library": true,
+  "library_persistence_mode": "opportunistic"
+}

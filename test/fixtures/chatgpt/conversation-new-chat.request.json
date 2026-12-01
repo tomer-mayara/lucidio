@@ -1,0 +1,50 @@
+{
+  "turn_attribution": {
+    "turn_trigger": "composer"
+  },
+  "action": "next",
+  "model": "gpt-6-2",
+  "parent_message_id": "client-created-root",
+  "timezone": "UTC",
+  "timezone_offset_min": 0,
+  "model_response_contracts": [
+    {
+      "id": "web.mica.v1"
+    }
+  ],
+  "is_do_not_remember": false,
+  "client_contextual_info": {
+    "app_name": "chatgpt.com"
+  },
+  "supported_encodings": [
+    "v1"
+  ],
+  "browser_context": {},
+  "genui_state_snapshots": [],
+  "client_prepare_state": {},
+  "local_function_names": [],
+  "messages": [
+    {
+      "id": "22222222-2222-4222-8222-222222222201",
+      "author": {
+        "role": "user",
+        "name": null,
+        "metadata": {}
+      },
+      "channel": null,
+      "content": {
+        "content_type": "text",
+        "parts": [
+          "Lucidio capture test 1. Reply with exactly: OK"
+        ]
+      },
+      "create_time": 1796100000.0,
+      "end_turn": null,
+      "metadata": {},
+      "recipient": "all",
+      "status": null,
+      "update_time": null,
+      "weight": 1.0
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "entry_surface": "chat_composer",
+  "file_id": "file-FAKE00000000000000000001",
+  "file_name": "expenses.csv",
+  "index_for_retrieval": false,
+  "library_persistence_mode": "opportunistic",
+  "metadata": {
+    "store_in_library": true,
+    "is_project_thread": false
+  }
+}

@@ -20,6 +20,7 @@ enum Vendor {
 /** One line of the event log. The `kind` property tells which record it is. */
 union CaptureRecord {
   turn: ConversationTurn,
+  upload: FileUpload,
   gap: CaptureGap,
 }
 
@@ -41,28 +42,51 @@ model ConversationTurn {
   ...RecordBase;
   kind: "conversation.turn";
 
-  /** The ID of the conversation, if the request names it. */
+  /** The ID of the conversation. The request names it, or, for a new conversation, the response gives it. */
   conversationId?: string;
 
-  /** The model that the request names. The value is "auto" or similar when the AI product selects the model. */
+  /** The model that the request names, for example "gpt-6-2". */
   `model`?: string;
 
   /** The text that the employee sent. Absent when the request has no new text, for example when the employee asks for a new answer. */
   prompt?: string;
 
-  /** The files that the employee attached to this prompt. The list is empty when there are none. */
-  attachments: Attachment[];
+  /** The files that this prompt uses. The list is empty when there are none. A file upload record has the details of each file. */
+  attachments: AttachmentRef[];
 
-  /** The full text of the answer. Absent when the app did not get the full answer. */
+  /** The text of the answer that the app read. */
   answer?: string;
 
-  /** Why the answer is absent, as the browser reports it. Present only when `answer` is absent. */
+  /** Why the answer is not complete, for example "stopped" when the employee stopped it, or the browser's error text. Present only when the answer is not complete. */
   answerGap?: string;
 }
 
-/** One file that the employee attached. The record never contains the content of the file. */
-model Attachment {
+/** A file that a prompt uses. */
+model AttachmentRef {
   ...Record<never>;
+
+  /** The AI product's ID of the file. It is the same as the `fileId` of the file upload record. */
+  fileId?: string;
+
+  /** The file name. */
+  name: string;
+
+  /** The size of the file. */
+  @minValue(0)
+  sizeBytes?: safeint;
+
+  /** The media type, for example "text/csv". */
+  mediaType?: string;
+}
+
+/** A file that went to the AI product. The upload starts when the employee attaches the file, before the employee sends a prompt. The record never contains the content of the file. */
+model FileUpload {
+  ...Record<never>;
+  ...RecordBase;
+  kind: "file.upload";
+
+  /** The AI product's ID of the file. */
+  fileId?: string;
 
   /** The file name that the AI product received. */
   name: string;
@@ -84,14 +108,14 @@ model Attachment {
 
 /** Why the app wrote a gap record. */
 enum GapReason {
-  /** A POST request to the AI product got a streamed answer, but the app could not read it as a conversation turn. */
+  /** A POST request to the AI product got a streamed response, but the app could not read it. */
   unreadableRequest: "unreadable-request",
 
   /** The capture stopped, for example because the page crashed. */
   captureStopped: "capture-stopped",
 }
 
-/** Something that the app missed, with no conversation turn to put it on. The page continues as usual. */
+/** Something that the app missed, with no turn or upload to put it on. The page continues as usual. */
 model CaptureGap {
   ...Record<never>;
   ...RecordBase;

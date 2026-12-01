@@ -2,8 +2,8 @@ Feature: Browser capture in the Corp AI app
 
   The Corp AI app opens the AI product in its own browser. From the network
   traffic, outside the page's code, the app reads each request and each
-  response. For each prompt, it writes one record to a local event log. The
-  page must operate as it does without the app.
+  response. It writes records to a local event log. The page must operate as
+  it does without the app.
 
   The scenarios run against a local test site. The test site acts as ChatGPT,
   and sends requests in the same form as ChatGPT.
@@ -30,16 +30,31 @@ Feature: Browser capture in the Corp AI app
     Then the event log has one conversation turn
     And the turn has the model "model-a"
     And the turn has the prompt "Summarize the expense report"
-    And the turn has the answer "Expenses rose by 4 percent."
+    And the turn has the complete answer "Expenses rose by 4 percent."
 
   @wip
-  Scenario: An attached file is recorded by its name, size and SHA-256
-    Given the employee attached the file "expenses.csv" of 2048 bytes
+  Scenario: A stopped answer is recorded as not complete
+    Given the AI product started to answer the prompt "Write a long story"
+    And the AI product sent the first part "Once upon a time"
+    When the employee stops the answer
+    Then the event log has one conversation turn
+    And the turn has the answer "Once upon a time"
+    And the turn says that the answer stopped
+
+  @wip
+  Scenario: An attached file is recorded when it is uploaded
+    When the employee attaches the file "expenses.csv" of 2048 bytes
+    Then the event log has one file upload for "expenses.csv" of 2048 bytes
+    And the upload has the SHA-256 of the file content
+    And the event log does not contain the file content
+    And the event log has no conversation turn
+
+  @wip
+  Scenario: A prompt lists the files that it uses
+    Given the employee attached the file "expenses.csv"
     When the employee sends the prompt "Check this file"
     Then the event log has one conversation turn
-    And the turn lists the attachment "expenses.csv" of 2048 bytes
-    And the attachment has the SHA-256 of the file content
-    And the event log does not contain the file content
+    And the turn lists "expenses.csv" with the file ID of its upload
 
   @wip
   Scenario: The capture does not change what the AI product receives
