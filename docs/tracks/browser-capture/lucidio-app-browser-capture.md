@@ -148,7 +148,7 @@ Do one scenario at a time. The manager reviews the change after each item.
 |---|---|---|
 | 0 | Done on 30 November 2026: the first traffic sample. | None |
 | 0b | Done on 1 December 2026: the account email and a web search. | None |
-| 1 | Add `electron` (also to `trustedDependencies`) and `playwright`. Make `VendorWindow` with the window defaults, the test site, the Playwright driver, and `bun run app`, which starts the app with plain Electron. Move CI to `macos-latest`. Then a person signs in to chatgpt.com in the app. They write two answers in this plan: does sign-in work with Electron's default user agent, and which hosts does it use? Do not hide that the app is Electron. | The app opens the AI product |
+| 1 | Add `electron` and `playwright`. Electron 45 downloads its binary with its `install-electron` command, which the root `postinstall` script runs. Make `VendorWindow` with the window defaults, the test site, the Playwright driver, and `bun run app`, which starts the app with plain Electron. Move CI to `macos-latest`. Then a person signs in to chatgpt.com in the app. They write two answers in this plan: does sign-in work with Electron's default user agent, and which hosts does it use? Do not hide that the app is Electron. | The app opens the AI product |
 | 2 | Use the persistent storage partition. | The app keeps the sign-in state after a restart |
 | 3 | Make `NetworkTap`, `ChatGptReader` and `EventLog` for the prompt and response lines, with the user, the thread ID, the time and `seq`. | A prompt and its answer are recorded as two linked lines |
 | 4 | Read stopped answers. | A stopped answer is recorded with a user-stopped error. A stop after the end of the answer is not an error. |

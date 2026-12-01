@@ -9,9 +9,18 @@ bun run start
 
 Use Bun 1.4.4 and Node.js 26.13.1. With nvm, run `nvm use` from the repository root. To run the compiled program with Node, use `bun run build` followed by `node dist/src/index.js`.
 
+## Run the Lucidio app
+
+`bun run app` builds the Lucidio app and starts it with ChatGPT. `bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/browser-capture/lucidio-app-browser-capture.md) describes the app.
+
+In development, two environment variables change the start:
+
+- `LUCIDIO_PRODUCT_URL` sets another address for the AI product.
+- `LUCIDIO_DATA_DIR` sets another data folder.
+
 ## Run the checks
 
-- `bun run test` builds with SWC and runs the greeting checks in `test/` with Node, Bun and Cucumber.
+- `bun run test` builds with SWC, compiles the contracts, and runs the tests in `test/` with Node, Bun, Electron and Cucumber. `bun run test:electron` runs only the tests that need Electron.
 - `bun run check` runs the tests, tsrs, Oxlint, ESLint, dependency-cruiser, Knip and jscpd. GitHub Actions runs this command on pull requests.
 - `bun run habits` runs Habit Hooks locally. With `uv` and `jq` on your path, install it with `uv tool install 'habit-hooks[typescript]==1.3.1'`.
 

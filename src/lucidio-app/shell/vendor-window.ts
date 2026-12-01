@@ -1,0 +1,148 @@
+import { once } from "node:events";
+import { BaseWindow, session, WebContentsView, type Session, type WebContents } from "electron";
+
+/** Opens a link outside the app, in the employee's default browser. */
+export interface ExternalLinkOpener {
+  open(url: string): void;
+}
+
+export interface VendorWindowOptions {
+  /** The start page of the AI product. Its origin is the origin of the AI product. */
+  readonly product: URL;
+  /** The hosts, other than the host of the AI product, that its sign-in uses. */
+  readonly signInHosts: readonly string[];
+  /** The storage partition of the page. */
+  readonly partition: string;
+  /** Opens the links that the window keeps out of the app. */
+  readonly externalLinks: ExternalLinkOpener;
+  /** In development, receives a message for each link that the window keeps out of the app. */
+  readonly log?: (message: string) => void;
+}
+
+/** A navigation that the page starts, as Electron gives it. */
+interface Navigation {
+  readonly url: string;
+  readonly isMainFrame: boolean;
+  preventDefault(): void;
+}
+
+/**
+ * The app window that shows the AI product. It wraps the window APIs of
+ * Electron and sets the window defaults:
+ *
+ * - DevTools is off, because DevTools ends the debugger session of the app.
+ * - The page gets no permission, except clipboard writing for the origin of
+ *   the AI product. Its Copy button needs this permission.
+ * - The page cannot open a new window.
+ * - Top-level navigations stay in the app only for the host of the AI product
+ *   and its sign-in hosts.
+ *
+ * The window sends the http and https links that it keeps out of the app to
+ * the default browser.
+ */
+export class VendorWindow {
+  private static readonly clipboardWrite = "clipboard-sanitized-write";
+
+  private readonly allowedHosts: ReadonlySet<string>;
+  private readonly window: BaseWindow;
+  private readonly view: WebContentsView;
+
+  constructor(private readonly options: VendorWindowOptions) {
+    this.allowedHosts = new Set([options.product.host, ...options.signInHosts]);
+    this.view = new WebContentsView({
+      webPreferences: {
+        session: this.pageSession(),
+        devTools: false,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    });
+    const contents = this.view.webContents;
+    contents.setWindowOpenHandler(({ url }) => {
+      this.keepOut(url, "refused a new window for");
+      return { action: "deny" };
+    });
+    contents.on("will-navigate", (navigation) => this.checkNavigation(navigation));
+    contents.on("will-redirect", (navigation) => this.checkNavigation(navigation));
+
+    this.window = new BaseWindow({ width: 1280, height: 860, title: "Lucidio" });
+    this.window.contentView.addChildView(this.view);
+    this.fitViewToWindow();
+    this.window.on("resize", () => this.fitViewToWindow());
+    // A BaseWindow does not close the page of its view.
+    this.window.on("closed", () => contents.close());
+  }
+
+  /** The page of the AI product. */
+  get webContents(): WebContents {
+    return this.view.webContents;
+  }
+
+  /** Loads the start page of the AI product. Rejects when the page does not load. */
+  async load(): Promise<void> {
+    await this.view.webContents.loadURL(this.options.product.href);
+  }
+
+  /** Closes the window, and resolves when the page is gone. */
+  async close(): Promise<void> {
+    const contents = this.view.webContents;
+    if (contents.isDestroyed()) return;
+    const destroyed = once(contents, "destroyed");
+    if (this.window.isDestroyed()) contents.close();
+    else this.window.close();
+    await destroyed;
+  }
+
+  /** The storage of the page, which refuses all permissions except one. */
+  private pageSession(): Session {
+    const pageSession = session.fromPartition(this.options.partition);
+    pageSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
+      callback(this.allowsPermission(permission, details.requestingUrl)),
+    );
+    pageSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
+      this.allowsPermission(permission, requestingOrigin),
+    );
+    return pageSession;
+  }
+
+  private allowsPermission(permission: string, requestingAddress: string): boolean {
+    return (
+      permission === VendorWindow.clipboardWrite &&
+      VendorWindow.webAddress(requestingAddress)?.origin === this.options.product.origin
+    );
+  }
+
+  private checkNavigation(navigation: Navigation): void {
+    if (!navigation.isMainFrame || this.allowsNavigation(navigation.url)) return;
+    navigation.preventDefault();
+    this.keepOut(navigation.url, "blocked a navigation to");
+  }
+
+  private allowsNavigation(address: string): boolean {
+    const url = VendorWindow.webAddress(address);
+    return url !== undefined && this.allowedHosts.has(url.host);
+  }
+
+  /** Keeps a link out of the app. An http or https link opens in the default browser. */
+  private keepOut(address: string, action: string): void {
+    const url = VendorWindow.webAddress(address);
+    if (url === undefined) {
+      this.options.log?.(`Lucidio ${action} an address that is not http or https.`);
+      return;
+    }
+    this.options.externalLinks.open(url.href);
+    this.options.log?.(`Lucidio ${action} ${url.host}, and sent the link to the default browser.`);
+  }
+
+  private fitViewToWindow(): void {
+    const { width, height } = this.window.getContentBounds();
+    this.view.setBounds({ x: 0, y: 0, width, height });
+  }
+
+  /** The address as a URL, when it is an http or https address. */
+  private static webAddress(address: string): URL | undefined {
+    const url = URL.canParse(address) ? new URL(address) : undefined;
+    return url?.protocol === "https:" || url?.protocol === "http:" ? url : undefined;
+  }
+}

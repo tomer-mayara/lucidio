@@ -14,7 +14,6 @@ Feature: Browser capture in the Lucidio app
   The wip tag marks a scenario that is not implemented yet. CI does not run
   it. Remove the tag when you start to implement the scenario.
 
-  @wip
   Scenario: The app opens the AI product
     When the employee starts the Lucidio app
     Then the app shows the start page of the AI product

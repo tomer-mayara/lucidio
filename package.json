@@ -10,13 +10,16 @@
   "workspaces": [],
   "scripts": {
     "start": "bun src/index.ts",
+    "app": "bun run build && electron dist/src/lucidio-app/shell/main.js",
+    "postinstall": "install-electron",
     "generate": "tsp compile --config tspconfig.yaml --warn-as-error",
     "build": "swc src test -d dist --extensions .ts --delete-dir-on-start",
     "typecheck": "tsrs --project tsconfig.json --noEmit",
     "test:node": "node --test 'dist/test/**/*.test.js'",
     "test:bun": "bun test",
+    "test:electron": "electron dist/test/electron-test-runner.js",
     "test:acceptance": "cucumber-js --tags 'not @wip' --import 'dist/test/acceptance/**/*.steps.js' 'test/acceptance/**/*.feature'",
-    "test": "bun run build && bun run contracts && bun run test:node && bun run test:bun && bun run test:acceptance",
+    "test": "bun run build && bun run contracts && bun run test:node && bun run test:bun && bun run test:electron && bun run test:acceptance",
     "lint": "oxlint --deny-warnings src test && eslint --max-warnings 0 src test",
     "boundaries": "depcruise --config .dependency-cruiser.json src test",
     "unused": "knip",
@@ -40,14 +43,16 @@
     "ajv-formats": "3.0.1",
     "better-sqlite3": "13.2.0",
     "dependency-cruiser": "18.9.0",
+    "electron": "45.5.0",
     "eslint": "10.16.0",
     "jscpd": "5.4.3",
     "knip": "6.49.0",
     "oxlint": "1.95.0",
+    "playwright": "1.65.1",
     "ts-morph": "28.0.0",
     "tsrs": "7.1.0-beta.tsrs5",
     "typescript": "6.0.2",
     "typescript-eslint": "8.74.0"
   },
-  "trustedDependencies": ["@swc/core"]
+  "trustedDependencies": ["@swc/core", "electron"]
 }
