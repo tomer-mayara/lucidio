@@ -2,8 +2,10 @@ Feature: Browser capture in the Lucidio app
 
   The Lucidio app opens the AI product in its own browser. From the network
   traffic, outside the page's code, the app reads each request and each
-  response. It writes records to a local event log. The page must operate as
-  it does without the app.
+  response. It writes one line to a local event log for each prompt, response,
+  tool call, tool response, file upload, error and gap. Each line names the
+  employee in charge, has a time with milliseconds, and has the thread ID when
+  the app knows it. The page must operate as it does without the app.
 
   The scenarios run against a local test site. The test site acts as ChatGPT,
   and sends requests in the same form as ChatGPT.
@@ -23,38 +25,67 @@ Feature: Browser capture in the Lucidio app
     Then the AI product shows that the employee is signed in
 
   @wip
-  Scenario: A prompt is recorded with the model and the answer
-    Given the employee selected the model "model-a"
+  Scenario: A prompt and its answer are recorded as two linked lines
+    Given the employee "alex@example.com" is signed in to the AI product
+    And the employee selected the model "model-a"
     When the employee sends the prompt "Summarize the expense report"
     And the AI product answers "Expenses rose by 4 percent."
-    Then the event log has one conversation turn
-    And the turn has the model "model-a"
-    And the turn has the prompt "Summarize the expense report"
-    And the turn has the complete answer "Expenses rose by 4 percent."
+    Then the event log has a prompt line and then a response line
+    And both lines have the same thread ID
+    And both lines name the employee "alex@example.com"
+    And the response line has a later time than the prompt line
+    And the prompt line has the model "model-a" and the text "Summarize the expense report"
+    And the response line has the complete text "Expenses rose by 4 percent."
 
   @wip
   Scenario: A stopped answer is recorded as not complete
     Given the AI product started to answer the prompt "Write a long story"
     And the AI product sent the first part "Once upon a time"
     When the employee stops the answer
-    Then the event log has one conversation turn
-    And the turn has the answer "Once upon a time"
-    And the turn says that the answer stopped
+    Then the event log has a prompt line and then a response line
+    And the response line has the text "Once upon a time"
+    And the response line says that the answer stopped
+
+  @wip
+  Scenario: A tool call and the tool response are recorded as separate lines
+    Given the employee sent the prompt "What is the weather in Paris?"
+    When the AI product calls the tool "web.search" with the input "weather Paris"
+    And the tool responds "Sunny, 18 degrees"
+    And the AI product answers "It is sunny in Paris."
+    Then the event log has a prompt line, a tool-call line, a tool-response line and a response line, in this order
+    And the four lines have the same thread ID
+    And the tool-call line names the tool "web.search" and has the input "weather Paris"
+    And the tool-response line has the output "Sunny, 18 degrees"
 
   @wip
   Scenario: An attached file is recorded when it is uploaded
+    Given the employee is in a conversation
     When the employee attaches the file "expenses.csv" of 2048 bytes
-    Then the event log has one file upload for "expenses.csv" of 2048 bytes
-    And the upload has the SHA-256 of the file content
+    Then the event log has one file-upload line for "expenses.csv" of 2048 bytes
+    And the file-upload line has the thread ID of the conversation
+    And the file-upload line has the SHA-256 of the file content
     And the event log does not contain the file content
-    And the event log has no conversation turn
+    And the event log has no prompt line
 
   @wip
-  Scenario: A prompt lists the files that it uses
+  Scenario: A prompt line lists the files that the prompt uses
     Given the employee attached the file "expenses.csv"
     When the employee sends the prompt "Check this file"
-    Then the event log has one conversation turn
-    And the turn lists "expenses.csv" with the file ID of its upload
+    Then the prompt line lists "expenses.csv" with the file ID of its file-upload line
+
+  @wip
+  Scenario Outline: A failed request is recorded as an error line
+    Given the employee is in a conversation
+    And the AI product <failure>
+    When the employee sends the prompt "Hello"
+    Then the event log has a prompt line and then an error line
+    And the error line has the category "<category>"
+    And both lines have the same thread ID
+
+    Examples:
+      | failure                                             | category |
+      | refuses the request because the sign-in has expired | auth     |
+      | drops the connection                                | network  |
 
   @wip
   Scenario: The capture does not change what the AI product receives
@@ -67,8 +98,8 @@ Feature: Browser capture in the Lucidio app
     Given the AI product <change>
     When the employee sends the prompt "Hello"
     Then the AI product answers as usual
-    And the event log has an unreadable-request gap for that request
-    And the event log has no conversation turn
+    And the event log has an unreadable-request gap line for that request
+    And the event log has no prompt line
 
     Examples:
       | change                                          |
@@ -79,6 +110,6 @@ Feature: Browser capture in the Lucidio app
   Scenario: The capture starts again after the page crashes
     Given the employee uses the AI product in the Lucidio app
     When the page crashes
-    Then the event log has a capture-stopped gap
+    Then the event log has a capture-stopped gap line
     And the app shows the AI product again
     And a prompt that the employee sends after the crash is recorded
