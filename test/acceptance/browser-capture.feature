@@ -2,10 +2,11 @@ Feature: Browser capture in the Lucidio app
 
   The Lucidio app opens the AI product in its own browser. From the network
   traffic, outside the page's code, the app reads each request and each
-  response. It writes one line to a local event log for each prompt, response,
-  tool call, tool response, file upload, error and gap. Each line names the
-  employee in charge, has a time with milliseconds, and has the thread ID when
-  the app knows it. The page must operate as it does without the app.
+  response. It writes one line to a local event log for each prompt,
+  attachment, response, tool call, tool response, file upload, error and gap.
+  Each line names the employee in charge, has a time with milliseconds, and has
+  the thread ID when the app knows it. The page must operate as it does without
+  the app.
 
   The scenarios run against a local test site. The test site acts as ChatGPT,
   and sends requests in the same form as ChatGPT.
@@ -36,15 +37,24 @@ Feature: Browser capture in the Lucidio app
     And the response line has a later time than the prompt line
     And the prompt line has the model "model-a" and the text "Summarize the expense report"
     And the response line has the complete text "Expenses rose by 4 percent."
+    And the event log has no attachment line
 
   @wip
-  Scenario: A stopped answer is recorded as not complete
+  Scenario: A stopped answer is recorded with a user-stopped error
     Given the AI product started to answer the prompt "Write a long story"
     And the AI product sent the first part "Once upon a time"
     When the employee stops the answer
-    Then the event log has a prompt line and then a response line
-    And the response line has the text "Once upon a time"
-    And the response line says that the answer stopped
+    Then the event log has a prompt line, a response line and an error line, in this order
+    And the three lines have the same thread ID
+    And the response line has the text "Once upon a time" and is not complete
+    And the error line has the category "user-stopped"
+
+  @wip
+  Scenario: A stop after the end of the answer is not an error
+    Given the AI product answered the prompt "Hello" with "Hi" and finished the answer
+    When the page sends the stop request for that answer
+    Then the event log has a prompt line and then a complete response line
+    And the event log has no error line
 
   @wip
   Scenario: A tool call and the tool response are recorded as separate lines
@@ -68,10 +78,13 @@ Feature: Browser capture in the Lucidio app
     And the event log has no prompt line
 
   @wip
-  Scenario: A prompt line lists the files that the prompt uses
-    Given the employee attached the file "expenses.csv"
-    When the employee sends the prompt "Check this file"
-    Then the prompt line lists "expenses.csv" with the file ID of its file-upload line
+  Scenario: The files of a prompt are recorded in an attachment line
+    Given the employee attached the files "expenses.csv" and "budget, final.xlsx"
+    When the employee sends the prompt "Compare these files"
+    Then the event log has a prompt line and an attachment line
+    And the two lines have the same thread ID, time and message ID
+    And the attachment line lists "expenses.csv" and "budget, final.xlsx", in this order
+    And each file in the attachment line has the file ID of its file-upload line
 
   @wip
   Scenario Outline: A failed request is recorded as an error line
@@ -98,18 +111,29 @@ Feature: Browser capture in the Lucidio app
     Given the AI product <change>
     When the employee sends the prompt "Hello"
     Then the AI product answers as usual
-    And the event log has an unreadable-request gap line for that request
+    And the event log has a gap line with the reason "<reason>" for that request
+    And the message of the gap line starts with "<message start>"
+    And the message of the gap line does not contain "Hello"
     And the event log has no prompt line
 
     Examples:
-      | change                                          |
-      | changed the form of its conversation request    |
-      | moved its conversation request to a new address |
+      | change                                          | reason             | message start        |
+      | changed the form of its conversation request    | unreadable-request | Cannot read request: |
+      | moved its conversation request to a new address | unknown-request    | Unknown request:     |
+
+  @wip
+  Scenario: An answer that the app cannot read is recorded as a gap
+    Given the AI product changed the form of its answer stream
+    When the employee sends the prompt "Hello"
+    Then the AI product answers as usual
+    And the event log has a prompt line and then a gap line with the reason "unreadable-response"
+    And the message of the gap line starts with "Cannot read response:"
+    And the event log has no response line
 
   @wip
   Scenario: The capture starts again after the page crashes
     Given the employee uses the AI product in the Lucidio app
     When the page crashes
-    Then the event log has a capture-stopped gap line
+    Then the event log has a gap line with the reason "capture-stopped"
     And the app shows the AI product again
     And a prompt that the employee sends after the crash is recorded

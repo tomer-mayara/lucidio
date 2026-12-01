@@ -32,23 +32,26 @@ The app writes one line to a local event log for each event. ChatGPT operates as
 
 ## The event log
 
-The [contract](../../../contracts/lucidio-app/capture-record.tsp) defines each line. A line has one type only:
+The [contract](../../../contracts/lucidio-app/capture-record.tsp) defines each line. The [log structure](../../spec/log-structure.md) describes the lines for users. A line has one type only:
 
 | Type | One line for each |
 |---|---|
-| `prompt` | Text that the employee sends, with the model and the files that it uses |
+| `prompt` | Text that the employee sends, with the model |
+| `attachment` | Set of files that one prompt uses, as a JSON array. There is no attachment line for a prompt with no files. |
 | `response` | Answer of the AI product, complete or not |
 | `tool-call` | Call of the AI agent to a tool |
 | `tool-response` | Response of a tool |
 | `file-upload` | File that goes to the AI product |
-| `error` | Request that failed because of the network or the AI product's service, not because of the model |
-| `gap` | Thing that the app missed |
+| `error` | Request that did not end normally: the network or the AI product's service failed, or the employee stopped the answer. An error of the model itself is not an error line. |
+| `gap` | Thing that the app missed, with a reason code and a message for people |
 
 Each line has these fields:
 
 - `time`: when it occurred, in UTC, with milliseconds, for example `2026-12-01T14:03:07.412Z`. Sort the lines by time to get their order.
 - `user`: the employee in charge. In the spike, it is the email of the account that the employee uses in the AI product. Later, the app's own sign-in gives it.
-- `threadId`: the AI product's ID of the conversation. Prompt, response, tool-call and tool-response lines always have it. File-upload, error and gap lines have it when the app knows it.
+- `threadId`: the AI product's ID of the conversation. Prompt, attachment, response, tool-call and tool-response lines always have it. File-upload, error and gap lines have it when the app knows it.
+
+An attachment line has the same time, thread ID and message ID as its prompt line. Its files are a JSON array, not a comma-separated text, because a file name can contain a comma.
 - `vendor` and `formatVersion`.
 
 ## What ChatGPT sends
@@ -119,14 +122,18 @@ Pin exact versions. Add no other package.
 1. **Observe only.** Enable only the CDP domain `Network`. Do not enable `Runtime` or `Fetch`, and add no script to the page.
 2. **Bodies only for what the reader reads.** The reader names the requests that it reads, by method and URL. The tap gets bodies only for these requests. Thus the tap does not read sign-in pages or bot-check tokens. From `GET /backend-api/me`, the reader keeps only the email.
 3. **Only what the reader needs.** A `NetworkEvent` has the request ID, the time, the method, the URL without its query, the content type, the HTTP status and the body. For a failed request, it also has the browser's error text. The request ID links a request to its response. The tap drops all headers. Thus cookies and tokens never get to a line or a test fixture.
-4. **Answers as they stream.** For each streamed response that the reader reads, call `Network.streamResourceContent` at `Network.responseReceived`. Then the data comes in `Network.dataReceived`. Do not wait for `loadingFinished`, because ChatGPT aborts each answer after `[DONE]`. The answer is complete only if the stream has `message_stream_complete`. If not, the response line has the text that came, `complete: false` and an `incompleteReason`. A tool call and a tool response in the stream each get their own line.
+4. **Answers as they stream.** For each streamed response that the reader reads, call `Network.streamResourceContent` at `Network.responseReceived`. Then the data comes in `Network.dataReceived`. Do not wait for `loadingFinished`, because ChatGPT aborts each answer after `[DONE]`. The answer is complete only if the stream has `message_stream_complete`. If not, the response line has the text that came and `complete: false`. A tool call and a tool response in the stream each get their own line.
 5. **Files from the upload listener.** Use `session.webRequest.onBeforeRequest`, with a filter for `PUT` requests to the storage hosts (`*.oaiusercontent.com`). Call the callback at once, so that the upload does not wait. Then read `uploadData`: bytes, a file path, or a blob ID for `ses.getBlobData`. The shell computes the size and the SHA-256, and sends only these to `capture/`. Never write the content. The reader links the `PUT` to the file by the origin and path of the `upload_url` that `POST /backend-api/files` returned. If the shell cannot read the content, the file-upload line has no SHA-256, and its `contentGap` gives the reason.
 6. **Time.** Each line has the time of the event in the browser, not the time when the app writes the line. CDP gives a wall time in `Network.requestWillBeSent`, and a monotonic timestamp in each event. Change each timestamp to a wall time with the pair from `requestWillBeSent`. Write the time in UTC, with milliseconds.
 7. **Thread.** The thread ID is the conversation ID. For a new conversation, the response gives the ID, so the reader holds the prompt line until the ID comes. If the request fails first, the thread ID is `new:` and the message ID of the prompt. A file-upload line has the ID of the conversation that is open in the page, if there is one.
 8. **User.** The reader reads the account email from `GET /backend-api/me` when the page loads, and puts it on each line. If the app does not know the email, the value is `unknown`.
-9. **Errors.** A request that the reader reads can fail: the connection fails, or the HTTP status is from 400 to 599. Then the app writes an error line. Its category is `auth` (401, 403), `rate-limit` (429), `server` (500 to 599), `network` (a connection failure) or `other`. The page's own abort, after `[DONE]` or when the employee stops an answer, is not an error.
+9. **Errors.** A request that the reader reads can fail: the connection fails, or the HTTP status is from 400 to 599. Then the app writes an error line. Its category is `auth` (401, 403), `rate-limit` (429), `server` (500 to 599), `network` (a connection failure) or `other`. When the employee stops an answer, the page sends `POST /backend-api/stop_conversation` with the conversation ID. If the answer of that thread is not complete, the app writes a `user-stopped` error line. Its time is the time of the stop request. If the answer is already complete, the app writes nothing more. The page's own abort of the stream, after `[DONE]` or after a stop, is not a second error.
 10. **Never break the page.** The tap does its work after each event, so it never delays a request. If the tap stops, the page continues. If the page crashes, the app writes a `capture-stopped` gap line, loads the page again, and starts the capture again.
-11. **Find what the reader misses.** Some POST requests to the AI product get a streamed response. If the reader does not know such a request, or cannot read it, the app writes an `unreadable-request` gap line. The reader knows `POST /backend-api/files/process_upload_stream`, which is not a prompt. This rule also finds a conversation request that moved to a new address.
+11. **Find what the reader misses.** Each gap line has a reason code and a message for people. The message starts with a fixed text for its reason. It names fields and addresses only, never a value from the body.
+    - `unknown-request`, "Unknown request: ". A POST request to the AI product got a streamed response, but the reader does not know its address. This finds a conversation request that moved to a new address. The reader knows `POST /backend-api/files/process_upload_stream`, which is not a prompt.
+    - `unreadable-request`, "Cannot read request: ". The reader knows the address, but the body does not have the expected form. There is no prompt line.
+    - `unreadable-response`, "Cannot read response: ". The reader read the request, but the answer stream does not have the expected form. There is no response line.
+    - `capture-stopped`, "Capture stopped: ". See rule 10.
 12. **Window defaults.** Turn off DevTools in the vendor view, because DevTools ends the debugger session. Refuse all permission requests. Refuse new windows, and open their links in the default browser. Navigations stay in the app only for the AI product and its sign-in hosts. Item 1 writes the list of hosts.
 13. **Development settings.** Only when `app.isPackaged` is false, environment variables can set the AI product's address, the data folder, the event log path, and capture off. Tests use a new data folder for each scenario. Without these settings, the event log is in the app's data folder (`app.getPath("userData")`).
 
@@ -134,10 +141,10 @@ Pin exact versions. Add no other package.
 
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
-| Behavior | Eleven scenarios run in CI against the test site. Two of them have two examples. A person runs a checklist against chatgpt.com at the end (item 11). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. CI skips the `@wip` tag. Remove the tag from a scenario when its work starts. |
-| Observability | The event log is the signal. Its lines show each prompt, response, tool call, tool response and file upload that the app read. Error lines show each failed request. Gap lines show each thing that the app missed, and why. There is no service objective, because the spike is a local app with no service. Build item 3 adds the first one: the share of prompts that the app records with no gap. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | All scenarios except 1, 2 and 9 check the lines. Unit tests check the gaps that no scenario covers. |
+| Behavior | Thirteen scenarios run in CI against the test site. Two of them have two examples. A person runs a checklist against chatgpt.com at the end (item 11). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. CI skips the `@wip` tag. Remove the tag from a scenario when its work starts. |
+| Observability | The event log is the signal. Its lines show each prompt, attachment, response, tool call, tool response and file upload that the app read. Error lines show each failed request. Gap lines show each thing that the app missed, and why. There is no service objective, because the spike is a local app with no service. Build item 3 adds the first one: the share of prompts that the app records with no gap. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | All scenarios except 1, 2 and 10 check the lines. Unit tests check the gaps that no scenario covers. |
 | Architecture | `capture/` has no input or output. It imports only its own files. Production code uses no development package except `electron`. | Two rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/lucidio-app/component.yaml) | `bun run boundaries`. Both rules were tested with Electron and Playwright installed. |
-| Interface | The event log line is the boundary that the project owns. `NetworkEvent` stays inside the app, and the interface tests of `NetworkTap` and `UploadListener` check it. The fixtures are the contract for ChatGPT's requests. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | `bun run contracts` compiles it, with warnings as errors. An interface test checks each line that `EventLog` writes against the JSON Schema. |
+| Interface | The event log line is the boundary that the project owns. `NetworkEvent` stays inside the app, and the interface tests of `NetworkTap` and `UploadListener` check it. The fixtures are the contract for ChatGPT's requests. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | `bun run contracts` compiles it, with warnings as errors. An interface test checks each line that `EventLog` writes against the JSON Schema. The same test checks each example in the [log structure](../../spec/log-structure.md). |
 
 ## Tests
 
@@ -162,13 +169,13 @@ Do one scenario at a time. The manager reviews the change after each item.
 | 0b | A second short traffic sample, with no code. Find the field of `GET /backend-api/me` that has the email. Send a prompt that makes ChatGPT use a tool, for example web search. Find how the tool call and the tool response appear in the stream. Add fixtures, and update "What ChatGPT sends". | None |
 | 1 | Add `electron` (also to `trustedDependencies`) and `playwright`. Make `VendorWindow` with the window defaults, the test site, the Playwright driver, and `bun run app`, which starts the app with plain Electron. Move CI to `macos-latest`. Then a person signs in to chatgpt.com in the app. They write two answers in this plan: does sign-in work with Electron's default user agent, and which hosts does it use? Do not hide that the app is Electron. | The app opens the AI product |
 | 2 | Use the persistent storage partition. | The app keeps the sign-in state after a restart |
-| 3 | Make `NetworkTap`, `ChatGptReader` and `EventLog` for the prompt and response lines, with the user, the thread ID and the time. | A prompt and its answer are recorded as two linked lines |
-| 4 | Read stopped answers. | A stopped answer is recorded as not complete |
+| 3 | Make `NetworkTap`, `ChatGptReader` and `EventLog` for the prompt and response lines, with the user, the thread ID and the time. The interface test of `EventLog` also checks the examples in the log structure. | A prompt and its answer are recorded as two linked lines |
+| 4 | Read stopped answers, and write the `user-stopped` error line. | A stopped answer is recorded with a user-stopped error. A stop after the end of the answer is not an error. |
 | 5 | Read tool calls and tool responses in the stream. | A tool call and the tool response are recorded as separate lines |
-| 6 | Make `UploadListener`, and read uploads and attachments. | An attached file is recorded when it is uploaded. A prompt line lists the files that the prompt uses. |
+| 6 | Make `UploadListener`, and read uploads and attachments. | An attached file is recorded when it is uploaded. The files of a prompt are recorded in an attachment line. |
 | 7 | Write error lines. | A failed request is recorded as an error line |
 | 8 | Add the capture-off setting. | The capture does not change what the AI product receives |
-| 9 | Write `unreadable-request` gap lines. | A request that the app cannot read is recorded as a gap |
+| 9 | Write gap lines for unknown and unreadable requests and responses, with their messages. | A request that the app cannot read is recorded as a gap. An answer that the app cannot read is recorded as a gap. |
 | 10 | Start the capture again after a crash. | The capture starts again after the page crashes |
 | 11 | Do the live run, by hand. See below. | None |
 
@@ -182,7 +189,8 @@ A person does these steps on macOS. Start the app with `bun run app` and a new d
    - Each prompt has a prompt line and a response line, with the same thread ID.
    - The web search has a tool-call line and a tool-response line.
    - Each file has a file-upload line with its name, size and SHA-256.
-   - The stopped answer has a response line that is not complete.
+   - The prompt that uses the files has an attachment line that lists them.
+   - The stopped answer has a response line that is not complete, and then an error line with the category `user-stopped`.
    - Each line names the account email, and the times are in the order of the events.
 4. Check that sign-in, prompts, uploads and answers operate as they do in Chrome, with no extra checks for bots.
 5. Write the result in this plan.
@@ -206,7 +214,7 @@ A person does these steps on macOS. Start the app with `bun run app` and a new d
 | The upload listener cannot read the content. Electron had a crash with blob uploads and `webRequest` listeners, fixed in October 2026. | The file-upload line has no SHA-256, and its `contentGap` says why. |
 | A large file can go in more than one `PUT`. Item 0 saw only a 2 KB file. | The live run uploads a file larger than 20 MB. If it uses more than one `PUT`, item 6 adds the parts before the hash. |
 | The form of tool calls in the stream is not known yet. | Item 0b samples it before item 5. If the stream does not show tool calls, item 5 records only what it shows, and the plan says so. |
-| ChatGPT changes its requests. | `unreadable-request` gap lines show it (rule 11). Later, the reading rules become signed data, as "Updates of the app" in the brief says. |
+| ChatGPT changes its requests. | Gap lines with the reasons `unknown-request`, `unreadable-request` and `unreadable-response` show it (rule 11). Later, the reading rules become signed data, as "Updates of the app" in the brief says. |
 | ChatGPT moves the requests to a worker. The tap does not see them, and no gap shows it. | The live run checks that prompt and response lines appear. Then attach to workers with `Target.setAutoAttach`. |
 | ChatGPT's bot checks refuse the app. | Only the `Network` domain, and no page scripts. The live run checks this, because Playwright changes what the page sees in CI. |
 | Vendor terms | Phase 0 task 10. |
@@ -218,7 +226,8 @@ In the spike, the lines contain the prompt, the answer, tool inputs and outputs,
 On 1 December 2026, before any code:
 
 - `bun run contracts` compiles the contract.
-- Ajv 2020 with `ajv-formats` accepts 11 valid sample lines and refuses 10 bad ones. The bad ones include a line with no user, a time without milliseconds, a prompt with no thread ID, and a prompt with response fields.
+- Ajv 2020 with `ajv-formats` accepts 14 valid sample lines and refuses 18 bad ones. The bad ones include a line with no user, a time without milliseconds, a prompt with no thread ID, and a prompt with response fields.
+- The 17 example lines in the [log structure](../../spec/log-structure.md) match the JSON Schema.
 - `bun run check` passes, and CI skips the `@wip` scenarios.
 - Both boundary rules found their violations in a copy of the repository with Electron and Playwright installed, as Bun installs them.
 - The two local CDP tests passed, as "What ChatGPT sends" says.
@@ -230,6 +239,9 @@ On 1 December 2026, before any code:
 | One line for each event: prompt, response, tool call, tool response, file upload, error and gap. A line never mixes two types. | The owner asked for one type for each line. |
 | Each line has the employee in charge (`user`), the time with milliseconds, and the thread ID. | The owner asked for these, so that lines link to their thread and show their order. |
 | New error lines, with a category. | The owner asked to record network and sign-in errors. |
+| Each gap line has a message for people, which says what the app could not read. Three reasons replace `unreadable-request` alone: `unknown-request`, `unreadable-request` and `unreadable-response`. New scenario for an answer that the app cannot read. | The owner asked for a specific error on each gap line. Version 4 had no gap for a changed answer stream. |
+| New attachment line: the files of a prompt, as a JSON array. The prompt line no longer lists files, and it has the message ID. | The owner asked for attachments as their own line. A JSON array keeps a file name with a comma whole. |
+| A stopped answer gives an error line with the category `user-stopped`. The response line no longer has `incompleteReason`. | The owner asked to record a stop as an error. The page's stop request shows it, so the app does not guess. |
 | New scenarios for tool calls and for errors. The first scenario of a prompt now checks the user, the thread ID and the order. | The new lines need checks. |
 | New item 0b: a short traffic sample for the account email and for tool calls. | Item 0 did not sample them. |
 

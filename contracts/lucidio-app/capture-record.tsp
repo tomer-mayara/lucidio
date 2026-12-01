@@ -5,8 +5,10 @@ using JsonSchema;
 /**
  * The lines that the Lucidio app writes to its local event log.
  * Each line is one JSON object that matches `CaptureRecord`.
- * Each line has one type: a prompt, a response, a tool call, a tool response,
- * a file upload, an error or a gap. The app never puts two types in one line.
+ * Each line has one type: a prompt, an attachment, a response, a tool call,
+ * a tool response, a file upload, an error or a gap. The app never puts two types in one line.
+ *
+ * docs/spec/log-structure.md describes these lines for users. Change it when you change this file.
  *
  * In the browser capture spike, a line can contain conversation text.
  * Open decision 10 in the product brief decides if lines keep the text.
@@ -22,6 +24,7 @@ enum Vendor {
 /** One line of the event log. The `type` property tells which line it is. */
 union CaptureRecord {
   prompt: Prompt,
+  attachment: Attachment,
   response: Response,
   toolCall: ToolCall,
   toolResponse: ToolResponse,
@@ -61,14 +64,44 @@ model Prompt {
   type: "prompt";
   threadId: ThreadId;
 
+  /** The AI product's ID of the prompt's message. The attachment line of this prompt has the same ID. Absent when the request has no message, for example when the employee asks for a new answer to the same prompt. */
+  messageId?: string;
+
   /** The model that the request names, for example "gpt-6-2". */
   `model`?: string;
 
   /** The text. Absent when the employee asks for a new answer to the same prompt. */
   text?: string;
+}
 
-  /** The files that this prompt uses. The list is empty when there are none. A file-upload line has the details of each file. */
-  attachments: AttachmentRef[];
+/**
+ * The files that a prompt uses. The app writes one attachment line for each prompt that uses one file or more.
+ * A prompt that uses no files has no attachment line.
+ * The time, the thread ID and the message ID are the same as on the prompt line.
+ */
+model Attachment {
+  ...Record<never>;
+  ...RecordBase;
+  type: "attachment";
+  threadId: ThreadId;
+
+  /** The AI product's ID of the prompt's message. The prompt line has the same ID. */
+  messageId: string;
+
+  /** The files, in the order of the request. */
+  @minItems(1)
+  files: AttachedFile[];
+}
+
+/** One file of an attachment line. */
+model AttachedFile {
+  ...Record<never>;
+
+  /** The file name. */
+  name: string;
+
+  /** The AI product's ID of the file. The file-upload line of the file has the same ID. */
+  fileId?: string;
 }
 
 /** The answer of the AI product. The time is when the first part of the answer came. */
@@ -81,11 +114,8 @@ model Response {
   /** The text of the answer that the app read. */
   text: string;
 
-  /** True when the AI product finished the answer. */
+  /** True when the AI product finished the answer. False when the answer did not reach its end. An error line in the same thread then says why, for example "user-stopped". */
   complete: boolean;
-
-  /** Why the answer is not complete, for example "stopped" when the employee stopped it. Present only when `complete` is false. */
-  incompleteReason?: string;
 }
 
 /** The AI agent calls a tool. The time is when the call came in the answer stream. */
@@ -122,31 +152,13 @@ model ToolResponse {
   output?: string;
 }
 
-/** A file that a prompt uses. */
-model AttachmentRef {
-  ...Record<never>;
-
-  /** The AI product's ID of the file. It is the same as the `fileId` of the file-upload line. */
-  fileId?: string;
-
-  /** The file name. */
-  name: string;
-
-  /** The size of the file. */
-  @minValue(0)
-  sizeBytes?: safeint;
-
-  /** The media type, for example "text/csv". */
-  mediaType?: string;
-}
-
 /** A file that went to the AI product. The upload starts when the employee attaches the file, before the employee sends a prompt. The line never contains the content of the file. The time is when the browser sent the file. */
 model FileUpload {
   ...Record<never>;
   ...RecordBase;
   type: "file-upload";
 
-  /** The conversation that was open in the page. Absent for a new conversation: then the prompt line links the file by its `fileId`. */
+  /** The conversation that was open in the page. Absent for a new conversation: then the attachment line links the file by its `fileId`. */
   threadId?: ThreadId;
 
   /** The AI product's ID of the file. */
@@ -186,9 +198,16 @@ enum ErrorCategory {
 
   /** Another HTTP status from 400 to 499. */
   other: "other",
+
+  /** The employee stopped the answer. The page sent the AI product's stop request while the answer was not complete. */
+  userStopped: "user-stopped",
 }
 
-/** A request that the app reads failed. The error comes from the network or from the AI product's service, not from the model. The page's own abort after an answer is not an error. The time is when the request failed. */
+/**
+ * A request that the app reads did not end normally: the network failed, the AI product's service failed, or the employee stopped the answer.
+ * An error from the model itself is not an error line. The page's own abort after a complete answer is not an error.
+ * The time is when the request failed, or, for "user-stopped", when the page sent the stop request.
+ */
 model RequestError {
   ...Record<never>;
   ...RecordBase;
@@ -199,10 +218,10 @@ model RequestError {
 
   category: ErrorCategory;
 
-  /** The method, origin and path of the request, for example "POST https://chatgpt.example/api/conversation". There is no query, because it can contain tokens. */
+  /** The method, origin and path of the request that did not end normally, for example "POST https://chatgpt.example/api/conversation". There is no query, because it can contain tokens. */
   endpoint: string;
 
-  /** The HTTP status, if the AI product answered. */
+  /** The HTTP status, if the AI product answered with an error. */
   @minValue(400)
   @maxValue(599)
   httpStatus?: int32;
@@ -213,10 +232,16 @@ model RequestError {
 
 /** Why the app wrote a gap line. */
 enum GapReason {
-  /** A POST request to the AI product got a streamed response, but the app could not read it. */
+  /** A POST request to the AI product got a streamed response, but the app does not know its address. Example: the AI product moved its conversation request to a new address. The app wrote no prompt line. */
+  unknownRequest: "unknown-request",
+
+  /** The app knows the address of the request, but the body does not have the expected form. The app wrote no prompt line. */
   unreadableRequest: "unreadable-request",
 
-  /** The capture stopped, for example because the page crashed. */
+  /** The app read the request, but the answer stream does not have the expected form. The app wrote no response line. */
+  unreadableResponse: "unreadable-response",
+
+  /** The capture stopped, for example because the page crashed. Events in that time are not in the log. */
   captureStopped: "capture-stopped",
 }
 
@@ -227,12 +252,18 @@ model Gap {
   type: "gap";
   reason: GapReason;
 
+  /**
+   * What the app could not read, and why, for people. It starts with a fixed text for each reason:
+   * "Unknown request: ", "Cannot read request: ", "Cannot read response: " or "Capture stopped: ".
+   * Example: "Cannot read request: the body has no messages[0].content.parts."
+   * It names fields and addresses only. It never contains the body or a value from it.
+   */
+  @pattern("^(Unknown request|Cannot read request|Cannot read response|Capture stopped): .+")
+  message: string;
+
   /** The thread, if the app knows it. */
   threadId?: ThreadId;
 
   /** The method, origin and path of the request. There is no query. Absent for "capture-stopped". */
   endpoint?: string;
-
-  /** More detail from the browser, for example its error text. */
-  detail?: string;
 }
