@@ -1,0 +1,17 @@
+{
+  "object": "user",
+  "id": "user-FAKE00000000000000000001",
+  "name": "Alex Example",
+  "email": "alex@example.com",
+  "phone_number": "+15555550100",
+  "picture": "https://example.com/avatar.png",
+  "created": 1700000000,
+  "is_test_user": false,
+  "chatgpt_eval_data": null,
+  "ads_segment_id": 0,
+  "country": "US",
+  "region": "Example",
+  "region_code": "EX",
+  "first_name": "Alex",
+  "email_domain_type": "public"
+}

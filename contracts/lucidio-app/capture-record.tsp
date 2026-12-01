@@ -125,13 +125,13 @@ model ToolCall {
   type: "tool-call";
   threadId: ThreadId;
 
-  /** The ID that links the call to its tool response, if the AI product gives one. */
+  /** The ID that links the call to its tool response, if the AI product gives one. ChatGPT gives none. */
   callId?: string;
 
-  /** The name of the tool, for example "web.search". */
+  /** The name of the tool, for example "web.run" for ChatGPT's web search. */
   tool: string;
 
-  /** The input of the call, as text. */
+  /** The input of the call, as text. Absent when the AI product does not send it. ChatGPT sends no input for its web search. */
   input?: string;
 }
 

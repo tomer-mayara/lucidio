@@ -1,6 +1,6 @@
 # Browser capture spike for the Lucidio app
 
-Plan · 1 December 2026 · Version 4 · Item 0 done, no code yet
+Plan · 1 December 2026 · Version 4 · Items 0 and 0b done, no code yet
 
 ## Goal
 
@@ -56,7 +56,7 @@ An attachment line has the same time, thread ID and message ID as its prompt lin
 
 ## What ChatGPT sends
 
-Item 0 found this on 30 November 2026, in Chat mode. The [fixtures](../../../test/fixtures/chatgpt/README.md) show each request, with fake IDs.
+Items 0 and 0b found this on 30 November and 1 December 2026, in Chat mode. The [fixtures](../../../test/fixtures/chatgpt/README.md) show each request, with fake IDs.
 
 | What | Request | Where the data is |
 |---|---|---|
@@ -64,14 +64,18 @@ Item 0 found this on 30 November 2026, in Chat mode. The [fixtures](../../../tes
 | Answer | The response to that request, `text/event-stream` | The text is in each `append` operation on `/message/content/parts/0`. A complete answer ends with `message_stream_complete`, then `[DONE]`. After `[DONE]`, the page aborts the request. |
 | Stopped answer | `POST /backend-api/stop_conversation`, JSON | The stream stops with no `message_stream_complete`. |
 | File | Three requests: `POST /backend-api/files`, a `PUT` of the file to a storage host, and `POST /backend-api/files/process_upload_stream`. The storage host was `sdmntprcentralus.oaiusercontent.com`. | The upload starts when the employee attaches the file, before the employee sends a prompt. The conversation request then names the file in `messages[0].metadata.attachments`. |
-| Account | `GET /backend-api/me`, JSON | Not sampled yet. Item 0b finds the field with the account email. |
-| Tool call | In the answer stream | Not sampled yet. Item 0b finds how a tool call and a tool response appear. |
+| Account | `GET /backend-api/me`, JSON | The email is in `email`. The page sends this request with its sign-in when a chat opens. Without the sign-in, `email` is empty. |
+| Tool call | In the answer stream | A tool call is an assistant message whose `recipient` is the tool, for example `web.run`. For web search, its text is empty. A tool response is a message from `role: "tool"`, and its `name` is the tool. No ID links a response to its call. |
 
 Other facts from item 0:
 
 - No worker sends these requests. The page sends them.
 - The effort level in the model menu (from Instant to Pro) is not in `model`.
 - The response stream has a `resume_conversation_token`. Never keep it.
+- The answer is the assistant message on the `final` channel. The stream also has other assistant messages: `model_editable_context`, `thoughts` and `reasoning_recap`.
+- With web search on, the prompt text starts with `@Web search `, and the request has `system_hints: ["search"]`.
+- An answer with a web search had 369,089 characters in its stream. Each tool result had about 11,000 characters.
+- `GET /api/auth/session` also has the account email, but its body has the session's access token.
 
 Two tests on a local page, with Chromium 158 and CDP, decided rules 4 and 5:
 
@@ -120,13 +124,13 @@ Pin exact versions. Add no other package.
 ## How the capture works
 
 1. **Observe only.** Enable only the CDP domain `Network`. Do not enable `Runtime` or `Fetch`, and add no script to the page.
-2. **Bodies only for what the reader reads.** The reader names the requests that it reads, by method and URL. The tap gets bodies only for these requests. Thus the tap does not read sign-in pages or bot-check tokens. From `GET /backend-api/me`, the reader keeps only the email.
+2. **Bodies only for what the reader reads.** The reader names the requests that it reads, by method and URL. The tap gets bodies only for these requests. Thus the tap does not read sign-in pages or bot-check tokens. From `GET /backend-api/me`, the reader keeps only the email. Never read `GET /api/auth/session`, because its body has the access token.
 3. **Only what the reader needs.** A `NetworkEvent` has the request ID, the time, the method, the URL without its query, the content type, the HTTP status and the body. For a failed request, it also has the browser's error text. The request ID links a request to its response. The tap drops all headers. Thus cookies and tokens never get to a line or a test fixture.
-4. **Answers as they stream.** For each streamed response that the reader reads, call `Network.streamResourceContent` at `Network.responseReceived`. Then the data comes in `Network.dataReceived`. Do not wait for `loadingFinished`, because ChatGPT aborts each answer after `[DONE]`. The answer is complete only if the stream has `message_stream_complete`. If not, the response line has the text that came and `complete: false`. A tool call and a tool response in the stream each get their own line.
+4. **Answers as they stream.** For each streamed response that the reader reads, call `Network.streamResourceContent` at `Network.responseReceived`. Then the data comes in `Network.dataReceived`. Do not wait for `loadingFinished`, because ChatGPT aborts each answer after `[DONE]`. The answer is complete only if the stream has `message_stream_complete`. If not, the response line has the text that came and `complete: false`. The answer is the assistant message on the `final` channel. An assistant message to a tool gives a tool-call line. Each tool message with text gives a tool-response line. Other assistant messages, such as `thoughts`, give no line.
 5. **Files from the upload listener.** Use `session.webRequest.onBeforeRequest`, with a filter for `PUT` requests to the storage hosts (`*.oaiusercontent.com`). Call the callback at once, so that the upload does not wait. Then read `uploadData`: bytes, a file path, or a blob ID for `ses.getBlobData`. The shell computes the size and the SHA-256, and sends only these to `capture/`. Never write the content. The reader links the `PUT` to the file by the origin and path of the `upload_url` that `POST /backend-api/files` returned. If the shell cannot read the content, the file-upload line has no SHA-256, and its `contentGap` gives the reason.
 6. **Time.** Each line has the time of the event in the browser, not the time when the app writes the line. CDP gives a wall time in `Network.requestWillBeSent`, and a monotonic timestamp in each event. Change each timestamp to a wall time with the pair from `requestWillBeSent`. Write the time in UTC, with milliseconds.
 7. **Thread.** The thread ID is the conversation ID. For a new conversation, the response gives the ID, so the reader holds the prompt line until the ID comes. If the request fails first, the thread ID is `new:` and the message ID of the prompt. A file-upload line has the ID of the conversation that is open in the page, if there is one.
-8. **User.** The reader reads the account email from `GET /backend-api/me` when the page loads, and puts it on each line. If the app does not know the email, the value is `unknown`.
+8. **User.** The reader reads the account email from `GET /backend-api/me`, which the page sends when a chat opens. It puts the email on each line. If the email is empty or not known yet, the value is `unknown`.
 9. **Errors.** A request that the reader reads can fail: the connection fails, or the HTTP status is from 400 to 599. Then the app writes an error line. Its category is `auth` (401, 403), `rate-limit` (429), `server` (500 to 599), `network` (a connection failure) or `other`. When the employee stops an answer, the page sends `POST /backend-api/stop_conversation` with the conversation ID. If the answer of that thread is not complete, the app writes a `user-stopped` error line. Its time is the time of the stop request. If the answer is already complete, the app writes nothing more. The page's own abort of the stream, after `[DONE]` or after a stop, is not a second error.
 10. **Never break the page.** The tap does its work after each event, so it never delays a request. If the tap stops, the page continues. If the page crashes, the app writes a `capture-stopped` gap line, loads the page again, and starts the capture again.
 11. **Find what the reader misses.** Each gap line has a reason code and a message for people. The message starts with a fixed text for its reason. It names fields and addresses only, never a value from the body.
@@ -166,7 +170,7 @@ Do one scenario at a time. The manager reviews the change after each item.
 | # | Work | Scenarios |
 |---|---|---|
 | 0 | Done on 30 November 2026. See "What ChatGPT sends". | None |
-| 0b | A second short traffic sample, with no code. Find the field of `GET /backend-api/me` that has the email. Send a prompt that makes ChatGPT use a tool, for example web search. Find how the tool call and the tool response appear in the stream. Add fixtures, and update "What ChatGPT sends". | None |
+| 0b | Done on 1 December 2026. See "What ChatGPT sends". | None |
 | 1 | Add `electron` (also to `trustedDependencies`) and `playwright`. Make `VendorWindow` with the window defaults, the test site, the Playwright driver, and `bun run app`, which starts the app with plain Electron. Move CI to `macos-latest`. Then a person signs in to chatgpt.com in the app. They write two answers in this plan: does sign-in work with Electron's default user agent, and which hosts does it use? Do not hide that the app is Electron. | The app opens the AI product |
 | 2 | Use the persistent storage partition. | The app keeps the sign-in state after a restart |
 | 3 | Make `NetworkTap`, `ChatGptReader` and `EventLog` for the prompt and response lines, with the user, the thread ID and the time. The interface test of `EventLog` also checks the examples in the log structure. | A prompt and its answer are recorded as two linked lines |
@@ -213,7 +217,7 @@ A person does these steps on macOS. Start the app with `bun run app` and a new d
 | `streamResourceContent` is experimental, so a new Chromium can change it. | The interface test of `NetworkTap` fails when this occurs. Run it for each Electron update. |
 | The upload listener cannot read the content. Electron had a crash with blob uploads and `webRequest` listeners, fixed in October 2026. | The file-upload line has no SHA-256, and its `contentGap` says why. |
 | A large file can go in more than one `PUT`. Item 0 saw only a 2 KB file. | The live run uploads a file larger than 20 MB. If it uses more than one `PUT`, item 6 adds the parts before the hash. |
-| The form of tool calls in the stream is not known yet. | Item 0b samples it before item 5. If the stream does not show tool calls, item 5 records only what it shows, and the plan says so. |
+| ChatGPT does not send the input of its own tools, such as web search, and no ID links a tool response to its call. | The tool-call line has no input and no call ID. The log structure says so. |
 | ChatGPT changes its requests. | Gap lines with the reasons `unknown-request`, `unreadable-request` and `unreadable-response` show it (rule 11). Later, the reading rules become signed data, as "Updates of the app" in the brief says. |
 | ChatGPT moves the requests to a worker. The tap does not see them, and no gap shows it. | The live run checks that prompt and response lines appear. Then attach to workers with `Target.setAutoAttach`. |
 | ChatGPT's bot checks refuse the app. | Only the `Network` domain, and no page scripts. The live run checks this, because Playwright changes what the page sees in CI. |
@@ -240,6 +244,7 @@ On 1 December 2026, before any code:
 | Each line has the employee in charge (`user`), the time with milliseconds, and the thread ID. | The owner asked for these, so that lines link to their thread and show their order. |
 | New error lines, with a category. | The owner asked to record network and sign-in errors. |
 | Each gap line has a message for people, which says what the app could not read. Three reasons replace `unreadable-request` alone: `unknown-request`, `unreadable-request` and `unreadable-response`. New scenario for an answer that the app cannot read. | The owner asked for a specific error on each gap line. Version 4 had no gap for a changed answer stream. |
+| Item 0b: the user comes from `email` in `GET /backend-api/me`. A tool call is an assistant message to a tool, with no input for web search. A tool response is a message from `role: "tool"`. The answer is the assistant message on the `final` channel. | Item 0b sampled the account and a web search. |
 | New attachment line: the files of a prompt, as a JSON array. The prompt line no longer lists files, and it has the message ID. | The owner asked for attachments as their own line. A JSON array keeps a file name with a comma whole. |
 | A stopped answer gives an error line with the category `user-stopped`. The response line no longer has `incompleteReason`. | The owner asked to record a stop as an error. The page's stop request shows it, so the app does not guess. |
 | New scenarios for tool calls and for errors. The first scenario of a prompt now checks the user, the thread ID and the order. | The new lines need checks. |

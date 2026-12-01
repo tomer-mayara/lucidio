@@ -58,14 +58,15 @@ Feature: Browser capture in the Lucidio app
 
   @wip
   Scenario: A tool call and the tool response are recorded as separate lines
-    Given the employee sent the prompt "What is the weather in Paris?"
-    When the AI product calls the tool "web.search" with the input "weather Paris"
-    And the tool responds "Sunny, 18 degrees"
-    And the AI product answers "It is sunny in Paris."
+    Given the employee sent the prompt "What is the weather in Paris?" with web search on
+    When the AI product calls the tool "web.run"
+    And the tool responds "Paris: cloudy, 7 degrees"
+    And the AI product thinks, and then answers "It is cloudy in Paris."
     Then the event log has a prompt line, a tool-call line, a tool-response line and a response line, in this order
     And the four lines have the same thread ID
-    And the tool-call line names the tool "web.search" and has the input "weather Paris"
-    And the tool-response line has the output "Sunny, 18 degrees"
+    And the tool-call line names the tool "web.run"
+    And the tool-response line has the output "Paris: cloudy, 7 degrees"
+    And the event log has only one response line
 
   @wip
   Scenario: An attached file is recorded when it is uploaded

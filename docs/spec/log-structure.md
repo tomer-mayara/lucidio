@@ -66,7 +66,7 @@ The employee sends text to the AI product. The time is when the browser sent the
 |---|---|---|---|
 | `threadId` | string | Always | The conversation. |
 | `model` | string | When the request names it | The model that the request names, for example `"gpt-6-2"`. |
-| `text` | string | When there is text | The text that the employee sent. It is absent when the employee asks for a new answer to the same prompt. |
+| `text` | string | When there is text | The text that the employee sent. It is absent when the employee asks for a new answer to the same prompt. When the employee turns on web search, the text starts with `@Web search `. |
 | `messageId` | string | When the request has a message | The AI product's ID of the prompt's message. The `attachment` line of this prompt has the same `messageId`. |
 
 ```json
@@ -117,12 +117,12 @@ The AI agent calls a tool while it answers, for example a web search. The time i
 | Field | Type | Present | Meaning |
 |---|---|---|---|
 | `threadId` | string | Always | The conversation. |
-| `callId` | string | When the AI product gives one | The ID that links the call to its `tool-response` line. |
-| `tool` | string | Always | The name of the tool, as the AI product gives it. |
-| `input` | string | When there is input | The input of the call, as text. |
+| `callId` | string | When the AI product gives one | The ID that links the call to its `tool-response` line. ChatGPT gives none. |
+| `tool` | string | Always | The name of the tool, as the AI product gives it. ChatGPT's web search is `web.run`. |
+| `input` | string | When the AI product sends it | The input of the call, as text. ChatGPT does not send the input of its web search. |
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","vendor":"chatgpt","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","callId":"call_1","tool":"web.search","input":"weather Paris"}
+{"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","vendor":"chatgpt","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
 ```
 
 ### tool-response
@@ -132,12 +132,12 @@ A tool gives its result to the AI agent. The time is when the result came.
 | Field | Type | Present | Meaning |
 |---|---|---|---|
 | `threadId` | string | Always | The conversation. |
-| `callId` | string | When the AI product gives one | The ID of the `tool-call` line. |
+| `callId` | string | When the AI product gives one | The ID of the `tool-call` line. ChatGPT gives none. Then link the lines by thread and time. |
 | `tool` | string | Always | The name of the tool. |
 | `output` | string | When there is output | The result of the tool, as text. |
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","vendor":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","callId":"call_1","tool":"web.search","output":"Sunny, 18 degrees"}
+{"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","vendor":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"Paris, France: cloudy, 7 °C (45 °F)."}
 ```
 
 ### file-upload
@@ -224,10 +224,10 @@ To see one conversation, select the lines with its `threadId`, and sort them by 
 This example shows one prompt that made the AI agent do a web search:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:03:07.412Z","vendor":"chatgpt","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222201","model":"gpt-6-2","text":"What is the weather in Paris?"}
-{"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","vendor":"chatgpt","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","callId":"call_1","tool":"web.search","input":"weather Paris"}
-{"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","vendor":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","callId":"call_1","tool":"web.search","output":"Sunny, 18 degrees"}
-{"formatVersion":1,"time":"2026-12-01T14:03:10.877Z","vendor":"chatgpt","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"It is sunny in Paris, about 18 degrees.","complete":true}
+{"formatVersion":1,"time":"2026-12-01T14:03:07.412Z","vendor":"chatgpt","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222201","model":"gpt-6-2","text":"@Web search What is the weather in Paris?"}
+{"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","vendor":"chatgpt","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
+{"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","vendor":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"Paris, France: cloudy, 7 °C (45 °F)."}
+{"formatVersion":1,"time":"2026-12-01T14:03:10.877Z","vendor":"chatgpt","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"Paris, France, is currently cloudy with a temperature of 45°F (7°C).","complete":true}
 ```
 
 This example shows an answer that the employee stopped:
@@ -253,6 +253,8 @@ The log does contain conversation text: prompts, answers, and the inputs and out
 - The app reads only ChatGPT, in its Chat mode.
 - The `user` is the email of the AI product account. A later version gets it from the employee's sign-in to the Lucidio app.
 - The app sees a tool call only when the AI product shows it in its answer. Tools that the AI product runs fully in its own cloud can be missing.
+- ChatGPT does not send the input of its web search, and no ID links a tool response to its call. Then a `tool-call` line has no `input` and no `callId`. Link the tool lines by thread and time.
+- The log does not record the model's hidden reasoning. ChatGPT sends it in the stream, but it is not the answer.
 - The `time` comes from the laptop's clock. If that clock is wrong, all times on that laptop are wrong by the same amount.
 - The app records only. It does not block an action.
 
