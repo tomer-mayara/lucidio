@@ -138,7 +138,7 @@ Pin exact versions. Add no other package.
 
 Node and Bun cannot run tests that use Electron. Name these tests `*.electron-test.ts`. A new script, `bun run test:electron`, runs them with `node:test` in Electron's main process. Add the script to `bun run test`, and add the files to the `entry` list in `knip.json`.
 
-CI runs the check job on `ubuntu-latest`, under a virtual display (`xvfb-run`). Ubuntu 24.04 blocks the user namespaces that Electron's sandbox uses, so the CI machine allows them with a `sysctl` setting. The app and the tests do not change for Linux. On 1 December 2026, macOS runners had no free capacity, and a job waited 15 minutes and was cancelled. The live run (item 11) covers macOS.
+CI runs the check job on `ubuntu-latest`, under a virtual display (`xvfb-run`). Ubuntu 24.04 and later block the user namespaces that Electron's sandbox uses, so the CI machine allows them with a `sysctl` setting. On 1 December 2026, `ubuntu-latest` was Ubuntu 26.04. The app and the tests do not change for Linux. On 1 December 2026, macOS runners had no free capacity, and a job waited 15 minutes and was cancelled. The live run (item 11) covers macOS.
 
 The shared step `.github/actions/prepare-linux-electron` prepares Linux for both workflows. A second workflow, `electron-linux.yml`, checks the Linux parts by name: the virtual display, the sandbox setting, the Linux build of Electron, and the Electron tests with the sandbox on. It runs when a pull request changes these parts, and a person can also start it by hand.
 

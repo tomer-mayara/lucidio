@@ -16,7 +16,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      # Electron needs a display (Xvfb) and, on Ubuntu 24.04, the user
+      # Electron needs a display (Xvfb) and, on Ubuntu 24.04 and later, the user
       # namespaces of its sandbox. The workflow electron-linux.yml checks both.
       - uses: ./.github/actions/prepare-linux-electron
       - run: bun install --frozen-lockfile
