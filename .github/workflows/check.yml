@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   check:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -16,5 +16,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
+      # Electron needs a display (Xvfb). Ubuntu 24.04 blocks the user
+      # namespaces that Electron's sandbox uses, so this CI machine allows them.
+      - name: Prepare Linux for Electron
+        run: |
+          command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bun install --frozen-lockfile
-      - run: bun run check
+      - run: xvfb-run -a bun run check

@@ -138,7 +138,7 @@ Pin exact versions. Add no other package.
 
 Node and Bun cannot run tests that use Electron. Name these tests `*.electron-test.ts`. A new script, `bun run test:electron`, runs them with `node:test` in Electron's main process. Add the script to `bun run test`, and add the files to the `entry` list in `knip.json`.
 
-CI runs the check job on `macos-latest`. It has a display, and it is the system of the manual steps. For a private repository, a macOS minute counts as ten Linux minutes. The job is short.
+CI runs the check job on `ubuntu-latest`, under a virtual display (`xvfb-run`). Ubuntu 24.04 blocks the user namespaces that Electron's sandbox uses, so the CI machine allows them with a `sysctl` setting. The app and the tests do not change for Linux. On 1 December 2026, macOS runners had no free capacity, and a job waited 15 minutes and was cancelled. The live run (item 11) covers macOS.
 
 ## Order of work
 
@@ -148,7 +148,7 @@ Do one scenario at a time. The manager reviews the change after each item.
 |---|---|---|
 | 0 | Done on 30 November 2026: the first traffic sample. | None |
 | 0b | Done on 1 December 2026: the account email and a web search. | None |
-| 1 | Add `electron` and `playwright`. Electron 45 downloads its binary with its `install-electron` command, which the root `postinstall` script runs. Make `VendorWindow` with the window defaults, the test site, the Playwright driver, and `bun run app`, which starts the app with plain Electron. Move CI to `macos-latest`. Then a person signs in to chatgpt.com in the app. They write two answers in this plan: does sign-in work with Electron's default user agent, and which hosts does it use? Do not hide that the app is Electron. | The app opens the AI product |
+| 1 | Add `electron` and `playwright`. Electron 45 downloads its binary with its `install-electron` command, which the root `postinstall` script runs. Make `VendorWindow` with the window defaults, the test site, the Playwright driver, and `bun run app`, which starts the app with plain Electron. Run CI on Linux, with a virtual display. Then a person signs in to chatgpt.com in the app. They write two answers in this plan: does sign-in work with Electron's default user agent, and which hosts does it use? Do not hide that the app is Electron. | The app opens the AI product |
 | 2 | Use the persistent storage partition. | The app keeps the sign-in state after a restart |
 | 3 | Make `NetworkTap`, `ChatGptReader` and `EventLog` for the prompt and response lines, with the user, the thread ID, the time and `seq`. | A prompt and its answer are recorded as two linked lines |
 | 4 | Read stopped answers. | A stopped answer is recorded with a user-stopped error. A stop after the end of the answer is not an error. |
@@ -234,6 +234,7 @@ On 1 December 2026, before any code:
 | The log file has a fixed path and mode `0600`. The log structure says what the log can contain. | A customer must know where the file is, and that typed secrets can be in it. |
 | The live run checks Copy, gap lines, tokens and the workspace. The Copy permission is allowed. | The review found these gaps. |
 | This plan links to the log structure and to the fixtures README, and does not repeat them. | Three copies of the line format did not agree. |
+| CI runs on Linux with a virtual display, not on macOS. | GitHub's macOS runners had no free capacity, so CI did not run. |
 
 ## Sources
 
