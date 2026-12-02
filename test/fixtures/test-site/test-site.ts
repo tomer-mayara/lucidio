@@ -57,6 +57,11 @@ export class TestSite {
     return new URL(path, this.url);
   }
 
+  /** Resolves when the site has the first account request, `GET /backend-api/me`. */
+  accountRequested(): Promise<void> {
+    return this.backend.accountRequested();
+  }
+
   /**
    * Answers the next prompt with `text`, as a stream, and waits for the
    * prompt if it has not come yet. Resolves with the event stream that the

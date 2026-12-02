@@ -23,10 +23,31 @@ const settings = LaunchSettings.read(app.isPackaged, process.env);
 app.setPath("userData", settings.dataFolder ?? join(app.getPath("appData"), app.getName()));
 app.on("window-all-closed", () => app.quit());
 
+/**
+ * Starts the capture, which reads the traffic: tap, then reader, then event
+ * log. The tap attaches to a blank page, before the AI product loads, so that
+ * it sees the first requests. If the capture cannot start, the page still
+ * opens. The event log stays open while the app runs. It writes each line at
+ * once.
+ */
+async function startCapture(vendorWindow: VendorWindow): Promise<void> {
+  try {
+    const eventLog = EventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), EventLog.fileName));
+    const reader = new ChatGptReader(settings.productUrl, eventLog);
+    const tap = new NetworkTap(vendorWindow.webContents.debugger, reader, (error) => {
+      console.error("Lucidio could not read the network traffic.", error);
+    });
+    await vendorWindow.loadBlank();
+    await tap.attach();
+  } catch (error) {
+    console.error("Lucidio could not start the capture.", error);
+  }
+}
+
 // Do not use a top-level await here. Electron emits "ready" only after this module has run.
 app
   .whenReady()
-  .then(() => {
+  .then(async () => {
     const vendorWindow = new VendorWindow({
       product: settings.productUrl,
       signInHosts: chatGptSignInHosts,
@@ -36,21 +57,8 @@ app
       externalLinks: new DefaultBrowser(),
       log: settings.development ? (message) => console.error(message) : undefined,
     });
-    // The capture reads the traffic: tap, then reader, then event log. The tap
-    // attaches before the first page load, so that it sees the first requests.
-    // If the capture cannot start, the page still opens. The event log stays
-    // open while the app runs. It writes each line at once.
-    try {
-      const eventLog = EventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), EventLog.fileName));
-      const reader = new ChatGptReader(settings.productUrl, eventLog);
-      const tap = new NetworkTap(vendorWindow.webContents.debugger, reader, (error) => {
-        console.error("Lucidio could not read the network traffic.", error);
-      });
-      tap.attach();
-    } catch (error) {
-      console.error("Lucidio could not start the capture.", error);
-    }
-    return vendorWindow.load();
+    await startCapture(vendorWindow);
+    await vendorWindow.load();
   })
   .catch((error: unknown) => {
     console.error("Lucidio could not open the AI product.", error);

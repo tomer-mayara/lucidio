@@ -9,6 +9,13 @@ import { RecordingNetworkReader } from "./recording-network-reader.ts";
 import { ChatBackend } from "./test-site/chat-backend.ts";
 import { TestSite } from "./test-site/test-site.ts";
 
+export interface NetworkTapHarnessOptions {
+  /** Holds `Network.enable` until this promise resolves, as a browser that is slow to enable the domain. */
+  readonly holdEnable?: (site: TestSite) => Promise<void>;
+  /** The longest wait for `Network.enable`, in ms. */
+  readonly enableTimeLimit?: number;
+}
+
 /**
  * A NetworkTap on a VendorWindow that shows the test site. Runs only in
  * Electron. The tap reads the real debugger of the page through a probe. The
@@ -24,7 +31,10 @@ export class NetworkTapHarness {
   private readonly window: VendorWindow;
   private readonly tap: NetworkTap;
 
-  private constructor(readonly site: TestSite) {
+  private constructor(
+    readonly site: TestSite,
+    enableTimeLimit: number | undefined,
+  ) {
     this.window = new VendorWindow({
       product: site.url,
       signInHosts: [],
@@ -36,14 +46,20 @@ export class NetworkTapHarness {
       `POST ${ChatBackend.conversationPath}`,
       `GET ${ChatBackend.accountPath}`,
     ]);
-    this.tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error));
+    this.tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), enableTimeLimit);
   }
 
-  /** Attaches the tap, and then loads the start page. The window closes when the test ends. */
-  static async open(t: TestContext): Promise<NetworkTapHarness> {
-    const harness = new NetworkTapHarness(await TestSite.start({ account: NetworkTapHarness.account }));
+  /**
+   * Loads a blank page, attaches the tap, and then loads the start page, as
+   * the app does. The window closes when the test ends.
+   */
+  static async open(t: TestContext, options: NetworkTapHarnessOptions = {}): Promise<NetworkTapHarness> {
+    const site = await TestSite.start({ account: NetworkTapHarness.account });
+    const harness = new NetworkTapHarness(site, options.enableTimeLimit);
     t.after(() => harness.close());
-    harness.tap.attach();
+    if (options.holdEnable !== undefined) harness.probe.hold("Network.enable", options.holdEnable(site));
+    await harness.window.loadBlank();
+    await harness.tap.attach();
     await harness.window.load();
     return harness;
   }

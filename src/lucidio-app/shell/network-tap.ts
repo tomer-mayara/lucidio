@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { Debugger } from "electron";
 import { JsonObject } from "../capture/json-object.ts";
 import type { NetworkEvent, NetworkReader } from "../capture/network-event.ts";
@@ -60,6 +61,9 @@ class TappedRequest {
  * reports each failure to `reportError`.
  */
 export class NetworkTap {
+  /** The longest wait for `Network.enable`, in ms. */
+  static readonly enableTimeLimit = 5000;
+
   private readonly requests = new Map<string, TappedRequest>();
   private queue: Promise<void> = Promise.resolve();
 
@@ -67,18 +71,28 @@ export class NetworkTap {
     private readonly session: Debugger,
     private readonly reader: NetworkReader,
     private readonly reportError: (error: unknown) => void,
+    private readonly enableTimeLimit = NetworkTap.enableTimeLimit,
   ) {}
 
   /**
-   * Attaches to the page, and enables the `Network` domain. Call it before
-   * the first page load, so that the tap sees the first requests. Do not
-   * wait for the page to load first: Chromium enables the domain only when
-   * the page starts to load.
+   * Attaches to the page, and enables the `Network` domain. Resolves when the
+   * domain is on. Then load the AI product, so that the tap sees its first
+   * requests.
+   *
+   * The page must have a document first, for example `about:blank`. Without
+   * one, Chromium keeps the command until a page starts to load, and the
+   * first requests of that page can come before the domain is on.
+   *
+   * If the command fails, or does not end in `enableTimeLimit` ms, it reports
+   * the error and resolves, so that the AI product still loads.
    */
-  attach(): void {
+  async attach(): Promise<void> {
     this.session.attach();
     this.session.on("message", (_event, method: string, params: unknown) => this.enqueue(method, params));
-    this.session.sendCommand("Network.enable").catch((error: unknown) => this.reportError(error));
+    const late = Symbol("late");
+    const enabled = this.session.sendCommand("Network.enable").catch((error: unknown) => this.reportError(error));
+    const result = await Promise.race([enabled, delay(this.enableTimeLimit, late, { ref: false })]);
+    if (result === late) this.reportError(new Error(`Network.enable did not end in ${this.enableTimeLimit} ms.`));
   }
 
   private enqueue(method: string, params: unknown): void {

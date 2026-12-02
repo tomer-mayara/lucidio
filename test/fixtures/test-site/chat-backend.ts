@@ -36,6 +36,7 @@ export class ChatBackend {
   private static readonly eventPause = 5;
 
   private readonly waiting: WaitingPrompt[] = [];
+  private readonly firstAccountRequest = Promise.withResolvers<void>();
 
   constructor(
     /** The email of the account, when the employee is signed in. */
@@ -45,6 +46,7 @@ export class ChatBackend {
   /** Handles a request to a backend path. Returns false for another path. */
   handle(request: IncomingMessage, response: ServerResponse, path: string, signedIn: boolean): boolean {
     if (request.method === "GET" && path === ChatBackend.accountPath) {
+      this.firstAccountRequest.resolve();
       this.sendAccount(response, signedIn);
       return true;
     }
@@ -53,6 +55,11 @@ export class ChatBackend {
       return true;
     }
     return false;
+  }
+
+  /** Resolves when the backend has the first account request. */
+  accountRequested(): Promise<void> {
+    return this.firstAccountRequest.promise;
   }
 
   /**

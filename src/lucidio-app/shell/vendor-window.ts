@@ -79,6 +79,14 @@ export class VendorWindow {
     return this.view.webContents;
   }
 
+  /**
+   * Loads an empty page, `about:blank`. Then the page has a document, and
+   * the debugger can enable a domain before the AI product loads.
+   */
+  async loadBlank(): Promise<void> {
+    await this.view.webContents.loadURL("about:blank");
+  }
+
   /** Loads the start page of the AI product. Rejects when the page does not load. */
   async load(): Promise<void> {
     await this.view.webContents.loadURL(this.options.product.href);

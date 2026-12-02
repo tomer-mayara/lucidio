@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { NetworkEvent } from "../../src/lucidio-app/capture/network-event.ts";
 import { NetworkTapHarness } from "../fixtures/network-tap-harness.ts";
 import { RecordingNetworkReader } from "../fixtures/recording-network-reader.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
+import { TestSite } from "../fixtures/test-site/test-site.ts";
 
 const conversation = ChatBackend.conversationPath;
 const account = ChatBackend.accountPath;
@@ -33,6 +35,28 @@ test("reads the requests of the first page load, because it attaches before the 
   assert.deepEqual(response?.kind === "response" && [response.status, response.contentType], [200, "application/json"]);
   assert.match(RecordingNetworkReader.body(request), /^\{"object":"","id":"ua-TEST\w+","name":"","email":""/);
   assert.deepEqual(harness.errors, []);
+});
+
+test("loads the start page only when the Network domain is on, so that it reads the first requests", async (t) => {
+  // The browser enables the domain late: when the site has the first request, or after 500 ms.
+  const harness = await NetworkTapHarness.open(t, {
+    holdEnable: (site) => Promise.race([site.accountRequested(), delay(500)]),
+  });
+
+  const request = await harness.reader.waitForEnd(account);
+
+  assert.equal(request.events[0]?.kind, "request");
+  assert.deepEqual(harness.errors, []);
+});
+
+test("loads the start page also when the Network domain does not start in time, and reports it", async (t) => {
+  const harness = await NetworkTapHarness.open(t, { holdEnable: () => new Promise(() => {}), enableTimeLimit: 200 });
+
+  assert.equal(await harness.runInPage("document.title"), TestSite.startPageTitle);
+  assert.deepEqual(
+    harness.errors.map((error) => String(error)),
+    ["Error: Network.enable did not end in 200 ms."],
+  );
 });
 
 test("gives the body of a request, and its address with no query", async (t) => {
