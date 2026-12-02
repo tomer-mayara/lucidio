@@ -1,0 +1,37 @@
+event: delta_encoding
+data: "v1"
+
+data: {"type":"resume_conversation_token","kind":"topic","token":"FAKE.RESUME.TOKEN","conversation_id":"11111111-1111-4111-8111-111111111111"}
+
+data: {"type":"input_message","input_message":{"id":"22222222-2222-4222-8222-222222222202","author":{"role":"user","name":null,"metadata":{}},"channel":null,"content":{"content_type":"text","parts":["Lucidio capture test 2. Reply with exactly: OK2"]},"create_time":1796100000.0,"end_turn":null,"metadata":{},"recipient":"all","status":null,"update_time":null,"weight":1.0},"conversation_id":"11111111-1111-4111-8111-111111111111"}
+
+event: delta
+data: {"p":"","o":"add","v":{"message":{"id":"44444444-4444-4444-8444-444444444402","author":{"role":"system","name":null,"metadata":{}},"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0.0,"metadata":{},"recipient":"all","channel":null},"conversation_id":"11111111-1111-4111-8111-111111111111","error":null},"c":0}
+
+event: delta
+data: {"v":{"message":{"id":"33333333-3333-4333-8333-333333333302","author":{"role":"assistant","name":null,"metadata":{}},"create_time":1796100001.0,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"in_progress","end_turn":null,"weight":1.0,"metadata":{},"recipient":"all","channel":"final"},"conversation_id":"11111111-1111-4111-8111-111111111111","error":null},"c":1}
+
+data: {"type":"message_marker","conversation_id":"11111111-1111-4111-8111-111111111111","message_id":"33333333-3333-4333-8333-333333333302","marker":"user_visible_token","event":"first"}
+
+data: {"type":"message_marker","conversation_id":"11111111-1111-4111-8111-111111111111","message_id":"33333333-3333-4333-8333-333333333302","marker":"final_channel_token","event":"first"}
+
+event: delta
+data: {"o":"patch","v":[{"p":"/message/content/parts/0","o":"append","v":"OK"}]}
+
+event: delta
+data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"2"},{"p":"/message/end_turn","o":"replace","v":null}]}
+
+event: delta
+data: {"v":[{"p":"/message/status","o":"replace","v":"finished_successfully"},{"p":"/message/end_turn","o":"replace","v":true},{"p":"/message/metadata","o":"append","v":{"finish_details":{"type":"stop"},"is_complete":true}}]}
+
+data: {"type":"message_marker","conversation_id":"11111111-1111-4111-8111-111111111111","message_id":"33333333-3333-4333-8333-333333333302","marker":"last_token","event":"last"}
+
+event: delta
+data: {"p":"/message/metadata/conversation_followup_suggestions_eligible","o":"replace","v":true}
+
+data: {"type":"message_stream_complete","conversation_id":"11111111-1111-4111-8111-111111111111"}
+
+data: {"type":"conversation_detail_metadata","banner_info":null,"blocked_features":[],"model_limits":[],"default_model_slug":"gpt-6-2"}
+
+data: [DONE]
+

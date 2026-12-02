@@ -1,0 +1,257 @@
+# Lucidio app event log: line structure
+
+Draft · Format version 1 · 1 December 2026
+
+This document tells you how to read the event log of the Lucidio app. The app runs on the employee's laptop. It shows the AI products of your company in its own browser. It writes one line to the log for each event that it sees. It records only: it does not block an action.
+
+The first version reads ChatGPT, in its Chat mode.
+
+## Contents
+
+- [The file](#the-file)
+- [Rules for all lines](#rules-for-all-lines)
+- [Fields on each line](#fields-on-each-line)
+- [Line types](#line-types)
+  - [prompt](#prompt)
+  - [attachment](#attachment)
+  - [response](#response)
+  - [tool-call](#tool-call)
+  - [tool-response](#tool-response)
+  - [file-upload](#file-upload)
+  - [error](#error)
+  - [gap](#gap)
+- [How to read a conversation](#how-to-read-a-conversation)
+- [What the log contains](#what-the-log-contains)
+- [Limits of format version 1](#limits-of-format-version-1)
+- [The exact definition](#the-exact-definition)
+
+## The file
+
+- The file is `~/Library/Application Support/Lucidio/event-log.jsonl` on the employee's Mac.
+- Only the employee's macOS account can read and write the file.
+- The format is [JSON Lines](https://jsonlines.org/), in UTF-8. Each line is one JSON object.
+- The app adds lines at the end of the file. It does not change or remove lines. In format version 1, the file only grows.
+- The employee can change or delete the file. Do not use it as proof against the employee.
+
+A later version of the app can also send the lines to your log tools through OpenTelemetry (OTEL).
+
+## Rules for all lines
+
+1. **One event, one line.** Each line has one type. For example, a prompt and its answer are two lines.
+2. **Sort by `time`, and then by `seq`.** This gives the order of the events. The order of the lines in the file can be different. For example, the prompt line of a new conversation waits until the AI product gives the conversation its ID.
+3. **Link the lines.**
+   - All lines of one conversation have the same `threadId`.
+   - A prompt line and its attachment line have the same `messageId`.
+   - A file-upload line and the attachment line that lists the file have the same `fileId`.
+4. **No null values.** An optional field that has no value is absent. It is never `null`.
+5. **No other fields.** A line has only the fields in this document. A later format version can add fields or types, or change a meaning. It then changes `formatVersion`.
+
+## Fields on each line
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `formatVersion` | number | Always | The version of the line format. Now `1`. |
+| `time` | string | Always | When the event occurred, in UTC, with milliseconds. Example: `"2026-12-01T14:03:07.412Z"`. Each line type says which moment this is. |
+| `seq` | number | Always | Goes up by one for each event, in the order of the events. It starts at 1 when the app starts. Use it to order lines that have the same time. |
+| `product` | string | Always | The AI product. Now always `"chatgpt"`. |
+| `user` | string | Always | The email of the employee's account in the AI product. For an action of the AI agent, it is the employee whose agent did the action. The value is `"unknown"` when the app does not know the email yet. |
+| `type` | string | Always | The line type: `prompt`, `attachment`, `response`, `tool-call`, `tool-response`, `file-upload`, `error` or `gap`. |
+| `threadId` | string | Each type says | The AI product's ID of the conversation. |
+
+The thread ID has one special form. A new conversation gets its ID from the AI product. If its first request fails before that, the thread ID is `new:` and the ID of the prompt's message. Example: `"new:22222222-2222-4222-8222-222222222201"`. The prompt line and the error line of that request then have the same thread ID.
+
+## Line types
+
+### prompt
+
+The employee sends text to the AI product. The time is when the browser sent the request.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `threadId` | string | Always | The conversation. |
+| `messageId` | string | When the request has a message | The AI product's ID of the prompt's message. |
+| `model` | string | When the request names it | The model that the request names, for example `"gpt-6-2"`. |
+| `text` | string | When there is text | The text that the employee sent. It is absent when the employee asks for a new answer to the same prompt. When the employee turns on web search, the text starts with `@Web search `. |
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:05:12.031Z","seq":21,"product":"chatgpt","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","model":"gpt-6-2","text":"Compare these files"}
+```
+
+### attachment
+
+The files that one prompt uses. There is one attachment line for each prompt that uses one file or more. A prompt that uses no files has no attachment line. The time is the same as on the prompt line.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `threadId` | string | Always | The conversation. |
+| `messageId` | string | Always | The ID of the prompt's message. The prompt line has the same `messageId`. |
+| `files` | array | Always | The files, in the order of the request. It has one item or more. |
+
+Each item of `files` has these fields:
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `name` | string | Always | The file name. |
+| `fileId` | string | When known | The AI product's ID of the file. The file-upload line of the file has the same `fileId`. |
+
+`files` is a JSON array, not text with commas between the names, because a file name can contain a comma. Log tools can search the items of an array.
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:05:12.031Z","seq":22,"product":"chatgpt","user":"alex@example.com","type":"attachment","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","files":[{"name":"expenses.csv","fileId":"file-AbC123"},{"name":"budget, final.xlsx","fileId":"file-DeF456"}]}
+```
+
+### response
+
+The AI product answers. The time is when the first text of the answer came.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `threadId` | string | Always | The conversation. |
+| `text` | string | Always | The text of the answer that the app received. |
+| `complete` | boolean | Always | `true` when the AI product finished the answer. `false` when the answer did not reach its end. |
+
+When `complete` is `false`, an error line in the same conversation can say why, for example `user-stopped`. When the employee reloads or closes the page during an answer, there is no error line.
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:05:14.270Z","seq":23,"product":"chatgpt","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"expenses.csv has 54 data rows. budget, final.xlsx has 12.","complete":true}
+```
+
+### tool-call
+
+The AI agent calls a tool while it answers, for example a web search. The time is when the call came.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `threadId` | string | Always | The conversation. |
+| `tool` | string | Always | The name of the tool, as the AI product gives it. ChatGPT's web search is `web.run`. |
+| `input` | string | When the AI product sends it | The input of the call. ChatGPT does not send the input of its web search. |
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","seq":12,"product":"chatgpt","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
+```
+
+### tool-response
+
+A tool gives its result to the AI agent. The time is when the result came. One tool call can have more than one tool response. Nothing links a tool response to its call, except the conversation and the order.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `threadId` | string | Always | The conversation. |
+| `tool` | string | Always | The name of the tool. |
+| `output` | string | When there is output | The result of the tool, as text. |
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
+```
+
+### file-upload
+
+A file goes to the AI product. The upload starts when the employee attaches the file, before the employee sends a prompt. Thus a file can go to the AI product also when the employee never sends the prompt. The time is when the browser started to send the file.
+
+A file-upload line has no thread ID, because a new conversation has no ID yet. To find the prompt that uses the file, find its `fileId` in the attachment lines.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `fileId` | string | When known | The AI product's ID of the file. |
+| `name` | string | Always | The file name. |
+| `sizeBytes` | number | Always | The size of the file, in bytes. |
+| `mediaType` | string | When known | The media type, for example `"text/csv"`. |
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:04:51.884Z","seq":18,"product":"chatgpt","user":"alex@example.com","type":"file-upload","fileId":"file-AbC123","name":"expenses.csv","sizeBytes":2048,"mediaType":"text/csv"}
+```
+
+### error
+
+A request did not end normally: the network failed, the AI product's service failed, or the employee stopped the answer. Text that the model writes, for example a refusal, is a response line, not an error line. The time is when the request failed, or when the employee stopped the answer.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `threadId` | string | When known | The conversation of the request. |
+| `category` | string | Always | The kind of error. See the table below. |
+| `endpoint` | string | Always | The method, the origin and the path of the request. It has no query string. |
+| `httpStatus` | number | When the AI product answered with an error | The HTTP status, from 400 to 599. |
+| `detail` | string | When the connection failed | The browser's error text, for example `"net::ERR_CONNECTION_RESET"`. |
+
+| `category` | Meaning |
+|---|---|
+| `auth` | The AI product refused the sign-in or the access, with HTTP status 401 or 403. Example: the sign-in expired. |
+| `rate-limit` | The AI product refused because of too many requests, with HTTP status 429. |
+| `server` | The AI product's service failed, with an HTTP status from 500 to 599. |
+| `network` | The connection failed before an answer came. |
+| `other` | Another HTTP status from 400 to 499. |
+| `user-stopped` | The employee stopped the answer before its end. If the answer was already complete, there is no error line. |
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:07:30.016Z","seq":30,"product":"chatgpt","user":"alex@example.com","type":"error","threadId":"11111111-1111-4111-8111-111111111111","category":"auth","endpoint":"POST https://chatgpt.com/backend-api/f/conversation","httpStatus":401}
+```
+
+### gap
+
+The app knows that it missed something. The page continued as usual, but the log does not show all of it. The app cannot know about all that it misses, so a log with no gap lines can still be incomplete.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `reason` | string | Always | Why the app missed it. See the table below. |
+| `message` | string | Always | What the app could not read, and why, for people. It names field names and URL paths. It never contains a prompt, an answer or another value from the traffic. |
+| `threadId` | string | When known | The conversation. |
+| `endpoint` | string | When there is a request | The method, the origin and the path of the request. It has no query string. |
+
+| `reason` | Meaning |
+|---|---|
+| `unknown-request` | The AI product sent a request to an address that the app does not know, and got a streamed answer. There is no prompt line and no response line for it. |
+| `unreadable-request` | The app knows the address, but the request does not have the expected form. There is no prompt line and no response line for it. |
+| `unreadable-response` | The app read the prompt, but the answer does not have the expected form. There is a prompt line, but no response line. |
+| `capture-stopped` | The app stopped reading for a time, for example because the page crashed. Then it started to read again. Events in that time are not in the log. |
+
+The first three reasons can occur after the AI product changes its site. Many such gap lines in a short time tell you that the app needs an update.
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:09:15.402Z","seq":33,"product":"chatgpt","user":"alex@example.com","type":"gap","reason":"unreadable-request","message":"The body has no messages[0].content.parts.","threadId":"11111111-1111-4111-8111-111111111111","endpoint":"POST https://chatgpt.com/backend-api/f/conversation"}
+```
+
+## How to read a conversation
+
+Select the lines with its `threadId`, and sort them by `time` and then by `seq`.
+
+A prompt that made the AI agent do a web search:
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:03:07.412Z","seq":11,"product":"chatgpt","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222201","model":"gpt-6-2","text":"@Web search What is the weather in Paris?"}
+{"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","seq":12,"product":"chatgpt","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
+{"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
+{"formatVersion":1,"time":"2026-12-01T14:03:10.877Z","seq":14,"product":"chatgpt","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"Paris, France, is currently cloudy with a temperature of 45°F (7°C).","complete":true}
+```
+
+An answer that the employee stopped:
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:06:39.120Z","seq":25,"product":"chatgpt","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222205","model":"gpt-6-2","text":"Write a 3000-word story about a lighthouse keeper."}
+{"formatVersion":1,"time":"2026-12-01T14:06:40.508Z","seq":26,"product":"chatgpt","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"The Last Light of Blackwater Point","complete":false}
+{"formatVersion":1,"time":"2026-12-01T14:06:41.973Z","seq":27,"product":"chatgpt","user":"alex@example.com","type":"error","threadId":"11111111-1111-4111-8111-111111111111","category":"user-stopped","endpoint":"POST https://chatgpt.com/backend-api/f/conversation"}
+```
+
+To find which prompt used a file, find the `fileId` of its file-upload line in the `files` of the attachment lines. The prompt line with the same `messageId` is the prompt.
+
+## What the log contains
+
+The app copies the text of prompts, answers and tool results as it is. This text can contain anything that the employee or the AI product wrote, also passwords or tokens. Protect the log as you protect the conversations themselves.
+
+The app never copies:
+
+- the headers of a request or of an HTTP response, and thus no cookies,
+- the content of a file,
+- the query string of a URL.
+
+## Limits of format version 1
+
+- The app reads only ChatGPT, in its Chat mode.
+- `user` is the email of the ChatGPT account. A personal account and a company account with the same email look the same.
+- The app sees a tool call only when the AI product shows it in its answer. ChatGPT does not send the input of its web search.
+- The log does not record the model's hidden reasoning. ChatGPT sends it, but it is not the answer.
+- The log has no fingerprint (hash) of a file's content.
+- The `time` comes from the laptop's clock. If that clock is wrong, all times on that laptop are wrong by the same amount.
+
+## The exact definition
+
+Each format version has a JSON Schema that defines each field of each line. If this document and the schema do not agree, the schema is correct.

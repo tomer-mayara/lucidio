@@ -5,10 +5,25 @@
       "severity": "error",
       "from": { "path": "^src/" },
       "to": { "path": "^test/" }
+    },
+    {
+      "name": "production-uses-no-dev-packages-except-electron",
+      "comment": "Development packages, for example Playwright, stay in tests. Electron is a development package because the installer bundles it.",
+      "severity": "error",
+      "from": { "path": "^src/" },
+      "to": { "dependencyTypes": ["npm-dev"], "pathNot": "node_modules/electron/" }
+    },
+    {
+      "name": "lucidio-app-capture-is-pure",
+      "comment": "The capture part has no input or output. It imports only its own files.",
+      "severity": "error",
+      "from": { "path": "^src/lucidio-app/capture/" },
+      "to": { "pathNot": "^src/lucidio-app/capture/" }
     }
   ],
   "options": {
     "doNotFollow": { "path": "node_modules" },
-    "tsConfig": { "fileName": "tsconfig.json" }
+    "tsConfig": { "fileName": "tsconfig.json" },
+    "tsPreCompilationDeps": true
   }
 }

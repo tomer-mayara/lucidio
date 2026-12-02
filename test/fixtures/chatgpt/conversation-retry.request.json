@@ -1,0 +1,27 @@
+{
+  "regeneration_source": "retry",
+  "variant_purpose": "retry",
+  "enable_message_followups": true,
+  "conversation_id": "11111111-1111-4111-8111-111111111111",
+  "action": "variant",
+  "model": "gpt-6-2",
+  "parent_message_id": "22222222-2222-4222-8222-222222222205",
+  "timezone": "UTC",
+  "timezone_offset_min": 0,
+  "model_response_contracts": [
+    {
+      "id": "web.mica.v1"
+    }
+  ],
+  "is_do_not_remember": false,
+  "client_contextual_info": {
+    "app_name": "chatgpt.com"
+  },
+  "supported_encodings": [
+    "v1"
+  ],
+  "browser_context": {},
+  "genui_state_snapshots": [],
+  "client_prepare_state": {},
+  "messages": []
+}

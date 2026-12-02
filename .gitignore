@@ -157,3 +157,6 @@ vite.config.ts.timestamp-*
 .nx/migrate-runs
 
 .DS_Store
+
+# Network traffic samples (HAR) can contain tokens and personal data.
+*.har

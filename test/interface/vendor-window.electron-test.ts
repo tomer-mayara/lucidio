@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { TestSite } from "../fixtures/test-site/test-site.ts";
+import { VendorWindowHarness } from "../fixtures/vendor-window-harness.ts";
+
+const blockedPage = "http://blocked.invalid/page";
+
+test("shows the start page of the AI product", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+
+  assert.equal(harness.currentUrl(), harness.site.url.href);
+  assert.equal(harness.window.webContents.getTitle(), TestSite.startPageTitle);
+});
+
+test("refuses a permission request", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+
+  assert.equal(await harness.runInPage("Notification.requestPermission()"), "denied");
+});
+
+test("refuses a permission check", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+
+  assert.equal(await harness.permissionState("geolocation"), "denied");
+});
+
+test("lets the AI product write to the clipboard", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+
+  assert.equal(await harness.permissionState("clipboard-write"), "granted");
+});
+
+test("does not let a sign-in host write to the clipboard", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  await harness.navigate(harness.signInPage);
+
+  assert.equal(await harness.permissionState("clipboard-write"), "denied");
+});
+
+test("refuses a new window and opens its link in the default browser", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+
+  const refused = await harness.runInPage(`window.open(${JSON.stringify(blockedPage)}) === null`);
+
+  assert.equal(refused, true);
+  assert.equal(await harness.opener.firstLink(), blockedPage);
+  assert.deepEqual(harness.opener.links, [blockedPage]);
+  assert.equal(harness.messages.length, 1);
+  assert.match(harness.messages.join("\n"), /blocked\.invalid/);
+});
+
+test("keeps a navigation to another host out of the app, and opens it in the default browser", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+
+  await harness.startNavigation(new URL(blockedPage));
+
+  assert.equal(await harness.opener.firstLink(), blockedPage);
+  assert.equal(harness.currentUrl(), harness.site.url.href);
+  assert.equal(harness.messages.length, 1);
+  assert.match(harness.messages.join("\n"), /blocked\.invalid/);
+});
+
+test("keeps a redirect to another host out of the app, and opens it in the default browser", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const redirect = harness.site.page(`/redirect?to=${encodeURIComponent(blockedPage)}`);
+
+  await harness.startNavigation(redirect);
+
+  assert.equal(await harness.opener.firstLink(), blockedPage);
+  assert.equal(harness.currentUrl(), harness.site.url.href);
+});
+
+test("keeps navigations to the AI product and its sign-in hosts in the app", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const otherPage = harness.site.page("/other");
+
+  await harness.navigate(otherPage);
+  assert.equal(harness.currentUrl(), otherPage.href);
+  await harness.navigate(harness.signInPage);
+  assert.equal(harness.currentUrl(), harness.signInPage.href);
+
+  assert.deepEqual(harness.opener.links, []);
+  assert.deepEqual(harness.messages, []);
+});
+
+test("keeps DevTools closed", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const contents = harness.window.webContents;
+  const opened = once(contents, "devtools-opened").then(() => true);
+
+  contents.openDevTools({ mode: "detach" });
+
+  assert.equal(await Promise.race([opened, delay(1_000, false)]), false);
+  assert.equal(contents.isDevToolsOpened(), false);
+});

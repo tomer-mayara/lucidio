@@ -2,3 +2,5 @@ name: lucidio
 entry: src/index.ts
 tests: test
 boundaries: .dependency-cruiser.json
+components:
+  - src/lucidio-app/component.yaml

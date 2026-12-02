@@ -1,7 +1,9 @@
 {
   "entry": [
+    "src/lucidio-app/shell/main.ts",
     "test/acceptance/**/*.steps.ts",
-    "test/**/*.test.ts"
+    "test/**/*.test.ts",
+    "test/**/*.electron-test.ts"
   ],
   "project": [
     "src/**/*.ts",

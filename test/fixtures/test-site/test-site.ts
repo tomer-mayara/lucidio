@@ -1,0 +1,111 @@
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+
+/**
+ * A local web site that acts as the AI product. It listens on 127.0.0.1, on a
+ * free port. Later work items add the requests and responses of ChatGPT.
+ *
+ * The start page shows the sign-in state. When the employee is signed out, the
+ * start page also has a sign-in button. The sign-in sets a cookie with an
+ * expiry, as the sign-in of ChatGPT does. The browser keeps such a cookie
+ * after a restart, but not a cookie with no expiry.
+ */
+export class TestSite {
+  static readonly startPageTitle = "Test AI product";
+  static readonly startPageText = "Start page of the test AI product";
+  /** The name of the sign-in button on the start page. */
+  static readonly signInButton = "Sign in";
+  /** The status text on the start page when the employee is signed in. */
+  static readonly signedInText = "Signed in";
+  private static readonly signedOutText = "Signed out";
+  private static readonly otherPageTitle = "Other page of the test AI product";
+  /** The sign-in cookie, as the browser sends it back. */
+  private static readonly signInCookie = "test-session=signed-in";
+  /** The sign-in cookie expires after 30 days. */
+  private static readonly signInSeconds = 30 * 24 * 60 * 60;
+
+  private constructor(
+    private readonly server: Server,
+    /** The start page of the site. */
+    readonly url: URL,
+  ) {}
+
+  static async start(): Promise<TestSite> {
+    const server = createServer((request, response) => TestSite.respond(request, response));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+      server.close();
+      throw new Error("The test site did not get a TCP port.");
+    }
+    return new TestSite(server, new URL(`http://127.0.0.1:${address.port}/`));
+  }
+
+  /** The address of a path on this site. */
+  page(path: string): URL {
+    return new URL(path, this.url);
+  }
+
+  async close(): Promise<void> {
+    const closed = once(this.server, "close");
+    this.server.close();
+    this.server.closeAllConnections();
+    await closed;
+  }
+
+  private static respond(request: IncomingMessage, response: ServerResponse): void {
+    const url = new URL(request.url ?? "/", "http://test-site.invalid");
+    switch (url.pathname) {
+      case "/":
+        TestSite.sendStartPage(request, response);
+        return;
+      case "/other":
+        TestSite.sendPage(response, TestSite.otherPageTitle, TestSite.otherPageTitle);
+        return;
+      case "/redirect":
+        TestSite.redirect(response, url.searchParams.get("to"));
+        return;
+      case "/sign-in":
+        TestSite.signIn(response);
+        return;
+      default:
+        response.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found");
+    }
+  }
+
+  /** Sends a redirect to the address in the `to` parameter. */
+  private static redirect(response: ServerResponse, to: string | null): void {
+    if (to === null || !URL.canParse(to)) {
+      response.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("The to parameter must be an address");
+      return;
+    }
+    response.writeHead(302, { location: new URL(to).href }).end();
+  }
+
+  /** Sets the sign-in cookie, and sends the employee back to the start page. */
+  private static signIn(response: ServerResponse): void {
+    response
+      .writeHead(303, {
+        location: "/",
+        "set-cookie": `${TestSite.signInCookie}; Max-Age=${TestSite.signInSeconds}; Path=/; HttpOnly; SameSite=Lax`,
+      })
+      .end();
+  }
+
+  private static sendStartPage(request: IncomingMessage, response: ServerResponse): void {
+    const signedIn = request.headers.cookie?.split("; ").includes(TestSite.signInCookie) === true;
+    const signInState = signedIn
+      ? `<p role="status">${TestSite.signedInText}</p>`
+      : `<p role="status">${TestSite.signedOutText}</p>` +
+        `<form method="post" action="/sign-in"><button>${TestSite.signInButton}</button></form>`;
+    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState);
+  }
+
+  private static sendPage(response: ServerResponse, title: string, heading: string, content = ""): void {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head>` +
+        `<body><h1>${heading}</h1>${content}</body></html>`,
+    );
+  }
+}

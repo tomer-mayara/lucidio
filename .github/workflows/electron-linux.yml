@@ -1,0 +1,75 @@
+name: Electron on Linux
+
+# Checks the Linux parts of CI on purpose: the virtual display, the sandbox
+# setting, the Linux build of Electron, and the Electron tests with the
+# sandbox on. The main check also runs on Linux, but there a broken Linux
+# part shows only as a crash in the middle of `bun run check`.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/actions/prepare-linux-electron/**
+      - .github/workflows/electron-linux.yml
+      - package.json
+      - bun.lock
+      - src/lucidio-app/shell/**
+      - test/electron-test-runner.ts
+      - test/interface/**
+      - test/acceptance/**
+      - test/fixtures/**
+
+permissions:
+  contents: read
+
+jobs:
+  electron-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: ./.github/actions/prepare-linux-electron
+
+      - name: Check the virtual display
+        run: |
+          command -v xvfb-run
+          xvfb-run -a sh -c 'test -n "$DISPLAY" && echo "Xvfb gives DISPLAY=$DISPLAY"'
+
+      - name: Check the sandbox setting
+        run: |
+          value="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
+          echo "kernel.apparmor_restrict_unprivileged_userns=$value"
+          if [ "$value" != "0" ] && [ "$value" != "absent" ]; then
+            echo "::error::Electron's sandbox needs unprivileged user namespaces, but AppArmor blocks them."
+            exit 1
+          fi
+
+      - run: bun install --frozen-lockfile
+
+      - name: Check the Electron binary
+        run: |
+          binary="node_modules/electron/dist/electron"
+          if [ ! -x "$binary" ]; then
+            echo "::error::$binary is missing. The postinstall script must run install-electron."
+            exit 1
+          fi
+          file -L "$binary"
+          if ! file -L "$binary" | grep -q 'ELF 64-bit'; then
+            echo "::error::$binary is not a Linux x64 build."
+            exit 1
+          fi
+
+      - run: bun run build
+
+      # Plain Electron, with no --no-sandbox flag: if the sandbox cannot start,
+      # Electron stops, and this step fails.
+      - name: Electron interface tests, with the sandbox on
+        run: xvfb-run -a bun run test:electron
+
+      - name: Acceptance scenarios
+        run: xvfb-run -a bun run test:acceptance

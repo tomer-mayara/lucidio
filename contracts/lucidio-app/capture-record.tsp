@@ -1,0 +1,238 @@
+import "@typespec/json-schema";
+
+using JsonSchema;
+
+/**
+ * The lines of the Lucidio app's event log. Each line is one JSON object that matches `CaptureRecord`.
+ * docs/spec/log-structure.md describes the lines for users. Change it when you change this file.
+ * The schema checks each field. The app's tests check the rules between fields.
+ */
+@jsonSchema
+namespace Lucidio.App.Capture;
+
+/** The AI products that the app can read. */
+enum Product {
+  chatgpt: "chatgpt",
+}
+
+/** One line of the event log. The `type` property tells which line it is. */
+union CaptureRecord {
+  prompt: Prompt,
+  attachment: Attachment,
+  response: Response,
+  toolCall: ToolCall,
+  toolResponse: ToolResponse,
+  fileUpload: FileUpload,
+  error: RequestError,
+  gap: Gap,
+}
+
+/** Text with one character or more. */
+@minLength(1)
+scalar Text extends string;
+
+/** The AI product's ID of a conversation. */
+@minLength(1)
+scalar ThreadId extends string;
+
+/** The fields of each line. */
+model RecordBase {
+  /** The version of the line format. */
+  formatVersion: 1;
+
+  /** When the event occurred, in UTC, with milliseconds. */
+  @format("date-time")
+  @pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$")
+  time: string;
+
+  /** Goes up by one for each event, in the order of the events. It starts at 1 when the app starts. */
+  @minValue(1)
+  seq: safeint;
+
+  /** The AI product. */
+  product: Product;
+
+  /** The email of the employee's account in the AI product, or "unknown". */
+  user: Text;
+}
+
+/** Text that the employee sent. */
+model Prompt {
+  ...Record<never>;
+  ...RecordBase;
+  type: "prompt";
+  threadId: ThreadId;
+
+  /** The ID of the prompt's message. The attachment line of the prompt has the same ID. */
+  messageId?: Text;
+
+  /** The model that the request names. */
+  `model`?: Text;
+
+  /** The text. Absent when the employee asks for a new answer to the same prompt. */
+  text?: string;
+}
+
+/** The files that one prompt uses. Only for a prompt with one file or more. */
+model Attachment {
+  ...Record<never>;
+  ...RecordBase;
+  type: "attachment";
+  threadId: ThreadId;
+
+  /** The ID of the prompt's message. */
+  messageId: Text;
+
+  /** The files, in the order of the request. */
+  @minItems(1)
+  files: AttachedFile[];
+}
+
+/** One file of an attachment line. */
+model AttachedFile {
+  ...Record<never>;
+
+  /** The file name. */
+  name: Text;
+
+  /** The AI product's ID of the file. The file-upload line has the same ID. */
+  fileId?: Text;
+}
+
+/** The answer of the AI product. */
+model Response {
+  ...Record<never>;
+  ...RecordBase;
+  type: "response";
+  threadId: ThreadId;
+
+  /** The text of the answer that the app received. */
+  text: string;
+
+  /** True when the AI product finished the answer. */
+  complete: boolean;
+}
+
+/** The AI agent calls a tool. */
+model ToolCall {
+  ...Record<never>;
+  ...RecordBase;
+  type: "tool-call";
+  threadId: ThreadId;
+
+  /** The name of the tool. */
+  tool: Text;
+
+  /** The input of the call. Absent when the AI product does not send it. */
+  input?: string;
+}
+
+/** A tool gives its result to the AI agent. */
+model ToolResponse {
+  ...Record<never>;
+  ...RecordBase;
+  type: "tool-response";
+  threadId: ThreadId;
+
+  /** The name of the tool. */
+  tool: Text;
+
+  /** The result of the tool. */
+  output?: string;
+}
+
+/** A file that went to the AI product. It has no thread: its attachment line links it by `fileId`. */
+model FileUpload {
+  ...Record<never>;
+  ...RecordBase;
+  type: "file-upload";
+
+  /** The AI product's ID of the file. */
+  fileId?: Text;
+
+  /** The file name. */
+  name: Text;
+
+  /** The size of the file, in bytes. */
+  @minValue(0)
+  sizeBytes: safeint;
+
+  /** The media type of the file. */
+  mediaType?: Text;
+}
+
+/** What kind of error occurred. */
+enum ErrorCategory {
+  /** The connection failed. */
+  network: "network",
+
+  /** HTTP status 401 or 403. */
+  auth: "auth",
+
+  /** HTTP status 429. */
+  rateLimit: "rate-limit",
+
+  /** HTTP status 500 to 599. */
+  server: "server",
+
+  /** Another HTTP status from 400 to 499. */
+  other: "other",
+
+  /** The employee stopped the answer before its end. */
+  userStopped: "user-stopped",
+}
+
+/** A request did not end normally. */
+model RequestError {
+  ...Record<never>;
+  ...RecordBase;
+  type: "error";
+
+  /** The conversation, if the app knows it. */
+  threadId?: ThreadId;
+
+  category: ErrorCategory;
+
+  /** The method, origin and path of the request, with no query string. */
+  endpoint: Text;
+
+  /** The HTTP status, if the AI product answered with an error. */
+  @minValue(400)
+  @maxValue(599)
+  httpStatus?: int32;
+
+  /** The browser's error text, if the connection failed. */
+  detail?: Text;
+}
+
+/** Why the app wrote a gap line. */
+enum GapReason {
+  /** A request to an address that the app does not know got a streamed answer. */
+  unknownRequest: "unknown-request",
+
+  /** A request to a known address does not have the expected form. */
+  unreadableRequest: "unreadable-request",
+
+  /** The answer stream does not have the expected form. */
+  unreadableResponse: "unreadable-response",
+
+  /** The app stopped reading for a time. */
+  captureStopped: "capture-stopped",
+}
+
+/** Something that the app missed. */
+model Gap {
+  ...Record<never>;
+  ...RecordBase;
+  type: "gap";
+  reason: GapReason;
+
+  /** What the app could not read, and why, for people. It names fields and URL paths, never a value from the traffic. */
+  message: Text;
+
+  /** The conversation, if the app knows it. */
+  threadId?: ThreadId;
+
+  /** The method, origin and path of the request, with no query string. */
+  endpoint?: Text;
+}
