@@ -41,9 +41,9 @@ Feature: Browser capture in the Lucidio app
       | in the conversation stream            |
       | through a WebSocket, after a hand-off |
 
-  @wip
-  Scenario: A stopped answer is recorded with a user-stopped error
-    Given the AI product started to answer the prompt "Write a long story"
+  Scenario Outline: A stopped answer is recorded with a user-stopped error
+    Given the AI product sends its answers <how>
+    And the AI product started to answer the prompt "Write a long story"
     And the AI product sent the first part "Once upon a time"
     When the employee stops the answer
     Then the event log has a prompt line, a response line and an error line, in this order
@@ -51,7 +51,11 @@ Feature: Browser capture in the Lucidio app
     And the response line has the text "Once upon a time" and is not complete
     And the error line has the category "user-stopped"
 
-  @wip
+    Examples:
+      | how                                   |
+      | in the conversation stream            |
+      | through a WebSocket, after a hand-off |
+
   Scenario: A stop after the end of the answer is not an error
     Given the AI product answered the prompt "Hello" with "Hi" and finished the answer
     When the page sends the stop request for that answer

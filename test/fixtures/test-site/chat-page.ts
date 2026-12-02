@@ -16,6 +16,12 @@ import { ChatSocket } from "./chat-socket.ts";
  *   hand-off on the WebSocket. It shows the answer from the stream items of
  *   the topic, and unsubscribes after the `done` message.
  * - It sends the next prompt in the same conversation.
+ * - Its Stop button acts as the Stop button of ChatGPT. When the answer
+ *   stream still runs, the page aborts it. Then the page sends
+ *   `POST /backend-api/stop_conversation` for the conversation. After a
+ *   hand-off, the page unsubscribes after the stream item that interrupts
+ *   the answer. The button also sends the stop request after the end of an
+ *   answer, as when the employee clicks it at the end of the answer.
  */
 export class ChatPage {
   /** The label of the model selector. */
@@ -26,6 +32,8 @@ export class ChatPage {
   static readonly promptLabel = "Prompt";
   /** The name of the button that sends the prompt. */
   static readonly sendButton = "Send";
+  /** The name of the button that stops the answer. */
+  static readonly stopButton = "Stop";
   /** The sign-in token that the page sends in its `authorization` header. It is fake. */
   static readonly accessToken = "FAKE-ACCESS-TOKEN";
   /** The sign-in token that the page sends in its first command on the WebSocket. It is fake. */
@@ -43,6 +51,7 @@ export class ChatPage {
       `<label>${ChatPage.promptLabel} <textarea name="prompt"></textarea></label>` +
       `<button>${ChatPage.sendButton}</button>` +
       `</form>` +
+      `<button type="button" id="stop">${ChatPage.stopButton}</button>` +
       `<p id="${ChatPage.answerId}"></p>` +
       `<script>${ChatPage.script()}</script>`
     );
@@ -52,6 +61,7 @@ export class ChatPage {
     const settings = {
       accountPath: ChatBackend.accountPath,
       conversationPath: ChatBackend.conversationPath,
+      stopPath: ChatBackend.stopPath,
       socketPath: ChatSocket.path,
       authorization: `Bearer ${ChatPage.accessToken}`,
       socketToken: ChatPage.socketToken,
@@ -59,7 +69,8 @@ export class ChatPage {
     };
     return `"use strict";
 const settings = ${JSON.stringify(settings)};
-const chat = { conversationId: undefined, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set() };
+// stream: the AbortController of the last answer stream. interrupted: true when the answer on the topic is interrupted.
+const chat = { conversationId: undefined, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set(), stream: undefined, interrupted: false };
 const answer = document.getElementById(settings.answerId);
 let commandId = 0;
 const socket = openSocket();
@@ -73,6 +84,8 @@ document.getElementById("composer").addEventListener("submit", (event) => {
   const fields = event.currentTarget.elements;
   send(fields.model.value, fields.prompt.value);
 });
+
+document.getElementById("stop").addEventListener("click", () => stop());
 
 function openSocket() {
   const url = new URL(settings.socketPath, location.href);
@@ -122,13 +135,23 @@ async function send(model, text) {
     }],
   };
   const controller = new AbortController();
-  const response = await fetch(settings.conversationPath, {
-    method: "POST",
-    headers: { authorization: settings.authorization, "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify(body),
-    signal: controller.signal,
-  });
-  answer.textContent = "";
+  chat.stream = controller;
+  try {
+    const response = await fetch(settings.conversationPath, {
+      method: "POST",
+      headers: { authorization: settings.authorization, "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    answer.textContent = "";
+    await readStream(response, controller);
+  } catch (error) {
+    // The Stop button aborts the answer stream.
+    if (error.name !== "AbortError") throw error;
+  }
+}
+
+async function readStream(response, controller) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
   for (;;) {
@@ -149,6 +172,21 @@ async function send(model, text) {
   }
 }
 
+/**
+ * As the Stop button of ChatGPT: the page aborts the answer stream if it
+ * still runs, and then sends the stop request for the conversation. After a
+ * hand-off, the page stays on the topic until the item that interrupts the
+ * answer.
+ */
+function stop() {
+  chat.stream?.abort();
+  fetch(settings.stopPath, {
+    method: "POST",
+    headers: { authorization: settings.authorization, "content-type": "application/json" },
+    body: JSON.stringify({ conversation_id: chat.conversationId, exclude_async_types: [] }),
+  }).then((response) => response.json());
+}
+
 /** The data of each complete event of an event stream, and the text after the last complete event. */
 function split(text) {
   const data = [];
@@ -166,8 +204,14 @@ function split(text) {
 /** After a hand-off, the answer comes on a topic of the WebSocket. */
 function subscribe(handoff) {
   chat.topic = handoff.options.find((option) => option.type === "subscribe_ws_topic").topic_id;
+  chat.interrupted = false;
   command({ type: "subscribe", topic_id: chat.topic, offset: "0" });
   command({ type: "presence" });
+}
+
+function unsubscribe() {
+  command({ type: "unsubscribe", topic_id: chat.topic });
+  chat.topic = undefined;
 }
 
 /** Takes the messages of a frame. The reply to the subscribe command has the stream items that came before. */
@@ -182,8 +226,7 @@ function readTopic(message) {
   if (message.type !== "message" || chat.topic === undefined || message.topic_id !== chat.topic) return;
   const item = message.payload.payload;
   if (item.type === "done") {
-    command({ type: "unsubscribe", topic_id: chat.topic });
-    chat.topic = undefined;
+    unsubscribe();
     return;
   }
   if (item.type !== "stream-item" || chat.streamItems.has(item.stream_item_id)) return;
@@ -191,6 +234,8 @@ function readTopic(message) {
   for (const data of split(item.encoded_item).data) {
     if (data !== "[DONE]") read(JSON.parse(data));
   }
+  // As ChatGPT does: no done message comes after the item that interrupts the answer.
+  if (chat.interrupted) unsubscribe();
 }
 
 // Delta encoding v1: an event with no p or no o repeats the one of the event before it.
@@ -208,6 +253,7 @@ function read(event) {
   const changes = Array.isArray(event.v) && delta.o === "patch" ? event.v : [{ p: delta.p, o: delta.o, v: event.v }];
   for (const change of changes) {
     if (change.o === "append" && change.p === "/message/content/parts/0") answer.textContent += change.v;
+    if (change.o === "append" && change.p === "/message/metadata" && change.v?.finish_details?.type === "interrupted") chat.interrupted = true;
   }
 }
 `;

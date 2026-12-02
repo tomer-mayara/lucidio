@@ -13,7 +13,11 @@ interface WaitingPrompt {
 }
 
 export interface AnswerOptions {
-  /** When given, the answer stops after its first text until this promise resolves. */
+  /**
+   * When given, the answer stops after its first text until this promise
+   * resolves. If the employee stops the answer before, the backend does not
+   * send the rest.
+   */
   readonly rest?: Promise<void>;
 }
 
@@ -22,6 +26,9 @@ export interface AnswerOptions {
  * topic of the WebSocket after a hand-off in the conversation stream.
  */
 export type AnswerDelivery = "conversation-stream" | "handoff";
+
+/** The text of an answer in three pieces: see `ChatBackend.answerEvents()`. */
+type AnswerText = readonly [string, string, string];
 
 /** The events of an answer stream. The first part ends with the first text of the answer. */
 interface AnswerEvents {
@@ -42,10 +49,17 @@ interface AnswerEvents {
  * - After `sendAnswers("handoff")`, the conversation stream has a hand-off.
  *   Then the answer comes on a topic of the WebSocket, as ChatGPT did on
  *   2 December 2026.
+ * - `POST /backend-api/stop_conversation` names a conversation. The backend
+ *   sends no more text of the answer of that conversation. After a
+ *   hand-off, it sends the last item of a stopped answer, as in
+ *   conversation-handoff-stopped.frames.json.
  */
 export class ChatBackend {
   static readonly accountPath = "/backend-api/me";
   static readonly conversationPath = "/backend-api/f/conversation";
+  static readonly stopPath = "/backend-api/stop_conversation";
+  /** The JSON body of the response to a stop request. */
+  static readonly stopResponse = { status: "ok", last_message_id: null };
   /** The resume token in each answer stream. ChatGPT sends a real token here. */
   private static readonly resumeToken = "FAKE.RESUME.TOKEN";
   /** The pause between two events of an answer stream, so that the answer comes in pieces. */
@@ -54,6 +68,9 @@ export class ChatBackend {
 
   private readonly waiting: WaitingPrompt[] = [];
   private readonly firstAccountRequest = Promise.withResolvers<void>();
+  private readonly firstStopRequest = Promise.withResolvers<void>();
+  /** The stop of the answer that the backend sends now, for each conversation. A stop request resolves it. */
+  private readonly stops = new Map<string, PromiseWithResolvers<void>>();
   private delivery: AnswerDelivery = "conversation-stream";
 
   constructor(
@@ -74,12 +91,21 @@ export class ChatBackend {
       this.receivePrompt(request, response).catch(() => response.destroy());
       return true;
     }
+    if (request.method === "POST" && path === ChatBackend.stopPath) {
+      this.receiveStop(request, response).catch(() => response.destroy());
+      return true;
+    }
     return false;
   }
 
   /** Resolves when the backend has the first account request. */
   accountRequested(): Promise<void> {
     return this.firstAccountRequest.promise;
+  }
+
+  /** Resolves when the backend has answered the first stop request. */
+  stopRequested(): Promise<void> {
+    return this.firstStopRequest.promise;
   }
 
   /** Sets how the backend sends the next answers. The default is in the conversation stream. */
@@ -92,16 +118,40 @@ export class ChatBackend {
    * not come yet. Resolves with the conversation stream that the backend
    * sent.
    */
-  async answer(text: string, options: AnswerOptions = {}): Promise<string> {
+  answer(text: string, options: AnswerOptions = {}): Promise<string> {
+    return this.sendAnswer(ChatBackend.thirds(text), options.rest ?? Promise.resolve());
+  }
+
+  /**
+   * Starts to answer the next prompt, and waits for the prompt if it has not
+   * come yet. The backend sends the answer up to its first text,
+   * `firstPart`, and then nothing more until the employee stops the answer.
+   * Resolves with the conversation stream that the backend sent, when the
+   * answer has ended.
+   */
+  startAnswer(firstPart: string): Promise<string> {
+    // The rest does not come. Only the stop of the employee ends this answer.
+    return this.sendAnswer([firstPart, "", ""], new Promise(() => {}));
+  }
+
+  /** Sends the answer to the next prompt. After its first text, it waits for `rest`, or for the stop of the employee. */
+  private async sendAnswer(text: AnswerText, rest: Promise<void>): Promise<string> {
     const prompt = await Poll.until("prompt that the AI product received", () => this.waiting.shift());
     const answer = ChatBackend.answerEvents(prompt, text);
-    prompt.response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
-    // ChatGPT keeps the connection open after [DONE]. The page aborts the request.
-    if (this.delivery === "handoff") return this.handOff(prompt, answer, options);
-    let sent = await ChatBackend.send(prompt.response, answer.first);
-    await options.rest;
-    sent += await ChatBackend.send(prompt.response, answer.rest);
-    return sent;
+    const stop = Promise.withResolvers<void>();
+    this.stops.set(prompt.conversationId, stop);
+    const stopped = Promise.race([stop.promise.then(() => true), rest.then(() => false)]);
+    try {
+      prompt.response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+      // ChatGPT keeps the connection open after [DONE]. The page aborts the request.
+      if (this.delivery === "handoff") return await this.handOff(prompt, answer, stopped);
+      let sent = await ChatBackend.send(prompt.response, answer.first);
+      // After a stop, the page has aborted the request.
+      if (!(await stopped)) sent += await ChatBackend.send(prompt.response, answer.rest);
+      return sent;
+    } finally {
+      this.stops.delete(prompt.conversationId);
+    }
   }
 
   /**
@@ -109,11 +159,12 @@ export class ChatBackend {
    * stream ends with a hand-off to a topic of the WebSocket. When the page
    * subscribes to the topic, the reply has the events before the first text
    * of the answer, in `catchups`. The other events come as messages of the
-   * topic, and then the `done` message and a message of another topic.
-   * Resolves with the conversation stream after the page unsubscribes from
-   * the topic.
+   * topic, and then the `done` message and a message of another topic. If
+   * the employee stops the answer first, the last message of the topic
+   * interrupts the answer, and no `done` message comes. Resolves with the
+   * conversation stream after the page unsubscribes from the topic.
    */
-  private async handOff(prompt: WaitingPrompt, answer: AnswerEvents, options: AnswerOptions): Promise<string> {
+  private async handOff(prompt: WaitingPrompt, answer: AnswerEvents, stopped: Promise<boolean>): Promise<string> {
     const conversation_id = prompt.conversationId;
     const topic = new TurnTopic(conversation_id);
     const start = [...ChatBackend.streamStart(conversation_id), ChatBackend.data(topic.handoff())];
@@ -122,10 +173,13 @@ export class ChatBackend {
     const send = (message: SocketMessage) => this.socket.send(subscribe.connection, [message]);
     send(topic.subscribeReply(subscribe.id, [...start, ...answer.first.slice(0, -1)]));
     await ChatBackend.sendItems(send, topic, answer.first.slice(-1));
-    await options.rest;
-    await ChatBackend.sendItems(send, topic, answer.rest);
-    send(topic.done());
-    send({ type: "message", topic_id: "conversations", payload: { type: "conversation-turn-complete", payload: { conversation_id }, metadata: null } });
+    if (await stopped) {
+      send(topic.streamItem(ChatBackend.interruptedEvent()));
+    } else {
+      await ChatBackend.sendItems(send, topic, answer.rest);
+      send(topic.done());
+      send({ type: "message", topic_id: "conversations", payload: { type: "conversation-turn-complete", payload: { conversation_id }, metadata: null } });
+    }
     await this.socket.waitForCommand("unsubscribe", topic.id);
     return sent;
   }
@@ -148,13 +202,26 @@ export class ChatBackend {
   }
 
   private async receivePrompt(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    const fields = ChatBackend.isObject(body) ? body : {};
+    const fields = await ChatBackend.readBody(request);
     const conversationId = typeof fields.conversation_id === "string" ? fields.conversation_id : randomUUID();
     const messages = Array.isArray(fields.messages) ? fields.messages : [];
     this.waiting.push({ response, conversationId, inputMessage: messages[0] ?? null });
+  }
+
+  /** Stops the answer of the conversation that the body names, if the backend sends it now, and answers the stop request. */
+  private async receiveStop(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const fields = await ChatBackend.readBody(request);
+    if (typeof fields.conversation_id === "string") this.stops.get(fields.conversation_id)?.resolve();
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(ChatBackend.stopResponse));
+    this.firstStopRequest.resolve();
+  }
+
+  /** The fields of a JSON body. Rejects when the body is not JSON. */
+  private static async readBody(request: IncomingMessage): Promise<Readonly<Record<string, unknown>>> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return ChatBackend.isObject(body) ? body : {};
   }
 
   /**
@@ -197,6 +264,14 @@ export class ChatBackend {
     ];
   }
 
+  /** The text in three pieces of about the same length. It splits by characters, not by UTF-16 units, so that no piece ends inside an emoji. */
+  private static thirds(text: string): AnswerText {
+    const characters = Array.from(text);
+    const [first, second] = [Math.ceil(characters.length / 3), Math.ceil((2 * characters.length) / 3)];
+    const piece = (start: number, end?: number) => characters.slice(start, end).join("");
+    return [piece(0, first), piece(first, second), piece(second)];
+  }
+
   /**
    * The events of a complete answer, in the form of
    * conversation-complete.response.sse. The first part ends with the first
@@ -205,13 +280,9 @@ export class ChatBackend {
    * the short form `{"v": "text"}`, which repeats the path and the op of the
    * event before it.
    */
-  private static answerEvents(prompt: WaitingPrompt, text: string): AnswerEvents {
+  private static answerEvents(prompt: WaitingPrompt, [first, second, third]: AnswerText): AnswerEvents {
     const conversation_id = prompt.conversationId;
     const answerId = randomUUID();
-    // Split by characters, not by UTF-16 units, so that no piece ends inside an emoji.
-    const characters = Array.from(text);
-    const [first, second] = [Math.ceil(characters.length / 3), Math.ceil((2 * characters.length) / 3)];
-    const piece = (start: number, end?: number) => characters.slice(start, end).join("");
     const message = (id: string, role: string, channel: string | null, status: string) => ({
       id,
       author: { role, name: null, metadata: {} },
@@ -231,11 +302,11 @@ export class ChatBackend {
       ChatBackend.delta({ p: "", o: "add", v: { message: message(randomUUID(), "system", null, "finished_successfully"), conversation_id, error: null }, c: 0 }),
       ChatBackend.delta({ v: { message: message(answerId, "assistant", "final", "in_progress"), conversation_id, error: null }, c: 1 }),
       ChatBackend.data({ ...marker, marker: "final_channel_token", event: "first" }),
-      ChatBackend.delta({ o: "patch", v: [append(piece(0, first))] }),
+      ChatBackend.delta({ o: "patch", v: [append(first)] }),
     ];
     const rest = [
-      ChatBackend.delta(append(piece(first, second))),
-      ChatBackend.delta({ v: piece(second) }),
+      ChatBackend.delta(append(second)),
+      ChatBackend.delta({ v: third }),
       ChatBackend.delta({
         p: "",
         o: "patch",
@@ -249,6 +320,23 @@ export class ChatBackend {
       ChatBackend.doneEvent,
     ];
     return { first: start, rest };
+  }
+
+  /**
+   * The last event of an answer that the employee stopped after a hand-off,
+   * as in conversation-handoff-stopped.frames.json. It interrupts the
+   * answer. No `message_stream_complete` comes after it.
+   */
+  private static interruptedEvent(): string {
+    const finish = { finish_details: { type: "interrupted", reason: "client_stopped" }, is_complete: true };
+    return ChatBackend.delta({
+      p: "",
+      o: "patch",
+      v: [
+        { p: "/message/status", o: "replace", v: "finished_successfully" },
+        { p: "/message/metadata", o: "append", v: finish },
+      ],
+    });
   }
 
   private static data(event: object): string {

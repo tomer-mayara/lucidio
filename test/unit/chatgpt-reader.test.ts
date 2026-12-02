@@ -5,7 +5,7 @@ import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 
 const { product, handoffTopic } = ChatGptReaderHarness;
-const { conversationPath, accountPath } = ChatBackend;
+const { conversationPath, accountPath, stopPath } = ChatBackend;
 const threadId = "11111111-1111-4111-8111-111111111111";
 const newChat = "conversation-new-chat.request.json";
 const followUp = "conversation-follow-up.request.json";
@@ -14,16 +14,47 @@ const handoffFrames = ChatGptFixtures.frames("conversation-handoff.frames.json")
 /** The frame with the first text of the answer after the hand-off: the append of "OK". */
 const firstTextFrame = handoffFrames.findIndex((frame) => frame.includes("/message/content/parts/0"));
 
+/** The fields of each line that the reader writes in these tests. */
+const base = { formatVersion: 1, product: "chatgpt", user: "unknown" } as const;
 /** The response line of the answer in conversation-handoff.frames.json, with no time and no seq. */
-const handoffAnswer = { formatVersion: 1, product: "chatgpt", user: "unknown", type: "response", threadId, text: "OK", complete: true };
+const handoffAnswer = { ...base, type: "response", threadId, text: "OK", complete: true };
 
-test("reads only the conversation request and the account request of the AI product", () => {
+/** The answer stream of conversation-stopped.response.sse, which stops with no message_stream_complete, in thread `threadId`. */
+const stoppedAnswer = "conversation-stopped.response.sse";
+/** The event of conversation-stopped.response.sse with the first text of the answer. */
+const stoppedFirstText = ChatGptFixtures.events(stoppedAnswer).findIndex((event) => event.includes("The Last Light"));
+/** The conversation of conversation-handoff-stopped.response.sse, a new chat. */
+const stoppedHandoffThread = "11111111-1111-4111-8111-111111111112";
+const stoppedHandoffFrames = ChatGptFixtures.frames("conversation-handoff-stopped.frames.json");
+/** The frame with the first text of the stopped answer after the hand-off. */
+const stoppedHandoffFirstText = stoppedHandoffFrames.findIndex((frame) => frame.includes(":::writing"));
+/** The frame with the last stream item of the stopped answer after the hand-off: finish_details of the type interrupted. */
+const interruptedFrame = stoppedHandoffFrames.findIndex((frame) => frame.includes("interrupted"));
+/** The user-stopped error line of a stop at `time`, with no seq. */
+const userStopped = (time: string | undefined, thread: string) => ({
+  ...base,
+  time,
+  type: "error",
+  threadId: thread,
+  category: "user-stopped",
+  endpoint: `POST ${product.origin}${conversationPath}`,
+});
+
+/** The type, the seq and the thread ID of each line, in the order of the log: by time, and then by seq. */
+function inLogOrder(harness: ChatGptReaderHarness): unknown[][] {
+  return harness.sink.inLogOrder().map((record) => [record.type, record.seq, "threadId" in record ? record.threadId : undefined]);
+}
+
+test("reads only the conversation request, the stop request and the account request of the AI product", () => {
   const { reader } = new ChatGptReaderHarness();
 
   assert.equal(reader.reads("POST", `${product.origin}${conversationPath}`), true);
+  assert.equal(reader.reads("POST", `${product.origin}${stopPath}`), true);
   assert.equal(reader.reads("GET", `${product.origin}${accountPath}`), true);
   assert.equal(reader.reads("GET", `${product.origin}${conversationPath}`), false);
+  assert.equal(reader.reads("GET", `${product.origin}${stopPath}`), false);
   assert.equal(reader.reads("POST", `https://other.example${conversationPath}`), false);
+  assert.equal(reader.reads("POST", `https://other.example${stopPath}`), false);
   assert.equal(reader.reads("GET", `${product.origin}/api/auth/session`), false);
 });
 
@@ -335,4 +366,136 @@ test("a stream item of a topic with no hand-off gives no line", () => {
   harness.receiveFrames(handoffFrames);
 
   assert.deepEqual(harness.sink.records, []);
+});
+
+test("a stopped answer in the conversation stream gives a response line with the text so far, not complete, and a user-stopped error line", () => {
+  const harness = new ChatGptReaderHarness();
+  const times = harness.sendAnswer("r1", followUp, stoppedAnswer);
+  // As ChatGPT's Stop button: the page aborts the answer stream, and then sends the stop request.
+  harness.feed.failed("r1", "net::ERR_ABORTED");
+
+  const stopped = harness.sendStop("s1");
+
+  const text = "The Last Light of Blackwater Point\n\nFor thirty-seven years, the keeper had kept the lighthouse";
+  assert.deepEqual(harness.sink.records.slice(1), [
+    { ...base, time: times[stoppedFirstText], seq: 2, type: "response", threadId, text, complete: false },
+    { ...userStopped(stopped, threadId), seq: 3 },
+  ]);
+  assert.deepEqual(inLogOrder(harness), [
+    ["prompt", 1, threadId],
+    ["response", 2, threadId],
+    ["error", 3, threadId],
+  ]);
+});
+
+test("a stopped answer after a hand-off gives the same lines: the stop request comes before the last item of the topic", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendHandoff("r1", "conversation-handoff-stopped.response.sse");
+  const times = harness.receiveFrames(stoppedHandoffFrames.slice(0, interruptedFrame));
+
+  const stopped = harness.sendStop("s1", stoppedHandoffThread);
+  // The stop does not end the answer. The last item of the topic ends it.
+  assert.deepEqual(harness.sink.types(), ["prompt", "error"]);
+  harness.receiveFrames(stoppedHandoffFrames.slice(interruptedFrame));
+
+  const [, error, response, ...others] = harness.sink.records;
+  assert.deepEqual(error, { ...userStopped(stopped, stoppedHandoffThread), seq: 3 });
+  assert.ok(response?.type === "response", "The third line is not a response line");
+  const { text, ...fields } = response;
+  assert.deepEqual(fields, { ...base, time: times[stoppedHandoffFirstText], seq: 2, type: "response", threadId: stoppedHandoffThread, complete: false });
+  // All of the text so far: the 1,186 characters of the sample.
+  assert.equal(text.length, 1186);
+  assert.ok(text.startsWith(':::writing{variant="standard" id="71382" title="The Last Watch"}\nOn his last evening'), text.slice(0, 80));
+  assert.ok(text.endsWith("Arthur identified"), text.slice(-40));
+  assert.deepEqual(others, []);
+  assert.deepEqual(inLogOrder(harness), [
+    ["prompt", 1, stoppedHandoffThread],
+    ["response", 2, stoppedHandoffThread],
+    ["error", 3, stoppedHandoffThread],
+  ]);
+});
+
+test("a stop request after the end of a complete answer gives no error line", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendAnswer("r1", followUp, "conversation-complete.response.sse");
+  // The page aborts the request after [DONE]. This is not an end with no completion.
+  harness.feed.failed("r1", "net::ERR_ABORTED");
+
+  harness.sendStop("s1");
+
+  assert.deepEqual(
+    harness.sink.records.map((record) => [record.type, record.type === "response" && record.complete]),
+    [
+      ["prompt", false],
+      ["response", true],
+    ],
+  );
+});
+
+test("a stop request for a conversation with no known answer gives no line", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendStop("s1");
+  harness.sendAnswer("r1", followUp, stoppedAnswer);
+
+  harness.sendStop("s2", "99999999-9999-4999-8999-999999999999");
+
+  assert.deepEqual(harness.sink.types(), ["prompt"]);
+});
+
+test("a second stop request for the same answer gives no second error line", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendAnswer("r1", followUp, stoppedAnswer);
+  const stopped = harness.sendStop("s1");
+  harness.feed.failed("r1", "net::ERR_ABORTED");
+
+  harness.sendStop("s2");
+
+  assert.deepEqual(harness.sink.types(), ["prompt", "error", "response"]);
+  assert.deepEqual(harness.sink.records[1], { ...userStopped(stopped, threadId), seq: 3 });
+});
+
+test("an answer whose request fails with no stop request, as when the employee reloads the page, gives a response line that is not complete, and no error line", () => {
+  const harness = new ChatGptReaderHarness();
+  const times = harness.sendAnswer("r1", followUp, stoppedAnswer);
+
+  harness.feed.failed("r1", "net::ERR_ABORTED");
+
+  assert.deepEqual(harness.sink.types(), ["prompt", "response"]);
+  const response = harness.sink.records[1];
+  assert.deepEqual(response?.type === "response" && [response.time, response.seq, response.complete], [times[stoppedFirstText], 2, false]);
+});
+
+test("an answer with no text yet that ends with no completion gives a response line with no text, at the time of the end", () => {
+  const harness = new ChatGptReaderHarness();
+  const events = ChatGptFixtures.events(stoppedAnswer);
+  harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+  harness.stream("r1", events.slice(0, stoppedFirstText));
+
+  const failed = harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+
+  assert.deepEqual(harness.sink.records[1], { ...base, time: failed, seq: 2, type: "response", threadId, text: "", complete: false });
+});
+
+test("a request that ends before the answer message comes gives no response line", () => {
+  const harness = new ChatGptReaderHarness();
+  const events = ChatGptFixtures.events(stoppedAnswer);
+  const answerMessage = events.findIndex((event) => event.includes('"channel":"final"'));
+  harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+  harness.stream("r1", events.slice(0, answerMessage));
+
+  harness.feed.failed("r1", "net::ERR_ABORTED");
+
+  assert.deepEqual(harness.sink.types(), ["prompt"]);
+});
+
+test("after a hand-off, the done message of the topic with no message_stream_complete ends the answer with no completion", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendHandoff("r1");
+
+  const times = harness.receiveFrames(handoffFrames.filter((frame) => !frame.includes('\\"message_stream_complete\\"')));
+
+  assert.deepEqual(harness.sink.records[1], { ...handoffAnswer, time: times[firstTextFrame], seq: 2, complete: false });
+  assert.deepEqual(harness.sink.types(), ["prompt", "response"]);
 });

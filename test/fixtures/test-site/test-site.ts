@@ -77,6 +77,21 @@ export class TestSite {
     return this.backend.answer(text, options);
   }
 
+  /**
+   * Starts to answer the next prompt, and waits for the prompt if it has not
+   * come yet. The site sends the answer up to its first text, `firstPart`,
+   * and then nothing more until the employee stops the answer. Resolves with
+   * the event stream that the site sent, when the answer has ended.
+   */
+  startAnswer(firstPart: string): Promise<string> {
+    return this.backend.startAnswer(firstPart);
+  }
+
+  /** Resolves when the site has answered the first stop request, `POST /backend-api/stop_conversation`. */
+  stopRequested(): Promise<void> {
+    return this.backend.stopRequested();
+  }
+
   /** Sets how the site sends the next answers. The default is in the conversation stream. */
   sendAnswers(delivery: AnswerDelivery): void {
     this.backend.sendAnswers(delivery);

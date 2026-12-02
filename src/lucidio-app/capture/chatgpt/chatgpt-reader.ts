@@ -33,10 +33,10 @@ class LineWriter {
 interface Exchange {
   /** Takes the next piece of the response body. */
   data(time: string, text: string): void;
-  /** The response body is complete. */
-  finished(): void;
-  /** The request failed, or the page aborted it. */
-  failed(): void;
+  /** The response body is complete at `time`. */
+  finished(time: string): void;
+  /** The request failed, or the page aborted it, at `time`. */
+  failed(time: string): void;
 }
 
 /**
@@ -61,9 +61,11 @@ class AccountExchange implements Exchange {
   failed(): void {}
 }
 
-/** The fields of a conversation request that the prompt line uses. */
+/** The fields of a conversation request that the lines use. */
 class ConversationRequest {
   private constructor(
+    /** The method, the origin and the path of the request. */
+    readonly endpoint: string,
     readonly conversationId: string | undefined,
     readonly messageId: string | undefined,
     readonly model: string | undefined,
@@ -76,18 +78,19 @@ class ConversationRequest {
    * body does not have this form, or names neither a conversation nor a
    * message.
    */
-  static from(body: string | undefined): ConversationRequest | undefined {
-    const request = body === undefined ? undefined : JsonObject.parse(body);
-    const messages = request?.array("messages");
-    if (request === undefined || messages === undefined) return undefined;
+  static from(request: RequestSent): ConversationRequest | undefined {
+    const body = request.body === undefined ? undefined : JsonObject.parse(request.body);
+    const messages = body?.array("messages");
+    if (body === undefined || messages === undefined) return undefined;
     const message = JsonObject.from(messages[0]);
     const parts = message?.object("content")?.array("parts");
     if (messages.length > 0 && parts === undefined) return undefined;
-    const conversationId = request.text("conversation_id");
+    const conversationId = body.text("conversation_id");
     const messageId = message?.text("id");
     if (conversationId === undefined && messageId === undefined) return undefined;
     const prompt = parts?.[0];
-    return new ConversationRequest(conversationId, messageId, request.text("model"), typeof prompt === "string" ? prompt : undefined);
+    const text = typeof prompt === "string" ? prompt : undefined;
+    return new ConversationRequest(`${request.method} ${request.url}`, conversationId, messageId, body.text("model"), text);
   }
 }
 
@@ -96,11 +99,19 @@ class ConversationRequest {
  * The thread ID is the conversation ID of the request. A new conversation
  * gets its ID from the answer stream, so its prompt line waits until the ID
  * comes. If the request ends first, the thread ID is `new:` and the message
- * ID. The response line has the time of the first text of the answer. The
- * reader writes it when the answer is complete.
+ * ID.
  *
  * After a hand-off in the answer stream, the stream continues with the
  * stream items of a WebSocket topic, also after the request ends.
+ *
+ * The response line has the time of the first text of the answer. The
+ * reader writes it when the answer ends: complete, or with no completion
+ * (see `endAnswer()`). Then the line has the text so far. If no answer
+ * message came, there is no response line.
+ *
+ * The exchange stays the latest answer of its thread until a new answer of
+ * the thread replaces it. Thus a stop request finds it, also after the
+ * request ends.
  */
 class ConversationExchange implements Exchange {
   private readonly parser = new EventStreamParser();
@@ -111,13 +122,18 @@ class ConversationExchange implements Exchange {
   /** True when the exchange gave the topic of its hand-off to the topics. */
   private handedOff = false;
   private answerStamp: RecordBase | undefined;
+  /** How the answer ended. Undefined while the answer runs. */
+  private ending: "complete" | "incomplete" | undefined;
   private responseWritten = false;
+  /** True when the exchange wrote the user-stopped error line of its answer. */
+  private stopWritten = false;
 
   constructor(
     private readonly request: ConversationRequest,
     private readonly promptStamp: RecordBase,
     private readonly lines: LineWriter,
     private readonly topics: AnswerTopics,
+    private readonly answers: LatestAnswers,
   ) {
     if (request.conversationId !== undefined) this.writePrompt(request.conversationId);
   }
@@ -139,12 +155,30 @@ class ConversationExchange implements Exchange {
     this.data(time, text);
   }
 
-  finished(): void {
-    this.end();
+  finished(time: string): void {
+    this.end(time);
   }
 
-  failed(): void {
-    this.end();
+  failed(time: string): void {
+    this.end(time);
+  }
+
+  /** The topic of the hand-off sent `done` at `time`. The answer ends here, if it did not end before. */
+  topicDone(time: string): void {
+    this.endAnswer(time);
+  }
+
+  /**
+   * The employee stopped the answer at `time`. If the answer is not
+   * complete, the exchange writes a user-stopped error line with this time.
+   * It writes only one such line for its answer. The stop does not end the
+   * answer, because the AI product can send more of the answer stream after
+   * the stop.
+   */
+  stop(time: string): void {
+    if (this.ending === "complete" || this.stopWritten || this.threadId === undefined) return;
+    this.stopWritten = true;
+    this.lines.write({ ...this.lines.stamp(time), type: "error", threadId: this.threadId, category: "user-stopped", endpoint: this.request.endpoint });
   }
 
   private update(time: string): void {
@@ -156,22 +190,38 @@ class ConversationExchange implements Exchange {
       this.topics.add(topic, this);
     }
     const text = this.stream.answerText;
-    if (this.answerStamp === undefined && text !== undefined && (text !== "" || this.stream.complete)) {
-      this.answerStamp = this.lines.stamp(time);
-    }
+    if (this.answerStamp === undefined && text !== undefined && text !== "") this.answerStamp = this.lines.stamp(time);
+    if (this.stream.complete || this.stream.interrupted) this.endAnswer(time);
     this.writeResponse();
   }
 
-  private end(): void {
-    if (this.threadId === undefined && this.request.messageId !== undefined) {
-      this.writePrompt(`new:${this.request.messageId}`);
-      this.writeResponse();
-    }
+  /** The request ended at `time`. After a hand-off, this does not end the answer: it continues on the topic. */
+  private end(time: string): void {
+    if (this.threadId === undefined && this.request.messageId !== undefined) this.writePrompt(`new:${this.request.messageId}`);
+    if (!this.handedOff) this.endAnswer(time);
+    this.writeResponse();
   }
 
-  /** Writes the prompt line, when its thread ID is known. */
+  /**
+   * The answer ended at `time`, if it did not end before. The answer is
+   * complete when the stream has `message_stream_complete`. If not, the
+   * answer ended with no completion. This occurs when the request ends with
+   * no hand-off, when the answer gets finish_details of the type
+   * "interrupted", or when the topic of the hand-off sends `done`. If the
+   * answer has no text at that time, its response line gets the time of the
+   * end.
+   */
+  private endAnswer(time: string): void {
+    if (this.ending !== undefined) return;
+    this.ending = this.stream.complete ? "complete" : "incomplete";
+    if (this.answerStamp === undefined && this.stream.answerText !== undefined) this.answerStamp = this.lines.stamp(time);
+    this.writeResponse();
+  }
+
+  /** Writes the prompt line, when its thread ID is known. From then on, the exchange is the latest answer of the thread. */
   private writePrompt(threadId: string): void {
     this.threadId = threadId;
+    this.answers.set(threadId, this);
     const { messageId, model, text } = this.request;
     this.lines.write({
       ...this.promptStamp,
@@ -183,12 +233,33 @@ class ConversationExchange implements Exchange {
     });
   }
 
+  /** Writes the response line once, when the answer has ended and the thread ID is known. */
   private writeResponse(): void {
     const text = this.stream.answerText;
-    if (this.responseWritten || !this.stream.complete || this.threadId === undefined) return;
+    if (this.responseWritten || this.ending === undefined || this.threadId === undefined) return;
     if (text === undefined || this.answerStamp === undefined) return;
     this.responseWritten = true;
-    this.lines.write({ ...this.answerStamp, type: "response", threadId: this.threadId, text, complete: true });
+    this.lines.write({ ...this.answerStamp, type: "response", threadId: this.threadId, text, complete: this.ending === "complete" });
+  }
+}
+
+/**
+ * The latest answer of each thread. The stop request of the page names the
+ * thread of the answer that the employee stopped. The answer can stop
+ * before or after its request ends. Thus a thread keeps its latest answer
+ * until a new answer of the thread replaces that answer.
+ */
+class LatestAnswers {
+  private readonly exchanges = new Map<string, ConversationExchange>();
+
+  /** The exchange has the latest answer of the thread. */
+  set(threadId: string, exchange: ConversationExchange): void {
+    this.exchanges.set(threadId, exchange);
+  }
+
+  /** The employee stopped the latest answer of the thread at `time`. Does nothing for a thread with no known answer. */
+  stop(threadId: string, time: string): void {
+    this.exchanges.get(threadId)?.stop(time);
   }
 }
 
@@ -198,10 +269,10 @@ class ConversationExchange implements Exchange {
  * test/fixtures/chatgpt/README.md gives the form of the frames. Each frame is
  * a JSON array of messages. A message of a topic in the map has a stream
  * item or `done`. A stream item continues the answer stream of the exchange,
- * and `done` ends the topic. The reply to a subscribe command has the
- * messages that came before the subscription, in its `catchups`. The topics
- * ignore the other messages, for example heartbeats, presence replies and
- * the messages of other topics.
+ * and `done` ends the topic and the answer. The reply to a subscribe command
+ * has the messages that came before the subscription, in its `catchups`. The
+ * topics ignore the other messages, for example heartbeats, presence replies
+ * and the messages of other topics.
  */
 class AnswerTopics {
   private readonly exchanges = new Map<string, ConversationExchange>();
@@ -238,37 +309,41 @@ class AnswerTopics {
       }
       case "done":
         this.exchanges.delete(topic);
+        exchange.topicDone(time);
         return;
     }
   }
 }
 
 /**
- * Changes the network events of ChatGPT's Chat mode into prompt and response
- * lines. It reads two requests of the AI product: the conversation request
- * and the account request. It also reads the frames of the WebSockets to the
- * host of the AI product and its subdomains, for the answers after a
- * hand-off. Each line names the email of the account, or "unknown" until the
- * account request gives it.
+ * Changes the network events of ChatGPT's Chat mode into prompt, response
+ * and error lines. It reads three requests of the AI product: the
+ * conversation request, the stop request and the account request. It also
+ * reads the frames of the WebSockets to the host of the AI product and its
+ * subdomains, for the answers after a hand-off. Each line names the email of
+ * the account, or "unknown" until the account request gives it.
  */
 export class ChatGptReader implements NetworkReader {
   private readonly conversationUrl: string;
+  private readonly stopUrl: string;
   private readonly accountUrl: string;
   private readonly productHost: string;
   private readonly lines: LineWriter;
   private readonly exchanges = new Map<string, Exchange>();
   private readonly topics = new AnswerTopics();
+  private readonly answers = new LatestAnswers();
 
   /** `product` is the address of the AI product. The reader reads only requests to its origin. */
   constructor(product: URL, sink: RecordSink) {
     this.conversationUrl = new URL("/backend-api/f/conversation", product.origin).href;
+    this.stopUrl = new URL("/backend-api/stop_conversation", product.origin).href;
     this.accountUrl = new URL("/backend-api/me", product.origin).href;
     this.productHost = product.hostname;
     this.lines = new LineWriter(sink);
   }
 
   reads(method: string, url: string): boolean {
-    return this.exchangeKind(method, url) !== undefined;
+    return this.requestKind(method, url) !== undefined;
   }
 
   /** True for a ws or wss address on the host of the AI product or on one of its subdomains, for example ws.chatgpt.com. */
@@ -292,24 +367,36 @@ export class ChatGptReader implements NetworkReader {
     if (event.kind === "data") exchange.data(event.time, event.data);
     if (event.kind === "finished" || event.kind === "failed") {
       this.exchanges.delete(event.requestId);
-      if (event.kind === "finished") exchange.finished();
-      else exchange.failed();
+      if (event.kind === "finished") exchange.finished(event.time);
+      else exchange.failed(event.time);
     }
   }
 
   private start(event: RequestSent): void {
     this.exchanges.delete(event.requestId);
-    const kind = this.exchangeKind(event.method, event.url);
+    const kind = this.requestKind(event.method, event.url);
     if (kind === "account") this.exchanges.set(event.requestId, new AccountExchange(this.lines));
+    if (kind === "stop") this.stop(event);
     if (kind !== "conversation") return;
-    const request = ConversationRequest.from(event.body);
+    const request = ConversationRequest.from(event);
     if (request === undefined) return;
-    const exchange = new ConversationExchange(request, this.lines.stamp(event.time), this.lines, this.topics);
+    const exchange = new ConversationExchange(request, this.lines.stamp(event.time), this.lines, this.topics, this.answers);
     this.exchanges.set(event.requestId, exchange);
   }
 
-  private exchangeKind(method: string, url: string): "conversation" | "account" | undefined {
+  /**
+   * `POST /backend-api/stop_conversation`: the employee stopped the answer.
+   * The JSON body names the conversation in `conversation_id`. The reader
+   * does not read the response.
+   */
+  private stop(event: RequestSent): void {
+    const conversationId = event.body === undefined ? undefined : JsonObject.parse(event.body)?.text("conversation_id");
+    if (conversationId !== undefined) this.answers.stop(conversationId, event.time);
+  }
+
+  private requestKind(method: string, url: string): "conversation" | "stop" | "account" | undefined {
     if (method === "POST" && url === this.conversationUrl) return "conversation";
+    if (method === "POST" && url === this.stopUrl) return "stop";
     if (method === "GET" && url === this.accountUrl) return "account";
     return undefined;
   }
