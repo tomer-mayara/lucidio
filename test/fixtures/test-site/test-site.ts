@@ -1,9 +1,17 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { ChatBackend, type AnswerOptions } from "./chat-backend.ts";
+import { ChatPage } from "./chat-page.ts";
+
+export interface TestSiteOptions {
+  /** The email of the employee's account. The default is an empty email. */
+  readonly account?: string;
+}
 
 /**
  * A local web site that acts as the AI product. It listens on 127.0.0.1, on a
- * free port. Later work items add the requests and responses of ChatGPT.
+ * free port. Its start page and its backend send the requests and responses
+ * of ChatGPT: see `ChatPage` and `ChatBackend`.
  *
  * The start page shows the sign-in state. When the employee is signed out, the
  * start page also has a sign-in button. The sign-in sets a cookie with an
@@ -28,10 +36,12 @@ export class TestSite {
     private readonly server: Server,
     /** The start page of the site. */
     readonly url: URL,
+    private readonly backend: ChatBackend,
   ) {}
 
-  static async start(): Promise<TestSite> {
-    const server = createServer((request, response) => TestSite.respond(request, response));
+  static async start(options: TestSiteOptions = {}): Promise<TestSite> {
+    const backend = new ChatBackend(options.account ?? "");
+    const server = createServer((request, response) => TestSite.respond(backend, request, response));
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
@@ -39,12 +49,21 @@ export class TestSite {
       server.close();
       throw new Error("The test site did not get a TCP port.");
     }
-    return new TestSite(server, new URL(`http://127.0.0.1:${address.port}/`));
+    return new TestSite(server, new URL(`http://127.0.0.1:${address.port}/`), backend);
   }
 
   /** The address of a path on this site. */
   page(path: string): URL {
     return new URL(path, this.url);
+  }
+
+  /**
+   * Answers the next prompt with `text`, as a stream, and waits for the
+   * prompt if it has not come yet. Resolves with the event stream that the
+   * site sent.
+   */
+  answer(text: string, options?: AnswerOptions): Promise<string> {
+    return this.backend.answer(text, options);
   }
 
   async close(): Promise<void> {
@@ -54,8 +73,9 @@ export class TestSite {
     await closed;
   }
 
-  private static respond(request: IncomingMessage, response: ServerResponse): void {
+  private static respond(backend: ChatBackend, request: IncomingMessage, response: ServerResponse): void {
     const url = new URL(request.url ?? "/", "http://test-site.invalid");
+    if (backend.handle(request, response, url.pathname, TestSite.signedIn(request))) return;
     switch (url.pathname) {
       case "/":
         TestSite.sendStartPage(request, response);
@@ -93,13 +113,16 @@ export class TestSite {
       .end();
   }
 
+  private static signedIn(request: IncomingMessage): boolean {
+    return request.headers.cookie?.split("; ").includes(TestSite.signInCookie) === true;
+  }
+
   private static sendStartPage(request: IncomingMessage, response: ServerResponse): void {
-    const signedIn = request.headers.cookie?.split("; ").includes(TestSite.signInCookie) === true;
-    const signInState = signedIn
+    const signInState = TestSite.signedIn(request)
       ? `<p role="status">${TestSite.signedInText}</p>`
       : `<p role="status">${TestSite.signedOutText}</p>` +
         `<form method="post" action="/sign-in"><button>${TestSite.signInButton}</button></form>`;
-    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState);
+    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + ChatPage.html());
   }
 
   private static sendPage(response: ServerResponse, title: string, heading: string, content = ""): void {

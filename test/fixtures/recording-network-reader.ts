@@ -1,0 +1,65 @@
+import type { NetworkEvent, NetworkReader, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
+import { Poll } from "./poll.ts";
+
+/** The events of one request, in their order. */
+export interface RecordedRequest {
+  readonly requestId: string;
+  readonly events: readonly NetworkEvent[];
+}
+
+/** A reader that reads the requests that it names, and keeps their events. */
+export class RecordingNetworkReader implements NetworkReader {
+  readonly events: NetworkEvent[] = [];
+  private readonly named: ReadonlySet<string>;
+
+  /** `requests` names each request with its method and path, for example "GET /backend-api/me". */
+  constructor(site: URL, requests: readonly string[]) {
+    this.named = new Set(
+      requests.map((request) => {
+        const [method = "", path = ""] = request.split(" ");
+        return `${method} ${new URL(path, site).href}`;
+      }),
+    );
+  }
+
+  reads(method: string, url: string): boolean {
+    return this.named.has(`${method} ${url}`);
+  }
+
+  receive(event: NetworkEvent): void {
+    this.events.push(event);
+  }
+
+  /** The requests to this path, in the order in which the page sent them. */
+  private requestsTo(path: string): RecordedRequest[] {
+    return this.sentTo(path).map(({ requestId }) => ({
+      requestId,
+      events: this.events.filter((event) => event.requestId === requestId),
+    }));
+  }
+
+  /** Waits until the page has sent `count` requests to this path. Resolves with their request events. */
+  waitForRequests(path: string, count: number): Promise<RequestSent[]> {
+    return Poll.until(`${count} requests to ${path}`, () => {
+      const sent = this.sentTo(path);
+      return sent.length >= count ? sent : undefined;
+    });
+  }
+
+  /** Waits until the first request to this path has ended. Resolves with its events. */
+  waitForEnd(path: string): Promise<RecordedRequest> {
+    return Poll.until(`end of a request to ${path}`, () =>
+      this.requestsTo(path).find(({ events }) => events.some((event) => event.kind === "finished" || event.kind === "failed")),
+    );
+  }
+
+  /** The request events of the requests to this path. */
+  private sentTo(path: string): RequestSent[] {
+    return this.events.flatMap((event) => (event.kind === "request" && new URL(event.url).pathname === path ? [event] : []));
+  }
+
+  /** The response body of the request: the data of its data events, joined. */
+  static body(request: RecordedRequest): string {
+    return request.events.map((event) => (event.kind === "data" ? event.data : "")).join("");
+  }
+}

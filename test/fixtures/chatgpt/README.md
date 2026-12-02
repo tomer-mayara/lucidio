@@ -16,7 +16,7 @@ An answer comes as the HTTP response of the conversation request, with the conte
 
 - **New message.** An event with `v.message` adds a message. Its `c` is a counter of the messages in the stream. The reader does not use `c`.
 - **Patch.** An event with `p` and `o`, or with a list in `v`, changes the message that the stream added last. A patch does not name its message.
-- **Text.** The text of a message is its `content.parts`, joined in order with nothing between them, and then each patch with `"o": "append"` on `/message/content/parts/0`.
+- **Text.** The text of a message is its `content.parts`, joined in order with nothing between them, and then each patch with `"o": "append"` on `/message/content/parts/0`. In the samples, each append named its path, also in an answer of 600 lines. Older ChatGPT streams also had a short form, `{"v": "text"}`, with no path. The reader ignores it. The live run (item 11) checks that it does not occur.
 - **Answer.** The answer is the assistant message on the `final` channel. The other assistant messages, for example `model_editable_context`, `thoughts` and `reasoning_recap`, are not the answer.
 - **Tool call.** An assistant message whose `recipient` is not `all`. The `recipient` is the name of the tool.
 - **Tool response.** A message whose author has `role: "tool"`. The author's `name` is the name of the tool. Some tool messages have no text.

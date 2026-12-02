@@ -1,0 +1,67 @@
+import { readFile } from "node:fs/promises";
+import { Poll } from "./poll.ts";
+
+/** A line of the event log, as a test reads it. */
+export interface LogLine {
+  readonly type: string;
+  readonly time: string;
+  readonly seq: number;
+  readonly [field: string]: unknown;
+}
+
+/** Reads the event log of the app, in a test. */
+export class EventLogFile {
+  constructor(private readonly path: string) {}
+
+  /** The lines of the log, sorted by time and then by seq. Empty when the app has not made the file yet. */
+  async lines(): Promise<LogLine[]> {
+    let text: string;
+    try {
+      text = await readFile(this.path, "utf8");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
+      throw error;
+    }
+    const lines = text.split("\n").filter((line) => line !== "");
+    return lines.map((line) => EventLogFile.parse(line)).sort(EventLogFile.compare);
+  }
+
+  /**
+   * Waits until the log has lines of these types, in this order. Other lines
+   * can come between them. Resolves with these lines.
+   */
+  async waitForTypes(types: readonly string[]): Promise<LogLine[]> {
+    const wanted = `${types.join(", ")} lines in this order`;
+    try {
+      return await Poll.until(wanted, async () => EventLogFile.find(await this.lines(), types));
+    } catch (error) {
+      const actual = (await this.lines()).map((line) => line.type).join(", ") || "no lines";
+      throw new Error(`The event log has no ${wanted}. It has: ${actual}.`, { cause: error });
+    }
+  }
+
+  /** The first lines with these types, in this order, or undefined. */
+  private static find(lines: readonly LogLine[], types: readonly string[]): LogLine[] | undefined {
+    const found: LogLine[] = [];
+    for (const line of lines) {
+      if (found.length < types.length && line.type === types[found.length]) found.push(line);
+    }
+    return found.length === types.length ? found : undefined;
+  }
+
+  private static parse(text: string): LogLine {
+    const line: unknown = JSON.parse(text);
+    if (!EventLogFile.isLogLine(line)) throw new Error(`The event log has a line without type, time or seq: ${text}`);
+    return line;
+  }
+
+  private static isLogLine(value: unknown): value is LogLine {
+    if (typeof value !== "object" || value === null) return false;
+    return "type" in value && typeof value.type === "string" && "time" in value && typeof value.time === "string" && "seq" in value && typeof value.seq === "number";
+  }
+
+  private static compare(first: LogLine, second: LogLine): number {
+    if (first.time !== second.time) return first.time < second.time ? -1 : 1;
+    return first.seq - second.seq;
+  }
+}

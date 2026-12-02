@@ -1,6 +1,6 @@
 # Browser capture spike for the Lucidio app
 
-Plan · 1 December 2026 · Version 5 · Items 0, 0b, 1 and 2 done
+Plan · 1 December 2026 · Version 5 · Items 0, 0b, 1, 2 and 3 done
 
 ## Goal
 
@@ -210,6 +210,7 @@ A person does these steps on macOS. Start the app with `bun run app` and a new d
 |---|---|
 | Sign-in fails in Electron. Google can block its sign-in in embedded browsers. On 1 December 2026, Google sign-in worked in the app. | Phase 0 task 11 tests the sign-in method that the employees use. The launcher in the brief is the fallback. |
 | The app is killed soon after the sign-in, before a clean quit. Chromium writes cookies to disk at a clean quit, or later on its own. | The employee signs in again. The test of item 2 showed that a killed app loses the sign-in, and a clean quit keeps it. |
+| `NetworkTap` handles the CDP events one at a time, in their order. If a CDP command never ends, the capture stops. | Item 10 adds a time limit for each command, and a `capture-stopped` gap line when it ends. |
 | A sign-in host is missing from the list, so a sign-in step goes to the default browser and the sign-in fails. | The app prints each blocked host in development. Add the hosts of each sign-in method. Later, the policy gives them. |
 | Passkeys. Synced passkeys in the app need the relying party (OpenAI or the identity provider) to name the app in its `apple-app-site-association` file. They are not likely to do this for Lucidio. | Use an account with no passkey. Phase 0 task 11 tests the sign-in method that the employees use. |
 | `streamResourceContent` is experimental. The local tests used Chromium 158, but Electron 45 has Chromium 156. | The interface test of `NetworkTap` checks it in Electron. Run it for each Electron update. |

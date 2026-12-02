@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
+import { EventLogFile } from "./event-log-file.ts";
 
 /**
  * Starts the built Lucidio app with Playwright and acts as the employee. Each
- * driver gets a new data folder. A restart keeps the folder, and close()
- * deletes it.
+ * driver gets a new data folder, with the event log of the app in it. A
+ * restart keeps the folder, and close() deletes it.
  */
 export class LucidioAppDriver {
   /** The folder of package.json. Electron reads the name, the version and the main file of the app there. */
@@ -15,11 +16,16 @@ export class LucidioAppDriver {
   /** Shorter than the step timeout, so that a failed start shows the log of the app. */
   private static readonly startTimeout = 30_000;
 
+  /** The event log that the app writes. */
+  readonly eventLog: EventLogFile;
+
   private constructor(
     private application: ElectronApplication,
     private readonly productUrl: URL,
     private readonly dataFolder: string,
-  ) {}
+  ) {
+    this.eventLog = new EventLogFile(LucidioAppDriver.eventLogPath(dataFolder));
+  }
 
   /** Starts the app with the AI product at `productUrl`, and a new data folder. */
   static async start(productUrl: URL): Promise<LucidioAppDriver> {
@@ -80,6 +86,7 @@ export class LucidioAppDriver {
         ...LucidioAppDriver.inheritedEnvironment(),
         LUCIDIO_PRODUCT_URL: productUrl.href,
         LUCIDIO_DATA_DIR: dataFolder,
+        LUCIDIO_EVENT_LOG: LucidioAppDriver.eventLogPath(dataFolder),
       },
       timeout: LucidioAppDriver.startTimeout,
     });
@@ -98,6 +105,10 @@ export class LucidioAppDriver {
     if (used !== dataFolder) {
       throw new Error(`The app uses the data folder ${used}, not the test folder ${dataFolder}.`);
     }
+  }
+
+  private static eventLogPath(dataFolder: string): string {
+    return join(dataFolder, "event-log.jsonl");
   }
 
   private static inheritedEnvironment(): Record<string, string> {

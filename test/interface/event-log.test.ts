@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { CaptureRecord } from "../../src/lucidio-app/capture/capture-record.ts";
+import { EventLog } from "../../src/lucidio-app/shell/event-log.ts";
+import { CaptureRecordSchema } from "../fixtures/capture-record-schema.ts";
+import { RepositoryFolder } from "../fixtures/repository-folder.ts";
+import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
+
+const schema = CaptureRecordSchema.load();
+const base = { formatVersion: 1, product: "chatgpt", user: "alex@example.com" } as const;
+const threadId = "11111111-1111-4111-8111-111111111111";
+const messageId = "22222222-2222-4222-8222-222222222203";
+const endpoint = "POST https://chatgpt.com/backend-api/f/conversation";
+
+/** One line of each type, with all of its fields. */
+const records: readonly CaptureRecord[] = [
+  { ...base, time: "2026-12-01T14:05:12.031Z", seq: 1, type: "prompt", threadId, messageId, model: "gpt-6-2", text: "Compare these files" },
+  {
+    ...base,
+    time: "2026-12-01T14:05:12.031Z",
+    seq: 2,
+    type: "attachment",
+    threadId,
+    messageId,
+    files: [{ name: "expenses.csv", fileId: "file-AbC123" }, { name: "budget, final.xlsx" }],
+  },
+  { ...base, time: "2026-12-01T14:05:14.270Z", seq: 3, type: "response", threadId, text: "Zwölf € — 12 rows.\n😀", complete: true },
+  { ...base, time: "2026-12-01T14:05:15.000Z", seq: 4, type: "tool-call", threadId, tool: "web.run", input: "weather Paris" },
+  { ...base, time: "2026-12-01T14:05:16.000Z", seq: 5, type: "tool-response", threadId, tool: "web.run", output: "Paris: cloudy" },
+  { ...base, time: "2026-12-01T14:04:51.884Z", seq: 6, type: "file-upload", fileId: "file-AbC123", name: "expenses.csv", sizeBytes: 2048, mediaType: "text/csv" },
+  { ...base, time: "2026-12-01T14:07:30.016Z", seq: 7, type: "error", threadId, category: "auth", endpoint, httpStatus: 401 },
+  { ...base, time: "2026-12-01T14:07:31.016Z", seq: 8, type: "error", category: "network", endpoint, detail: "net::ERR_CONNECTION_RESET" },
+  { ...base, time: "2026-12-01T14:09:15.402Z", seq: 9, type: "gap", reason: "unreadable-request", message: "The body has no messages[0].content.parts.", threadId, endpoint },
+];
+
+test("writes each record as one line of JSON that matches the JSON Schema of the contract", (t) => {
+  const path = join(TemporaryFolder.create(t), "event-log.jsonl");
+  const log = EventLog.open(path);
+  t.after(() => log.close());
+
+  for (const record of records) log.write(record);
+
+  const text = readFileSync(path, "utf8");
+  assert.ok(text.endsWith("\n"), "The last line has no line end");
+  const lines = text.slice(0, -1).split("\n");
+  assert.deepEqual(
+    lines.map((line) => JSON.parse(line)),
+    records,
+  );
+  for (const line of lines) assert.equal(schema.errors(JSON.parse(line)), undefined, line);
+});
+
+test("makes the file with mode 0600, and the folders that are missing", (t) => {
+  const path = join(TemporaryFolder.create(t), "Lucidio", "event-log.jsonl");
+
+  const log = EventLog.open(path);
+  t.after(() => log.close());
+
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+});
+
+test("adds the lines at the end of the file", (t) => {
+  const path = join(TemporaryFolder.create(t), "event-log.jsonl");
+  const earlier = `${JSON.stringify(records[0])}\n`;
+  writeFileSync(path, earlier);
+  const log = EventLog.open(path);
+  t.after(() => log.close());
+
+  log.write(records[1]);
+
+  assert.equal(readFileSync(path, "utf8"), `${earlier}${JSON.stringify(records[1])}\n`);
+});
+
+test("refuses a line after it is closed", (t) => {
+  const path = join(TemporaryFolder.create(t), "event-log.jsonl");
+  const log = EventLog.open(path);
+  log.close();
+
+  assert.throws(() => log.write(records[0]), /closed/);
+  log.close();
+  assert.equal(readFileSync(path, "utf8"), "");
+});
+
+test("the JSON Schema refuses a null value and a field that the contract does not have", () => {
+  const [prompt] = records;
+
+  assert.notEqual(schema.errors({ ...prompt, text: null }), undefined);
+  assert.notEqual(schema.errors({ ...prompt, token: "FAKE.RESUME.TOKEN" }), undefined);
+  assert.notEqual(schema.errors({ ...prompt, time: "2026-12-01T14:05:12Z" }), undefined);
+});
+
+test("each JSON example of the log structure matches the JSON Schema", () => {
+  const document = readFileSync(RepositoryFolder.path("docs", "spec", "log-structure.md"), "utf8");
+  const blocks = [...document.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((match) => match[1] ?? "");
+  const examples = blocks.flatMap((block) => block.split("\n").filter((line) => line.trim() !== ""));
+
+  const types = new Set<unknown>();
+  for (const example of examples) {
+    const line: unknown = JSON.parse(example);
+    assert.equal(schema.errors(line), undefined, example);
+    if (typeof line === "object" && line !== null && "type" in line) types.add(line.type);
+  }
+  assert.deepEqual(
+    [...types].sort(),
+    ["attachment", "error", "file-upload", "gap", "prompt", "response", "tool-call", "tool-response"],
+  );
+});

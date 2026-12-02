@@ -23,7 +23,6 @@ Feature: Browser capture in the Lucidio app
     When the employee restarts the Lucidio app
     Then the AI product shows that the employee is signed in
 
-  @wip
   Scenario: A prompt and its answer are recorded as two linked lines
     Given the employee "alex@example.com" is signed in to the AI product
     And the employee selected the model "model-a"

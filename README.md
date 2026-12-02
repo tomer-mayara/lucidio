@@ -13,10 +13,13 @@ Use Bun 1.4.4 and Node.js 26.13.1. With nvm, run `nvm use` from the repository r
 
 `bun run app` builds the Lucidio app and starts it with ChatGPT. `bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/browser-capture/lucidio-app-browser-capture.md) describes the app.
 
-In development, two environment variables change the start:
+The app writes its event log to `event-log.jsonl` in its data folder. On macOS, this is `~/Library/Application Support/Lucidio/event-log.jsonl`.
+
+In development, three environment variables change the start:
 
 - `LUCIDIO_PRODUCT_URL` sets another address for the AI product.
 - `LUCIDIO_DATA_DIR` sets another data folder.
+- `LUCIDIO_EVENT_LOG` sets another file for the event log.
 
 ## Run the checks
 

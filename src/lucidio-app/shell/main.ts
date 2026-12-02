@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import { app } from "electron";
+import { ChatGptReader } from "../capture/chatgpt-reader.ts";
 import { DefaultBrowser } from "./default-browser.ts";
+import { EventLog } from "./event-log.ts";
 import { LaunchSettings } from "./launch-settings.ts";
+import { NetworkTap } from "./network-tap.ts";
 import { VendorWindow } from "./vendor-window.ts";
 
 // The main process of the Lucidio app. It starts the app and connects the parts.
@@ -33,6 +36,20 @@ app
       externalLinks: new DefaultBrowser(),
       log: settings.development ? (message) => console.error(message) : undefined,
     });
+    // The capture reads the traffic: tap, then reader, then event log. The tap
+    // attaches before the first page load, so that it sees the first requests.
+    // If the capture cannot start, the page still opens. The event log stays
+    // open while the app runs. It writes each line at once.
+    try {
+      const eventLog = EventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), EventLog.fileName));
+      const reader = new ChatGptReader(settings.productUrl, eventLog);
+      const tap = new NetworkTap(vendorWindow.webContents.debugger, reader, (error) => {
+        console.error("Lucidio could not read the network traffic.", error);
+      });
+      tap.attach();
+    } catch (error) {
+      console.error("Lucidio could not start the capture.", error);
+    }
     return vendorWindow.load();
   })
   .catch((error: unknown) => {
