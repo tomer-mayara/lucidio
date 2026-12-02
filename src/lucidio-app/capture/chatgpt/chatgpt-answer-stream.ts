@@ -47,6 +47,13 @@ export class ChatGptAnswerStream {
   private last: StreamMessage | undefined;
   private answer: StreamMessage | undefined;
   private ended = false;
+  /**
+   * The path and the op of the last delta event. In delta encoding v1, an
+   * event with no `p` or no `o` repeats the one of the event before it. Thus
+   * `{"v": "text"}` after an append to the text appends more text.
+   */
+  private path: string | undefined;
+  private op: string | undefined;
 
   /** The conversation ID, from the first event that has one. */
   get conversationId(): string | undefined {
@@ -86,17 +93,25 @@ export class ChatGptAnswerStream {
         this.topic ??= ChatGptAnswerStream.topicOf(event);
         return;
     }
+    // A delta event has a value, and no type.
+    if (event.has("type") || !event.has("v")) return;
+    this.path = event.string("p") ?? this.path;
+    this.op = event.string("o") ?? this.op;
     const message = event.object("v")?.object("message");
     if (message !== undefined) {
       this.add(StreamMessage.from(message));
       return;
     }
     const patches = event.array("v");
-    if (patches !== undefined) {
-      for (const patch of patches) this.patch(JsonObject.from(patch));
+    if (patches !== undefined && this.op === "patch") {
+      // Each patch of a list names its own path and op.
+      for (const patch of patches) {
+        const change = JsonObject.from(patch);
+        this.change(change?.string("p"), change?.string("o"), change?.string("v"));
+      }
       return;
     }
-    if (event.has("p") && event.has("o")) this.patch(event);
+    this.change(this.path, this.op, event.string("v"));
   }
 
   private add(message: StreamMessage): void {
@@ -104,10 +119,9 @@ export class ChatGptAnswerStream {
     if (this.answer === undefined && message.isAnswer) this.answer = message;
   }
 
-  /** A patch changes the message that the stream added last. Only the appends to the text change the answer. */
-  private patch(patch: JsonObject | undefined): void {
-    const text = patch?.string("v");
-    if (text === undefined || patch?.string("o") !== "append" || patch.string("p") !== ChatGptAnswerStream.textPath) return;
+  /** A change of the message that the stream added last. Only an append to the text changes the answer. */
+  private change(path: string | undefined, op: string | undefined, text: string | undefined): void {
+    if (text === undefined || op !== "append" || path !== ChatGptAnswerStream.textPath) return;
     this.last?.append(text);
   }
 

@@ -200,12 +200,18 @@ export class ChatBackend {
   /**
    * The events of a complete answer, in the form of
    * conversation-complete.response.sse. The first part ends with the first
-   * text of the answer. The text comes in two patches.
+   * text of the answer. The text comes in three pieces, as ChatGPT sends a
+   * longer answer: in a patch list, in an append that names its path, and in
+   * the short form `{"v": "text"}`, which repeats the path and the op of the
+   * event before it.
    */
   private static answerEvents(prompt: WaitingPrompt, text: string): AnswerEvents {
     const conversation_id = prompt.conversationId;
     const answerId = randomUUID();
-    const middle = Math.ceil(text.length / 2);
+    // Split by characters, not by UTF-16 units, so that no piece ends inside an emoji.
+    const characters = Array.from(text);
+    const [first, second] = [Math.ceil(characters.length / 3), Math.ceil((2 * characters.length) / 3)];
+    const piece = (start: number, end?: number) => characters.slice(start, end).join("");
     const message = (id: string, role: string, channel: string | null, status: string) => ({
       id,
       author: { role, name: null, metadata: {} },
@@ -219,22 +225,30 @@ export class ChatBackend {
     });
     const append = (part: string) => ({ p: "/message/content/parts/0", o: "append", v: part });
     const marker = { type: "message_marker", conversation_id, message_id: answerId };
-    const first = [
+    const start = [
       ...ChatBackend.streamStart(conversation_id),
       ChatBackend.data({ type: "input_message", input_message: prompt.inputMessage, conversation_id }),
       ChatBackend.delta({ p: "", o: "add", v: { message: message(randomUUID(), "system", null, "finished_successfully"), conversation_id, error: null }, c: 0 }),
       ChatBackend.delta({ v: { message: message(answerId, "assistant", "final", "in_progress"), conversation_id, error: null }, c: 1 }),
       ChatBackend.data({ ...marker, marker: "final_channel_token", event: "first" }),
-      ChatBackend.delta({ o: "patch", v: [append(text.slice(0, middle))] }),
+      ChatBackend.delta({ o: "patch", v: [append(piece(0, first))] }),
     ];
     const rest = [
-      ChatBackend.delta({ v: [append(text.slice(middle)), { p: "/message/end_turn", o: "replace", v: null }] }),
-      ChatBackend.delta({ v: [{ p: "/message/status", o: "replace", v: "finished_successfully" }, { p: "/message/end_turn", o: "replace", v: true }] }),
+      ChatBackend.delta(append(piece(first, second))),
+      ChatBackend.delta({ v: piece(second) }),
+      ChatBackend.delta({
+        p: "",
+        o: "patch",
+        v: [
+          { p: "/message/status", o: "replace", v: "finished_successfully" },
+          { p: "/message/end_turn", o: "replace", v: true },
+        ],
+      }),
       ChatBackend.data({ ...marker, marker: "last_token", event: "last" }),
       ChatBackend.data({ type: "message_stream_complete", conversation_id }),
       ChatBackend.doneEvent,
     ];
-    return { first, rest };
+    return { first: start, rest };
   }
 
   private static data(event: object): string {

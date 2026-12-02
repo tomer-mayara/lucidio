@@ -15,8 +15,9 @@ This file is the reference for the form of ChatGPT's traffic. The plan keeps onl
 An answer comes as the HTTP response of the conversation request, with the content type `text/event-stream`. Each event has a `data:` line with JSON, or the text `[DONE]`.
 
 - **New message.** An event with `v.message` adds a message. Its `c` is a counter of the messages in the stream. The reader does not use `c`.
-- **Patch.** An event with `p` and `o`, or with a list in `v`, changes the message that the stream added last. A patch does not name its message.
-- **Text.** The text of a message is its `content.parts`, joined in order with nothing between them, and then each patch with `"o": "append"` on `/message/content/parts/0`. In the samples, each append named its path, also in an answer of 600 lines. Older ChatGPT streams also had a short form, `{"v": "text"}`, with no path. The reader ignores it. The live run (item 11) checks that each response line has the full text that the page shows.
+- **Path and op.** The stream uses delta encoding v1. An event with no `p` or no `o` repeats the `p` or the `o` of the event before it.
+- **Patch.** An event changes the message that the stream added last. A patch does not name its message. When the op is `patch`, `v` is a list of patches, and each patch names its own `p` and `o`.
+- **Text.** The text of a message is its `content.parts`, joined in order with nothing between them, and then each append to `/message/content/parts/0`. After `{"p": "/message/content/parts/0", "o": "append", "v": "…"}`, each `{"v": "…"}` appends more text, because it repeats that path and op. In the samples of 30 November and 1 December, each append named its path. On 2 December 2026, a longer answer sent most of its text in this short form.
 - **Answer.** The answer is the assistant message on the `final` channel. The other assistant messages, for example `model_editable_context`, `thoughts` and `reasoning_recap`, are not the answer.
 - **Tool call.** An assistant message whose `recipient` is not `all`. The `recipient` is the name of the tool.
 - **Tool response.** A message whose author has `role: "tool"`. The author's `name` is the name of the tool. Some tool messages have no text.
@@ -36,6 +37,8 @@ An answer comes as the HTTP response of the conversation request, with the conte
 | Web search | The conversation request with `system_hints: ["search"]`. The prompt text starts with `@Web search `. | `conversation-web-search.request.json`, `conversation-web-search.response.sse` |
 | Account | `GET https://chatgpt.com/backend-api/me`, which the page sends with its sign-in when a chat opens | `me.response.json` |
 | Account, no sign-in | The same request without the page's sign-in. `email` is empty. | `me-signed-out.response.json` |
+| Stopped answer after a hand-off | The employee stopped a story with the Stop button. The page sent `POST /backend-api/stop_conversation`, with the same body form as `stop-conversation.request.json`. The last stream item sets the status `finished_successfully` and `finish_details` `{"type": "interrupted", "reason": "client_stopped"}`. There is no `message_stream_complete`, and the page unsubscribes. Most of the text comes in the short form. The answer starts with ChatGPT's markup `:::writing{…}`. | `conversation-handoff-stopped.response.sse`, `conversation-handoff-stopped.frames.json` |
+| Code tool calls after a hand-off | The prompt "Summarize this file in one sentence" with an attached CSV file. The answer has two tool calls to `container.exec`, each an assistant message with `content_type: "code"`, and two tool responses from `container.exec` with `content_type: "execution_output"`. The answer has a `sandbox:` link to the file. | `conversation-handoff-code-tool.response.sse`, `conversation-handoff-code-tool.frames.json` |
 | Answer after a hand-off | The response of the conversation request of `conversation-new-chat.request.json`, with a `stream_handoff`. Then the frames that the page received on the WebSocket, from the subscribe reply to the unsubscribe reply. Two frames of other kinds are added: a presence reply and a message of the `conversations` topic. | `conversation-handoff.response.sse`, `conversation-handoff.frames.json` |
 
 In the request, the prompt is in `messages[0].content.parts[0]`, and the model is in `model`.
@@ -71,4 +74,15 @@ On 2 December 2026, a live check with the model `gpt-6-pro` showed a new form. T
 5. The socket also carries other topics, for example `conversations` and presence messages. The frames that the page sends can carry its sign-in. Read only the frames that the page receives for the topic of the hand-off.
 
 The page did not use `resume_sse_endpoint` in the live check. The hand-off fixtures come from the live check, with fake IDs, and with simple values for `plan_type`, `region` and the request IDs. The frames file keeps each frame as JSON. The page gets each frame as text.
+
+## Samples of 2 December 2026
+
+- **Both forms are in use.** On the same account and day, three prompts got their answer after a hand-off, and a web search got it in the conversation stream. The web search stream had the same form as `conversation-web-search.response.sse`, and also a `url_moderation` event.
+- **Citation markers.** A citation in the text is `\ue200cite\ue202turn…search12\ue201`: private-use characters around the word `cite` and a reference. The page shows a link.
+- **A new upload flow.** It replaces `POST /backend-api/files` and `process_upload_stream`:
+  1. `POST /backend-api/files/upload_reservations`. The sample did not keep its body or its response.
+  2. A `PUT` of the file to `https://sdmntprcentralus.oaiusercontent.com/files/<file ID as a UUID>/raw`, with a signed query. The response is HTTP 201.
+  3. `POST /backend-api/files/upload_reservations/<file_id>/claim_and_finish`. Its response is one JSON object for each line: `file.processing.started`, `file.processing.file_ready` and `file.processing.completed`, with the name and the media type. See `files-claim-and-finish.response.jsonl`.
+  4. The prompt names the file in `messages[0].metadata.attachments`, in the same form as `conversation-with-attachment.request.json`. A file ID now has the form `file_` and 32 hexadecimal digits.
+  5. After the prompt, the page downloads the file again to show it (`GET /backend-api/files/download/…` and `GET /backend-api/estuary/content`). The reader does not read these requests.
 

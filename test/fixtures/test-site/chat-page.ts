@@ -193,14 +193,21 @@ function readTopic(message) {
   }
 }
 
+// Delta encoding v1: an event with no p or no o repeats the one of the event before it.
+const delta = { p: undefined, o: undefined };
+
 function read(event) {
   const conversationId = event.conversation_id ?? event.v?.conversation_id;
   if (typeof conversationId === "string") chat.conversationId = conversationId;
+  // The "v1" of the delta encoding is not an object, and an event with a type is not a delta.
+  if (typeof event !== "object" || event === null || event.type !== undefined || !("v" in event)) return;
+  delta.p = event.p ?? delta.p;
+  delta.o = event.o ?? delta.o;
   const message = event.v?.message;
   if (message?.author?.role === "assistant") chat.parentMessageId = message.id;
-  const patches = Array.isArray(event.v) ? event.v : [];
-  for (const patch of patches) {
-    if (patch.o === "append" && patch.p === "/message/content/parts/0") answer.textContent += patch.v;
+  const changes = Array.isArray(event.v) && delta.o === "patch" ? event.v : [{ p: delta.p, o: delta.o, v: event.v }];
+  for (const change of changes) {
+    if (change.o === "append" && change.p === "/message/content/parts/0") answer.textContent += change.v;
   }
 }
 `;
