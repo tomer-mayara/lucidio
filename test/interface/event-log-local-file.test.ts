@@ -3,7 +3,7 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { CaptureRecord } from "../../src/lucidio-app/capture/capture-record.ts";
-import { EventLog } from "../../src/lucidio-app/shell/event-log.ts";
+import { LocalFileEventLog } from "../../src/lucidio-app/shell/event-log-local-file.ts";
 import { CaptureRecordSchema } from "../fixtures/capture-record-schema.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
@@ -37,7 +37,7 @@ const records: readonly CaptureRecord[] = [
 
 test("writes each record as one line of JSON that matches the JSON Schema of the contract", (t) => {
   const path = join(TemporaryFolder.create(t), "event-log.jsonl");
-  const log = EventLog.open(path);
+  const log = LocalFileEventLog.open(path);
   t.after(() => log.close());
 
   for (const record of records) log.write(record);
@@ -55,7 +55,7 @@ test("writes each record as one line of JSON that matches the JSON Schema of the
 test("makes the file with mode 0600, and the folders that are missing", (t) => {
   const path = join(TemporaryFolder.create(t), "Lucidio", "event-log.jsonl");
 
-  const log = EventLog.open(path);
+  const log = LocalFileEventLog.open(path);
   t.after(() => log.close());
 
   assert.equal(statSync(path).mode & 0o777, 0o600);
@@ -65,7 +65,7 @@ test("adds the lines at the end of the file", (t) => {
   const path = join(TemporaryFolder.create(t), "event-log.jsonl");
   const earlier = `${JSON.stringify(records[0])}\n`;
   writeFileSync(path, earlier);
-  const log = EventLog.open(path);
+  const log = LocalFileEventLog.open(path);
   t.after(() => log.close());
 
   log.write(records[1]);
@@ -73,13 +73,13 @@ test("adds the lines at the end of the file", (t) => {
   assert.equal(readFileSync(path, "utf8"), `${earlier}${JSON.stringify(records[1])}\n`);
 });
 
-test("refuses a line after it is closed", (t) => {
+test("writes nothing after it is closed", async (t) => {
   const path = join(TemporaryFolder.create(t), "event-log.jsonl");
-  const log = EventLog.open(path);
-  log.close();
+  const log = LocalFileEventLog.open(path);
+  await log.close();
 
   assert.throws(() => log.write(records[0]), /closed/);
-  log.close();
+  await log.close();
   assert.equal(readFileSync(path, "utf8"), "");
 });
 

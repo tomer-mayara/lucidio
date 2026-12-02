@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { app } from "electron";
 import { ChatGptReader } from "../capture/chatgpt-reader.ts";
 import { DefaultBrowser } from "./default-browser.ts";
-import { EventLog } from "./event-log.ts";
+import { LocalFileEventLog } from "./event-log-local-file.ts";
 import { LaunchSettings } from "./launch-settings.ts";
 import { NetworkTap } from "./network-tap.ts";
 import { VendorWindow } from "./vendor-window.ts";
@@ -32,7 +32,7 @@ app.on("window-all-closed", () => app.quit());
  */
 async function startCapture(vendorWindow: VendorWindow): Promise<void> {
   try {
-    const eventLog = EventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), EventLog.fileName));
+    const eventLog = LocalFileEventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), LocalFileEventLog.fileName));
     const reader = new ChatGptReader(settings.productUrl, eventLog);
     const tap = new NetworkTap(vendorWindow.webContents.debugger, reader, (error) => {
       console.error("Lucidio could not read the network traffic.", error);

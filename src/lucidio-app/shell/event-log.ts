@@ -1,41 +1,36 @@
-import { appendFileSync, closeSync, mkdirSync, openSync } from "node:fs";
-import { dirname } from "node:path";
 import type { CaptureRecord, RecordSink } from "../capture/capture-record.ts";
 
 /**
- * The event log: a JSON Lines file, in UTF-8. It adds one line for each
- * record at the end of the file, and never changes a line. It writes each
- * line at once, so a line that it has taken is in the file also when the
- * app stops later without a clean quit.
+ * The parent of each event log. An event log sends the lines to one place,
+ * for example a local file (`LocalFileEventLog`). A later log sends them to
+ * the customer's OTEL collector.
+ *
+ * Each event log follows these rules:
+ *
+ * - It sends the lines in the order that it gets them.
+ * - After `close()`, it refuses each line.
+ * - `close()` frees the place once. It resolves when the log has sent the
+ *   lines that it holds.
  */
-export class EventLog implements RecordSink {
-  /** The name of the file in the data folder of the app. */
-  static readonly fileName = "event-log.jsonl";
-  /** Only the employee's account can read and write the file. */
-  private static readonly fileMode = 0o600;
+export abstract class EventLog implements RecordSink {
+  private closed = false;
 
-  /** The file descriptor, or undefined after close(). */
-  private file: number | undefined;
-
-  private constructor(file: number) {
-    this.file = file;
-  }
-
-  /** Opens the log at `path` to add lines. Makes the file with mode 0600, and the folders that are missing. */
-  static open(path: string): EventLog {
-    mkdirSync(dirname(path), { recursive: true });
-    return new EventLog(openSync(path, "a", EventLog.fileMode));
-  }
-
-  /** Adds the record as one line. Throws after close(), because the system can give the closed file number to another file. */
+  /** Sends the record as one line. Throws after `close()`. */
   write(record: CaptureRecord): void {
-    if (this.file === undefined) throw new Error("The event log is closed.");
-    appendFileSync(this.file, `${JSON.stringify(record)}\n`);
+    if (this.closed) throw new Error("The event log is closed.");
+    this.send(record);
   }
 
-  close(): void {
-    if (this.file === undefined) return;
-    closeSync(this.file);
-    this.file = undefined;
+  /** Closes the log. A second call does nothing. */
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.release();
   }
+
+  /** Sends one line to the place of the log. The parent never calls it after `close()`. */
+  protected abstract send(record: CaptureRecord): void;
+
+  /** Sends the lines that the log holds, and frees the place, for example a file. The parent calls it once. */
+  protected abstract release(): void | Promise<void>;
 }
