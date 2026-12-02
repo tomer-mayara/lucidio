@@ -71,6 +71,17 @@ Feature: Browser capture in the Lucidio app
     And the event log has only one response line
 
   @wip
+  Scenario: A subagent and its full work are recorded and linked to the turn that started it
+    Given the employee sent the prompt "Write a 600-word story about a lighthouse keeper"
+    When the AI product starts the subagent "/root/story_review"
+    And the subagent ends
+    And the AI product answers
+    Then the event log has a tool-call line for the start of the subagent and a tool-response line for its end, before the response line
+    And both lines name the subagent "/root/story_review", its thread and the thread of the turn
+    And the event log has the task, the steps and the final response of the subagent, as lines in its thread
+    And no line has the sign-in token of the page
+
+  @wip
   Scenario: An attached file is recorded when it is uploaded
     When the employee attaches the file "expenses.csv" of 2048 bytes
     Then the event log has one file-upload line with the name "expenses.csv", the size 2048 and a file ID

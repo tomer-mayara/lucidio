@@ -78,6 +78,11 @@ The page did not use `resume_sse_endpoint` in the live check. The hand-off fixtu
 ## Samples of 2 December 2026
 
 - **Both forms are in use.** On the same account and day, three prompts got their answer after a hand-off, and a web search got it in the conversation stream. The web search stream had the same form as `conversation-web-search.response.sse`, and also a `url_moderation` event.
+- **Subagents.** The model can start a subagent, for example `/root/story_review`. The turn's stream has three hidden messages for it, on the `commentary` channel, with `is_visually_hidden_from_conversation: true`:
+  - `SubAgentActivityThreadItem.started` and `SubAgentActivityThreadItem.completed`. Their `metadata.codex_sub_agent_activity` has `agentPath`, `agentThreadId`, the `id` of the call and `kind`.
+  - `CollabAgentToolCallThreadItem.wait`. Its `metadata.codex_collab_agent_tool_call` has `tool: "wait"`, `status`, `senderThreadId` and `prompt: null`.
+  - When the employee opens the subagent in the page, the page sends `GET /backend-api/flora/subagent/thread/turns`. The sample did not keep its query. The response has one turn with `status`, `startedAt`, `completedAt`, `durationMs` and `itemsView: "summary"`, and one item: the final answer (`type: "agentMessage"`, `phase: "final_answer"`, `text`). See `subagent-thread-turns.response.json`.
+  - The browser never got the task of the subagent or its steps. The owner decided that the app may request the full thread itself (plan, rule 1 and item 5b).
 - **Citation markers.** A citation in the text is `\ue200cite\ue202turn…search12\ue201`: private-use characters around the word `cite` and a reference. The page shows a link.
 - **A new upload flow.** It replaces `POST /backend-api/files` and `process_upload_stream`:
   1. `POST /backend-api/files/upload_reservations`. The sample did not keep its body or its response.
