@@ -1,4 +1,4 @@
-import type { CaptureRecord, RecordSink } from "../capture/capture-record.ts";
+import type { CaptureRecord, RecordSink } from "./capture-record.ts";
 
 /**
  * The parent of each event log. An event log sends the lines to one place,

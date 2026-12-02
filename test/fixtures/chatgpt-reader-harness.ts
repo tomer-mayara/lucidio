@@ -1,4 +1,4 @@
-import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt-reader.ts";
+import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-reader.ts";
 import { ChatGptFixtures } from "./chatgpt/chatgpt-fixtures.ts";
 import { NetworkEventFeed } from "./network-event-feed.ts";
 import { RecordingRecordSink } from "./recording-record-sink.ts";

@@ -1,8 +1,8 @@
-import type { CaptureRecord, RecordBase, RecordSink } from "./capture-record.ts";
+import type { CaptureRecord, RecordBase, RecordSink } from "../../audit-log/capture-record.ts";
+import { EventStreamParser } from "../event-stream-parser.ts";
+import { JsonObject } from "../json-object.ts";
+import type { NetworkEvent, NetworkReader, RequestSent } from "../network-event.ts";
 import { AnswerStream } from "./chatgpt-answer-stream.ts";
-import { EventStreamParser } from "./event-stream-parser.ts";
-import { JsonObject } from "./json-object.ts";
-import type { NetworkEvent, NetworkReader, RequestSent } from "./network-event.ts";
 
 /** Gives each line its time, seq and user when its event occurs, and writes the lines. */
 class LineWriter {

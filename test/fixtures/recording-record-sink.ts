@@ -1,4 +1,4 @@
-import type { CaptureRecord, RecordSink } from "../../src/lucidio-app/capture/capture-record.ts";
+import type { CaptureRecord, RecordSink } from "../../src/lucidio-app/audit-log/capture-record.ts";
 
 /** Keeps the lines that a reader writes, in their order, instead of a file. */
 export class RecordingRecordSink implements RecordSink {

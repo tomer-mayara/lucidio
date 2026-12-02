@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CaptureRecord } from "../../src/lucidio-app/capture/capture-record.ts";
-import { EventLog } from "../../src/lucidio-app/shell/event-log.ts";
+import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { EventLog } from "../../src/lucidio-app/audit-log/event-log.ts";
 
 const base = { formatVersion: 1, product: "chatgpt", user: "alex@example.com", time: "2026-12-01T14:05:12.031Z" } as const;
 const threadId = "11111111-1111-4111-8111-111111111111";

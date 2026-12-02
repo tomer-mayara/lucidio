@@ -15,10 +15,24 @@
     },
     {
       "name": "lucidio-app-capture-is-pure",
-      "comment": "The capture part has no input or output. It imports only its own files.",
+      "comment": "The capture part has no input or output. It imports only its own files, and the types of the audit log lines.",
       "severity": "error",
       "from": { "path": "^src/lucidio-app/capture/" },
-      "to": { "pathNot": "^src/lucidio-app/capture/" }
+      "to": { "pathNot": "^src/lucidio-app/(capture/|audit-log/capture-record[.]ts$)" }
+    },
+    {
+      "name": "lucidio-app-general-capture-uses-no-product-code",
+      "comment": "The files in capture/ are for each AI product. Only the folder of a product, for example capture/chatgpt/, has code for that product.",
+      "severity": "error",
+      "from": { "path": "^src/lucidio-app/capture/[^/]+$" },
+      "to": { "path": "^src/lucidio-app/capture/[^/]+/" }
+    },
+    {
+      "name": "lucidio-app-audit-log-uses-no-other-part-and-no-electron",
+      "comment": "The audit log takes the lines. It does not use the capture, the shell or Electron, so its tests run in Node and Bun.",
+      "severity": "error",
+      "from": { "path": "^src/lucidio-app/audit-log/" },
+      "to": { "path": "^src/lucidio-app/(capture|shell)/|node_modules/electron/" }
     }
   ],
   "options": {

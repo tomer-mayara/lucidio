@@ -1,6 +1,6 @@
 import { appendFileSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
-import type { CaptureRecord } from "../capture/capture-record.ts";
+import type { CaptureRecord } from "./capture-record.ts";
 import { EventLog } from "./event-log.ts";
 
 /**

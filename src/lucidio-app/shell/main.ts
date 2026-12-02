@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { app } from "electron";
-import { ChatGptReader } from "../capture/chatgpt-reader.ts";
+import { LocalFileEventLog } from "../audit-log/event-log-local-file.ts";
+import { ChatGptReader } from "../capture/chatgpt/chatgpt-reader.ts";
 import { DefaultBrowser } from "./default-browser.ts";
-import { LocalFileEventLog } from "./event-log-local-file.ts";
 import { LaunchSettings } from "./launch-settings.ts";
 import { NetworkTap } from "./network-tap.ts";
 import { VendorWindow } from "./vendor-window.ts";

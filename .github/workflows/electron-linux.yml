@@ -13,6 +13,7 @@ on:
       - package.json
       - bun.lock
       - src/lucidio-app/shell/**
+      - src/lucidio-app/audit-log/**
       - test/electron-test-runner.ts
       - test/interface/**
       - test/acceptance/**

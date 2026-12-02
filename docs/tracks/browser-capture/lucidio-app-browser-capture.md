@@ -53,12 +53,14 @@ Two tests on a local page, with Chromium 158 and CDP, decided rules 4 and 5:
 
 ## Parts
 
-The app has two parts in `src/lucidio-app/`. The [component map](../../../src/lucidio-app/component.yaml) gives the entry point and the artifacts.
+The app has three parts in `src/lucidio-app/`. The [component map](../../../src/lucidio-app/component.yaml) gives the entry point and the artifacts.
 
 | Part | What it does |
 |---|---|
-| `shell/` | All input and output. `main.ts` starts the app and connects the parts. `VendorWindow` shows the AI product. `NetworkTap` reads the network traffic through `webContents.debugger`. `EventLog` is the parent of each event log, which sends the lines to one place. `LocalFileEventLog` writes them to the local file. A later log sends them to OTEL. |
-| `capture/` | Logic only, with no input or output. It has the `NetworkEvent` and `CaptureRecord` types, and `ChatGptReader`, which changes network events into lines. |
+| `shell/` | Electron, and the input of the app. `main.ts` starts the app and connects the parts. `VendorWindow` shows the AI product. `NetworkTap` reads the network traffic through `webContents.debugger`. |
+| `capture/` | Logic only, with no input or output. It changes network events into lines. Its files are for each AI product: the `NetworkEvent` type, a JSON reader and an event stream parser. |
+| `capture/chatgpt/` | The code for ChatGPT only. `ChatGptReader` changes ChatGPT's network events into lines. |
+| `audit-log/` | The output of the app. `CaptureRecord` is the type of a line. `EventLog` is the parent of each event log, which sends the lines to one place. `LocalFileEventLog` writes them to the local file. A later log sends them to OTEL. It does not use the other parts or Electron. |
 
 The data goes in one direction:
 
@@ -124,7 +126,7 @@ Pin exact versions. Add no other package.
 |---|---|---|---|
 | Behavior | Thirteen scenarios run in CI against the test site. Two of them have two examples. A person runs a checklist against chatgpt.com at the end (item 11). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. CI skips the `@wip` tag. Remove the tag from a scenario when its work starts. |
 | Observability | The event log is the signal. Error lines show failed requests. Gap lines show what the app knows that it missed. There is no service objective, because the spike is a local app with no service. Build item 3 adds the first one: the share of prompts that the app records with no gap. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) and the [log structure](../../spec/log-structure.md) | All scenarios except 1, 2 and 10 check the lines. Unit tests check the cases that no scenario covers. |
-| Architecture | `capture/` has no input or output. It imports only its own files. Production code uses no development package except `electron`. | Two rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/lucidio-app/component.yaml) | `bun run boundaries`. Both rules were tested with Electron and Playwright installed. |
+| Architecture | `capture/` has no input or output. It imports only its own files and the line types of `audit-log/`. The files in `capture/` do not import a product folder, for example `capture/chatgpt/`. `audit-log/` does not import the other parts or Electron. Production code uses no development package except `electron`. | Four rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/lucidio-app/component.yaml) | `bun run boundaries`. Each rule was tested with Electron and Playwright installed: it found a violation in a test file. |
 | Interface | The event log line is the boundary that the project owns. `NetworkEvent` stays inside the app, and the interface tests of `NetworkTap` check it. The fixtures are the contract for ChatGPT's traffic. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | `bun run contracts` compiles it to JSON Schema, with warnings as errors. An interface test checks each line that `LocalFileEventLog` writes, and each example in the log structure, against the JSON Schema. |
 
 ## Tests

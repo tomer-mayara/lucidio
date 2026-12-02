@@ -1,4 +1,4 @@
-import { JsonObject } from "./json-object.ts";
+import { JsonObject } from "../json-object.ts";
 
 /** A message of an answer stream, with its text so far. */
 class StreamMessage {
