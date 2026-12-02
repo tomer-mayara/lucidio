@@ -6,7 +6,8 @@ import { _electron, type ElectronApplication, type Page } from "playwright";
 
 /**
  * Starts the built Lucidio app with Playwright and acts as the employee. Each
- * app gets a new data folder, and close() deletes it.
+ * driver gets a new data folder. A restart keeps the folder, and close()
+ * deletes it.
  */
 export class LucidioAppDriver {
   /** The folder of package.json. Electron reads the name, the version and the main file of the app there. */
@@ -15,30 +16,19 @@ export class LucidioAppDriver {
   private static readonly startTimeout = 30_000;
 
   private constructor(
-    private readonly application: ElectronApplication,
+    private application: ElectronApplication,
+    private readonly productUrl: URL,
     private readonly dataFolder: string,
   ) {}
 
-  /** Starts the app with the AI product at `productUrl`. */
+  /** Starts the app with the AI product at `productUrl`, and a new data folder. */
   static async start(productUrl: URL): Promise<LucidioAppDriver> {
     const dataFolder = await mkdtemp(join(tmpdir(), "lucidio-app-test-"));
-    let driver: LucidioAppDriver | undefined;
     try {
-      const application = await _electron.launch({
-        args: [LucidioAppDriver.appFolder],
-        env: {
-          ...LucidioAppDriver.inheritedEnvironment(),
-          LUCIDIO_PRODUCT_URL: productUrl.href,
-          LUCIDIO_DATA_DIR: dataFolder,
-        },
-        timeout: LucidioAppDriver.startTimeout,
-      });
-      driver = new LucidioAppDriver(application, dataFolder);
-      await driver.checkDataFolder();
-      return driver;
+      const application = await LucidioAppDriver.launch(productUrl, dataFolder);
+      return new LucidioAppDriver(application, productUrl, dataFolder);
     } catch (error) {
-      if (driver === undefined) await rm(dataFolder, { recursive: true, force: true });
-      else await driver.close();
+      await rm(dataFolder, { recursive: true, force: true });
       throw error;
     }
   }
@@ -48,6 +38,13 @@ export class LucidioAppDriver {
     return this.application.firstWindow();
   }
 
+  /** The page of the AI product, when it has loaded the start page. */
+  async startPage(): Promise<Page> {
+    const page = await this.vendorPage();
+    await page.waitForURL(this.productUrl.href, { waitUntil: "load" });
+    return page;
+  }
+
   /** The number of app windows that the employee can see. */
   visibleWindowCount(): Promise<number> {
     return this.application.evaluate(
@@ -55,6 +52,18 @@ export class LucidioAppDriver {
     );
   }
 
+  /**
+   * Quits the app, and starts it again with the same data folder. The quit is
+   * clean: Playwright calls `app.quit()` in the app, and waits until the app
+   * process stops. A clean quit writes the cookies to disk. A killed process
+   * does not write the cookies that are still in memory.
+   */
+  async restart(): Promise<void> {
+    await this.application.close();
+    this.application = await LucidioAppDriver.launch(this.productUrl, this.dataFolder);
+  }
+
+  /** Quits the app, and deletes its data folder. */
   async close(): Promise<void> {
     try {
       await this.application.close();
@@ -63,11 +72,31 @@ export class LucidioAppDriver {
     }
   }
 
+  /** Starts the app. Quits it again if it does not use `dataFolder`. */
+  private static async launch(productUrl: URL, dataFolder: string): Promise<ElectronApplication> {
+    const application = await _electron.launch({
+      args: [LucidioAppDriver.appFolder],
+      env: {
+        ...LucidioAppDriver.inheritedEnvironment(),
+        LUCIDIO_PRODUCT_URL: productUrl.href,
+        LUCIDIO_DATA_DIR: dataFolder,
+      },
+      timeout: LucidioAppDriver.startTimeout,
+    });
+    try {
+      await LucidioAppDriver.checkDataFolder(application, dataFolder);
+      return application;
+    } catch (error) {
+      await application.close();
+      throw error;
+    }
+  }
+
   /** Makes sure that the app does not use the data folder of the employee. */
-  private async checkDataFolder(): Promise<void> {
-    const used = await this.application.evaluate(({ app }) => app.getPath("userData"));
-    if (used !== this.dataFolder) {
-      throw new Error(`The app uses the data folder ${used}, not the test folder ${this.dataFolder}.`);
+  private static async checkDataFolder(application: ElectronApplication, dataFolder: string): Promise<void> {
+    const used = await application.evaluate(({ app }) => app.getPath("userData"));
+    if (used !== dataFolder) {
+      throw new Error(`The app uses the data folder ${used}, not the test folder ${dataFolder}.`);
     }
   }
 

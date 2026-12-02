@@ -1,6 +1,6 @@
 # Browser capture spike for the Lucidio app
 
-Plan · 1 December 2026 · Version 5 · Items 0, 0b and 1 done
+Plan · 1 December 2026 · Version 5 · Items 0, 0b, 1 and 2 done
 
 ## Goal
 
@@ -140,7 +140,7 @@ Node and Bun cannot run tests that use Electron. Name these tests `*.electron-te
 
 CI runs the check job on `ubuntu-latest`, under a virtual display (`xvfb-run`). Ubuntu 24.04 and later block the user namespaces that Electron's sandbox uses, so the CI machine allows them with a `sysctl` setting. On 1 December 2026, `ubuntu-latest` was Ubuntu 26.04. The app and the tests do not change for Linux. On 1 December 2026, macOS runners had no free capacity, and a job waited 15 minutes and was cancelled. The live run (item 11) covers macOS.
 
-The shared step `.github/actions/prepare-linux-electron` prepares Linux for both workflows. A second workflow, `electron-linux.yml`, checks the Linux parts by name: the virtual display, the sandbox setting, the Linux build of Electron, and the Electron tests with the sandbox on. It runs when a pull request changes these parts, and a person can also start it by hand.
+The shared step `.github/actions/prepare-linux-electron` prepares Linux for both workflows. A second workflow, `electron-linux.yml`, checks each Linux part by name. It checks the virtual display, the sandbox setting, the Linux build of Electron, and the Electron tests with the sandbox on. It runs when a pull request changes these parts, and a person can also start it by hand.
 
 ## Order of work
 
@@ -170,6 +170,12 @@ On 1 December 2026, the owner signed in to chatgpt.com in the app, with "Continu
 2. **The sign-in uses three hosts:** `auth.openai.com`, `accounts.google.com`, and `accounts.youtube.com`. Google goes to `accounts.youtube.com` after its 2-Step Verification. `main.ts` has these hosts.
 
 A sign-in host that is not on the list breaks the sign-in in a way that confuses the employee. The app sends that step to the default browser, which has no sign-in state, and the sign-in fails there. Each sign-in method needs its own hosts, for example Microsoft, Apple, or the company's single sign-on. Later, the policy gives the hosts.
+
+### Item 2: the restart result
+
+On 1 December 2026, the owner checked the persistent partition with chatgpt.com. After a sign-in, a quit with Cmd+Q, and a new start, the app still showed the owner signed in.
+
+The first try showed the owner signed out after the restart. The partition was new then, because the earlier sign-ins were only in memory. The cause of that first result is not known. A quit that is not clean can be the cause: see the risks.
 
 ### Item 11: the live run
 
@@ -203,6 +209,7 @@ A person does these steps on macOS. Start the app with `bun run app` and a new d
 | Risk | Action |
 |---|---|
 | Sign-in fails in Electron. Google can block its sign-in in embedded browsers. On 1 December 2026, Google sign-in worked in the app. | Phase 0 task 11 tests the sign-in method that the employees use. The launcher in the brief is the fallback. |
+| The app is killed soon after the sign-in, before a clean quit. Chromium writes cookies to disk at a clean quit, or later on its own. | The employee signs in again. The test of item 2 showed that a killed app loses the sign-in, and a clean quit keeps it. |
 | A sign-in host is missing from the list, so a sign-in step goes to the default browser and the sign-in fails. | The app prints each blocked host in development. Add the hosts of each sign-in method. Later, the policy gives them. |
 | Passkeys. Synced passkeys in the app need the relying party (OpenAI or the identity provider) to name the app in its `apple-app-site-association` file. They are not likely to do this for Lucidio. | Use an account with no passkey. Phase 0 task 11 tests the sign-in method that the employees use. |
 | `streamResourceContent` is experimental. The local tests used Chromium 158, but Electron 45 has Chromium 156. | The interface test of `NetworkTap` checks it in Electron. Run it for each Electron update. |

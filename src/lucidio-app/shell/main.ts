@@ -27,8 +27,9 @@ app
     const vendorWindow = new VendorWindow({
       product: settings.productUrl,
       signInHosts: chatGptSignInHosts,
-      // In memory, for now. The sign-in state is lost when the app stops.
-      partition: "chatgpt",
+      // The partition is on disk, in the data folder of the app, and separate from
+      // the employee's usual browser. The sign-in state stays after a restart.
+      partition: "persist:chatgpt",
       externalLinks: new DefaultBrowser(),
       log: settings.development ? (message) => console.error(message) : undefined,
     });

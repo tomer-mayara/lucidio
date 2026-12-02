@@ -18,7 +18,6 @@ Feature: Browser capture in the Lucidio app
     When the employee starts the Lucidio app
     Then the app shows the start page of the AI product
 
-  @wip
   Scenario: The app keeps the sign-in state after a restart
     Given the employee signed in to the AI product in the Lucidio app
     When the employee restarts the Lucidio app
