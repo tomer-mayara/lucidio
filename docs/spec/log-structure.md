@@ -4,8 +4,6 @@ Draft · Format version 1 · 1 December 2026
 
 This document tells you how to read the event log of the Lucidio app. The app runs on the employee's laptop. It shows the AI products of your company in its own browser. It writes one line to the log for each event that it sees. It records only: it does not block an action.
 
-The first version reads ChatGPT, in its Chat mode.
-
 ## Contents
 
 - [The file](#the-file)
@@ -58,7 +56,7 @@ A later version of the app can also send the lines to your log tools through Ope
 | `type` | string | Always | The line type: `prompt`, `attachment`, `response`, `tool-call`, `tool-response`, `file-upload`, `error` or `gap`. |
 | `threadId` | string | Each type says | The AI product's ID of the conversation. |
 
-The thread ID has one special form. A new conversation gets its ID from the AI product. If its first request fails before that, the thread ID is `new:` and the ID of the prompt's message. Example: `"new:22222222-2222-4222-8222-222222222201"`. The prompt line and the error line of that request then have the same thread ID.
+The thread ID has one special form. A new conversation gets its ID from the AI product. If its first request ends before that, the thread ID is `new:` and the ID of the prompt's message. Example: `"new:22222222-2222-4222-8222-222222222201"`. The prompt line and the error line of that request then have the same thread ID.
 
 ## Line types
 
@@ -71,7 +69,7 @@ The employee sends text to the AI product. The time is when the browser sent the
 | `threadId` | string | Always | The conversation. |
 | `messageId` | string | When the request has a message | The AI product's ID of the prompt's message. |
 | `model` | string | When the request names it | The model that the request names, for example `"gpt-6-2"`. |
-| `text` | string | When there is text | The text that the employee sent. It is absent when the employee asks for a new answer to the same prompt. When the employee turns on web search, the text starts with `@Web search `. |
+| `text` | string | When the request has text | The text that the employee sent. It can be empty. It is absent when the employee asks for a new answer to the same prompt. When the employee turns on web search, the text starts with `@Web search `. |
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:05:12.031Z","seq":21,"product":"chatgpt","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","model":"gpt-6-2","text":"Compare these files"}
@@ -93,8 +91,6 @@ Each item of `files` has these fields:
 |---|---|---|---|
 | `name` | string | Always | The file name. |
 | `fileId` | string | When known | The AI product's ID of the file. The file-upload line of the file has the same `fileId`. |
-
-`files` is a JSON array, not text with commas between the names, because a file name can contain a comma. Log tools can search the items of an array.
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:05:12.031Z","seq":22,"product":"chatgpt","user":"alex@example.com","type":"attachment","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","files":[{"name":"expenses.csv","fileId":"file-AbC123"},{"name":"budget, final.xlsx","fileId":"file-DeF456"}]}
@@ -148,7 +144,7 @@ A tool gives its result to the AI agent. The time is when the result came. One t
 
 A file goes to the AI product. The upload starts when the employee attaches the file, before the employee sends a prompt. Thus a file can go to the AI product also when the employee never sends the prompt. The time is when the browser started to send the file.
 
-A file-upload line has no thread ID, because a new conversation has no ID yet. To find the prompt that uses the file, find its `fileId` in the attachment lines.
+A file-upload line has no thread ID, because a new conversation has no ID yet.
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
@@ -178,7 +174,7 @@ A request did not end normally: the network failed, the AI product's service fai
 | `auth` | The AI product refused the sign-in or the access, with HTTP status 401 or 403. Example: the sign-in expired. |
 | `rate-limit` | The AI product refused because of too many requests, with HTTP status 429. |
 | `server` | The AI product's service failed, with an HTTP status from 500 to 599. |
-| `network` | The connection failed before an answer came. |
+| `network` | The connection to the AI product failed. |
 | `other` | Another HTTP status from 400 to 499. |
 | `user-stopped` | The employee stopped the answer before its end. If the answer was already complete, there is no error line. |
 
@@ -199,7 +195,7 @@ The app knows that it missed something. The page continued as usual, but the log
 
 | `reason` | Meaning |
 |---|---|
-| `unknown-request` | The AI product sent a request to an address that the app does not know, and got a streamed answer. There is no prompt line and no response line for it. |
+| `unknown-request` | The page sent a request to an address of the AI product that the app does not know, and got a streamed answer. There is no prompt line and no response line for it. |
 | `unreadable-request` | The app knows the address, but the request does not have the expected form. There is no prompt line and no response line for it. |
 | `unreadable-response` | The app read the prompt, but the answer does not have the expected form. There is a prompt line, but no response line. |
 | `capture-stopped` | The app stopped reading for a time, for example because the page crashed. Then it started to read again. Events in that time are not in the log. |
@@ -254,4 +250,4 @@ The app never copies:
 
 ## The exact definition
 
-Each format version has a JSON Schema that defines each field of each line. If this document and the schema do not agree, the schema is correct.
+Each format version has a JSON Schema, `CaptureRecord.json`, that defines each field of each line. Lucidio makes it from its contract, `capture-record.tsp`, and gives it with each release of the app. If this document and the schema do not agree, the schema is correct.

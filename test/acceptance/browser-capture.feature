@@ -6,8 +6,8 @@ Feature: Browser capture in the Lucidio app
   a tool response, a file upload, an error or a gap. The page must operate as
   it does without the app.
 
-  The scenarios run against a local test site. The test site acts as ChatGPT,
-  and sends requests in the same form as ChatGPT.
+  The scenarios run against a local test site that acts as ChatGPT. Its page
+  sends requests, and its server answers, in the same form as ChatGPT.
 
   "In this order" means: sorted by time, and then by seq.
 
@@ -23,9 +23,10 @@ Feature: Browser capture in the Lucidio app
     When the employee restarts the Lucidio app
     Then the AI product shows that the employee is signed in
 
-  Scenario: A prompt and its answer are recorded as two linked lines
+  Scenario Outline: A prompt and its answer are recorded as two linked lines
     Given the employee "alex@example.com" is signed in to the AI product
     And the employee selected the model "model-a"
+    And the AI product sends its answers <how>
     When the employee sends the prompt "Summarize the expense report"
     And the AI product answers "Expenses rose by 4 percent."
     Then the event log has a prompt line and a response line, in this order
@@ -34,6 +35,11 @@ Feature: Browser capture in the Lucidio app
     And the prompt line has the model "model-a" and the text "Summarize the expense report"
     And the response line has the complete text "Expenses rose by 4 percent."
     And the event log has no attachment line
+
+    Examples:
+      | how                                   |
+      | in the conversation stream            |
+      | through a WebSocket, after a hand-off |
 
   @wip
   Scenario: A stopped answer is recorded with a user-stopped error

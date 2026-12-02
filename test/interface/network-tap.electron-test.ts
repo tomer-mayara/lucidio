@@ -10,7 +10,8 @@ import { TestSite } from "../fixtures/test-site/test-site.ts";
 
 const conversation = ChatBackend.conversationPath;
 const account = ChatBackend.accountPath;
-const answer = "Expenses rose by 4 percent.";
+/** The backend splits the first character of more than one byte between two pieces of the stream. */
+const answer = "Expenses rose by 4 % — Zwölf €. 😀";
 
 /** The fields that each event kind can have. An event has no other field, thus no header. */
 const fieldsOf: Readonly<Record<NetworkEvent["kind"], readonly string[]>> = {
@@ -19,9 +20,12 @@ const fieldsOf: Readonly<Record<NetworkEvent["kind"], readonly string[]>> = {
   data: ["kind", "requestId", "time", "data"],
   finished: ["kind", "requestId", "time"],
   failed: ["kind", "requestId", "time", "errorText"],
+  frame: ["kind", "requestId", "time", "data"],
 };
+/** The format of the time of each event: UTC, with milliseconds. */
+const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-test("reads the requests of the first page load, because it attaches before the page loads", async (t) => {
+test("gives the request, response, data and finished events of the first GET /backend-api/me", async (t) => {
   const harness = await NetworkTapHarness.open(t);
 
   const request = await harness.reader.waitForEnd(account);
@@ -37,7 +41,7 @@ test("reads the requests of the first page load, because it attaches before the 
   assert.deepEqual(harness.errors, []);
 });
 
-test("loads the start page only when the Network domain is on, so that it reads the first requests", async (t) => {
+test("the start page waits until Network.enable ends, so that the tap reads its first request", async (t) => {
   // The browser enables the domain late: when the site has the first request, or after 500 ms.
   const harness = await NetworkTapHarness.open(t, {
     holdEnable: (site) => Promise.race([site.accountRequested(), delay(500)]),
@@ -69,6 +73,11 @@ test("gives the body of a request, and its address with no query", async (t) => 
   assert.match(prompt?.body ?? "", /"content":\{"content_type":"text","parts":\["Summarize the expense report"\]\}/);
   assert.equal(blob?.url, harness.site.page(conversation).href);
   assert.equal(blob?.body, '{"text":"Zwölf €"}');
+  // The event of a Blob request has no body. The tap asks for it.
+  assert.ok(
+    harness.probe.commands.some(({ method, requestId }) => method === "Network.getRequestPostData" && requestId === blob?.requestId),
+    "The tap did not ask for the body of the Blob request",
+  );
   assert.deepEqual(harness.errors, []);
 });
 
@@ -94,16 +103,17 @@ test("keeps the data that came before it asked for the stream", async (t) => {
   const sendRest = Promise.withResolvers<void>();
   await harness.sendPrompt("Summarize the expense report");
   const [prompt] = await harness.reader.waitForRequests(conversation, 1);
+  assert.ok(prompt !== undefined, "The page sent no prompt");
   const sent = harness.site.answer(answer, { rest: sendRest.promise });
 
   // The first part of the answer is in the browser before the tap asks for the stream.
   const early = await harness.probe.waitForEvent(
     "data of the answer",
-    ({ method, requestId }) => method === "Network.dataReceived" && requestId === prompt?.requestId,
+    ({ method, requestId }) => method === "Network.dataReceived" && requestId === prompt.requestId,
   );
   assert.equal(typeof early.params === "object" && early.params !== null && "data" in early.params, false);
   askForStream.resolve();
-  await harness.probe.waitForSettled("Network.streamResourceContent");
+  await harness.probe.waitForSettled("Network.streamResourceContent", prompt.requestId);
   sendRest.resolve();
 
   const request = await harness.reader.waitForEnd(conversation);
@@ -138,11 +148,12 @@ test("gives the time of each event in UTC, with milliseconds, in the order of th
   const after = Date.now();
 
   for (const event of harness.reader.events) {
-    assert.match(event.time, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.match(event.time, utcTime);
     const time = Date.parse(event.time);
     assert.ok(time >= before && time <= after, `${event.time} is not in the time of the test`);
   }
-  const times = request.events.filter((event) => event.kind !== "failed").map((event) => event.time);
+  // The last event is "failed", because the page aborts the request after [DONE].
+  const times = request.events.map((event) => event.time);
   assert.deepEqual(times, times.toSorted());
 });
 
@@ -165,4 +176,93 @@ test("uses only the Network domain, and asks for bodies only of the requests tha
     harness.reader.events.filter((event) => event.kind === "request" && !event.url.includes("/backend-api/")),
     [],
   );
+});
+
+test("gives the text frames that the page receives on a WebSocket that the reader reads, in order, at the time of each frame", async (t) => {
+  const before = Date.now();
+  const harness = await NetworkTapHarness.open(t);
+  // A text frame of more than 65535 bytes has a length of 8 bytes in its header.
+  const texts = ['[{"type":"message","topic_id":"conversations"}]', answer, "x".repeat(70_000)];
+
+  await harness.site.sendFramesToPage([texts[0] ?? "", Buffer.from([0x80, 0x00, 0xff]), ...texts.slice(1)]);
+
+  const frames = await harness.reader.waitForFrames(texts.length);
+  const after = Date.now();
+  // The tap ignores the binary frame.
+  assert.deepEqual(
+    frames.map((frame) => frame.data),
+    texts,
+  );
+  const socketId = frames[0]?.requestId;
+  for (const frame of frames) {
+    assert.deepEqual(Object.keys(frame).toSorted(), fieldsOf.frame.toSorted());
+    assert.equal(frame.requestId, socketId);
+    assert.match(frame.time, utcTime);
+    const time = Date.parse(frame.time);
+    assert.ok(time >= before && time <= after, `${frame.time} is not in the time of the test`);
+  }
+  const times = frames.map((frame) => frame.time);
+  assert.deepEqual(times, times.toSorted());
+  // The tap needs no CDP command to read the frames.
+  assert.deepEqual(
+    harness.probe.commands.filter(({ requestId }) => requestId === socketId),
+    [],
+  );
+  assert.deepEqual(harness.errors, []);
+});
+
+test("never gives a frame that the page sends, so no event has the sign-in token of the WebSocket", async (t) => {
+  const harness = await NetworkTapHarness.open(t);
+  harness.site.sendAnswers("handoff");
+  await harness.sendPrompt("Summarize the expense report");
+  await harness.site.answer(answer);
+
+  const frames = await harness.reader.waitForFrames(harness.site.framesToPage.length);
+
+  const sentByPage = harness.site.framesFromPage;
+  assert.ok(sentByPage[0]?.includes(ChatPage.socketToken), "The first frame of the page has no sign-in token");
+  assert.deepEqual(
+    sentByPage.map((text) => text.match(/"type":"(\w+)"/)?.[1]),
+    ["connect", "subscribe", "presence", "unsubscribe"],
+  );
+  for (const text of sentByPage) assert.ok(!frames.some((frame) => frame.data.includes(text)), `The reader got the frame ${text}`);
+  assert.ok(!JSON.stringify(harness.reader.events).includes(ChatPage.socketToken), "An event has the sign-in token of the WebSocket");
+});
+
+test("gives no frame of a WebSocket that the reader does not read", async (t) => {
+  const harness = await NetworkTapHarness.open(t, { readsSocket: false });
+  harness.site.sendAnswers("handoff");
+  await harness.sendPrompt("Summarize the expense report");
+  await harness.site.answer(answer);
+  await harness.waitForAnswer(answer);
+
+  // The tap gives the events in their order. The page sends this request after it received the frames.
+  await harness.runInPage(`fetch("${account}").then((response) => response.text())`);
+  await harness.reader.waitForRequests(account, 2);
+
+  assert.ok(harness.site.framesToPage.length > 0, "The site sent no frame");
+  assert.deepEqual(harness.reader.frames(), []);
+  assert.deepEqual(harness.errors, []);
+});
+
+test("gives the answer after a hand-off as the frames that the page receives", async (t) => {
+  const harness = await NetworkTapHarness.open(t);
+  harness.site.sendAnswers("handoff");
+  await harness.sendPrompt("Summarize the expense report");
+
+  const sent = await harness.site.answer(answer);
+
+  const frames = await harness.reader.waitForFrames(harness.site.framesToPage.length);
+  assert.deepEqual(
+    frames.map((frame) => frame.data),
+    harness.site.framesToPage,
+  );
+  assert.ok(
+    frames.some((frame) => frame.data.includes('"catchups"')) && frames.some((frame) => frame.data.includes('"stream-item"')),
+    "No frame has the stream items of the answer",
+  );
+  // The reader also gets the conversation stream, which ends with the hand-off.
+  assert.match(sent, /"type":"stream_handoff"/);
+  assert.equal(RecordingNetworkReader.body(await harness.reader.waitForEnd(conversation)), sent);
+  assert.deepEqual(harness.errors, []);
 });

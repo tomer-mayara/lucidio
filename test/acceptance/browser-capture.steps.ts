@@ -49,6 +49,13 @@ class BrowserCaptureWorld extends World {
     assert.ok(line, `The scenario found no ${type} line`);
     return line;
   }
+
+  /** The two lines that the last "the event log has" step found, in their order. */
+  foundPair(): [LogLine, LogLine] {
+    const [first, second, ...others] = this.lines ?? [];
+    assert.ok(first && second && others.length === 0, "The scenario found no two lines");
+    return [first, second];
+  }
 }
 
 setWorldConstructor(BrowserCaptureWorld);
@@ -88,6 +95,14 @@ Given("the employee selected the model {string}", async function (this: BrowserC
   await page.getByLabel(ChatPage.modelLabel).selectOption(model);
 });
 
+Given("the AI product sends its answers in the conversation stream", function (this: BrowserCaptureWorld) {
+  this.runningSite.sendAnswers("conversation-stream");
+});
+
+Given("the AI product sends its answers through a WebSocket, after a hand-off", function (this: BrowserCaptureWorld) {
+  this.runningSite.sendAnswers("handoff");
+});
+
 When("the employee sends the prompt {string}", async function (this: BrowserCaptureWorld, prompt: string) {
   const page = await this.runningApp.startPage();
   await page.getByLabel(ChatPage.promptLabel).fill(prompt);
@@ -108,16 +123,14 @@ Then(
 );
 
 Then("both lines have the same thread ID", function (this: BrowserCaptureWorld) {
-  const [first, second] = this.lines ?? [];
-  assert.ok(first && second, "The scenario found no two lines");
+  const [first, second] = this.foundPair();
   assert.equal(typeof first.threadId, "string");
   assert.notEqual(first.threadId, "");
   assert.equal(second.threadId, first.threadId);
 });
 
 Then("both lines name the user {string}", function (this: BrowserCaptureWorld, email: string) {
-  assert.equal(this.lines?.length, 2, "The scenario found no two lines");
-  for (const line of this.lines) assert.equal(line.user, email, `The ${line.type} line names another user`);
+  for (const line of this.foundPair()) assert.equal(line.user, email, `The ${line.type} line names another user`);
 });
 
 Then(

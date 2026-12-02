@@ -2,31 +2,34 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Debugger } from "electron";
 import { JsonObject } from "../capture/json-object.ts";
 import type { NetworkEvent, NetworkReader } from "../capture/network-event.ts";
+import { WebAddress } from "./web-address.ts";
 
-/** A request that the reader reads, while the tap follows it. */
-class TappedRequest {
-  private readonly decoder = new TextDecoder();
-
+/**
+ * The two clocks of the browser at the first event of a request or a
+ * WebSocket. Each later event gives only a monotonic time.
+ */
+class BrowserClock {
   /**
-   * `wallTime` and `timestamp` are the two clocks of the browser, in seconds,
-   * at `Network.requestWillBeSent`: the wall time, and the monotonic time that
-   * each later event of the request gives.
+   * `wallTime` is the wall time of the first event, in seconds: of
+   * `Network.requestWillBeSent` for a request, or of
+   * `Network.webSocketWillSendHandshakeRequest` for a WebSocket.
+   * `timestamp` is its monotonic time, in seconds.
    */
   constructor(
     private readonly wallTime: number,
     private readonly timestamp: number,
   ) {}
 
-  /** The time when the request was sent, in UTC, with milliseconds. */
-  get sent(): string {
-    return this.time(this.timestamp);
-  }
-
-  /** The wall time of a monotonic timestamp of the request, in UTC, with milliseconds. */
-  time(timestamp: number | undefined): string {
-    const seconds = timestamp === undefined ? Date.now() / 1000 : this.wallTime + (timestamp - this.timestamp);
+  /** The wall time of a monotonic timestamp of the same request or WebSocket, in UTC, with milliseconds. */
+  time(timestamp: number): string {
+    const seconds = this.wallTime + (timestamp - this.timestamp);
     return new Date(Math.trunc(seconds * 1000)).toISOString();
   }
+}
+
+/** A request that the reader reads, while the tap follows it. */
+class TappedRequest extends BrowserClock {
+  private readonly decoder = new TextDecoder();
 
   /** The text of the next bytes of the body. A character can start in one piece and end in the next. */
   text(bytes: Uint8Array): string {
@@ -53,6 +56,9 @@ class TappedRequest {
  *   `Network.dataReceived`. Thus it has all of an answer also when the page
  *   aborts the request after the answer. If the response is already
  *   complete, it uses `Network.getResponseBody`.
+ * - It gives the text frames that the page receives on the WebSockets that
+ *   the reader reads. It never reads a frame that the page sends, because
+ *   such a frame can carry the page's sign-in.
  * - It gives each event the browser's time of the event, in UTC. Data that
  *   came before the stream gets the time of the response.
  *
@@ -63,8 +69,14 @@ class TappedRequest {
 export class NetworkTap {
   /** The longest wait for `Network.enable`, in ms. */
   static readonly enableTimeLimit = 5000;
+  /** The opcode of a text frame. See RFC 6455, section 5.2. */
+  private static readonly textFrame = 1;
 
   private readonly requests = new Map<string, TappedRequest>();
+  /** The IDs of the WebSockets that the reader reads. */
+  private readonly readSockets = new Set<string>();
+  /** The clock of each WebSocket that the reader reads, from its handshake request. */
+  private readonly socketClocks = new Map<string, BrowserClock>();
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -84,7 +96,9 @@ export class NetworkTap {
    * first requests of that page can come before the domain is on.
    *
    * If the command fails, or does not end in `enableTimeLimit` ms, it reports
-   * the error and resolves, so that the AI product still loads.
+   * the error and resolves, so that the AI product still loads. It rejects
+   * when the debugger cannot attach, for example when another debugger is
+   * attached to the page.
    */
   async attach(): Promise<void> {
     this.session.attach();
@@ -104,10 +118,23 @@ export class NetworkTap {
   private async handle(method: string, params: JsonObject | undefined): Promise<void> {
     const requestId = params?.string("requestId");
     if (params === undefined || requestId === undefined) return;
-    if (method === "Network.requestWillBeSent") return this.requestWillBeSent(requestId, params);
+    switch (method) {
+      case "Network.requestWillBeSent":
+        return this.requestWillBeSent(requestId, params);
+      case "Network.webSocketCreated":
+        return this.webSocketCreated(requestId, params);
+      case "Network.webSocketWillSendHandshakeRequest":
+        return this.webSocketWillSendHandshakeRequest(requestId, params);
+      case "Network.webSocketFrameReceived":
+        return this.webSocketFrameReceived(requestId, params);
+      case "Network.webSocketClosed":
+        return this.forgetSocket(requestId);
+    }
     const request = this.requests.get(requestId);
-    if (request === undefined) return;
-    const time = request.time(params.number("timestamp"));
+    const timestamp = params.number("timestamp");
+    // Each of the four events below has a timestamp. The tap skips an event with none.
+    if (request === undefined || timestamp === undefined) return;
+    const time = request.time(timestamp);
     switch (method) {
       case "Network.responseReceived":
         return this.responseReceived(requestId, request, time, params);
@@ -123,7 +150,7 @@ export class NetworkTap {
   private async requestWillBeSent(requestId: string, params: JsonObject): Promise<void> {
     const request = params.object("request");
     const method = request?.string("method");
-    const url = NetworkTap.addressOf(request?.string("url"));
+    const url = NetworkTap.addressOf(WebAddress.parse(request?.string("url")));
     const wallTime = params.number("wallTime");
     const timestamp = params.number("timestamp");
     this.requests.delete(requestId);
@@ -132,7 +159,37 @@ export class NetworkTap {
     const tapped = new TappedRequest(wallTime, timestamp);
     this.requests.set(requestId, tapped);
     const body = request.string("postData") ?? (request.field("hasPostData") === true ? await this.requestBody(requestId) : undefined);
-    this.reader.receive({ kind: "request", requestId, time: tapped.sent, method, url, ...(body === undefined ? {} : { body }) });
+    this.reader.receive({ kind: "request", requestId, time: tapped.time(timestamp), method, url, ...(body === undefined ? {} : { body }) });
+  }
+
+  /** Asks the reader about the address of a new WebSocket, with no query. */
+  private webSocketCreated(socketId: string, params: JsonObject): void {
+    const url = NetworkTap.addressOf(WebAddress.parseSocket(params.string("url")));
+    this.forgetSocket(socketId);
+    if (url !== undefined && this.reader.readsSocket(url)) this.readSockets.add(socketId);
+  }
+
+  private forgetSocket(socketId: string): void {
+    this.readSockets.delete(socketId);
+    this.socketClocks.delete(socketId);
+  }
+
+  /** Keeps the clock of a WebSocket that the reader reads. The tap does not read the headers of the handshake. */
+  private webSocketWillSendHandshakeRequest(socketId: string, params: JsonObject): void {
+    const wallTime = params.number("wallTime");
+    const timestamp = params.number("timestamp");
+    if (!this.readSockets.has(socketId) || wallTime === undefined || timestamp === undefined) return;
+    this.socketClocks.set(socketId, new BrowserClock(wallTime, timestamp));
+  }
+
+  /** Gives a text frame that the page received on a WebSocket that the reader reads. The tap ignores the other frames. */
+  private webSocketFrameReceived(socketId: string, params: JsonObject): void {
+    const clock = this.socketClocks.get(socketId);
+    const timestamp = params.number("timestamp");
+    const frame = params.object("response");
+    const data = frame?.string("payloadData");
+    if (clock === undefined || timestamp === undefined || frame?.number("opcode") !== NetworkTap.textFrame || data === undefined) return;
+    this.reader.receive({ kind: "frame", requestId: socketId, time: clock.time(timestamp), data });
   }
 
   private async responseReceived(requestId: string, request: TappedRequest, time: string, params: JsonObject): Promise<void> {
@@ -153,7 +210,8 @@ export class NetworkTap {
       return NetworkTap.bytes(result?.string("bufferedData"), true);
     } catch {
       // Chromium does not stream a response that is already complete, for
-      // example a small JSON response. Then it has all of the body.
+      // example a small JSON response. Then `Network.getResponseBody` gives
+      // all of the body.
       return this.completeBody(requestId);
     }
   }
@@ -192,11 +250,9 @@ export class NetworkTap {
     this.reader.receive(end);
   }
 
-  /** The origin and the path of an http or https address, with no query. */
-  private static addressOf(address: string | undefined): string | undefined {
-    const url = address !== undefined && URL.canParse(address) ? new URL(address) : undefined;
-    if (url?.protocol !== "https:" && url?.protocol !== "http:") return undefined;
-    return `${url.origin}${url.pathname}`;
+  /** The origin and the path of an address, with no query. */
+  private static addressOf(url: URL | undefined): string | undefined {
+    return url === undefined ? undefined : `${url.origin}${url.pathname}`;
   }
 
   /** The bytes of CDP data: base64, or text in UTF-8. */

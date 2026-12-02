@@ -13,8 +13,19 @@ export class JsonObject {
 
   /** The JSON text as an object, or undefined when it is not JSON or not an object. */
   static parse(text: string): JsonObject | undefined {
+    return JsonObject.from(JsonObject.value(text));
+  }
+
+  /** The JSON text as an array, or undefined when it is not JSON or not an array. */
+  static parseArray(text: string): readonly unknown[] | undefined {
+    const value = JsonObject.value(text);
+    return Array.isArray(value) ? value : undefined;
+  }
+
+  /** The value of the JSON text, or undefined when it is not JSON. */
+  private static value(text: string): unknown {
     try {
-      return JsonObject.from(JSON.parse(text));
+      return JSON.parse(text);
     } catch {
       return undefined;
     }
@@ -31,6 +42,12 @@ export class JsonObject {
   string(name: string): string | undefined {
     const value = this.field(name);
     return typeof value === "string" ? value : undefined;
+  }
+
+  /** The field when it is a string with one character or more. */
+  text(name: string): string | undefined {
+    const value = this.string(name);
+    return value === "" ? undefined : value;
   }
 
   number(name: string): number | undefined {

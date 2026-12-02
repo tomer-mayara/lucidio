@@ -1,4 +1,4 @@
-import type { NetworkEvent, NetworkReader, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
+import type { FrameReceived, NetworkEvent, NetworkReader, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
 import { Poll } from "./poll.ts";
 
 /** The events of one request, in their order. */
@@ -7,23 +7,38 @@ export interface RecordedRequest {
   readonly events: readonly NetworkEvent[];
 }
 
-/** A reader that reads the requests that it names, and keeps their events. */
+/** A reader that reads the requests and the WebSockets that it names, and keeps their events. */
 export class RecordingNetworkReader implements NetworkReader {
   readonly events: NetworkEvent[] = [];
   private readonly named: ReadonlySet<string>;
+  private readonly namedSockets: ReadonlySet<string>;
 
-  /** `requests` names each request with its method and path, for example "GET /backend-api/me". */
-  constructor(site: URL, requests: readonly string[]) {
+  /**
+   * `requests` names each request with its method and path, for example
+   * "GET /backend-api/me". `sockets` names each WebSocket with its path.
+   */
+  constructor(site: URL, requests: readonly string[], sockets: readonly string[]) {
     this.named = new Set(
       requests.map((request) => {
         const [method = "", path = ""] = request.split(" ");
         return `${method} ${new URL(path, site).href}`;
       }),
     );
+    this.namedSockets = new Set(
+      sockets.map((path) => {
+        const url = new URL(path, site);
+        url.protocol = site.protocol === "https:" ? "wss:" : "ws:";
+        return url.href;
+      }),
+    );
   }
 
   reads(method: string, url: string): boolean {
     return this.named.has(`${method} ${url}`);
+  }
+
+  readsSocket(url: string): boolean {
+    return this.namedSockets.has(url);
   }
 
   receive(event: NetworkEvent): void {
@@ -51,6 +66,19 @@ export class RecordingNetworkReader implements NetworkReader {
     return Poll.until(`end of a request to ${path}`, () =>
       this.requestsTo(path).find(({ events }) => events.some((event) => event.kind === "finished" || event.kind === "failed")),
     );
+  }
+
+  /** The frames that the reader received, in their order. */
+  frames(): FrameReceived[] {
+    return this.events.flatMap((event) => (event.kind === "frame" ? [event] : []));
+  }
+
+  /** Waits until the reader has received `count` frames. Resolves with all frames. */
+  waitForFrames(count: number): Promise<FrameReceived[]> {
+    return Poll.until(`${count} frames`, () => {
+      const frames = this.frames();
+      return frames.length >= count ? frames : undefined;
+    });
   }
 
   /** The request events of the requests to this path. */

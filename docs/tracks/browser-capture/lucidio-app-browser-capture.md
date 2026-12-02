@@ -1,6 +1,6 @@
 # Browser capture spike for the Lucidio app
 
-Plan · 1 December 2026 · Version 5 · Items 0, 0b, 1, 2 and 3 done
+Plan · 2 December 2026 · Version 6 · Items 0 to 3b done
 
 ## Goal
 
@@ -14,69 +14,66 @@ The Lucidio app opens ChatGPT in its own browser. It reads the network traffic, 
 
 ChatGPT operates as it does in Chrome.
 
-## How the spike fits the brief
+## Scope
 
 | Topic in the [product brief](../../brief/product-brief.md) | The spike |
 |---|---|
-| Build order | The spike is the first part of build item 1 (the browser) and build item 3 (the browser checks). |
-| Phase 0 | The spike starts during Phase 0. It is not the Phase 0 test code of the brief. It is product code, with the repository's tests and rules, and it starts build item 1 early. Phase 0 task 11 (sign-in) can use the app. |
+| Build order and Phase 0 | The spike starts the brief's build item 1 (the browser) and build item 3 (the browser checks). It starts during Phase 0, but it is product code, with the repository's tests and rules. Phase 0 task 11 (sign-in) can use the app. |
 | Open decision 1 | The spike tests the first option: Lucidio ships the browser, with Electron. It does not decide the question. |
-| Observe mode | The brief puts each check in the path of the request from step 1. The spike only observes, so it cannot delay or break the page. Build item 3 can put the check of a request in the path with the CDP `Fetch` domain, at the request stage. How to check an answer in the path is open, because `Fetch` at the response stage stops the stream. |
+| Observe mode | The brief puts each check in the path of the request from step 1. The spike only observes. It never delays a request. Only the first load of the AI product waits for the tap, for 5 seconds at most (rule 1). The brief's build item 3 can put the check of a request in the path with the Chrome DevTools Protocol (CDP) `Fetch` domain. How to check an answer in the path is open, because `Fetch` at the response stage stops the stream. |
 
 **Assumptions.** The product owner accepted these on 29 November 2026:
 
-1. The spike observes only. It is not in the path of the request.
-2. The spike uses a personal ChatGPT account. ChatGPT Enterprise can send different requests. Phase 0 shows this. Items 0 and 0b used the owner's own account, with the owner's agreement.
-3. A person does the manual steps on macOS. This does not decide open decision 5.
+1. The spike uses a personal ChatGPT account. ChatGPT Enterprise can send different requests: Phase 0 finds out. Items 0 and 0b used the owner's own account, with the owner's agreement.
+2. The owner does the manual steps on macOS. This does not decide open decision 5.
 
-**Not in the spike:** sign-in to the app, the policy, the five checks, approval questions, and records to OTEL. Also not in the spike: WRITER, ChatGPT's Work mode, the MCP proxy, the relay, the lock, an installer, signing, updates and Windows. A later item adds the SHA-256 of each uploaded file. It needs a `webRequest` listener, which puts the app in the path of each upload.
+**Not in the spike:** the employee's sign-in to Lucidio, the policy, the five checks, approval questions, and lines to OTEL. Also not in the spike: WRITER, ChatGPT's Work mode, the MCP proxy, the relay, the lock, an installer, signing, updates and Windows. Work after the spike adds the SHA-256 of each uploaded file. It needs a `webRequest` listener, which puts the app in the path of each upload.
 
-## The event log
+## Where the facts are
 
-The [log structure](../../spec/log-structure.md) describes each line for users. The [contract](../../../contracts/lucidio-app/capture-record.tsp) defines each field. This plan does not repeat them.
+Each fact has one home. This plan links to them and does not repeat them.
 
-## What ChatGPT sends
+| Document | What it gives |
+|---|---|
+| [Log structure](../../spec/log-structure.md) | Each line, for customers |
+| [Contract](../../../contracts/lucidio-app/capture-record.tsp) | Each field of each line. It is the source of the JSON Schema. |
+| [Fixtures README](../../../test/fixtures/chatgpt/README.md) | How ChatGPT's traffic looks, from the samples of items 0 and 0b |
+| [Scenarios](../../../test/acceptance/browser-capture.feature) | What the app must do |
 
-The [fixtures README](../../../test/fixtures/chatgpt/README.md) describes ChatGPT's traffic, from the samples of items 0 and 0b. These facts decide the rules below:
+More facts decided the rules below:
 
-- A prompt is `POST /backend-api/f/conversation`. Its answer is the streamed HTTP response of that request. After `[DONE]`, the page aborts the request.
-- When the employee stops an answer, the page sends `POST /backend-api/stop_conversation`.
-- An upload starts when the employee attaches the file: `POST /backend-api/files`, then a `PUT` of the file to its `upload_url`.
-- The account email is in `GET /backend-api/me`. `GET /api/auth/session` also has it, but its body has the session's access token.
-- In the answer stream, a tool call is an assistant message to a tool, and a tool response is a message from the tool. ChatGPT sends no input for its web search, and no ID that links a response to its call.
-- The page sends these requests itself. No worker sends them.
+- ChatGPT's page sends its requests itself. No worker sends them. The live check of item 3 confirmed this on 2 December 2026.
+- On 2 December 2026, ChatGPT sent the answer through a WebSocket, after a hand-off in the conversation stream. The [fixtures README](../../../test/fixtures/chatgpt/README.md#the-answer-hand-off) describes it.
+- When the page aborts a stream, CDP reports `loadingFailed`, and `Network.getResponseBody` has no data. `Network.streamResourceContent` gives all of the stream. A test on a local page with Chromium 158 showed this.
+- For a file that the page uploads from a file input, CDP gives no body. The same test showed this.
 
-Two tests on a local page, with Chromium 158 and CDP, decided rules 4 and 5:
+## Design
 
-- When the page aborts a stream, the browser reports `loadingFailed` (cancelled), and `Network.getResponseBody` has no data. `Network.streamResourceContent` gives all of the stream.
-- For a file that the page uploads from a file input, CDP gives no body.
+### Parts
 
-## Parts
-
-The app has three parts in `src/lucidio-app/`. The [component map](../../../src/lucidio-app/component.yaml) gives the entry point and the artifacts.
+The [component map](../../../src/lucidio-app/component.yaml) gives the entry point and the artifacts. The code has three parts in `src/lucidio-app/`:
 
 | Part | What it does |
 |---|---|
-| `shell/` | Electron, and the input of the app. `main.ts` starts the app and connects the parts. `VendorWindow` shows the AI product. `NetworkTap` reads the network traffic through `webContents.debugger`. |
-| `capture/` | Logic only, with no input or output. It changes network events into lines. Its files are for each AI product: the `NetworkEvent` type, a JSON reader and an event stream parser. |
-| `capture/chatgpt/` | The code for ChatGPT only. `ChatGptReader` changes ChatGPT's network events into lines. |
-| `audit-log/` | The output of the app. `CaptureRecord` is the type of a line. `EventLog` is the parent of each event log, which sends the lines to one place. `LocalFileEventLog` writes them to the local file. A later log sends them to OTEL. It does not use the other parts or Electron. |
+| `shell/` | Electron and the input of the app. `main.ts` starts the app and connects the parts. `VendorWindow` shows the AI product. `NetworkTap` reads the network traffic through `webContents.debugger`. |
+| `capture/` | Logic with no input or output. It changes network events into lines. Its own files serve all AI products: `NetworkEvent`, `JsonObject` and `EventStreamParser`. Each AI product has a folder. `capture/chatgpt/` has `ChatGptReader`. |
+| `audit-log/` | The output of the app. `CaptureRecord` is a line. `EventLog` is the parent class of each event log. `LocalFileEventLog` writes the lines to the local file. A later event log sends them to OTEL. |
 
 The data goes in one direction:
 
 Chromium → `NetworkTap` → `NetworkEvent` → `ChatGptReader` → `CaptureRecord` → `LocalFileEventLog`
 
-## Stack
+### Stack
 
 | Need | Choice | Why |
 |---|---|---|
-| App and browser | `electron` 45.5.0 (Chromium 156, Node 24) | It includes Chromium, and it uses TypeScript. |
+| App and browser | `electron` 45.5.0 (Chromium 156, Node 24) | It includes Chromium, and it uses TypeScript. Code in `src/lucidio-app/` runs on Electron's Node 24, not on the repository's Node 26. |
 | Window | `BaseWindow` with one `WebContentsView` | `BrowserView` is deprecated. |
 | Sign-in state | The storage partition `persist:chatgpt` | It is separate from the employee's usual browser, and it stays after a restart. |
-| Network traffic | `webContents.debugger`, with the CDP domain `Network` and its `streamResourceContent` command | It runs inside the app. The page cannot see it or undo it. It needs no proxy, no certificate and no debug port. CDP marks `streamResourceContent` experimental. |
-| Contract checks | TypeSpec, JSON Schema, Ajv and `ajv-formats`, which the repository already has | Use the Ajv 2020 class (`ajv/dist/2020`), because the schemas use `unevaluatedProperties`. Add `ajv-formats` for `date-time`. |
+| Network traffic | `webContents.debugger`, with the CDP domain `Network` | It runs inside the app. The page cannot see it or undo it. It needs no proxy, no certificate and no debug port. |
+| Contract checks | TypeSpec, JSON Schema, Ajv 2020 (`ajv/dist/2020`) and `ajv-formats` | The schemas use `unevaluatedProperties` and `date-time`. |
 | Test driver | `playwright` 1.65.1, its `_electron` API, for development only | It starts the app and acts as the employee. Playwright calls this API experimental. |
-| Test site | A `node:http` server in `test/fixtures/` | It acts as ChatGPT, and sends the requests and responses of the fixtures. |
+| Test site | A `node:http` server in `test/fixtures/`, with a small WebSocket server of its own | It acts as ChatGPT. Its requests, responses and frames have the form of the fixtures. No WebSocket package is added. |
 
 Pin exact versions. Add no other package.
 
@@ -89,81 +86,91 @@ Pin exact versions. Add no other package.
 | Scripts in the page | The page can see them and undo them. |
 | Puppeteer, or Playwright with Chrome | They run Chrome under automation. Google sign-in refuses browsers that automation controls. |
 | Tauri | On macOS, its browser cannot read request and response bodies. |
-| The `devtools-protocol` package | Electron gives CDP messages as `any`, so the package gives only casts. `NetworkTap` defines its own types for the few events that it uses, and checks each message before use. |
-
-## How the capture works
+| The `devtools-protocol` package | Electron gives CDP messages as `any`, so the package gives only casts. `NetworkTap` checks each message that it uses. |
 
 ### Reading the traffic
 
-1. **Observe only.** Enable only the CDP domain `Network`. Do not enable `Runtime` or `Fetch`, and add no script to the page. Load `about:blank`, attach the debugger, and wait until `Network` is on. Only then load the AI product, so that the tap sees its first requests. Without a document, Chromium keeps `Network.enable` until a page starts to load, and on Linux CI the first requests came before the domain was on. If `Network.enable` fails or takes more than 5 seconds, the app reports it and loads the AI product.
-2. **Bodies only for what the reader reads.** The reader names the requests that it reads, by method and URL. The tap gets bodies only for these requests. Thus the tap does not read sign-in pages or bot-check tokens. Never read `GET /api/auth/session`. From `GET /backend-api/me`, keep only the email.
-3. **Only what the reader needs.** A `NetworkEvent` has the request ID, the time, the method, the URL without its query, the content type, the HTTP status and the body. For a failed request, it also has the browser's error text. The tap drops all headers, so no header or cookie gets to a line.
-4. **Answers as they stream.** For each streamed HTTP response that the reader reads, call `Network.streamResourceContent` at `Network.responseReceived`. Use the `bufferedData` that it returns, and then the data of each later `Network.dataReceived`. If the call fails because the response is already complete, use `Network.getResponseBody`. Do not wait for `loadingFinished`, because ChatGPT aborts each answer after `[DONE]`.
-5. **Files from the upload requests.** The request of `POST /backend-api/files` gives the name, the size and the media type. Its response gives the file ID and the `upload_url`. The time of the file-upload line is the time of the first `PUT` to the origin and path of the `upload_url`. The app does not read the content of the file.
+1. **Observe only.** Enable only the CDP domain `Network`. Do not enable `Runtime` or `Fetch`, and add no script to the page. `VendorWindow.load()` loads `about:blank`, attaches the debugger, and waits until `Network` is on. Then it loads the AI product, so that the tap sees its first requests. It clears the history, so that the page cannot go back to `about:blank`. Without a document, Chromium keeps `Network.enable` until a page starts to load. Then the first requests can come before the domain is on, as they did on Linux CI. If `Network.enable` fails or takes more than 5 seconds, the app reports it and loads the AI product.
+2. **Bodies only when needed.** The reader names the requests that it reads, by method and URL, and the WebSockets that it reads, by URL. The tap gets the body only of these requests. Thus the tap does not read sign-in pages or bot-check tokens. Never read `GET /api/auth/session`, because its body has the session's access token. From `GET /backend-api/me`, keep only the email. Item 6 adds a way for the reader to read a request without its body, for the `PUT` of an upload.
+3. **Only what the reader needs.** A `NetworkEvent` has the request ID, the time, the method, the URL without its query, the content type, the HTTP status and the body. For a failed request, it also has the browser's error text. A `frame` event has the ID of the WebSocket, the time and the text of a frame that the page received. The tap drops all headers, so no header or cookie gets to a line. It never gives a frame that the page sends, because such a frame can carry the sign-in.
+4. **Answers as they stream.** For each response that the reader reads, call `Network.streamResourceContent` at `Network.responseReceived`. Use the `bufferedData` that it returns, and then the data of each later `Network.dataReceived`. If the call fails because the response is already complete, use `Network.getResponseBody`. Do not wait for `loadingFinished`, because ChatGPT aborts each answer after `[DONE]`. When the stream has a `stream_handoff`, the rest of the answer comes on a WebSocket topic. The reader takes the stream items of that topic in their order: first the `catchups` of the subscribe reply, then the messages. It skips an item that it already has. It joins the `encoded_item` text of the items, and reads it as the rest of the answer stream. It ignores the other frames of the socket.
+5. **Files from the upload requests.** The request of `POST /backend-api/files` gives the name, the size and the media type. Its response gives the file ID and the `upload_url`. The time of the file-upload line is the time of the first `PUT` to the origin and path of the `upload_url`. A large file can use more than one `PUT`. The app does not read the content of the file.
 
 ### Writing the lines
 
-6. **Time and order.** Each line has the time of the event in the browser, in UTC, with milliseconds. CDP gives a wall time in `Network.requestWillBeSent`, and a monotonic timestamp in each event. Change each timestamp to a wall time with the pair from `requestWillBeSent`. Lines from `bufferedData` get the time of `responseReceived`. Give each line its `seq` when the event occurs, in the order of the events, also when the line waits before the app writes it.
-7. **Thread.** The thread ID is the conversation ID. For a new conversation, the answer stream gives the ID, so the reader holds the prompt line until the ID comes. If the request fails first, the thread ID is `new:` and the message ID of the prompt. A file-upload line has no thread ID.
-8. **User.** The page sends `GET /backend-api/me` when a chat opens. The reader puts its `email` on each line. If the email is empty or not known yet, the value is `unknown`.
-9. **Errors.** A request that the reader reads fails: the connection fails, or the HTTP status is from 400 to 599. Then the app writes an error line with the category `auth` (401, 403), `rate-limit` (429), `server` (500 to 599), `network` (a connection failure) or `other`. The page sends `POST /backend-api/stop_conversation` when the employee stops an answer. If the answer of that thread is not complete, the app writes a `user-stopped` error line at the time of the stop request. If the answer is already complete, the app writes nothing more. The page's own abort of the stream is not an error. When the employee reloads or closes the page during an answer, the response line has `complete: false`, and there is no error line.
-10. **Gaps.** Each gap line has a reason and a message for people. The message names field names and URL paths only, never a value from the traffic.
-    - `unknown-request`: a POST request to the AI product got a streamed HTTP response, but the reader does not know its address. This finds a conversation request that moved to a new address. The reader knows `POST /backend-api/files/process_upload_stream`, which is not a prompt.
+6. **Time and order.** Each line has the time of the event in the browser, in UTC, with milliseconds. CDP gives a wall time in `Network.requestWillBeSent`, and a monotonic timestamp in each event. Change each timestamp to a wall time with the pair from `requestWillBeSent`. Data from `bufferedData` gets the time of `responseReceived`. A WebSocket frame gets its time from the pair in `Network.webSocketWillSendHandshakeRequest`. Give each line its `seq` when its event occurs, also when the reader holds the line before it writes it.
+7. **Thread.** The thread ID is the conversation ID. For a new conversation, the answer stream gives the ID, so the reader holds the prompt line until the ID comes. If the request ends first, the thread ID is `new:` and the message ID of the prompt. A file-upload line has no thread ID.
+8. **User.** The page sends `GET /backend-api/me` when a chat opens. The reader puts its `email` on each line. The value is `unknown` until the first email comes, and after an empty email. A response with no `email` field does not change the user.
+9. **Errors.** When a request that the reader reads fails, the app writes an error line. The category is `auth` (HTTP 401 or 403), `rate-limit` (429), `server` (500 to 599), `other` (another status from 400 to 499) or `network` (the connection failed). The page's own abort of a stream after `[DONE]` is not an error.
+10. **Stops.** The page sends `POST /backend-api/stop_conversation` when the employee stops an answer. If the answer of that thread is not complete, the app writes a `user-stopped` error line at the time of the stop request. If the answer is complete, the app writes nothing more. When the employee reloads or closes the page during an answer, the response line has `complete: false`, and there is no error line.
+11. **Gaps.** Each gap line has a reason and a message for people. The message names field names and URL paths only, never a value from the traffic.
+    - `unknown-request`: a POST request to the AI product got a streamed response, but the reader does not know its address. This finds a conversation request that moved to a new address. For this, the tap gives the response event of each POST to the AI product, with no body. The reader knows `POST /backend-api/files/process_upload_stream`, which is not a prompt.
     - `unreadable-request`: the reader knows the address, but the body does not have the expected form.
     - `unreadable-response`: the reader read the request, but the answer stream does not have the expected form.
-    - `capture-stopped`: see rule 11.
+    - `capture-stopped`: see rule 12.
 
 ### Safety
 
-11. **Never break the page.** The tap does its work after each event, so it never delays a request. If the debugger detaches, a CDP command fails, or the page crashes, the page continues. The app writes a `capture-stopped` gap line, and then attaches again. After a crash, it also loads the page again. When the app quits, it writes the lines that it holds.
-12. **Window defaults.** Turn off DevTools in the vendor view, because DevTools ends the debugger session. Refuse all permission requests, except `clipboard-sanitized-write` from the AI product's origin, which the Copy button needs. Refuse new windows, and open their links in the default browser. Navigations stay in the app only for the AI product and its sign-in hosts. Item 1 writes the list of hosts.
-13. **The log file.** The product name of the app is "Lucidio". Thus the log file is `~/Library/Application Support/Lucidio/event-log.jsonl`. Create it with mode `0600`, so that only the employee's account can read it.
-14. **Development settings.** Only when `app.isPackaged` is false, environment variables can set the AI product's address, the data folder, the event log path, and capture off. Tests use a new data folder for each scenario.
+12. **Never break the page.** The tap does its work after each event, so it never delays a request. If the debugger detaches, a CDP command fails or does not end in time, or the page crashes, the page continues. The app writes a `capture-stopped` gap line, and then attaches again. After a crash, it also loads the page again. When the app quits, the reader writes the prompt lines that it holds, with a `new:` thread ID.
+13. **Window defaults.** Turn off DevTools in the view of the AI product, because DevTools ends the debugger session. Refuse all permission requests, except `clipboard-sanitized-write` from the AI product's origin, which the Copy button needs. Refuse new windows, and open their links in the default browser. Top-level navigations stay in the app only for the AI product and the sign-in hosts in `main.ts`. Use Electron's default user agent, which names Lucidio and its version. Do not hide that the app is Electron.
+14. **The log file.** The product name of the app is "Lucidio". Thus the log file is `~/Library/Application Support/Lucidio/event-log.jsonl`. Create it with mode `0600`, so that only the employee's account can read it.
+15. **Development settings.** Only when the app is not packaged, environment variables can set the AI product's address, the data folder and the event log file. Item 8 adds one to turn the capture off. Tests use a new data folder for each scenario.
 
 ## The four constraints
 
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
-| Behavior | Thirteen scenarios run in CI against the test site. Two of them have two examples. A person runs a checklist against chatgpt.com at the end (item 11). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. CI skips the `@wip` tag. Remove the tag from a scenario when its work starts. |
-| Observability | The event log is the signal. Error lines show failed requests. Gap lines show what the app knows that it missed. There is no service objective, because the spike is a local app with no service. Build item 3 adds the first one: the share of prompts that the app records with no gap. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) and the [log structure](../../spec/log-structure.md) | All scenarios except 1, 2 and 10 check the lines. Unit tests check the cases that no scenario covers. |
-| Architecture | `capture/` has no input or output. It imports only its own files and the line types of `audit-log/`. The files in `capture/` do not import a product folder, for example `capture/chatgpt/`. `audit-log/` does not import the other parts or Electron. Production code uses no development package except `electron`. | Four rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/lucidio-app/component.yaml) | `bun run boundaries`. Each rule was tested with Electron and Playwright installed: it found a violation in a test file. |
-| Interface | The event log line is the boundary that the project owns. `NetworkEvent` stays inside the app, and the interface tests of `NetworkTap` check it. The fixtures are the contract for ChatGPT's traffic. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | `bun run contracts` compiles it to JSON Schema, with warnings as errors. An interface test checks each line that `LocalFileEventLog` writes, and each example in the log structure, against the JSON Schema. |
+| Behavior | The feature file has thirteen scenarios. Three are outlines with two examples each. CI runs each scenario that has no `@wip` tag: three after item 3. The owner runs a checklist against chatgpt.com at the end (item 11). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. Remove the `@wip` tag from a scenario when its work starts. |
+| Observability | The event log is the signal. Error lines show failed requests. Gap lines show what the app knows that it missed. The spike is a local app with no service, so it has no service objective. The brief's build item 3 adds the first one: the share of prompts that the app records with no gap. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) and the [log structure](../../spec/log-structure.md) | Each scenario checks the lines, except "The app opens the AI product", "The app keeps the sign-in state after a restart" and "The capture does not change what the AI product receives". Unit tests check the cases that no scenario covers. |
+| Architecture | `capture/` has no input or output. It imports only its own files and the line types in `audit-log/`. The files in `capture/` itself do not import a product folder, for example `capture/chatgpt/`. `audit-log/` does not import the other parts or Electron, so its tests run in Node and Bun. Production code uses no development package except `electron`. | Four rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/lucidio-app/component.yaml) | `bun run boundaries`. When you add or change a rule, break it once with a temporary file, and make sure that the check finds it. |
+| Interface | The event log line is the boundary that the project owns. Each release of the app gives customers its JSON Schema, `CaptureRecord.json`, as the log structure says. The spike has no release. `NetworkEvent` stays inside the app, and the interface tests of `NetworkTap` check it. The fixtures are the contract for ChatGPT's traffic. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | `bun run contracts` compiles it to JSON Schema, with warnings as errors. The TypeScript types in `audit-log/capture-record.ts` are written by hand. An interface test writes one line of each type with `LocalFileEventLog`. It checks each line, and each example in the log structure, against the JSON Schema. |
 
-## Tests
+## Tests and CI
 
 | Level | Subject | How it runs |
 |---|---|---|
 | Acceptance | The scenarios | Playwright starts the app. The app uses the test site. |
-| Interface | `NetworkTap` | In Electron, with the test site. One test sends data before the tap calls `streamResourceContent`, and checks that the tap keeps it. |
+| Interface | `NetworkTap` and `VendorWindow` | In Electron, with the test site. One test sends data before the tap calls `streamResourceContent`, and checks that the tap keeps it. One test checks that the tap gives the frames that the page receives on a WebSocket, and never the frames that it sends. |
 | Interface | `LocalFileEventLog` | In Node and Bun, with a temporary file |
 | Unit | `ChatGptReader` | In Node and Bun, with the fixtures in `test/fixtures/chatgpt/` |
-| Unit | `EventLog`, the parent of each event log | In Node and Bun, with a test log that holds the lines until it closes |
+| Unit | `EventLog` and `LaunchSettings` | In Node and Bun |
 
-Node and Bun cannot run tests that use Electron. Name these tests `*.electron-test.ts`. A new script, `bun run test:electron`, runs them with `node:test` in Electron's main process. Add the script to `bun run test`, and add the files to the `entry` list in `knip.json`.
+Node and Bun cannot run tests that use Electron. These tests are `*.electron-test.ts`. `bun run test:electron` runs them with `node:test` in Electron's main process.
 
-CI runs the check job on `ubuntu-latest`, under a virtual display (`xvfb-run`). Ubuntu 24.04 and later block the user namespaces that Electron's sandbox uses, so the CI machine allows them with a `sysctl` setting. On 1 December 2026, `ubuntu-latest` was Ubuntu 26.04. The app and the tests do not change for Linux. On 1 December 2026, macOS runners had no free capacity, and a job waited 15 minutes and was cancelled. The live run (item 11) covers macOS.
+CI runs `bun run check` on `ubuntu-latest` (Ubuntu 26.04 on 1 December 2026), under a virtual display (`xvfb-run`). Ubuntu 24.04 and later block the user namespaces that Electron's sandbox uses, so CI allows them with a `sysctl` setting. The shared step `.github/actions/prepare-linux-electron` does both. The app and the tests do not change for Linux. The live run (item 11) covers macOS.
 
-The shared step `.github/actions/prepare-linux-electron` prepares Linux for both workflows. A second workflow, `electron-linux.yml`, checks each Linux part by name. It checks the virtual display, the sandbox setting, the Linux build of Electron, and the Electron tests with the sandbox on. It runs when a pull request changes these parts, and a person can also start it by hand.
+A second workflow, `electron-linux.yml`, checks each Linux part by name: the virtual display, the sandbox setting, the Linux build of Electron, and the Electron tests and the scenarios with the sandbox on. It runs when a pull request changes the Linux setup, the packages, `shell/`, `audit-log/` or the tests. A person can also start it by hand.
 
-## Order of work
+## Work
 
-Do one scenario at a time. The manager reviews the change after each item.
+Do one scenario at a time. The manager reviews the change after each item. `bun run check` must pass after each item, and the hello world starter must keep working.
 
-| # | Work | Scenarios |
-|---|---|---|
-| 0 | Done on 30 November 2026: the first traffic sample. | None |
-| 0b | Done on 1 December 2026: the account email and a web search. | None |
-| 1 | Add `electron` and `playwright`. Electron 45 downloads its binary with its `install-electron` command, which the root `postinstall` script runs. Make `VendorWindow` with the window defaults, the test site, the Playwright driver, and `bun run app`, which starts the app with plain Electron. Run CI on Linux, with a virtual display. Then a person signs in to chatgpt.com in the app. They write two answers in this plan: does sign-in work with Electron's default user agent, and which hosts does it use? Do not hide that the app is Electron. | The app opens the AI product |
-| 2 | Use the persistent storage partition. | The app keeps the sign-in state after a restart |
-| 3 | Make `NetworkTap`, `ChatGptReader` and `EventLog` for the prompt and response lines, with the user, the thread ID, the time and `seq`. | A prompt and its answer are recorded as two linked lines |
-| 4 | Read stopped answers. | A stopped answer is recorded with a user-stopped error. A stop after the end of the answer is not an error. |
-| 5 | Read tool calls and tool responses. | A tool call and the tool response are recorded as separate lines |
-| 6 | Read uploads and attachments. | An attached file is recorded when it is uploaded. The files of a prompt are recorded in an attachment line. |
-| 7 | Write error lines. | A failed request is recorded as an error line |
-| 8 | Add the capture-off setting. | The capture does not change what the AI product receives |
-| 9 | Write gap lines for requests and answers that the app cannot read. | A request that the app cannot read is recorded as a gap. An answer that the app cannot read is recorded as a gap. |
-| 10 | Start the capture again after a crash or a detach. | The capture starts again after the page crashes |
-| 11 | Do the live run, by hand. See below. | None |
+| # | Work | Scenarios | Status |
+|---|---|---|---|
+| 0 | The first traffic sample | None | Done, 30 November 2026 |
+| 0b | A sample of the account email and a web search | None | Done, 1 December 2026 |
+| 1 | Electron, Playwright, `VendorWindow` with the window defaults, the test site, `bun run app`, and CI on Linux. Then the owner signs in to chatgpt.com in the app. | The app opens the AI product | Done. See the sign-in result below. |
+| 2 | Use the persistent storage partition. | The app keeps the sign-in state after a restart | Done. See the restart result below. |
+| 3 | `NetworkTap`, `ChatGptReader` and the event log, for prompt and response lines with the user, the thread ID, the time and `seq`. | A prompt and its answer are recorded as two linked lines | Done. The first live check found no response lines: see below. |
+| 3b | Read the answer after a hand-off. The tap gives the frames that the page receives on a WebSocket to `ws.chatgpt.com`, and never the frames that the page sends. The reader joins the `encoded_item` of each stream item of the topic from the `stream_handoff`, with the items of the subscribe reply first, and reads them as the answer stream. The test site hands off as ChatGPT does. | A prompt and its answer are recorded as two linked lines | Done. The live check passed on 2 December 2026. |
+| 4 | Read stopped answers. Write the response line of a stopped answer, with `complete: false`. Item 3 gives it a `seq` but does not write it. | A stopped answer is recorded with a user-stopped error. A stop after the end of the answer is not an error. | |
+| 5 | Read tool calls and tool responses. Decide how a response line shows ChatGPT's citation markers, for example `genui{"citation":…}`, which the page shows as links. | A tool call and the tool response are recorded as separate lines | |
+| 6 | Read uploads and attachments. Let the reader read the `PUT` of an upload without its body. | An attached file is recorded when it is uploaded. The files of a prompt are recorded in an attachment line. | |
+| 7 | Write error lines for failed requests. | A failed request is recorded as an error line | |
+| 8 | Add the setting that turns the capture off. | The capture does not change what the AI product receives | |
+| 9 | Write gap lines for requests and answers that the app cannot read, also for a hand-off whose topic never comes on a WebSocket. Give the reader the response event of each POST to the AI product. A redirect can send a request that the reader reads to an address that it does not read. Then end the request, so that the reader writes the prompt line that it holds. | A request that the app cannot read is recorded as a gap. An answer that the app cannot read is recorded as a gap. | |
+| 10 | Start the capture again after a crash, a detach or a failed CDP command, with a `capture-stopped` gap line. Give each CDP command a time limit. At quit, write the prompt lines that the reader holds. | The capture starts again after the page crashes | |
+| 11 | Do the live run, by hand. See below. | None | |
+
+### Item 3: the live check
+
+On 2 December 2026, the owner sent four prompts to chatgpt.com in the app, with the model `gpt-6-pro`. Two were in new chats.
+
+- **Correct:** each prompt had a prompt line with the text, the model and the account email. Both new chats got their conversation ID from the stream. Follow-up prompts had the thread ID of their chat. `seq` and the time were in order. The log had no token.
+- **Wrong:** there was no response line. A diagnostic run, which was not committed, showed the cause. The conversation stream now ends with a `stream_handoff` event, and the page gets the answer from a WebSocket topic. Item 3b fixes this.
+- **Not seen:** the short form `{"v": "text"}`, and requests from a worker.
+
+On 2 December 2026, after item 3b, the owner sent three prompts with `gpt-6-pro`: two in one new chat, and a web search in another new chat. The log had a prompt line and a complete response line for each prompt, with the same thread ID, the account email, and `seq` in time order. Each answer came after a hand-off. Each response line had the text of the answer. The web search answer also had a citation marker (item 5). The log had no token and no data of a WebSocket.
 
 ### Item 1: the sign-in result
 
@@ -171,8 +178,6 @@ On 1 December 2026, the owner signed in to chatgpt.com in the app, with "Continu
 
 1. **Sign-in works with Electron's default user agent.** Google showed its sign-in page and its 2-Step Verification in the app, and did not refuse the embedded browser. Then OpenAI asked for the code of the owner's authenticator app, because the app is a new browser to OpenAI.
 2. **The sign-in uses three hosts:** `auth.openai.com`, `accounts.google.com`, and `accounts.youtube.com`. Google goes to `accounts.youtube.com` after its 2-Step Verification. `main.ts` has these hosts.
-
-A sign-in host that is not on the list breaks the sign-in in a way that confuses the employee. The app sends that step to the default browser, which has no sign-in state, and the sign-in fails there. Each sign-in method needs its own hosts, for example Microsoft, Apple, or the company's single sign-on. Later, the policy gives the hosts.
 
 ### Item 2: the restart result
 
@@ -182,14 +187,15 @@ The first try showed the owner signed out after the restart. The partition was n
 
 ### Item 11: the live run
 
-A person does these steps on macOS. Start the app with `bun run app` and a new data folder. Do not use Playwright, because it changes what the page sees.
+The owner does these steps on macOS. Start the app with `bun run app` and a new data folder. Do not use Playwright, because it changes what the page sees.
 
 1. Sign in to chatgpt.com.
 2. Send a prompt. Send a prompt that makes ChatGPT search the web. Attach a small file and a file larger than 20 MB, and send a prompt that uses them. Stop one answer. Copy one answer with the Copy button.
 3. Check the event log:
    - Each prompt has a prompt line and a response line, with the same thread ID.
+   - Each response line has the full text that the page shows.
    - The web search has a tool-call line and a tool-response line.
-   - Each file has a file-upload line, and the prompt has an attachment line that lists the files.
+   - Each file has exactly one file-upload line, and the prompt has an attachment line that lists the files.
    - The stopped answer has a response line that is not complete, and then a `user-stopped` error line.
    - Each line has the account email. Sorted by time and `seq`, the lines are in the order of the events.
    - There are no gap lines.
@@ -198,56 +204,24 @@ A person does these steps on macOS. Start the app with `bun run app` and a new d
 5. Find out how the requests show a personal or a company workspace. If a header shows it, the line format needs a new field.
 6. Write the result in this plan.
 
-## Instructions for workers
-
-- Follow the [coding principles](../../engineering-guidelines/coding-principles.md): classes, a project-owned wrapper for each library, and red–green–refactor at each test level.
-- All code in `src/lucidio-app/` runs on Electron's Node 24, not on the repository's Node 26. Use only Node 24 features there.
-- After you add `electron` in item 1, break each boundary rule once with a temporary file, and make sure that `bun run boundaries` finds it.
-- Keep the hello world starter working. `bun run check` must pass after each item.
-- If a step of this plan does not work, stop and report. Do not change a constraint without the manager.
-- Report what changed, which checks passed or failed, and the blockers.
-
 ## Risks
 
 | Risk | Action |
 |---|---|
 | Sign-in fails in Electron. Google can block its sign-in in embedded browsers. On 1 December 2026, Google sign-in worked in the app. | Phase 0 task 11 tests the sign-in method that the employees use. The launcher in the brief is the fallback. |
-| The app is killed soon after the sign-in, before a clean quit. Chromium writes cookies to disk at a clean quit, or later on its own. | The employee signs in again. The test of item 2 showed that a killed app loses the sign-in, and a clean quit keeps it. |
-| `NetworkTap` handles the CDP events one at a time, in their order. If a CDP command never ends, the capture stops. | Item 10 adds a time limit for each command, and a `capture-stopped` gap line when it ends. |
-| A sign-in host is missing from the list, so a sign-in step goes to the default browser and the sign-in fails. | The app prints each blocked host in development. Add the hosts of each sign-in method. Later, the policy gives them. |
+| A sign-in host is missing from the list. The app sends that step to the default browser, which has no sign-in state, and the sign-in fails. Each sign-in method has its own hosts, for example Microsoft, Apple or the company's single sign-on. | The app prints each blocked host in development. Add the hosts of each sign-in method. Later, the policy gives them. |
+| The app is killed soon after the sign-in, before a clean quit. Chromium writes cookies to disk at a clean quit, or later on its own. | The employee signs in again. Item 2 showed that a clean quit keeps the sign-in. |
 | Passkeys. Synced passkeys in the app need the relying party (OpenAI or the identity provider) to name the app in its `apple-app-site-association` file. They are not likely to do this for Lucidio. | Use an account with no passkey. Phase 0 task 11 tests the sign-in method that the employees use. |
-| `streamResourceContent` is experimental. The local tests used Chromium 158, but Electron 45 has Chromium 156. | The interface test of `NetworkTap` checks it in Electron. Run it for each Electron update. |
-| ChatGPT changes its requests. | Gap lines show it (rule 10). Later, the reading rules become signed data, as "Updates of the app" in the brief says. |
-| ChatGPT moves the requests to a worker. The tap does not see them, and no gap shows it. | The live run checks that prompt and response lines appear. Then attach to workers with `Target.setAutoAttach`. |
+| `NetworkTap` handles the CDP events one at a time, in their order. If a CDP command never ends, the capture stops, and the events after it stay in memory. `Network.enable` already has a 5-second limit. | Item 10 gives each command a time limit. |
+| CDP marks `streamResourceContent` experimental. A Chromium update can change it. | The interface test of `NetworkTap` checks it in Electron. Run it for each Electron update. |
+| ChatGPT changes its requests. | Gap lines show it (rule 11). Later, the reading rules become signed data, as "Updates of the app" in the brief says. |
+| ChatGPT moves the requests to a worker. The tap does not see them, and no gap shows it. | The live check of item 3 found no worker. The live run checks again. If it occurs, attach to workers with `Target.setAutoAttach`. |
+| The page uses the other way that the hand-off offers, `resume_sse_endpoint`, instead of the WebSocket. The live check did not see it. | The live run of item 3b checks that response lines appear. If the page uses the endpoint, read it as an answer stream. |
 | ChatGPT's bot checks refuse the app. | Only the `Network` domain, and no page scripts. The live run checks this, because Playwright changes what the page sees in CI. |
 | A personal account and a company account with the same email look the same in the log. | The live run finds how the requests show the workspace. |
 | Vendor terms | Phase 0 task 10. |
 
-In the spike, the lines contain prompts, answers, tool outputs and the employee's email. They are in a local file, with test data only. Open decision 10 decides what records contain later, and the legal check in the brief covers the records about each employee.
-
-## Status of the checks
-
-On 1 December 2026, before any code:
-
-- `bun run contracts` compiles the contract to JSON Schema.
-- `bun run check` passes, and CI skips the `@wip` scenarios.
-- Both boundary rules found their violations in a copy of the repository with Electron and Playwright installed, as Bun installs them.
-- The two local CDP tests passed.
-- A script that is not in the repository checked sample lines and each example in the log structure against the JSON Schema. Item 3 adds this check to the tests.
-
-## Changes from version 4
-
-| Change | Reason |
-|---|---|
-| Rule 4 uses the `bufferedData` of `streamResourceContent`. | Without it, the app loses the start of each answer, with the conversation ID. |
-| The upload listener and the SHA-256 move to a later item. File-upload lines come from the requests that CDP reads. | The listener blocks each upload, so the spike was not only an observer. |
-| Each line has `seq`. Sort by `time`, then `seq`. | A prompt and its attachment line, and the lines from one piece of a stream, have the same time. |
-| File-upload lines have no thread ID. The fields `callId`, `contentGap` and `sha256` are gone. Gap messages have no fixed start. `vendor` is now `product`. | Nothing gave these values reliably, or they repeated other fields. |
-| The app writes a `capture-stopped` gap also when the debugger detaches or a CDP command fails. It attaches before the first page load. | These cases lost data and wrote no line. |
-| The log file has a fixed path and mode `0600`. The log structure says what the log can contain. | A customer must know where the file is, and that typed secrets can be in it. |
-| The live run checks Copy, gap lines, tokens and the workspace. The Copy permission is allowed. | The review found these gaps. |
-| This plan links to the log structure and to the fixtures README, and does not repeat them. | Three copies of the line format did not agree. |
-| CI runs on Linux with a virtual display, not on macOS. | GitHub's macOS runners had no free capacity, so CI did not run. |
+In the spike, the lines contain prompts, answers, tool outputs and the employee's email. They are in a local file on the owner's laptop, and hold only prompts written for the tests. Open decision 10 decides what lines contain later. The legal check in the brief covers the lines about each employee.
 
 ## Sources
 

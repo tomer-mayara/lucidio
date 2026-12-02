@@ -2,19 +2,19 @@ import type { NetworkReader } from "../../src/lucidio-app/capture/network-event.
 
 /**
  * Gives network events to a reader, as the network tap does, for requests to
- * one origin. Its clock goes forward 10 ms for each event. Each method
- * returns the time of its event.
+ * one origin and for the frames of its WebSockets. Its clock starts at
+ * `start`, and goes forward 10 ms for each event. Each method returns the
+ * time of its event.
  */
 export class NetworkEventFeed {
-  private now: number;
+  private static readonly start = "2026-12-01T14:05:12.000Z";
+
+  private now = Date.parse(NetworkEventFeed.start);
 
   constructor(
     private readonly reader: NetworkReader,
     private readonly origin: string,
-    start = "2026-12-01T14:05:12.000Z",
-  ) {
-    this.now = Date.parse(start);
-  }
+  ) {}
 
   request(requestId: string, method: string, path: string, body?: string): string {
     const time = this.tick();
@@ -41,9 +41,16 @@ export class NetworkEventFeed {
     return time;
   }
 
-  failed(requestId: string, errorText = "net::ERR_ABORTED"): string {
+  failed(requestId: string, errorText: string): string {
     const time = this.tick();
     this.reader.receive({ kind: "failed", requestId, time, errorText });
+    return time;
+  }
+
+  /** A text frame that the page received on the WebSocket with the ID `socketId`. */
+  frame(socketId: string, data: string): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "frame", requestId: socketId, time, data });
     return time;
   }
 

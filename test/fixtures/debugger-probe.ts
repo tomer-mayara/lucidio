@@ -42,9 +42,11 @@ export class DebuggerProbe {
     this.held = { method, release };
   }
 
-  /** Waits until a command with this method has its result or its error. */
-  waitForSettled(method: string): Promise<CdpMessage> {
-    return Poll.until(`settled ${method} command`, () => this.settled.find((command) => command.method === method));
+  /** Waits until the command with this method, for this request, has its result or its error. */
+  waitForSettled(method: string, requestId: string): Promise<CdpMessage> {
+    return Poll.until(`settled ${method} command for request ${requestId}`, () =>
+      this.settled.find((command) => command.method === method && command.requestId === requestId),
+    );
   }
 
   /** Waits for the first event that matches. */

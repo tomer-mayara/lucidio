@@ -6,8 +6,9 @@ import { EventLog } from "./event-log.ts";
 /**
  * An event log in a local JSON Lines file, in UTF-8. It adds one line for
  * each record at the end of the file, and never changes a line. It writes
- * each line at once, so a line that it has taken is in the file also when the
- * app stops later without a clean quit. Thus it holds no lines at `close()`.
+ * each line immediately, so a line that it has taken is in the file also when
+ * the app stops later without a clean quit. Thus it holds no lines at
+ * `close()`.
  */
 export class LocalFileEventLog extends EventLog {
   /** The name of the file in the data folder of the app. */
@@ -16,7 +17,10 @@ export class LocalFileEventLog extends EventLog {
   private static readonly fileMode = 0o600;
 
   private constructor(
-    /** The file descriptor. After close, the system can give the number to another file. */
+    /**
+     * The file descriptor. Do not use it after close, because the system can
+     * give the number to another file. The parent refuses lines after close.
+     */
     private readonly file: number,
   ) {
     super();

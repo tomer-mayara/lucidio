@@ -83,7 +83,7 @@ test("writes nothing after it is closed", async (t) => {
   assert.equal(readFileSync(path, "utf8"), "");
 });
 
-test("the JSON Schema refuses a null value and a field that the contract does not have", () => {
+test("the JSON Schema refuses a null value, a field that the contract does not have, and a time with no milliseconds", () => {
   const [prompt] = records;
 
   assert.notEqual(schema.errors({ ...prompt, text: null }), undefined);

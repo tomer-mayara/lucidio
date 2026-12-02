@@ -24,11 +24,11 @@ app.setPath("userData", settings.dataFolder ?? join(app.getPath("appData"), app.
 app.on("window-all-closed", () => app.quit());
 
 /**
- * Starts the capture, which reads the traffic: tap, then reader, then event
- * log. The tap attaches to a blank page, before the AI product loads, so that
- * it sees the first requests. If the capture cannot start, the page still
- * opens. The event log stays open while the app runs. It writes each line at
- * once.
+ * Starts the capture. The traffic goes from the tap to the reader, and then
+ * to the event log. `VendorWindow.load()` calls this function on a blank
+ * page, before the AI product loads, so that the tap sees the first
+ * requests. If the capture cannot start, the page still opens. The event log
+ * stays open while the app runs. It writes each line immediately.
  */
 async function startCapture(vendorWindow: VendorWindow): Promise<void> {
   try {
@@ -37,7 +37,6 @@ async function startCapture(vendorWindow: VendorWindow): Promise<void> {
     const tap = new NetworkTap(vendorWindow.webContents.debugger, reader, (error) => {
       console.error("Lucidio could not read the network traffic.", error);
     });
-    await vendorWindow.loadBlank();
     await tap.attach();
   } catch (error) {
     console.error("Lucidio could not start the capture.", error);
@@ -57,8 +56,7 @@ app
       externalLinks: new DefaultBrowser(),
       log: settings.development ? (message) => console.error(message) : undefined,
     });
-    await startCapture(vendorWindow);
-    await vendorWindow.load();
+    await vendorWindow.load(() => startCapture(vendorWindow));
   })
   .catch((error: unknown) => {
     console.error("Lucidio could not open the AI product.", error);

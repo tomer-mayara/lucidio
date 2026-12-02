@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { WebAddress } from "./web-address.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -51,10 +52,8 @@ export class LaunchSettings {
   }
 
   private static productUrlFrom(address: string): URL {
-    const url = URL.canParse(address) ? new URL(address) : undefined;
-    if (url?.protocol !== "https:" && url?.protocol !== "http:") {
-      throw new Error("LUCIDIO_PRODUCT_URL must be an http or https address.");
-    }
+    const url = WebAddress.parse(address);
+    if (url === undefined) throw new Error("LUCIDIO_PRODUCT_URL must be an http or https address.");
     return url;
   }
 }

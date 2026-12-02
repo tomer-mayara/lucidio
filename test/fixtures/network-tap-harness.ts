@@ -5,8 +5,11 @@ import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
 import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
 import { DebuggerProbe } from "./debugger-probe.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
+import { Poll } from "./poll.ts";
 import { RecordingNetworkReader } from "./recording-network-reader.ts";
 import { ChatBackend } from "./test-site/chat-backend.ts";
+import { ChatPage } from "./test-site/chat-page.ts";
+import { ChatSocket } from "./test-site/chat-socket.ts";
 import { TestSite } from "./test-site/test-site.ts";
 
 export interface NetworkTapHarnessOptions {
@@ -14,12 +17,15 @@ export interface NetworkTapHarnessOptions {
   readonly holdEnable?: (site: TestSite) => Promise<void>;
   /** The longest wait for `Network.enable`, in ms. */
   readonly enableTimeLimit?: number;
+  /** False when the reader does not read the WebSocket of the page. The default is true. */
+  readonly readsSocket?: boolean;
 }
 
 /**
  * A NetworkTap on a VendorWindow that shows the test site. Runs only in
  * Electron. The tap reads the real debugger of the page through a probe. The
- * reader reads the conversation request and the account request.
+ * reader reads the conversation request, the account request and the
+ * WebSocket of the page.
  */
 export class NetworkTapHarness {
   static readonly account = "alex@example.com";
@@ -33,7 +39,7 @@ export class NetworkTapHarness {
 
   private constructor(
     readonly site: TestSite,
-    enableTimeLimit: number | undefined,
+    options: NetworkTapHarnessOptions,
   ) {
     this.window = new VendorWindow({
       product: site.url,
@@ -42,25 +48,25 @@ export class NetworkTapHarness {
       externalLinks: new FakeExternalLinkOpener(),
     });
     this.probe = new DebuggerProbe(this.window.webContents.debugger);
-    this.reader = new RecordingNetworkReader(site.url, [
-      `POST ${ChatBackend.conversationPath}`,
-      `GET ${ChatBackend.accountPath}`,
-    ]);
-    this.tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), enableTimeLimit);
+    this.reader = new RecordingNetworkReader(
+      site.url,
+      [`POST ${ChatBackend.conversationPath}`, `GET ${ChatBackend.accountPath}`],
+      options.readsSocket === false ? [] : [ChatSocket.path],
+    );
+    this.tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), options.enableTimeLimit);
   }
 
   /**
-   * Loads a blank page, attaches the tap, and then loads the start page, as
-   * the app does. The window closes when the test ends.
+   * Opens the start page in the order of the app: `VendorWindow.load()`
+   * attaches the tap on a blank page, and then loads the start page. The
+   * window closes when the test ends.
    */
   static async open(t: TestContext, options: NetworkTapHarnessOptions = {}): Promise<NetworkTapHarness> {
     const site = await TestSite.start({ account: NetworkTapHarness.account });
-    const harness = new NetworkTapHarness(site, options.enableTimeLimit);
+    const harness = new NetworkTapHarness(site, options);
     t.after(() => harness.close());
     if (options.holdEnable !== undefined) harness.probe.hold("Network.enable", options.holdEnable(site));
-    await harness.window.loadBlank();
-    await harness.tap.attach();
-    await harness.window.load();
+    await harness.window.load(() => harness.tap.attach());
     return harness;
   }
 
@@ -82,6 +88,12 @@ export class NetworkTapHarness {
       `document.querySelector("textarea").value = ${JSON.stringify(text)};` +
         `document.querySelector("#composer").requestSubmit();`,
     );
+  }
+
+  /** Waits until the page shows this answer. */
+  async waitForAnswer(text: string): Promise<void> {
+    const script = `document.getElementById(${JSON.stringify(ChatPage.answerId)}).textContent`;
+    await Poll.until(`answer "${text}" on the page`, async () => ((await this.runInPage(script)) === text ? true : undefined));
   }
 
   private async close(): Promise<void> {

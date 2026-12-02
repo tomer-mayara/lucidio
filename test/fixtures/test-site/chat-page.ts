@@ -1,14 +1,20 @@
 import { ChatBackend } from "./chat-backend.ts";
+import { ChatSocket } from "./chat-socket.ts";
 
 /**
  * The chat part of the start page of the test AI product. It acts as the
  * page of ChatGPT:
  *
  * - When it opens, it sends `GET /backend-api/me` and shows the email.
+ * - When it opens, it opens a WebSocket to the site. Its first command has
+ *   the page's sign-in token.
  * - It sends each prompt as `POST /backend-api/f/conversation`, with a JSON
  *   body in the form of the request fixtures, and with the page's sign-in
  *   token in the `authorization` header.
  * - It shows the answer as it streams, and aborts the request after `[DONE]`.
+ * - After a hand-off in the stream, it subscribes to the topic of the
+ *   hand-off on the WebSocket. It shows the answer from the stream items of
+ *   the topic, and unsubscribes after the `done` message.
  * - It sends the next prompt in the same conversation.
  */
 export class ChatPage {
@@ -22,6 +28,10 @@ export class ChatPage {
   static readonly sendButton = "Send";
   /** The sign-in token that the page sends in its `authorization` header. It is fake. */
   static readonly accessToken = "FAKE-ACCESS-TOKEN";
+  /** The sign-in token that the page sends in its first command on the WebSocket. It is fake. */
+  static readonly socketToken = "FAKE.SOCKET.TOKEN";
+  /** The ID of the element that shows the answer. */
+  static readonly answerId = "answer";
 
   /** The HTML of the chat, with its script. */
   static html(): string {
@@ -33,7 +43,7 @@ export class ChatPage {
       `<label>${ChatPage.promptLabel} <textarea name="prompt"></textarea></label>` +
       `<button>${ChatPage.sendButton}</button>` +
       `</form>` +
-      `<p id="answer"></p>` +
+      `<p id="${ChatPage.answerId}"></p>` +
       `<script>${ChatPage.script()}</script>`
     );
   }
@@ -42,11 +52,17 @@ export class ChatPage {
     const settings = {
       accountPath: ChatBackend.accountPath,
       conversationPath: ChatBackend.conversationPath,
+      socketPath: ChatSocket.path,
       authorization: `Bearer ${ChatPage.accessToken}`,
+      socketToken: ChatPage.socketToken,
+      answerId: ChatPage.answerId,
     };
     return `"use strict";
 const settings = ${JSON.stringify(settings)};
-const chat = { conversationId: undefined, parentMessageId: "client-created-root" };
+const chat = { conversationId: undefined, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set() };
+const answer = document.getElementById(settings.answerId);
+let commandId = 0;
+const socket = openSocket();
 
 fetch(settings.accountPath, { headers: { authorization: settings.authorization } })
   .then((response) => response.json())
@@ -57,6 +73,22 @@ document.getElementById("composer").addEventListener("submit", (event) => {
   const fields = event.currentTarget.elements;
   send(fields.model.value, fields.prompt.value);
 });
+
+function openSocket() {
+  const url = new URL(settings.socketPath, location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const opened = new WebSocket(url);
+  opened.addEventListener("open", () => command({ type: "connect", token: settings.socketToken }));
+  opened.addEventListener("message", (event) => {
+    if (typeof event.data === "string") receive(JSON.parse(event.data));
+  });
+  return opened;
+}
+
+function command(fields) {
+  commandId += 1;
+  socket.send(JSON.stringify([{ command: fields, id: commandId }]));
+}
 
 async function send(model, text) {
   const body = {
@@ -96,30 +128,72 @@ async function send(model, text) {
     body: JSON.stringify(body),
     signal: controller.signal,
   });
-  const answer = document.getElementById("answer");
   answer.textContent = "";
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
   for (;;) {
     const { value, done } = await reader.read();
     if (done) return;
-    pending += value;
-    let end;
-    while ((end = pending.indexOf("\\n\\n")) !== -1) {
-      const lines = pending.slice(0, end).split("\\n");
-      pending = pending.slice(end + 2);
-      const data = lines.filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\\n");
+    const events = split(pending + value);
+    pending = events.rest;
+    for (const data of events.data) {
       if (data === "[DONE]") {
         // As ChatGPT does: the page aborts the answer stream after [DONE].
         controller.abort();
         return;
       }
-      if (data !== "") read(JSON.parse(data), answer);
+      const event = JSON.parse(data);
+      if (event.type === "stream_handoff") subscribe(event);
+      else read(event);
     }
   }
 }
 
-function read(event, answer) {
+/** The data of each complete event of an event stream, and the text after the last complete event. */
+function split(text) {
+  const data = [];
+  let rest = text;
+  let end;
+  while ((end = rest.indexOf("\\n\\n")) !== -1) {
+    const lines = rest.slice(0, end).split("\\n");
+    rest = rest.slice(end + 2);
+    const value = lines.filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\\n");
+    if (value !== "") data.push(value);
+  }
+  return { data, rest };
+}
+
+/** After a hand-off, the answer comes on a topic of the WebSocket. */
+function subscribe(handoff) {
+  chat.topic = handoff.options.find((option) => option.type === "subscribe_ws_topic").topic_id;
+  command({ type: "subscribe", topic_id: chat.topic, offset: "0" });
+  command({ type: "presence" });
+}
+
+/** Takes the messages of a frame. The reply to the subscribe command has the stream items that came before. */
+function receive(messages) {
+  for (const message of messages) {
+    if (message.type === "reply" && message.reply.type === "subscribe") message.reply.catchups.forEach(readTopic);
+    else readTopic(message);
+  }
+}
+
+function readTopic(message) {
+  if (message.type !== "message" || chat.topic === undefined || message.topic_id !== chat.topic) return;
+  const item = message.payload.payload;
+  if (item.type === "done") {
+    command({ type: "unsubscribe", topic_id: chat.topic });
+    chat.topic = undefined;
+    return;
+  }
+  if (item.type !== "stream-item" || chat.streamItems.has(item.stream_item_id)) return;
+  chat.streamItems.add(item.stream_item_id);
+  for (const data of split(item.encoded_item).data) {
+    if (data !== "[DONE]") read(JSON.parse(data));
+  }
+}
+
+function read(event) {
   const conversationId = event.conversation_id ?? event.v?.conversation_id;
   if (typeof conversationId === "string") chat.conversationId = conversationId;
   const message = event.v?.message;

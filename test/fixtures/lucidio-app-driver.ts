@@ -86,7 +86,6 @@ export class LucidioAppDriver {
         ...LucidioAppDriver.inheritedEnvironment(),
         LUCIDIO_PRODUCT_URL: productUrl.href,
         LUCIDIO_DATA_DIR: dataFolder,
-        LUCIDIO_EVENT_LOG: LucidioAppDriver.eventLogPath(dataFolder),
       },
       timeout: LucidioAppDriver.startTimeout,
     });
@@ -107,14 +106,16 @@ export class LucidioAppDriver {
     }
   }
 
+  /** The default file of the event log, in the data folder. */
   private static eventLogPath(dataFolder: string): string {
     return join(dataFolder, "event-log.jsonl");
   }
 
+  /** The environment of the test, with no LUCIDIO_EVENT_LOG, so that the app uses the default file. */
   private static inheritedEnvironment(): Record<string, string> {
     const environment: Record<string, string> = {};
     for (const [name, value] of Object.entries(process.env)) {
-      if (value !== undefined) environment[name] = value;
+      if (value !== undefined && name !== "LUCIDIO_EVENT_LOG") environment[name] = value;
     }
     return environment;
   }

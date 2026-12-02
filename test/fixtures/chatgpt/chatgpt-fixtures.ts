@@ -17,4 +17,11 @@ export class ChatGptFixtures {
       .split(/(?<=\n\n)/)
       .filter((event) => event.trim() !== "");
   }
+
+  /** The frames of a WebSocket fixture, each as the JSON text that the page received. */
+  static frames(name: string): string[] {
+    const frames: unknown = JSON.parse(ChatGptFixtures.text(name));
+    if (!Array.isArray(frames)) throw new Error(`${name} is not a JSON array of frames.`);
+    return frames.map((frame) => JSON.stringify(frame));
+  }
 }
