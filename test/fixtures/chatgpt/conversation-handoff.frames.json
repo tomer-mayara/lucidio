@@ -1,0 +1,453 @@
+[
+  [
+    {
+      "id": 7,
+      "type": "reply",
+      "reply": {
+        "type": "subscribe",
+        "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+        "last_offset": "1796228261208-0",
+        "recovered": true,
+        "catchups": [
+          {
+            "type": "message",
+            "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+            "payload": {
+              "type": "conversation-turn-stream",
+              "payload": {
+                "type": "stream-item",
+                "conversation_id": "11111111-1111-4111-8111-111111111111",
+                "turn_id": "33333333-3333-4333-8333-333333333301",
+                "encoded_item": "event: delta_encoding\ndata: \"v1\"\n\n",
+                "stream_item_id": "44444444-4444-4444-8444-000000000001",
+                "parent_stream_item_id": null,
+                "server_timestamp_ms": 1796228261192
+              },
+              "metadata": null
+            },
+            "offset": "1796228261205-0"
+          },
+          {
+            "type": "message",
+            "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+            "payload": {
+              "type": "conversation-turn-stream",
+              "payload": {
+                "type": "stream-item",
+                "conversation_id": "11111111-1111-4111-8111-111111111111",
+                "turn_id": "33333333-3333-4333-8333-333333333301",
+                "encoded_item": "data: {\"type\":\"resume_conversation_token\",\"kind\":\"topic\",\"token\":\"FAKE.RESUME.TOKEN\",\"conversation_id\":\"11111111-1111-4111-8111-111111111111\"}\n\n",
+                "stream_item_id": "44444444-4444-4444-8444-000000000002",
+                "parent_stream_item_id": "44444444-4444-4444-8444-000000000001",
+                "server_timestamp_ms": 1796228261195
+              },
+              "metadata": null
+            },
+            "offset": "1796228261206-0"
+          },
+          {
+            "type": "message",
+            "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+            "payload": {
+              "type": "conversation-turn-stream",
+              "payload": {
+                "type": "stream-item",
+                "conversation_id": "11111111-1111-4111-8111-111111111111",
+                "turn_id": "33333333-3333-4333-8333-333333333301",
+                "encoded_item": "data: {\"type\":\"stream_handoff\",\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"turn_exchange_id\":\"33333333-3333-4333-8333-333333333301\",\"options\":[{\"type\":\"resume_sse_endpoint\",\"topic_id\":\"conversation-turn-33333333-3333-4333-8333-333333333301\"},{\"type\":\"subscribe_ws_topic\",\"topic_id\":\"conversation-turn-33333333-3333-4333-8333-333333333301\"}]}\n\n",
+                "stream_item_id": "44444444-4444-4444-8444-000000000003",
+                "parent_stream_item_id": "44444444-4444-4444-8444-000000000002",
+                "server_timestamp_ms": 1796228261195
+              },
+              "metadata": null
+            },
+            "offset": "1796228261208-0"
+          }
+        ]
+      }
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "event: delta_encoding\ndata: \"v1\"\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000004",
+          "parent_stream_item_id": null,
+          "server_timestamp_ms": 1796228265865
+        },
+        "metadata": null
+      },
+      "offset": "1796228265889-0"
+    }
+  ],
+  [
+    {
+      "id": 4,
+      "type": "reply",
+      "reply": {
+        "type": "presence"
+      }
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "event: delta\ndata: {\"p\":\"\",\"o\":\"add\",\"v\":{\"message\":{\"id\":\"22222222-2222-4222-8222-222222222201\",\"author\":{\"role\":\"user\",\"name\":null,\"metadata\":{}},\"create_time\":1796228260.343,\"update_time\":null,\"content\":{\"content_type\":\"text\",\"parts\":[\"Reply with exactly: OK\"]},\"status\":\"finished_successfully\",\"end_turn\":null,\"weight\":1.0,\"metadata\":{\"turn_id\":\"44444444-4444-4444-8444-000000000005\",\"stream_topic_id\":\"conversation-turn-33333333-3333-4333-8333-333333333301\",\"async_source\":\"saserver-westcentralus-prod.fck9d:conversation-turn-33333333-3333-4333-8333-333333333301:US\",\"request_id\":\"fake-request\",\"message_source\":null,\"turn_exchange_id\":\"33333333-3333-4333-8333-333333333301\",\"working_turn_id\":\"33333333-3333-4333-8333-333333333301\"},\"recipient\":\"all\",\"channel\":null},\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"error\":null,\"error_code\":null},\"c\":0}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000006",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000004",
+          "server_timestamp_ms": 1796228265897
+        },
+        "metadata": null
+      },
+      "offset": "1796228265927-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "data: {\"type\":\"title_generation\",\"title\":\"Reply OK\",\"conversation_id\":\"11111111-1111-4111-8111-111111111111\"}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000007",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000006",
+          "server_timestamp_ms": 1796228268544
+        },
+        "metadata": null
+      },
+      "offset": "1796228268553-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "event: delta\ndata: {\"v\":{\"message\":{\"id\":\"44444444-4444-4444-8444-000000000008\",\"author\":{\"role\":\"assistant\",\"name\":null,\"metadata\":{}},\"create_time\":null,\"update_time\":null,\"content\":{\"content_type\":\"model_editable_context\",\"model_set_context\":\"\",\"repository\":null,\"repo_summary\":null,\"structured_context\":null},\"status\":\"finished_successfully\",\"end_turn\":null,\"weight\":1.0,\"metadata\":{\"is_visually_hidden_from_conversation\":true,\"model_slug\":\"gpt-6-pro\",\"parent_id\":\"22222222-2222-4222-8222-222222222201\",\"turn_exchange_id\":\"33333333-3333-4333-8333-333333333301\",\"working_turn_id\":\"33333333-3333-4333-8333-333333333301\",\"poll_freshness_max_mins\":240,\"poll_interval_ms\":10000,\"poll_on_websocket_inactivity_ms\":30000,\"poll_suppress_reconnect_banner\":true,\"turn_id\":\"44444444-4444-4444-8444-000000000009\",\"async_source\":\"saserver-westcentralus-prod.fck9d:conversation-turn-33333333-3333-4333-8333-333333333301:US\",\"is_temporal_turn\":true,\"stream_topic_id\":\"conversation-turn-33333333-3333-4333-8333-333333333301\"},\"recipient\":\"all\",\"channel\":null},\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"error\":null,\"error_code\":null},\"c\":1}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000010",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000007",
+          "server_timestamp_ms": 1796228268545
+        },
+        "metadata": null
+      },
+      "offset": "1796228268556-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "event: delta\ndata: {\"v\":{\"message\":{\"id\":\"44444444-4444-4444-8444-000000000011\",\"author\":{\"role\":\"assistant\",\"name\":null,\"metadata\":{}},\"create_time\":null,\"update_time\":null,\"content\":{\"content_type\":\"thoughts\",\"thoughts\":[],\"source_analysis_msg_id\":\"44444444-4444-4444-8444-000000000011\"},\"status\":\"finished_successfully\",\"end_turn\":false,\"weight\":1.0,\"metadata\":{\"reasoning_status\":\"is_reasoning\",\"chime_version\":3,\"reasoning_start_time\":1796228268.520448,\"permissions\":[{\"type\":\"notification\",\"status\":\"requested\",\"notification_channel_id\":\"fake-channel\",\"notification_channel_name\":\"Tasks\",\"notification_priority\":4}],\"cot_version\":\"v5\",\"hide_inline_actions\":true,\"disable_turn_actions\":true,\"model_slug\":\"gpt-6-pro\",\"parent_id\":\"44444444-4444-4444-8444-000000000008\",\"turn_exchange_id\":\"33333333-3333-4333-8333-333333333301\",\"working_turn_id\":\"33333333-3333-4333-8333-333333333301\",\"poll_freshness_max_mins\":240,\"poll_interval_ms\":10000,\"poll_on_websocket_inactivity_ms\":30000,\"poll_suppress_reconnect_banner\":true,\"turn_id\":\"44444444-4444-4444-8444-000000000009\"},\"recipient\":\"all\",\"channel\":null},\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"error\":null,\"error_code\":null},\"c\":2}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000012",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000010",
+          "server_timestamp_ms": 1796228268554
+        },
+        "metadata": null
+      },
+      "offset": "1796228268558-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "data: {\"type\":\"message_marker\",\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"message_id\":\"44444444-4444-4444-8444-000000000013\",\"marker\":\"cot_token\",\"event\":\"first\"}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000014",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000012",
+          "server_timestamp_ms": 1796228271998
+        },
+        "metadata": null
+      },
+      "offset": "1796228272003-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "event: delta\ndata: {\"v\":{\"message\":{\"id\":\"44444444-4444-4444-8444-000000000013\",\"author\":{\"role\":\"assistant\",\"name\":null,\"metadata\":{}},\"create_time\":null,\"update_time\":null,\"content\":{\"content_type\":\"reasoning_recap\",\"content\":\"Worked for a few seconds\"},\"status\":\"finished_successfully\",\"end_turn\":false,\"weight\":1.0,\"metadata\":{\"reasoning_status\":\"reasoning_ended\",\"finished_duration_sec\":3,\"reasoning_start_time\":1796228268.520448,\"reasoning_end_time\":1796228271.9953356,\"reasoning_recap_type\":\"hide_all\",\"cot_version\":\"v5\",\"hide_inline_actions\":true,\"disable_turn_actions\":true,\"model_slug\":\"gpt-6-pro\",\"parent_id\":\"44444444-4444-4444-8444-000000000011\",\"turn_exchange_id\":\"33333333-3333-4333-8333-333333333301\",\"working_turn_id\":\"33333333-3333-4333-8333-333333333301\",\"poll_freshness_max_mins\":240,\"poll_interval_ms\":10000,\"poll_on_websocket_inactivity_ms\":30000,\"poll_suppress_reconnect_banner\":true,\"turn_id\":\"44444444-4444-4444-8444-000000000009\",\"async_source\":\"saserver-westcentralus-prod.fck9d:conversation-turn-33333333-3333-4333-8333-333333333301:US\",\"is_temporal_turn\":true,\"stream_topic_id\":\"conversation-turn-33333333-3333-4333-8333-333333333301\"},\"recipient\":\"all\",\"channel\":null},\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"error\":null,\"error_code\":null},\"c\":3}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000015",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000014",
+          "server_timestamp_ms": 1796228271999
+        },
+        "metadata": null
+      },
+      "offset": "1796228272005-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "event: delta\ndata: {\"v\":{\"message\":{\"id\":\"44444444-4444-4444-8444-000000000016\",\"author\":{\"role\":\"assistant\",\"name\":null,\"metadata\":{}},\"create_time\":null,\"update_time\":null,\"content\":{\"content_type\":\"text\",\"parts\":[\"\"]},\"status\":\"in_progress\",\"end_turn\":null,\"weight\":1.0,\"metadata\":{\"cot_version\":\"v5\",\"content_references\":[],\"model_slug\":\"gpt-6-pro\",\"parent_id\":\"44444444-4444-4444-8444-000000000013\",\"turn_exchange_id\":\"33333333-3333-4333-8333-333333333301\",\"working_turn_id\":\"33333333-3333-4333-8333-333333333301\",\"poll_freshness_max_mins\":240,\"poll_interval_ms\":10000,\"poll_on_websocket_inactivity_ms\":30000,\"poll_suppress_reconnect_banner\":true,\"turn_id\":\"44444444-4444-4444-8444-000000000009\",\"async_source\":\"saserver-westcentralus-prod.fck9d:conversation-turn-33333333-3333-4333-8333-333333333301:US\",\"is_temporal_turn\":true,\"stream_topic_id\":\"conversation-turn-33333333-3333-4333-8333-333333333301\"},\"recipient\":\"all\",\"channel\":\"final\"},\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"error\":null,\"error_code\":null},\"c\":4}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000017",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000015",
+          "server_timestamp_ms": 1796228272002
+        },
+        "metadata": null
+      },
+      "offset": "1796228272008-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "data: {\"type\":\"message_marker\",\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"message_id\":\"44444444-4444-4444-8444-000000000016\",\"marker\":\"user_visible_token\",\"event\":\"first\",\"server_request_to_marker_emitted_ms\":12171.52191605419}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000018",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000017",
+          "server_timestamp_ms": 1796228272614
+        },
+        "metadata": null
+      },
+      "offset": "1796228272623-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "data: {\"type\":\"message_marker\",\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"message_id\":\"44444444-4444-4444-8444-000000000016\",\"marker\":\"final_channel_token\",\"event\":\"first\"}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000019",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000018",
+          "server_timestamp_ms": 1796228272614
+        },
+        "metadata": null
+      },
+      "offset": "1796228272625-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "event: delta\ndata: {\"o\":\"patch\",\"v\":[{\"p\":\"/message/content/parts/0\",\"o\":\"append\",\"v\":\"OK\"},{\"p\":\"/message/status\",\"o\":\"replace\",\"v\":\"finished_successfully\"},{\"p\":\"/message/end_turn\",\"o\":\"replace\",\"v\":true},{\"p\":\"/message/metadata\",\"o\":\"append\",\"v\":{\"open_thread_summary\":true,\"targeted_feedback\":{\"category\":\"pro\"}}}]}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000020",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000019",
+          "server_timestamp_ms": 1796228272615
+        },
+        "metadata": null
+      },
+      "offset": "1796228272628-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "data: {\"type\":\"message_marker\",\"conversation_id\":\"11111111-1111-4111-8111-111111111111\",\"message_id\":\"44444444-4444-4444-8444-000000000016\",\"marker\":\"last_token\",\"event\":\"last\"}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000021",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000020",
+          "server_timestamp_ms": 1796228272615
+        },
+        "metadata": null
+      },
+      "offset": "1796228272630-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "data: {\"type\":\"server_ste_metadata\",\"metadata\":{\"server_ttfvt_ms\":12171.0,\"conduit_prewarmed\":false,\"plan_type\":\"plus\",\"plan_type_bucket\":\"paid\",\"user_agent\":\"web_desktop\",\"service\":null,\"tool_name\":null,\"tool_invoked\":false,\"fast_convo\":true,\"warmup_state\":\"new\",\"is_first_turn\":null,\"cluster_region\":\"region-a\",\"model_slug\":\"gpt-6-pro\",\"requested_model_experience\":\"pro\",\"product_experience\":\"chat\",\"harness\":\"Codex\",\"runtime_source\":\"cca\",\"region\":null,\"is_multimodal\":null,\"did_auto_switch_to_reasoning\":false,\"auto_switcher_race_winner\":null,\"is_autoswitcher_enabled\":false,\"is_search\":null,\"did_prompt_contain_image\":false,\"search_tool_call_count\":null,\"search_tool_query_types\":null,\"message_id\":\"22222222-2222-4222-8222-222222222201\",\"request_id\":\"fake-request\",\"turn_exchange_id\":\"33333333-3333-4333-8333-333333333301\",\"turn_trace_id\":\"fake-trace\",\"a32e6ebcb\":null,\"resume_with_websockets\":true,\"low_turn_topic_ttl\":false,\"streaming_async_status\":true,\"replace_stream_status\":true,\"temporal_conversation_turn\":true,\"pro_mode_turn_topic_streaming\":true,\"turn_use_case\":\"thinking\",\"turn_mode\":\"default\"},\"conversation_id\":\"11111111-1111-4111-8111-111111111111\"}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000022",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000021",
+          "server_timestamp_ms": 1796228274833
+        },
+        "metadata": null
+      },
+      "offset": "1796228274839-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "data: {\"type\":\"message_stream_complete\",\"conversation_id\":\"11111111-1111-4111-8111-111111111111\"}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000023",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000022",
+          "server_timestamp_ms": 1796228274837
+        },
+        "metadata": null
+      },
+      "offset": "1796228274842-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "data: {\"type\":\"conversation_detail_metadata\",\"banner_info\":null,\"blocked_features\":[],\"model_limits\":[],\"limits_progress\":null,\"default_model_slug\":\"gpt-6-pro\",\"intended_default_model_slug\":\"gpt-6-pro\",\"atlas_mode_enabled\":null,\"conversation_id\":\"11111111-1111-4111-8111-111111111111\"}\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000024",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000023",
+          "server_timestamp_ms": 1796228275182
+        },
+        "metadata": null
+      },
+      "offset": "1796228275187-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "stream-item",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301",
+          "encoded_item": "data: [DONE]\n\n",
+          "stream_item_id": "44444444-4444-4444-8444-000000000025",
+          "parent_stream_item_id": "44444444-4444-4444-8444-000000000024",
+          "server_timestamp_ms": 1796228275198
+        },
+        "metadata": null
+      },
+      "offset": "1796228275222-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301",
+      "payload": {
+        "type": "conversation-turn-stream",
+        "payload": {
+          "type": "done",
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "turn_id": "33333333-3333-4333-8333-333333333301"
+        },
+        "metadata": null
+      },
+      "offset": "1796228275244-0"
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversations",
+      "payload": {
+        "type": "conversation-turn-complete",
+        "payload": {
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "current_message_id": "44444444-4444-4444-8444-000000000016"
+        },
+        "metadata": null
+      }
+    }
+  ],
+  [
+    {
+      "type": "message",
+      "topic_id": "conversations",
+      "payload": {
+        "type": "conversation-turn-complete",
+        "payload": {
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "current_message_id": "44444444-4444-4444-8444-000000000099"
+        }
+      },
+      "metadata": null
+    }
+  ],
+  [
+    {
+      "id": 10,
+      "type": "reply",
+      "reply": {
+        "type": "unsubscribe",
+        "topic_id": "conversation-turn-33333333-3333-4333-8333-333333333301"
+      }
+    }
+  ]
+]

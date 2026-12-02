@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
+import { EventLogFile } from "./event-log-file.ts";
 
 /**
  * Starts the built Lucidio app with Playwright and acts as the employee. Each
- * driver gets a new data folder. A restart keeps the folder, and close()
- * deletes it.
+ * driver gets a new data folder, with the event log of the app in it. A
+ * restart keeps the folder, and close() deletes it.
  */
 export class LucidioAppDriver {
   /** The folder of package.json. Electron reads the name, the version and the main file of the app there. */
@@ -15,11 +16,16 @@ export class LucidioAppDriver {
   /** Shorter than the step timeout, so that a failed start shows the log of the app. */
   private static readonly startTimeout = 30_000;
 
+  /** The event log that the app writes. */
+  readonly eventLog: EventLogFile;
+
   private constructor(
     private application: ElectronApplication,
     private readonly productUrl: URL,
     private readonly dataFolder: string,
-  ) {}
+  ) {
+    this.eventLog = new EventLogFile(LucidioAppDriver.eventLogPath(dataFolder));
+  }
 
   /** Starts the app with the AI product at `productUrl`, and a new data folder. */
   static async start(productUrl: URL): Promise<LucidioAppDriver> {
@@ -100,10 +106,16 @@ export class LucidioAppDriver {
     }
   }
 
+  /** The default file of the event log, in the data folder. */
+  private static eventLogPath(dataFolder: string): string {
+    return join(dataFolder, "event-log.jsonl");
+  }
+
+  /** The environment of the test, with no LUCIDIO_EVENT_LOG, so that the app uses the default file. */
   private static inheritedEnvironment(): Record<string, string> {
     const environment: Record<string, string> = {};
     for (const [name, value] of Object.entries(process.env)) {
-      if (value !== undefined) environment[name] = value;
+      if (value !== undefined && name !== "LUCIDIO_EVENT_LOG") environment[name] = value;
     }
     return environment;
   }

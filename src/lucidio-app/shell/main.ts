@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import { app } from "electron";
+import { LocalFileEventLog } from "../audit-log/event-log-local-file.ts";
+import { ChatGptReader } from "../capture/chatgpt/chatgpt-reader.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { LaunchSettings } from "./launch-settings.ts";
+import { NetworkTap } from "./network-tap.ts";
 import { VendorWindow } from "./vendor-window.ts";
 
 // The main process of the Lucidio app. It starts the app and connects the parts.
@@ -20,10 +23,30 @@ const settings = LaunchSettings.read(app.isPackaged, process.env);
 app.setPath("userData", settings.dataFolder ?? join(app.getPath("appData"), app.getName()));
 app.on("window-all-closed", () => app.quit());
 
+/**
+ * Starts the capture. The traffic goes from the tap to the reader, and then
+ * to the event log. `VendorWindow.load()` calls this function on a blank
+ * page, before the AI product loads, so that the tap sees the first
+ * requests. If the capture cannot start, the page still opens. The event log
+ * stays open while the app runs. It writes each line immediately.
+ */
+async function startCapture(vendorWindow: VendorWindow): Promise<void> {
+  try {
+    const eventLog = LocalFileEventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), LocalFileEventLog.fileName));
+    const reader = new ChatGptReader(settings.productUrl, eventLog);
+    const tap = new NetworkTap(vendorWindow.webContents.debugger, reader, (error) => {
+      console.error("Lucidio could not read the network traffic.", error);
+    });
+    await tap.attach();
+  } catch (error) {
+    console.error("Lucidio could not start the capture.", error);
+  }
+}
+
 // Do not use a top-level await here. Electron emits "ready" only after this module has run.
 app
   .whenReady()
-  .then(() => {
+  .then(async () => {
     const vendorWindow = new VendorWindow({
       product: settings.productUrl,
       signInHosts: chatGptSignInHosts,
@@ -33,7 +56,7 @@ app
       externalLinks: new DefaultBrowser(),
       log: settings.development ? (message) => console.error(message) : undefined,
     });
-    return vendorWindow.load();
+    await vendorWindow.load(() => startCapture(vendorWindow));
   })
   .catch((error: unknown) => {
     console.error("Lucidio could not open the AI product.", error);

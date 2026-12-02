@@ -6,8 +6,8 @@ Feature: Browser capture in the Lucidio app
   a tool response, a file upload, an error or a gap. The page must operate as
   it does without the app.
 
-  The scenarios run against a local test site. The test site acts as ChatGPT,
-  and sends requests in the same form as ChatGPT.
+  The scenarios run against a local test site that acts as ChatGPT. Its page
+  sends requests, and its server answers, in the same form as ChatGPT.
 
   "In this order" means: sorted by time, and then by seq.
 
@@ -23,10 +23,10 @@ Feature: Browser capture in the Lucidio app
     When the employee restarts the Lucidio app
     Then the AI product shows that the employee is signed in
 
-  @wip
-  Scenario: A prompt and its answer are recorded as two linked lines
+  Scenario Outline: A prompt and its answer are recorded as two linked lines
     Given the employee "alex@example.com" is signed in to the AI product
     And the employee selected the model "model-a"
+    And the AI product sends its answers <how>
     When the employee sends the prompt "Summarize the expense report"
     And the AI product answers "Expenses rose by 4 percent."
     Then the event log has a prompt line and a response line, in this order
@@ -35,6 +35,11 @@ Feature: Browser capture in the Lucidio app
     And the prompt line has the model "model-a" and the text "Summarize the expense report"
     And the response line has the complete text "Expenses rose by 4 percent."
     And the event log has no attachment line
+
+    Examples:
+      | how                                   |
+      | in the conversation stream            |
+      | through a WebSocket, after a hand-off |
 
   @wip
   Scenario: A stopped answer is recorded with a user-stopped error
@@ -64,6 +69,17 @@ Feature: Browser capture in the Lucidio app
     And the tool-call line names the tool "web.run"
     And the tool-response line has the output "Paris: cloudy, 7 degrees"
     And the event log has only one response line
+
+  @wip
+  Scenario: A subagent and its full work are recorded and linked to the turn that started it
+    Given the employee sent the prompt "Write a 600-word story about a lighthouse keeper"
+    When the AI product starts the subagent "/root/story_review"
+    And the subagent ends
+    And the AI product answers
+    Then the event log has a tool-call line for the start of the subagent and a tool-response line for its end, before the response line
+    And both lines name the subagent "/root/story_review", its thread and the thread of the turn
+    And the event log has the task, the steps and the final response of the subagent, as lines in its thread
+    And no line has the sign-in token of the page
 
   @wip
   Scenario: An attached file is recorded when it is uploaded

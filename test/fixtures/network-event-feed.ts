@@ -1,0 +1,61 @@
+import type { NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
+
+/**
+ * Gives network events to a reader, as the network tap does, for requests to
+ * one origin and for the frames of its WebSockets. Its clock starts at
+ * `start`, and goes forward 10 ms for each event. Each method returns the
+ * time of its event.
+ */
+export class NetworkEventFeed {
+  private static readonly start = "2026-12-01T14:05:12.000Z";
+
+  private now = Date.parse(NetworkEventFeed.start);
+
+  constructor(
+    private readonly reader: NetworkReader,
+    private readonly origin: string,
+  ) {}
+
+  request(requestId: string, method: string, path: string, body?: string): string {
+    const time = this.tick();
+    const url = `${this.origin}${path}`;
+    this.reader.receive({ kind: "request", requestId, time, method, url, ...(body === undefined ? {} : { body }) });
+    return time;
+  }
+
+  response(requestId: string, status = 200, contentType = "text/event-stream"): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "response", requestId, time, status, contentType });
+    return time;
+  }
+
+  data(requestId: string, data: string): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "data", requestId, time, data });
+    return time;
+  }
+
+  finished(requestId: string): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "finished", requestId, time });
+    return time;
+  }
+
+  failed(requestId: string, errorText: string): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "failed", requestId, time, errorText });
+    return time;
+  }
+
+  /** A text frame that the page received on the WebSocket with the ID `socketId`. */
+  frame(socketId: string, data: string): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "frame", requestId: socketId, time, data });
+    return time;
+  }
+
+  private tick(): string {
+    this.now += 10;
+    return new Date(this.now).toISOString();
+  }
+}

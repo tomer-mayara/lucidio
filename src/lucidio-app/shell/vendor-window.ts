@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { BaseWindow, session, WebContentsView, type Session, type WebContents } from "electron";
+import { WebAddress } from "./web-address.ts";
 
 /** Opens a link outside the app, in the employee's default browser. */
 export interface ExternalLinkOpener {
@@ -79,9 +80,23 @@ export class VendorWindow {
     return this.view.webContents;
   }
 
-  /** Loads the start page of the AI product. Rejects when the page does not load. */
-  async load(): Promise<void> {
-    await this.view.webContents.loadURL(this.options.product.href);
+  /**
+   * Loads an empty page, `about:blank`, waits for `beforeProduct`, and then
+   * loads the start page of the AI product. With the empty page, the page
+   * has a document, so `beforeProduct` can enable a debugger domain before
+   * the AI product loads. Then it clears the history, so that the page
+   * cannot go back to the empty page. Rejects when `beforeProduct` rejects,
+   * or when the start page does not load.
+   */
+  async load(beforeProduct?: () => Promise<void>): Promise<void> {
+    const contents = this.view.webContents;
+    await contents.loadURL("about:blank");
+    await beforeProduct?.();
+    try {
+      await contents.loadURL(this.options.product.href);
+    } finally {
+      if (!contents.isDestroyed()) contents.navigationHistory.clear();
+    }
   }
 
   /** Closes the window, and resolves when the page is gone. */
@@ -109,7 +124,7 @@ export class VendorWindow {
   private allowsPermission(permission: string, requestingAddress: string): boolean {
     return (
       permission === VendorWindow.clipboardWrite &&
-      VendorWindow.webAddress(requestingAddress)?.origin === this.options.product.origin
+      WebAddress.parse(requestingAddress)?.origin === this.options.product.origin
     );
   }
 
@@ -120,13 +135,13 @@ export class VendorWindow {
   }
 
   private allowsNavigation(address: string): boolean {
-    const url = VendorWindow.webAddress(address);
+    const url = WebAddress.parse(address);
     return url !== undefined && this.allowedHosts.has(url.host);
   }
 
   /** Keeps a link out of the app. An http or https link opens in the default browser. */
   private keepOut(address: string, action: string): void {
-    const url = VendorWindow.webAddress(address);
+    const url = WebAddress.parse(address);
     if (url === undefined) {
       this.options.log?.(`Lucidio ${action} an address that is not http or https.`);
       return;
@@ -138,11 +153,5 @@ export class VendorWindow {
   private fitViewToWindow(): void {
     const { width, height } = this.window.getContentBounds();
     this.view.setBounds({ x: 0, y: 0, width, height });
-  }
-
-  /** The address as a URL, when it is an http or https address. */
-  private static webAddress(address: string): URL | undefined {
-    const url = URL.canParse(address) ? new URL(address) : undefined;
-    return url?.protocol === "https:" || url?.protocol === "http:" ? url : undefined;
   }
 }

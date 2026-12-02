@@ -1,9 +1,20 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
+import { ChatBackend, type AnswerDelivery, type AnswerOptions } from "./chat-backend.ts";
+import { ChatPage } from "./chat-page.ts";
+import { ChatSocket } from "./chat-socket.ts";
+
+export interface TestSiteOptions {
+  /** The email of the employee's account. The default is an empty email. */
+  readonly account?: string;
+}
 
 /**
  * A local web site that acts as the AI product. It listens on 127.0.0.1, on a
- * free port. Later work items add the requests and responses of ChatGPT.
+ * free port. Its start page, its backend and its WebSocket send the requests,
+ * responses and frames of ChatGPT: see `ChatPage`, `ChatBackend` and
+ * `ChatSocket`.
  *
  * The start page shows the sign-in state. When the employee is signed out, the
  * start page also has a sign-in button. The sign-in sets a cookie with an
@@ -28,10 +39,15 @@ export class TestSite {
     private readonly server: Server,
     /** The start page of the site. */
     readonly url: URL,
+    private readonly backend: ChatBackend,
+    private readonly socket: ChatSocket,
   ) {}
 
-  static async start(): Promise<TestSite> {
-    const server = createServer((request, response) => TestSite.respond(request, response));
+  static async start(options: TestSiteOptions = {}): Promise<TestSite> {
+    const socket = new ChatSocket();
+    const backend = new ChatBackend(options.account ?? "", socket);
+    const server = createServer((request, response) => TestSite.respond(backend, request, response));
+    server.on("upgrade", (request: IncomingMessage, stream: Duplex, head: Buffer) => TestSite.upgrade(socket, request, stream, head));
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
@@ -39,7 +55,7 @@ export class TestSite {
       server.close();
       throw new Error("The test site did not get a TCP port.");
     }
-    return new TestSite(server, new URL(`http://127.0.0.1:${address.port}/`));
+    return new TestSite(server, new URL(`http://127.0.0.1:${address.port}/`), backend, socket);
   }
 
   /** The address of a path on this site. */
@@ -47,15 +63,66 @@ export class TestSite {
     return new URL(path, this.url);
   }
 
+  /** Resolves when the site has the first account request, `GET /backend-api/me`. */
+  accountRequested(): Promise<void> {
+    return this.backend.accountRequested();
+  }
+
+  /**
+   * Answers the next prompt with `text`, as a stream, and waits for the
+   * prompt if it has not come yet. Resolves with the event stream that the
+   * site sent.
+   */
+  answer(text: string, options?: AnswerOptions): Promise<string> {
+    return this.backend.answer(text, options);
+  }
+
+  /** Sets how the site sends the next answers. The default is in the conversation stream. */
+  sendAnswers(delivery: AnswerDelivery): void {
+    this.backend.sendAnswers(delivery);
+  }
+
+  /** The text of each frame that the page sent on its WebSocket, in their order. */
+  get framesFromPage(): readonly string[] {
+    return this.socket.framesFromPage;
+  }
+
+  /** The text of each text frame that the site sent to the page on its WebSocket, in their order. */
+  get framesToPage(): readonly string[] {
+    return this.socket.framesToPage;
+  }
+
+  /**
+   * Sends frames to the page on its WebSocket: a string as a text frame, and
+   * bytes as a binary frame. Waits until the page has its WebSocket open.
+   */
+  sendFramesToPage(frames: readonly (string | Uint8Array)[]): Promise<void> {
+    return this.socket.sendToPage(frames);
+  }
+
   async close(): Promise<void> {
     const closed = once(this.server, "close");
     this.server.close();
     this.server.closeAllConnections();
+    // The server does not close the connections that changed to WebSockets.
+    this.socket.close();
     await closed;
   }
 
-  private static respond(request: IncomingMessage, response: ServerResponse): void {
-    const url = new URL(request.url ?? "/", "http://test-site.invalid");
+  /** Accepts a WebSocket to the path of the chat socket, and refuses the others. */
+  private static upgrade(socket: ChatSocket, request: IncomingMessage, stream: Duplex, head: Buffer): void {
+    if (TestSite.urlOf(request).pathname === ChatSocket.path) socket.upgrade(request, stream, head);
+    else stream.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
+  }
+
+  /** The address of the request. The host is not the host of the site. */
+  private static urlOf(request: IncomingMessage): URL {
+    return new URL(request.url ?? "/", "http://test-site.invalid");
+  }
+
+  private static respond(backend: ChatBackend, request: IncomingMessage, response: ServerResponse): void {
+    const url = TestSite.urlOf(request);
+    if (backend.handle(request, response, url.pathname, TestSite.signedIn(request))) return;
     switch (url.pathname) {
       case "/":
         TestSite.sendStartPage(request, response);
@@ -93,13 +160,16 @@ export class TestSite {
       .end();
   }
 
+  private static signedIn(request: IncomingMessage): boolean {
+    return request.headers.cookie?.split("; ").includes(TestSite.signInCookie) === true;
+  }
+
   private static sendStartPage(request: IncomingMessage, response: ServerResponse): void {
-    const signedIn = request.headers.cookie?.split("; ").includes(TestSite.signInCookie) === true;
-    const signInState = signedIn
+    const signInState = TestSite.signedIn(request)
       ? `<p role="status">${TestSite.signedInText}</p>`
       : `<p role="status">${TestSite.signedOutText}</p>` +
         `<form method="post" action="/sign-in"><button>${TestSite.signInButton}</button></form>`;
-    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState);
+    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + ChatPage.html());
   }
 
   private static sendPage(response: ServerResponse, title: string, heading: string, content = ""): void {

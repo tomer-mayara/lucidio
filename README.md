@@ -13,10 +13,13 @@ Use Bun 1.4.4 and Node.js 26.13.1. With nvm, run `nvm use` from the repository r
 
 `bun run app` builds the Lucidio app and starts it with ChatGPT. `bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/browser-capture/lucidio-app-browser-capture.md) describes the app.
 
-In development, two environment variables change the start:
+The app writes its event log to `event-log.jsonl` in its data folder. On macOS, this is `~/Library/Application Support/Lucidio/event-log.jsonl`.
+
+When the app is not packaged, for example with `bun run app`, three environment variables change how it starts:
 
 - `LUCIDIO_PRODUCT_URL` sets another address for the AI product.
 - `LUCIDIO_DATA_DIR` sets another data folder.
+- `LUCIDIO_EVENT_LOG` sets another file for the event log.
 
 ## Run the checks
 
@@ -24,4 +27,4 @@ In development, two environment variables change the start:
 - `bun run check` runs the tests, tsrs, Oxlint, ESLint, dependency-cruiser, Knip and jscpd. GitHub Actions runs this command on pull requests.
 - `bun run habits` runs Habit Hooks locally. With `uv` and `jq` on your path, install it with `uv tool install 'habit-hooks[typescript]==1.3.1'`.
 
-The development dependencies include Ajv 8, `ajv-formats` and `better-sqlite3` for future contract and database work. To generate OpenAPI 3.1 and JSON Schema from a TypeSpec file, pass its path to `bun run generate`.
+The tests use Ajv 8 and `ajv-formats` to check event log lines against the JSON Schema. `better-sqlite3` is for future database work. To generate OpenAPI 3.1 and JSON Schema from a TypeSpec file, pass its path to `bun run generate`.

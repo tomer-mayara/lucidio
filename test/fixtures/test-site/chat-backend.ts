@@ -1,0 +1,265 @@
+import { randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+import { Poll } from "../poll.ts";
+import { TurnTopic, type ChatSocket, type SocketMessage } from "./chat-socket.ts";
+
+/** A prompt that the AI product received, and that waits for its answer. */
+interface WaitingPrompt {
+  readonly response: ServerResponse;
+  readonly conversationId: string;
+  /** The message of the prompt, as the request gives it. */
+  readonly inputMessage: unknown;
+}
+
+export interface AnswerOptions {
+  /** When given, the answer stops after its first text until this promise resolves. */
+  readonly rest?: Promise<void>;
+}
+
+/**
+ * How the backend sends each answer: in the conversation stream, or on a
+ * topic of the WebSocket after a hand-off in the conversation stream.
+ */
+export type AnswerDelivery = "conversation-stream" | "handoff";
+
+/** The events of an answer stream. The first part ends with the first text of the answer. */
+interface AnswerEvents {
+  readonly first: readonly string[];
+  readonly rest: readonly string[];
+}
+
+/**
+ * The backend of the test AI product. It sends ChatGPT's requests and
+ * responses, in the form of the fixtures in test/fixtures/chatgpt/:
+ *
+ * - `GET /backend-api/me` gives the account email. Without a sign-in, the
+ *   email is empty.
+ * - `POST /backend-api/f/conversation` waits until the test gives the answer.
+ *   Then it streams the answer as `text/event-stream`. After `[DONE]`, it
+ *   keeps the connection open, as ChatGPT does, and the page aborts the
+ *   request. A new conversation gets its ID from the stream.
+ * - After `sendAnswers("handoff")`, the conversation stream has a hand-off.
+ *   Then the answer comes on a topic of the WebSocket, as ChatGPT did on
+ *   2 December 2026.
+ */
+export class ChatBackend {
+  static readonly accountPath = "/backend-api/me";
+  static readonly conversationPath = "/backend-api/f/conversation";
+  /** The resume token in each answer stream. ChatGPT sends a real token here. */
+  private static readonly resumeToken = "FAKE.RESUME.TOKEN";
+  /** The pause between two events of an answer stream, so that the answer comes in pieces. */
+  private static readonly eventPause = 5;
+  private static readonly doneEvent = "data: [DONE]\n\n";
+
+  private readonly waiting: WaitingPrompt[] = [];
+  private readonly firstAccountRequest = Promise.withResolvers<void>();
+  private delivery: AnswerDelivery = "conversation-stream";
+
+  constructor(
+    /** The email of the account, when the employee is signed in. */
+    private readonly account: string,
+    /** The WebSocket that carries the answers after a hand-off. */
+    private readonly socket: ChatSocket,
+  ) {}
+
+  /** Handles a request to a backend path. Returns false for another path. */
+  handle(request: IncomingMessage, response: ServerResponse, path: string, signedIn: boolean): boolean {
+    if (request.method === "GET" && path === ChatBackend.accountPath) {
+      this.firstAccountRequest.resolve();
+      this.sendAccount(response, signedIn);
+      return true;
+    }
+    if (request.method === "POST" && path === ChatBackend.conversationPath) {
+      this.receivePrompt(request, response).catch(() => response.destroy());
+      return true;
+    }
+    return false;
+  }
+
+  /** Resolves when the backend has the first account request. */
+  accountRequested(): Promise<void> {
+    return this.firstAccountRequest.promise;
+  }
+
+  /** Sets how the backend sends the next answers. The default is in the conversation stream. */
+  sendAnswers(delivery: AnswerDelivery): void {
+    this.delivery = delivery;
+  }
+
+  /**
+   * Answers the next prompt with `text`, and waits for the prompt if it has
+   * not come yet. Resolves with the conversation stream that the backend
+   * sent.
+   */
+  async answer(text: string, options: AnswerOptions = {}): Promise<string> {
+    const prompt = await Poll.until("prompt that the AI product received", () => this.waiting.shift());
+    const answer = ChatBackend.answerEvents(prompt, text);
+    prompt.response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+    // ChatGPT keeps the connection open after [DONE]. The page aborts the request.
+    if (this.delivery === "handoff") return this.handOff(prompt, answer, options);
+    let sent = await ChatBackend.send(prompt.response, answer.first);
+    await options.rest;
+    sent += await ChatBackend.send(prompt.response, answer.rest);
+    return sent;
+  }
+
+  /**
+   * Sends the answer as ChatGPT did on 2 December 2026. The conversation
+   * stream ends with a hand-off to a topic of the WebSocket. When the page
+   * subscribes to the topic, the reply has the events before the first text
+   * of the answer, in `catchups`. The other events come as messages of the
+   * topic, and then the `done` message and a message of another topic.
+   * Resolves with the conversation stream after the page unsubscribes from
+   * the topic.
+   */
+  private async handOff(prompt: WaitingPrompt, answer: AnswerEvents, options: AnswerOptions): Promise<string> {
+    const conversation_id = prompt.conversationId;
+    const topic = new TurnTopic(conversation_id);
+    const start = [...ChatBackend.streamStart(conversation_id), ChatBackend.data(topic.handoff())];
+    const sent = await ChatBackend.send(prompt.response, [...start, ChatBackend.doneEvent]);
+    const subscribe = await this.socket.waitForCommand("subscribe", topic.id);
+    const send = (message: SocketMessage) => this.socket.send(subscribe.connection, [message]);
+    send(topic.subscribeReply(subscribe.id, [...start, ...answer.first.slice(0, -1)]));
+    await ChatBackend.sendItems(send, topic, answer.first.slice(-1));
+    await options.rest;
+    await ChatBackend.sendItems(send, topic, answer.rest);
+    send(topic.done());
+    send({ type: "message", topic_id: "conversations", payload: { type: "conversation-turn-complete", payload: { conversation_id }, metadata: null } });
+    await this.socket.waitForCommand("unsubscribe", topic.id);
+    return sent;
+  }
+
+  /** Sends each event as a stream item of the topic, with a pause after each one. */
+  private static async sendItems(send: (message: SocketMessage) => void, topic: TurnTopic, events: readonly string[]): Promise<void> {
+    for (const event of events) {
+      send(topic.streamItem(event));
+      await delay(ChatBackend.eventPause);
+    }
+  }
+
+  private sendAccount(response: ServerResponse, signedIn: boolean): void {
+    const account = signedIn
+      ? { object: "user", id: "user-TEST00000000000000000001", name: "Test Employee", email: this.account }
+      : { object: "", id: "ua-TEST0000000000000000000000000000", name: "", email: "" };
+    response
+      .writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ ...account, picture: "", created: 1700000000, country: "US" }));
+  }
+
+  private async receivePrompt(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const fields = ChatBackend.isObject(body) ? body : {};
+    const conversationId = typeof fields.conversation_id === "string" ? fields.conversation_id : randomUUID();
+    const messages = Array.isArray(fields.messages) ? fields.messages : [];
+    this.waiting.push({ response, conversationId, inputMessage: messages[0] ?? null });
+  }
+
+  /**
+   * Writes the events one at a time, while the page is connected. It writes
+   * each event in two pieces, with a pause after each piece. Resolves with
+   * the text of the events that it wrote.
+   */
+  private static async send(response: ServerResponse, events: readonly string[]): Promise<string> {
+    let sent = "";
+    for (const event of events) {
+      for (const piece of ChatBackend.pieces(event)) {
+        if (response.destroyed) return sent;
+        response.write(piece);
+        await delay(ChatBackend.eventPause);
+      }
+      sent += event;
+    }
+    return sent;
+  }
+
+  /**
+   * The UTF-8 bytes of an event, in two pieces. When the event has a
+   * character of more than one byte, the first piece ends inside the first
+   * such character. Thus the reader of the stream gets a split character.
+   * Else the first piece ends in the middle.
+   */
+  private static pieces(event: string): [Buffer, Buffer] {
+    const bytes = Buffer.from(event, "utf8");
+    // In UTF-8, the first byte of 0x80 or more is the first byte of a character of more than one byte.
+    const wide = bytes.findIndex((byte) => byte >= 0x80);
+    const end = wide === -1 ? Math.ceil(bytes.length / 2) : wide + 1;
+    return [bytes.subarray(0, end), bytes.subarray(end)];
+  }
+
+  /** The events at the start of each conversation stream: the delta encoding and the resume token. */
+  private static streamStart(conversation_id: string): string[] {
+    return [
+      'event: delta_encoding\ndata: "v1"\n\n',
+      ChatBackend.data({ type: "resume_conversation_token", kind: "topic", token: ChatBackend.resumeToken, conversation_id }),
+    ];
+  }
+
+  /**
+   * The events of a complete answer, in the form of
+   * conversation-complete.response.sse. The first part ends with the first
+   * text of the answer. The text comes in three pieces, as ChatGPT sends a
+   * longer answer: in a patch list, in an append that names its path, and in
+   * the short form `{"v": "text"}`, which repeats the path and the op of the
+   * event before it.
+   */
+  private static answerEvents(prompt: WaitingPrompt, text: string): AnswerEvents {
+    const conversation_id = prompt.conversationId;
+    const answerId = randomUUID();
+    // Split by characters, not by UTF-16 units, so that no piece ends inside an emoji.
+    const characters = Array.from(text);
+    const [first, second] = [Math.ceil(characters.length / 3), Math.ceil((2 * characters.length) / 3)];
+    const piece = (start: number, end?: number) => characters.slice(start, end).join("");
+    const message = (id: string, role: string, channel: string | null, status: string) => ({
+      id,
+      author: { role, name: null, metadata: {} },
+      content: { content_type: "text", parts: [""] },
+      status,
+      end_turn: null,
+      weight: 1.0,
+      metadata: {},
+      recipient: "all",
+      channel,
+    });
+    const append = (part: string) => ({ p: "/message/content/parts/0", o: "append", v: part });
+    const marker = { type: "message_marker", conversation_id, message_id: answerId };
+    const start = [
+      ...ChatBackend.streamStart(conversation_id),
+      ChatBackend.data({ type: "input_message", input_message: prompt.inputMessage, conversation_id }),
+      ChatBackend.delta({ p: "", o: "add", v: { message: message(randomUUID(), "system", null, "finished_successfully"), conversation_id, error: null }, c: 0 }),
+      ChatBackend.delta({ v: { message: message(answerId, "assistant", "final", "in_progress"), conversation_id, error: null }, c: 1 }),
+      ChatBackend.data({ ...marker, marker: "final_channel_token", event: "first" }),
+      ChatBackend.delta({ o: "patch", v: [append(piece(0, first))] }),
+    ];
+    const rest = [
+      ChatBackend.delta(append(piece(first, second))),
+      ChatBackend.delta({ v: piece(second) }),
+      ChatBackend.delta({
+        p: "",
+        o: "patch",
+        v: [
+          { p: "/message/status", o: "replace", v: "finished_successfully" },
+          { p: "/message/end_turn", o: "replace", v: true },
+        ],
+      }),
+      ChatBackend.data({ ...marker, marker: "last_token", event: "last" }),
+      ChatBackend.data({ type: "message_stream_complete", conversation_id }),
+      ChatBackend.doneEvent,
+    ];
+    return { first: start, rest };
+  }
+
+  private static data(event: object): string {
+    return `data: ${JSON.stringify(event)}\n\n`;
+  }
+
+  private static delta(event: object): string {
+    return `event: delta\n${ChatBackend.data(event)}`;
+  }
+
+  private static isObject(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+}

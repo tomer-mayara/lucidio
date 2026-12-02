@@ -1,0 +1,32 @@
+{
+  "backwardsCursor": null,
+  "data": [
+    {
+      "completedAt": 1796248335,
+      "durationMs": 28678,
+      "error": null,
+      "id": "55555555-5555-4555-8555-555555555502",
+      "items": [
+        {
+          "moderation": {
+            "moderated": true,
+            "display": {
+              "version": 1,
+              "mode": "show",
+              "trustedContacts": "check"
+            }
+          },
+          "id": "msg_FAKE0001",
+          "phase": "final_answer",
+          "text": "The plot is clear, and the emotion feels earned. The ordinary conversation, the shoes, and Margaret’s refusal to promise she will remain make the encounter convincing. Daniel’s decision to repair the light provides a real cost, while the soup gives him enough reassurance to reconnect with his daughter. I found no distracting inconsistency; the displaced thermos reads naturally as part of the magic.\n\n**One small editorial change:** delete “shameful” from “For one shameful moment, he wished there were no ships.” His immediate action already establishes his conscience. Letting the wish stand without labeling it makes that moment more vulnerable.\n\n**Word-count caution:** normalize the compound numbers *before* the final count. There are four occurrences to hyphenate: “eighty seven” twice, “thirty two,” and “eighty eight.” That reduces a whitespace count by four. If the current count is 601, hyphenation plus the suggested deletion would produce 596, so you would need four additional words to reach exactly 600.",
+          "type": "agentMessage"
+        }
+      ],
+      "itemsView": "summary",
+      "rootTurnId": "55555555-5555-4555-8555-555555555501",
+      "startedAt": 1796248306,
+      "status": "completed"
+    }
+  ],
+  "nextCursor": null
+}

@@ -14,6 +14,16 @@ test("shows the start page of the AI product", async (t) => {
   assert.equal(harness.window.webContents.getTitle(), TestSite.startPageTitle);
 });
 
+test("the page cannot go back to the blank page that loads before the AI product", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const navigated = once(harness.window.webContents, "did-navigate").then(() => true);
+
+  await harness.runInPage("history.back()");
+
+  assert.equal(await Promise.race([navigated, delay(500, false)]), false);
+  assert.equal(harness.currentUrl(), harness.site.url.href);
+});
+
 test("refuses a permission request", async (t) => {
   const harness = await VendorWindowHarness.open(t);
 
