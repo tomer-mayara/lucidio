@@ -3,7 +3,7 @@ import { After, Given, Then, When, World, setDefaultTimeout, setWorldConstructor
 import type { Page } from "playwright";
 import type { LogLine } from "../fixtures/event-log-file.ts";
 import { LucidioAppDriver } from "../fixtures/lucidio-app-driver.ts";
-import type { AnswerDelivery } from "../fixtures/test-site/chat-backend.ts";
+import type { AnswerDelivery, AnswerOptions } from "../fixtures/test-site/chat-backend.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.ts";
 
@@ -11,7 +11,7 @@ import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.
 setDefaultTimeout(60_000);
 
 /** The state of one scenario: the AI product, the app, and the log lines that a step found. */
-class BrowserCaptureWorld extends World {
+export class BrowserCaptureWorld extends World {
   site?: TestSite;
   app?: LucidioAppDriver;
   /** The lines that the last "the event log has" step found, in their order. */
@@ -52,9 +52,10 @@ class BrowserCaptureWorld extends World {
     return this.runningApp.startPage();
   }
 
-  /** The employee sends a prompt with the chat of the start page. */
-  async sendPrompt(prompt: string): Promise<void> {
+  /** The employee sends a prompt with the chat of the start page, with web search on or off. */
+  async sendPrompt(prompt: string, webSearch = false): Promise<void> {
     const page = await this.startPage();
+    await page.getByLabel(ChatPage.webSearchLabel).setChecked(webSearch);
     await page.getByLabel(ChatPage.promptLabel).fill(prompt);
     await page.getByRole("button", { name: ChatPage.sendButton }).click();
   }
@@ -66,8 +67,8 @@ class BrowserCaptureWorld extends World {
   }
 
   /** The AI product answers the prompt with the complete answer `text`. Resolves when the page shows it. */
-  async answer(text: string): Promise<void> {
-    await this.runningSite.answer(text);
+  async answer(text: string, options?: AnswerOptions): Promise<void> {
+    await this.runningSite.answer(text, options);
     await this.waitForAnswer(text);
   }
 
@@ -212,6 +213,13 @@ Then(
   },
 );
 
+Then(
+  "the event log has a/an {word} line, a/an {word} line, a/an {word} line and a/an {word} line, in this order",
+  async function (this: BrowserCaptureWorld, first: string, second: string, third: string, fourth: string) {
+    this.lines = await this.runningApp.eventLog.waitForTypes([first, second, third, fourth]);
+  },
+);
+
 Then("the event log has a prompt line and a complete response line, in this order", async function (this: BrowserCaptureWorld) {
   this.lines = await this.runningApp.eventLog.waitForTypes(["prompt", "response"]);
   assert.equal(this.foundLine("response").complete, true);
@@ -223,6 +231,10 @@ Then("both lines have the same thread ID", function (this: BrowserCaptureWorld) 
 
 Then("the three lines have the same thread ID", function (this: BrowserCaptureWorld) {
   this.checkSameThread(3);
+});
+
+Then("the four lines have the same thread ID", function (this: BrowserCaptureWorld) {
+  this.checkSameThread(4);
 });
 
 Then("both lines name the user {string}", function (this: BrowserCaptureWorld, email: string) {
@@ -252,6 +264,11 @@ Then("the response line has the text {string} and is not complete", function (th
 
 Then("the error line has the category {string}", function (this: BrowserCaptureWorld, category: string) {
   assert.equal(this.foundLine("error").category, category);
+});
+
+Then("the event log has only one response line", async function (this: BrowserCaptureWorld) {
+  const lines = await this.runningApp.eventLog.lines();
+  assert.equal(lines.filter((line) => line.type === "response").length, 1);
 });
 
 Then("the event log has no {word} line", async function (this: BrowserCaptureWorld, type: string) {

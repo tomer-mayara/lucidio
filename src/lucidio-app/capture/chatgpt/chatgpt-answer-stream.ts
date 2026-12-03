@@ -1,20 +1,27 @@
 import { JsonObject } from "../json-object.ts";
 
-/** A message of an answer stream: its text so far, and whether ChatGPT interrupted it. */
+/** A message of an answer stream: its text so far, its status, and whether ChatGPT interrupted it. */
 class StreamMessage {
   private stopped = false;
+  private closed = false;
 
   private constructor(
     private readonly role: string | undefined,
     private readonly channel: string | undefined,
     private content: string,
+    private status: string | undefined,
   ) {}
 
-  /** The message of an event. Its text is its `content.parts`, joined with nothing between them. */
+  /**
+   * The message of an event. Its text is its `content.text`, for example the
+   * code of a code tool call and its output. When the content has no `text`,
+   * the text is its `content.parts`, joined with nothing between them.
+   */
   static from(message: JsonObject): StreamMessage {
-    const parts = message.object("content")?.array("parts") ?? [];
-    const text = parts.filter((part) => typeof part === "string").join("");
-    return new StreamMessage(message.object("author")?.string("role"), message.string("channel"), text);
+    const content = message.object("content");
+    const parts = content?.array("parts") ?? [];
+    const text = content?.string("text") ?? parts.filter((part) => typeof part === "string").join("");
+    return new StreamMessage(message.object("author")?.string("role"), message.string("channel"), text, message.string("status"));
   }
 
   /** True for the answer: an assistant message on the `final` channel. */
@@ -31,8 +38,27 @@ class StreamMessage {
     return this.stopped;
   }
 
+  /**
+   * True when the message is finished: its status is a finished status, for
+   * example `finished_successfully`, or the stream added a message after it.
+   * An event changes only the message that the stream added last.
+   */
+  get finished(): boolean {
+    return this.closed || this.status?.startsWith("finished_") === true;
+  }
+
   append(text: string): void {
     this.content += text;
+  }
+
+  /** Takes a new status of the message, for example `finished_successfully`. */
+  replaceStatus(status: string): void {
+    this.status = status;
+  }
+
+  /** The stream added a message after this one. */
+  close(): void {
+    this.closed = true;
   }
 
   /** Takes metadata that the stream appends to the message. */
@@ -42,23 +68,70 @@ class StreamMessage {
 }
 
 /**
+ * A tool call or a tool response of an answer stream. A tool call is an
+ * assistant message to a tool: its `recipient` is the name of the tool, not
+ * `all`. A tool response is a message whose author has the role `tool`: the
+ * author's `name` is the name of the tool.
+ *
+ * The messages to a recipient that ends in `ThreadItem.started`,
+ * `ThreadItem.completed` or `ThreadItem.wait` mark the start and the end of a
+ * subagent, and the wait for it. They are not tool calls.
+ */
+export class ToolMessage {
+  private static readonly subagentMarkers = ["ThreadItem.started", "ThreadItem.completed", "ThreadItem.wait"];
+
+  private constructor(
+    /** The type of the line of the message. */
+    readonly type: "tool-call" | "tool-response",
+    /** The name of the tool. */
+    readonly tool: string,
+    private readonly message: StreamMessage,
+  ) {}
+
+  /** The tool call or the tool response of the message of an event, or undefined for another message. */
+  static of(fields: JsonObject, message: StreamMessage): ToolMessage | undefined {
+    const author = fields.object("author");
+    const role = author?.string("role");
+    const name = author?.text("name");
+    if (role === "tool") return name === undefined ? undefined : new ToolMessage("tool-response", name, message);
+    const recipient = fields.text("recipient");
+    if (role !== "assistant" || recipient === undefined || recipient === "all") return undefined;
+    if (ToolMessage.subagentMarkers.some((marker) => recipient.endsWith(marker))) return undefined;
+    return new ToolMessage("tool-call", recipient, message);
+  }
+
+  /** The text of the message so far. */
+  get text(): string {
+    return this.message.text;
+  }
+
+  /** True when the message is finished: its status is finished, or the stream added a message after it. */
+  get finished(): boolean {
+    return this.message.finished;
+  }
+}
+
+/**
  * The state of one answer stream of ChatGPT, from the data of its events.
  * The section "How to read an answer stream" of test/fixtures/chatgpt/README.md
  * gives the rules. Other messages, for example tool messages, do not change
- * the answer.
+ * the answer. The stream keeps its tool messages in their order.
  *
  * After a hand-off, the rest of the stream comes as the stream items of a
  * WebSocket topic. The section "The answer hand-off" of the README gives the
  * form. The items continue the same stream.
  */
 export class ChatGptAnswerStream {
-  private static readonly textPath = "/message/content/parts/0";
+  /** The paths of the text of a message: its first part, or its text, as code and its output have. */
+  private static readonly textPaths = new Set(["/message/content/parts/0", "/message/content/text"]);
   private static readonly metadataPath = "/message/metadata";
+  private static readonly statusPath = "/message/status";
 
   private conversation: string | undefined;
   private topic: string | undefined;
   private last: StreamMessage | undefined;
   private answer: StreamMessage | undefined;
+  private readonly tools: ToolMessage[] = [];
   private ended = false;
   /**
    * The path and the op of the last delta event. In delta encoding v1, an
@@ -85,6 +158,11 @@ export class ChatGptAnswerStream {
   /** The text of the answer so far. Undefined until the answer message comes. */
   get answerText(): string | undefined {
     return this.answer?.text;
+  }
+
+  /** The tool calls and the tool responses of the stream, in their order. */
+  get toolMessages(): readonly ToolMessage[] {
+    return this.tools;
   }
 
   /** True when the AI product finished the answer. */
@@ -121,7 +199,7 @@ export class ChatGptAnswerStream {
     this.op = event.string("o") ?? this.op;
     const message = event.object("v")?.object("message");
     if (message !== undefined) {
-      this.add(StreamMessage.from(message));
+      this.add(message);
       return;
     }
     const patches = event.array("v");
@@ -136,18 +214,25 @@ export class ChatGptAnswerStream {
     this.change(this.path, this.op, event.field("v"));
   }
 
-  private add(message: StreamMessage): void {
+  /** Adds the message of an event. From now on, the events change this message, and not the message before it. */
+  private add(fields: JsonObject): void {
+    const message = StreamMessage.from(fields);
+    this.last?.close();
     this.last = message;
     if (this.answer === undefined && message.isAnswer) this.answer = message;
+    const tool = ToolMessage.of(fields, message);
+    if (tool !== undefined) this.tools.push(tool);
   }
 
   /**
-   * A change of the message that the stream added last. Only two changes
-   * have an effect: an append to the text, and an append to the metadata.
+   * A change of the message that the stream added last. Only three changes
+   * have an effect: an append to the text, an append to the metadata, and a
+   * new status.
    */
   private change(path: string | undefined, op: string | undefined, value: unknown): void {
-    if (op !== "append") return;
-    if (path === ChatGptAnswerStream.textPath && typeof value === "string") this.last?.append(value);
+    if (op === "replace" && path === ChatGptAnswerStream.statusPath && typeof value === "string") this.last?.replaceStatus(value);
+    if (op !== "append" || path === undefined) return;
+    if (ChatGptAnswerStream.textPaths.has(path) && typeof value === "string") this.last?.append(value);
     if (path === ChatGptAnswerStream.metadataPath) this.last?.appendMetadata(JsonObject.from(value));
   }
 

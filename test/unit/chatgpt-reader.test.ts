@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
+import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
 import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 
 const { product, handoffTopic } = ChatGptReaderHarness;
 const { conversationPath, accountPath, stopPath } = ChatBackend;
+const { data, delta } = ChatGptStreamEvents;
 const threadId = "11111111-1111-4111-8111-111111111111";
 const newChat = "conversation-new-chat.request.json";
 const followUp = "conversation-follow-up.request.json";
@@ -25,6 +27,7 @@ const stoppedAnswer = "conversation-stopped.response.sse";
 const stoppedFirstText = ChatGptFixtures.events(stoppedAnswer).findIndex((event) => event.includes("The Last Light"));
 /** The conversation of conversation-handoff-stopped.response.sse, a new chat. */
 const stoppedHandoffThread = "11111111-1111-4111-8111-111111111112";
+const stoppedHandoffTopic = "conversation-turn-33333333-3333-4333-8333-333333333302";
 const stoppedHandoffFrames = ChatGptFixtures.frames("conversation-handoff-stopped.frames.json");
 /** The frame with the first text of the stopped answer after the hand-off. */
 const stoppedHandoffFirstText = stoppedHandoffFrames.findIndex((frame) => frame.includes(":::writing"));
@@ -39,6 +42,14 @@ const userStopped = (time: string | undefined, thread: string) => ({
   category: "user-stopped",
   endpoint: `POST ${product.origin}${conversationPath}`,
 });
+
+/** The event that adds this message to a stream of the thread `threadId`. */
+const add = (message: object) => delta({ p: "", o: "add", v: { message, conversation_id: threadId } });
+/** The answer message: an assistant message on the final channel, with no text yet. */
+const answerMessage = { author: { role: "assistant" }, recipient: "all", channel: "final", status: "in_progress", content: { content_type: "text", parts: [""] } };
+/** The event that appends text to the last message. */
+const appendText = (text: string) => delta({ p: "/message/content/parts/0", o: "append", v: text });
+const streamComplete = data({ type: "message_stream_complete", conversation_id: threadId });
 
 /** The type, the seq and the thread ID of each line, in the order of the log: by time, and then by seq. */
 function inLogOrder(harness: ChatGptReaderHarness): unknown[][] {
@@ -203,20 +214,49 @@ test("the lines never contain the resume token of the answer stream", () => {
   assert.doesNotMatch(JSON.stringify(harness.sink.records), /FAKE\.RESUME\.TOKEN/);
 });
 
-test("the answer is the assistant message on the final channel, not a tool message or the reasoning", () => {
+test("a web search gives a tool-call line, a tool-response line for each tool message, and the response line of the final answer", () => {
   const harness = new ChatGptReaderHarness();
-  harness.sendPrompt("r1", "conversation-web-search.request.json");
+  const events = ChatGptFixtures.events("conversation-web-search.response.sse");
+  const sent = harness.sendPrompt("r1", "conversation-web-search.request.json");
   harness.feed.response("r1");
 
-  harness.stream("r1", ChatGptFixtures.events("conversation-web-search.response.sse"));
+  const times = harness.stream("r1", events);
 
-  assert.deepEqual(harness.sink.types(), ["prompt", "response"]);
-  const [prompt, response] = harness.sink.records;
-  assert.equal(
-    prompt?.type === "prompt" && prompt.text,
-    "@Web search Lucidio capture test 6. Search the web for the current weather in Paris and reply in one short sentence.",
-  );
-  assert.equal(response?.type === "response" && response.text, "Paris, France, is currently cloudy with a temperature of 45°F (7°C).");
+  const call = events.findIndex((event) => event.includes('"recipient":"web.run"'));
+  const [emptyResponse, result] = [events.findIndex((event) => event.includes('"name":"web.run"')), events.findLastIndex((event) => event.includes('"name":"web.run"'))];
+  const firstText = events.findIndex((event) => event.includes('"v":"Paris, France,"'));
+  const tool = { ...base, threadId, tool: "web.run" };
+  assert.deepEqual(harness.sink.records, [
+    {
+      ...base,
+      time: sent,
+      seq: 1,
+      type: "prompt",
+      threadId,
+      messageId: "22222222-2222-4222-8222-222222222206",
+      model: "gpt-6-2",
+      text: "@Web search Lucidio capture test 6. Search the web for the current weather in Paris and reply in one short sentence.",
+    },
+    // ChatGPT sends no input for the web search, and the first tool message has no text.
+    { ...tool, time: times[call], seq: 2, type: "tool-call" },
+    { ...tool, time: times[emptyResponse], seq: 3, type: "tool-response" },
+    {
+      ...tool,
+      time: times[result],
+      seq: 4,
+      type: "tool-response",
+      output: 'genui_run result of <WeatherLiveSource location "Paris, France" />:\n\nParis, France: cloudy, 7 °C (45 °F).Source: example weather service.',
+    },
+    // The answer is the assistant message on the final channel, not a tool message or the reasoning.
+    { ...base, time: times[firstText], seq: 5, type: "response", threadId, text: "Paris, France, is currently cloudy with a temperature of 45°F (7°C).", complete: true },
+  ]);
+  assert.deepEqual(inLogOrder(harness), [
+    ["prompt", 1, threadId],
+    ["tool-call", 2, threadId],
+    ["tool-response", 3, threadId],
+    ["tool-response", 4, threadId],
+    ["response", 5, threadId],
+  ]);
 });
 
 test("reads the answer stream in pieces of 3 characters, with LF, CRLF or CR line ends", () => {
@@ -498,4 +538,136 @@ test("after a hand-off, the done message of the topic with no message_stream_com
 
   assert.deepEqual(harness.sink.records[1], { ...handoffAnswer, time: times[firstTextFrame], seq: 2, complete: false });
   assert.deepEqual(harness.sink.types(), ["prompt", "response"]);
+});
+
+test("the response line has ChatGPT's markers in a readable form, also a marker that comes in two pieces, and a tool line keeps them as they are", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+  const output = { author: { role: "tool", name: "web.run" }, recipient: "all", status: "finished_successfully", content: { content_type: "text", parts: ["Cloudy \ue200cite\ue202turn0search1\ue201"] } };
+
+  harness.stream("r1", [add(output), add(answerMessage), appendText("It is cloudy in Paris. \ue200cite\ue202turn0"), delta({ v: "search1\ue202turn0search3\ue201" }), streamComplete]);
+
+  const [, tool, response] = harness.sink.records;
+  assert.equal(tool?.type === "tool-response" && tool.output, "Cloudy \ue200cite\ue202turn0search1\ue201");
+  assert.equal(response?.type === "response" && response.text, "It is cloudy in Paris. [cite: turn0search1, turn0search3]");
+});
+
+test("the messages that mark the start and the end of a subagent, or the wait for it, give no tool line", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendHandoff("r1", "conversation-handoff-stopped.response.sse");
+  // The fixture has the start and the end of a subagent, but no wait. This wait has the form that the fixtures README gives.
+  const wait = { author: { role: "assistant" }, recipient: "CollabAgentToolCallThreadItem.wait", channel: "commentary", status: "finished_successfully", content: { content_type: "text", parts: [""] } };
+  const waitFrame = ChatGptReaderHarness.topicFrame(stoppedHandoffTopic, { type: "stream-item", encoded_item: add(wait), stream_item_id: "item-wait" });
+  const subagentEnd = stoppedHandoffFrames.findIndex((frame) => frame.includes("SubAgentActivityThreadItem.completed"));
+  assert.ok(subagentEnd > stoppedHandoffFrames.findIndex((frame) => frame.includes("SubAgentActivityThreadItem.started")), "The fixture has no subagent");
+
+  harness.receiveFrames([...stoppedHandoffFrames.slice(0, subagentEnd + 1), waitFrame, ...stoppedHandoffFrames.slice(subagentEnd + 1)]);
+
+  assert.deepEqual(harness.sink.types(), ["prompt", "response"]);
+});
+
+test("code tool calls after a hand-off give lines with the code as the input and the execution output as the output", () => {
+  const harness = new ChatGptReaderHarness();
+  const frames = ChatGptFixtures.frames("conversation-handoff-code-tool.frames.json");
+  const sent = harness.sendHandoff("r1", "conversation-handoff-code-tool.response.sse");
+
+  const times = harness.receiveFrames(frames);
+
+  const thread = "11111111-1111-4111-8111-111111111113";
+  /** The time of the frame that adds the message with this ID. */
+  const added = (id: string) => times[frames.findIndex((frame) => frame.includes(`\\"id\\":\\"${id}\\"`))];
+  const firstText = times[frames.findIndex((frame) => frame.includes("[expenses(1).csv]"))];
+  assert.deepEqual(
+    harness.sink.records.map((record) => [record.type, record.seq, record.time, "threadId" in record && record.threadId, "tool" in record && record.tool]),
+    [
+      ["prompt", 1, sent, thread, false],
+      ["tool-call", 2, added("44444444-4444-4444-8444-000000000318"), thread, "container.exec"],
+      ["tool-response", 3, added("44444444-4444-4444-8444-000000000322"), thread, "container.exec"],
+      ["tool-call", 4, added("44444444-4444-4444-8444-000000000329"), thread, "container.exec"],
+      ["tool-response", 5, added("44444444-4444-4444-8444-000000000332"), thread, "container.exec"],
+      ["response", 6, firstText, thread, false],
+    ],
+  );
+  const texts = harness.sink.records.map((record) => {
+    if (record.type === "tool-call") return record.input ?? "";
+    return record.type === "tool-response" ? (record.output ?? "") : "";
+  });
+  const [, firstCode = "", firstOutput = "", secondCode = "", secondOutput = ""] = texts;
+  assert.deepEqual([firstCode.length, firstOutput.length, secondCode.length], [323, 2846, 686]);
+  assert.ok(firstCode.startsWith(`bash -lc /bin/bash -lc "python - <<'PY'\nimport csv, json\nfrom pathlib import Path\n`), firstCode.slice(0, 80));
+  assert.ok(firstOutput.startsWith('{"row_count": 54, "rows": [["date", "category", "amount_usd", "note"], '), firstOutput.slice(0, 80));
+  assert.ok(secondCode.startsWith(`bash -lc /bin/bash -lc "python - <<'PY'\nimport csv, json\nfrom decimal import Decimal\n`), secondCode.slice(0, 80));
+  assert.equal(
+    secondOutput,
+    '{"count": 54, "total_usd": "14076.00", "first_date": "2026-10-01", "last_date": "2026-10-28", "category_totals": {"meals": "3626.00", "software": "3136.00", "office": "3716.00", "travel": "3598.00"}, "test_labeled_rows": 53}\n',
+  );
+  const response = harness.sink.records[5];
+  assert.deepEqual(response?.type === "response" && [response.complete, response.text.endsWith("with 53 entries labeled as test rows.")], [true, true]);
+});
+
+test("the tool line of a new conversation waits for the conversation ID, or gets the thread new: and the message ID when the request ends first", () => {
+  for (const end of ["conversation ID", "failed request"] as const) {
+    const harness = new ChatGptReaderHarness();
+    const sent = harness.sendPrompt("r1", newChat);
+    harness.feed.response("r1");
+    const call = { author: { role: "assistant" }, recipient: "web.run", status: "finished_successfully", content: { content_type: "text", parts: [""] } };
+    // This event has no conversation ID.
+    const [, added] = harness.stream("r1", ['event: delta_encoding\ndata: "v1"\n\n', delta({ p: "", o: "add", v: { message: call } })]);
+    assert.deepEqual(harness.sink.types(), []);
+
+    if (end === "conversation ID") harness.stream("r1", [data({ type: "title_generation", title: "Weather", conversation_id: threadId })]);
+    else harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+
+    const thread = end === "conversation ID" ? threadId : "new:22222222-2222-4222-8222-222222222201";
+    assert.deepEqual(
+      harness.sink.records.map((record) => [record.type, record.seq, record.time, "threadId" in record && record.threadId]),
+      [
+        ["prompt", 1, sent, thread],
+        ["tool-call", 2, added, thread],
+      ],
+      end,
+    );
+  }
+});
+
+test("a tool message that streams gives one line with all of its text, at the time of the event that added it, when its status is finished", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+  const code = { author: { role: "assistant" }, recipient: "container.exec", status: "in_progress", content: { content_type: "code", text: "print(" } };
+  const output = { author: { role: "tool", name: "container.exec" }, recipient: "all", status: "in_progress", content: { content_type: "execution_output", text: "" } };
+  const finished = { p: "/message/status", o: "replace", v: "finished_successfully" };
+
+  // The second event appends to the text of the code, and the third repeats its path and its op.
+  const [callAdded] = harness.stream("r1", [add(code), delta({ p: "/message/content/text", o: "append", v: "6 * 7" }), delta({ v: ")" })]);
+  assert.deepEqual(harness.sink.types(), ["prompt"]);
+  harness.stream("r1", [delta(finished)]);
+  const [outputAdded] = harness.stream("r1", [add(output), delta({ p: "/message/content/text", o: "append", v: "42\n" })]);
+  assert.deepEqual(harness.sink.types(), ["prompt", "tool-call"]);
+  harness.stream("r1", [delta({ o: "patch", v: [finished] }), add(answerMessage), appendText("42"), streamComplete]);
+
+  const tool = { ...base, threadId, tool: "container.exec" };
+  assert.deepEqual(harness.sink.records.slice(1, 3), [
+    { ...tool, time: callAdded, seq: 2, type: "tool-call", input: "print(6 * 7)" },
+    { ...tool, time: outputAdded, seq: 3, type: "tool-response", output: "42\n" },
+  ]);
+  assert.deepEqual(harness.sink.types(), ["prompt", "tool-call", "tool-response", "response"]);
+});
+
+test("a tool message with no finished status gives its line with the text so far when the stream adds the next message, or when the answer ends", () => {
+  for (const next of ["next message", "end of the answer"] as const) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendPrompt("r1", followUp);
+    harness.feed.response("r1");
+    const output = { author: { role: "tool", name: "web.run" }, recipient: "all", status: "in_progress", content: { content_type: "text", parts: ["Paris"] } };
+    const [added] = harness.stream("r1", [add(output), appendText(": cloudy")]);
+    assert.deepEqual(harness.sink.types(), ["prompt"], next);
+
+    if (next === "next message") harness.stream("r1", [add(answerMessage)]);
+    else harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+
+    const line = { ...base, time: added, seq: 2, type: "tool-response", threadId, tool: "web.run", output: "Paris: cloudy" };
+    assert.deepEqual(harness.sink.records.slice(1), [line], next);
+  }
 });

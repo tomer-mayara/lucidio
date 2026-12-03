@@ -10,7 +10,9 @@ import { ChatSocket } from "./chat-socket.ts";
  *   the page's sign-in token.
  * - It sends each prompt as `POST /backend-api/f/conversation`, with a JSON
  *   body in the form of the request fixtures, and with the page's sign-in
- *   token in the `authorization` header.
+ *   token in the `authorization` header. With web search on, the body has
+ *   the system hint `search`, and the text starts with `@Web search `, as in
+ *   conversation-web-search.request.json.
  * - It shows the answer as it streams, and aborts the request after `[DONE]`.
  * - After a hand-off in the stream, it subscribes to the topic of the
  *   hand-off on the WebSocket. It shows the answer from the stream items of
@@ -30,6 +32,8 @@ export class ChatPage {
   static readonly models = ["auto", "model-a", "model-b"] as const;
   /** The label of the prompt box. */
   static readonly promptLabel = "Prompt";
+  /** The label of the check box that turns on web search for the next prompt. */
+  static readonly webSearchLabel = "Web search";
   /** The name of the button that sends the prompt. */
   static readonly sendButton = "Send";
   /** The name of the button that stops the answer. */
@@ -49,6 +53,7 @@ export class ChatPage {
       `<form id="composer">` +
       `<label>${ChatPage.modelLabel} <select name="model">${options}</select></label>` +
       `<label>${ChatPage.promptLabel} <textarea name="prompt"></textarea></label>` +
+      `<label><input type="checkbox" name="search"> ${ChatPage.webSearchLabel}</label>` +
       `<button>${ChatPage.sendButton}</button>` +
       `</form>` +
       `<button type="button" id="stop">${ChatPage.stopButton}</button>` +
@@ -82,7 +87,7 @@ fetch(settings.accountPath, { headers: { authorization: settings.authorization }
 document.getElementById("composer").addEventListener("submit", (event) => {
   event.preventDefault();
   const fields = event.currentTarget.elements;
-  send(fields.model.value, fields.prompt.value);
+  send(fields.model.value, fields.prompt.value, fields.search.checked);
 });
 
 document.getElementById("stop").addEventListener("click", () => stop());
@@ -103,12 +108,14 @@ function command(fields) {
   socket.send(JSON.stringify([{ command: fields, id: commandId }]));
 }
 
-async function send(model, text) {
+async function send(model, text, search) {
+  const hints = search ? { system_hints: ["search"] } : {};
   const body = {
     turn_attribution: { turn_trigger: "composer" },
     action: "next",
     model,
     ...(chat.conversationId === undefined ? {} : { conversation_id: chat.conversationId }),
+    ...hints,
     parent_message_id: chat.parentMessageId,
     timezone: "UTC",
     timezone_offset_min: 0,
@@ -124,10 +131,10 @@ async function send(model, text) {
       id: crypto.randomUUID(),
       author: { role: "user", name: null, metadata: {} },
       channel: null,
-      content: { content_type: "text", parts: [text] },
+      content: { content_type: "text", parts: [search ? "@Web search " + text : text] },
       create_time: Date.now() / 1000,
       end_turn: null,
-      metadata: {},
+      metadata: hints,
       recipient: "all",
       status: null,
       update_time: null,

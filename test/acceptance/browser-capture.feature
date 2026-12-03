@@ -62,17 +62,23 @@ Feature: Browser capture in the Lucidio app
     Then the event log has a prompt line and a complete response line, in this order
     And the event log has no error line
 
-  @wip
-  Scenario: A tool call and the tool response are recorded as separate lines
-    Given the employee sent the prompt "What is the weather in Paris?" with web search on
+  Scenario Outline: A tool call and the tool response are recorded as separate lines
+    Given the AI product sends its answers <how>
+    And the employee sent the prompt "What is the weather in Paris?" with web search on
     When the AI product calls the tool "web.run"
     And the tool responds "Paris: cloudy, 7 degrees"
-    And the AI product thinks, and then answers "It is cloudy in Paris."
+    And the AI product thinks, and then answers "It is cloudy in Paris." with a citation of "turn0search1"
     Then the event log has a prompt line, a tool-call line, a tool-response line and a response line, in this order
     And the four lines have the same thread ID
     And the tool-call line names the tool "web.run"
     And the tool-response line has the output "Paris: cloudy, 7 degrees"
+    And the response line has the complete text "It is cloudy in Paris. [cite: turn0search1]"
     And the event log has only one response line
+
+    Examples:
+      | how                                   |
+      | in the conversation stream            |
+      | through a WebSocket, after a hand-off |
 
   @wip
   Scenario: The scratch pad of an answer is recorded
