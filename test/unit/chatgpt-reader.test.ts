@@ -259,6 +259,24 @@ test("a web search gives a tool-call line, a tool-response line for each tool me
   ]);
 });
 
+test("a web search with its search in metadata gives the queries and a readable list of the results as outputs, and each citation of the answer names a result", () => {
+  const harness = new ChatGptReaderHarness();
+
+  harness.sendAnswer("r1", newChat, "conversation-web-search-results.response.sse");
+
+  const outputs = harness.sink.records.flatMap((record) => (record.type === "tool-response" ? [record.output] : []));
+  assert.equal(outputs.length, 2);
+  const [queries, results = ""] = outputs;
+  assert.equal(queries, "Paris France weather December 3 2026 today forecast");
+  const lines = results.split("\n");
+  assert.equal(lines.length, 11);
+  for (const line of lines) assert.match(line, /^\[turn\d+[a-z_]+\d+\] (.+ — )?https?:\/\/\S+$/u);
+  const answer = harness.sink.records.find((record) => record.type === "response");
+  const cited = [...(answer?.type === "response" ? answer.text : "").matchAll(/\[cite: ([^\]]+)\]/gu)].flatMap((match) => (match[1] ?? "").split(", "));
+  assert.ok(cited.length > 0, "The answer has no readable citation");
+  for (const reference of cited) assert.ok(lines.some((line) => line.startsWith(`[${reference}]`)), `No result has the reference ${reference}`);
+});
+
 test("reads the answer stream in pieces of 3 characters, with LF, CRLF or CR line ends", () => {
   for (const lineEnd of ["\n", "\r\n", "\r"]) {
     const harness = new ChatGptReaderHarness();
