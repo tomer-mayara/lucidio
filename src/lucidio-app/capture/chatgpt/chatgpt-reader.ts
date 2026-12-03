@@ -2,7 +2,8 @@ import type { CaptureRecord, RecordBase, RecordSink } from "../../audit-log/capt
 import { EventStreamParser } from "../event-stream-parser.ts";
 import { JsonObject } from "../json-object.ts";
 import type { NetworkEvent, NetworkReader, RequestSent } from "../network-event.ts";
-import { ChatGptAnswerStream } from "./chatgpt-answer-stream.ts";
+import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.ts";
+import { ChatGptMarkers } from "./chatgpt-markers.ts";
 
 /** Gives each line its time, seq and user when its event occurs, and writes the lines. */
 class LineWriter {
@@ -95,6 +96,52 @@ class ConversationRequest {
 }
 
 /**
+ * The tool-call and tool-response lines of one answer stream, one for each
+ * tool message. A line has the stamp of the event that added its message.
+ * It has the text that the message has when the line is written: when the
+ * message is finished, or when the answer ends.
+ */
+class ToolLines {
+  /** The stamp of each tool message of the stream, in their order. */
+  private readonly stamps: RecordBase[] = [];
+  /** The number of tool messages that have a line. */
+  private written = 0;
+
+  constructor(
+    private readonly stream: ChatGptAnswerStream,
+    private readonly lines: LineWriter,
+  ) {}
+
+  /** Gives each tool message that the last event added the stamp of that event, at `time`. */
+  stamp(time: string): void {
+    while (this.stamps.length < this.stream.toolMessages.length) this.stamps.push(this.lines.stamp(time));
+  }
+
+  /**
+   * Writes the lines of the tool messages that are finished, in their order,
+   * in the thread `threadId`. When the answer has ended, writes the lines of
+   * all tool messages. Only the message that the stream added last can be
+   * not finished, so the lines come in the order of the messages.
+   */
+  write(threadId: string, answerEnded: boolean): void {
+    for (;;) {
+      const message = this.stream.toolMessages[this.written];
+      const stamp = this.stamps[this.written];
+      if (message === undefined || stamp === undefined || !(message.finished || answerEnded)) return;
+      this.written += 1;
+      this.lines.write(ToolLines.line(stamp, threadId, message));
+    }
+  }
+
+  /** The line of a tool message. The text of the message is the input of a tool call, or the output of a tool response. */
+  private static line(stamp: RecordBase, threadId: string, message: ToolMessage): CaptureRecord {
+    const { tool, text } = message;
+    if (message.type === "tool-call") return { ...stamp, type: "tool-call", threadId, tool, ...(text === "" ? {} : { input: text }) };
+    return { ...stamp, type: "tool-response", threadId, tool, ...(text === "" ? {} : { output: text }) };
+  }
+}
+
+/**
  * `POST /backend-api/f/conversation`: the prompt, and its streamed answer.
  * The thread ID is the conversation ID of the request. A new conversation
  * gets its ID from the answer stream, so its prompt line waits until the ID
@@ -108,6 +155,10 @@ class ConversationRequest {
  * reader writes it when the answer ends: complete, or with no completion
  * (see `endAnswer()`). Then the line has the text so far. If no answer
  * message came, there is no response line.
+ *
+ * Each tool call and each tool response of the stream gives a tool line
+ * (see `ToolLines`). As the prompt line, the tool lines wait for the thread
+ * ID.
  *
  * The exchange stays the latest answer of its thread until a new answer of
  * the thread replaces it. Thus a stop request finds it, also after the
@@ -127,6 +178,7 @@ class ConversationExchange implements Exchange {
   private responseWritten = false;
   /** True when the exchange wrote the user-stopped error line of its answer. */
   private stopWritten = false;
+  private readonly tools: ToolLines;
 
   constructor(
     private readonly request: ConversationRequest,
@@ -135,6 +187,7 @@ class ConversationExchange implements Exchange {
     private readonly topics: AnswerTopics,
     private readonly answers: LatestAnswers,
   ) {
+    this.tools = new ToolLines(this.stream, lines);
     if (request.conversationId !== undefined) this.writePrompt(request.conversationId);
   }
 
@@ -189,17 +242,18 @@ class ConversationExchange implements Exchange {
       this.handedOff = true;
       this.topics.add(topic, this);
     }
+    this.tools.stamp(time);
     const text = this.stream.answerText;
     if (this.answerStamp === undefined && text !== undefined && text !== "") this.answerStamp = this.lines.stamp(time);
     if (this.stream.complete || this.stream.interrupted) this.endAnswer(time);
-    this.writeResponse();
+    this.writeLines();
   }
 
   /** The request ended at `time`. After a hand-off, this does not end the answer: it continues on the topic. */
   private end(time: string): void {
     if (this.threadId === undefined && this.request.messageId !== undefined) this.writePrompt(`new:${this.request.messageId}`);
     if (!this.handedOff) this.endAnswer(time);
-    this.writeResponse();
+    this.writeLines();
   }
 
   /**
@@ -215,7 +269,7 @@ class ConversationExchange implements Exchange {
     if (this.ending !== undefined) return;
     this.ending = this.stream.complete ? "complete" : "incomplete";
     if (this.answerStamp === undefined && this.stream.answerText !== undefined) this.answerStamp = this.lines.stamp(time);
-    this.writeResponse();
+    this.writeLines();
   }
 
   /** Writes the prompt line, when its thread ID is known. From then on, the exchange is the latest answer of the thread. */
@@ -233,13 +287,20 @@ class ConversationExchange implements Exchange {
     });
   }
 
-  /** Writes the response line once, when the answer has ended and the thread ID is known. */
-  private writeResponse(): void {
+  /**
+   * Writes the lines that are ready, when the thread ID is known: the tool
+   * lines, and then the response line, once, when the answer has ended. The
+   * text of the response line has ChatGPT's markers in a readable form.
+   */
+  private writeLines(): void {
+    const { threadId } = this;
+    if (threadId === undefined) return;
+    this.tools.write(threadId, this.ending !== undefined);
     const text = this.stream.answerText;
-    if (this.responseWritten || this.ending === undefined || this.threadId === undefined) return;
-    if (text === undefined || this.answerStamp === undefined) return;
+    if (this.responseWritten || this.ending === undefined || text === undefined || this.answerStamp === undefined) return;
     this.responseWritten = true;
-    this.lines.write({ ...this.answerStamp, type: "response", threadId: this.threadId, text, complete: this.ending === "complete" });
+    const complete = this.ending === "complete";
+    this.lines.write({ ...this.answerStamp, type: "response", threadId, text: ChatGptMarkers.readable(text), complete });
   }
 }
 
@@ -316,12 +377,13 @@ class AnswerTopics {
 }
 
 /**
- * Changes the network events of ChatGPT's Chat mode into prompt, response
- * and error lines. It reads three requests of the AI product: the
- * conversation request, the stop request and the account request. It also
- * reads the frames of the WebSockets to the host of the AI product and its
- * subdomains, for the answers after a hand-off. Each line names the email of
- * the account, or "unknown" until the account request gives it.
+ * Changes the network events of ChatGPT's Chat mode into prompt, response,
+ * tool-call, tool-response and error lines. It reads three requests of the
+ * AI product: the conversation request, the stop request and the account
+ * request. It also reads the frames of the WebSockets to the host of the AI
+ * product and its subdomains, for the answers after a hand-off. Each line
+ * names the email of the account, or "unknown" until the account request
+ * gives it.
  */
 export class ChatGptReader implements NetworkReader {
   private readonly conversationUrl: string;

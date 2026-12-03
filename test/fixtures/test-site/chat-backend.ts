@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
+import { ChatGptStreamEvents } from "../chatgpt/chatgpt-stream-events.ts";
 import { Poll } from "../poll.ts";
 import { TurnTopic, type ChatSocket, type SocketMessage } from "./chat-socket.ts";
 
@@ -19,6 +20,18 @@ export interface AnswerOptions {
    * send the rest.
    */
   readonly rest?: Promise<void>;
+  /**
+   * When given, the AI product calls this tool, gets its output, and thinks,
+   * before the first text of the answer.
+   */
+  readonly tool?: ToolUse;
+}
+
+/** A tool that the AI product calls, and the output that the tool gives. */
+export interface ToolUse {
+  /** The name of the tool, for example "web.run". */
+  readonly tool: string;
+  readonly output: string;
 }
 
 /**
@@ -49,6 +62,9 @@ interface AnswerEvents {
  * - After `sendAnswers("handoff")`, the conversation stream has a hand-off.
  *   Then the answer comes on a topic of the WebSocket, as ChatGPT did on
  *   2 December 2026.
+ * - An answer can start with a tool use, as in
+ *   conversation-web-search.response.sse: a tool call, the tool response
+ *   and a thought. Its text can have citation markers: see `citation()`.
  * - `POST /backend-api/stop_conversation` names a conversation. The backend
  *   sends no more text of the answer of that conversation. After a
  *   hand-off, it sends the last item of a stopped answer, as in
@@ -114,12 +130,21 @@ export class ChatBackend {
   }
 
   /**
+   * A citation marker of ChatGPT, as the text of an answer has it: the
+   * private-use characters U+E200, U+E202 and U+E201 around the kind `cite`
+   * and the reference. The page of ChatGPT shows it as a link.
+   */
+  static citation(reference: string): string {
+    return `\ue200cite\ue202${reference}\ue201`;
+  }
+
+  /**
    * Answers the next prompt with `text`, and waits for the prompt if it has
    * not come yet. Resolves with the conversation stream that the backend
    * sent.
    */
   answer(text: string, options: AnswerOptions = {}): Promise<string> {
-    return this.sendAnswer(ChatBackend.thirds(text), options.rest ?? Promise.resolve());
+    return this.sendAnswer(ChatBackend.thirds(text), options.rest ?? Promise.resolve(), options.tool);
   }
 
   /**
@@ -134,10 +159,14 @@ export class ChatBackend {
     return this.sendAnswer([firstPart, "", ""], new Promise(() => {}));
   }
 
-  /** Sends the answer to the next prompt. After its first text, it waits for `rest`, or for the stop of the employee. */
-  private async sendAnswer(text: AnswerText, rest: Promise<void>): Promise<string> {
+  /**
+   * Sends the answer to the next prompt, with the tool use first, if there
+   * is one. After its first text, it waits for `rest`, or for the stop of
+   * the employee.
+   */
+  private async sendAnswer(text: AnswerText, rest: Promise<void>, tool?: ToolUse): Promise<string> {
     const prompt = await Poll.until("prompt that the AI product received", () => this.waiting.shift());
-    const answer = ChatBackend.answerEvents(prompt, text);
+    const answer = ChatBackend.answerEvents(prompt, text, tool);
     const stop = Promise.withResolvers<void>();
     this.stops.set(prompt.conversationId, stop);
     const stopped = Promise.race([stop.promise.then(() => true), rest.then(() => false)]);
@@ -167,7 +196,7 @@ export class ChatBackend {
   private async handOff(prompt: WaitingPrompt, answer: AnswerEvents, stopped: Promise<boolean>): Promise<string> {
     const conversation_id = prompt.conversationId;
     const topic = new TurnTopic(conversation_id);
-    const start = [...ChatBackend.streamStart(conversation_id), ChatBackend.data(topic.handoff())];
+    const start = [...ChatBackend.streamStart(conversation_id), ChatGptStreamEvents.data(topic.handoff())];
     const sent = await ChatBackend.send(prompt.response, [...start, ChatBackend.doneEvent]);
     const subscribe = await this.socket.waitForCommand("subscribe", topic.id);
     const send = (message: SocketMessage) => this.socket.send(subscribe.connection, [message]);
@@ -260,7 +289,7 @@ export class ChatBackend {
   private static streamStart(conversation_id: string): string[] {
     return [
       'event: delta_encoding\ndata: "v1"\n\n',
-      ChatBackend.data({ type: "resume_conversation_token", kind: "topic", token: ChatBackend.resumeToken, conversation_id }),
+      ChatGptStreamEvents.data({ type: "resume_conversation_token", kind: "topic", token: ChatBackend.resumeToken, conversation_id }),
     ];
   }
 
@@ -278,12 +307,51 @@ export class ChatBackend {
    * text of the answer. The text comes in three pieces, as ChatGPT sends a
    * longer answer: in a patch list, in an append that names its path, and in
    * the short form `{"v": "text"}`, which repeats the path and the op of the
-   * event before it.
+   * event before it. With a tool use, the messages of the tool use come
+   * before the answer message.
    */
-  private static answerEvents(prompt: WaitingPrompt, [first, second, third]: AnswerText): AnswerEvents {
+  private static answerEvents(prompt: WaitingPrompt, [first, second, third]: AnswerText, tool?: ToolUse): AnswerEvents {
     const conversation_id = prompt.conversationId;
     const answerId = randomUUID();
-    const message = (id: string, role: string, channel: string | null, status: string) => ({
+    const messages = [
+      ChatBackend.message(randomUUID(), "system", null, "finished_successfully"),
+      ...(tool === undefined ? [] : ChatBackend.toolMessages(tool)),
+      ChatBackend.message(answerId, "assistant", "final", "in_progress"),
+    ];
+    // The first event that adds a message names the path and the op. The next ones repeat them.
+    const adds = messages.map((message, c) =>
+      ChatGptStreamEvents.delta({ ...(c === 0 ? { p: "", o: "add" } : {}), v: { message, conversation_id, error: null }, c }),
+    );
+    const append = (part: string) => ({ p: "/message/content/parts/0", o: "append", v: part });
+    const marker = { type: "message_marker", conversation_id, message_id: answerId };
+    const start = [
+      ...ChatBackend.streamStart(conversation_id),
+      ChatGptStreamEvents.data({ type: "input_message", input_message: prompt.inputMessage, conversation_id }),
+      ...adds,
+      ChatGptStreamEvents.data({ ...marker, marker: "final_channel_token", event: "first" }),
+      ChatGptStreamEvents.delta({ o: "patch", v: [append(first)] }),
+    ];
+    const rest = [
+      ChatGptStreamEvents.delta(append(second)),
+      ChatGptStreamEvents.delta({ v: third }),
+      ChatGptStreamEvents.delta({
+        p: "",
+        o: "patch",
+        v: [
+          { p: "/message/status", o: "replace", v: "finished_successfully" },
+          { p: "/message/end_turn", o: "replace", v: true },
+        ],
+      }),
+      ChatGptStreamEvents.data({ ...marker, marker: "last_token", event: "last" }),
+      ChatGptStreamEvents.data({ type: "message_stream_complete", conversation_id }),
+      ChatBackend.doneEvent,
+    ];
+    return { first: start, rest };
+  }
+
+  /** A message of an answer stream, with no text yet, in the form of the fixtures. */
+  private static message(id: string, role: string, channel: string | null, status: string): Readonly<Record<string, unknown>> {
+    return {
       id,
       author: { role, name: null, metadata: {} },
       content: { content_type: "text", parts: [""] },
@@ -293,33 +361,23 @@ export class ChatBackend {
       metadata: {},
       recipient: "all",
       channel,
-    });
-    const append = (part: string) => ({ p: "/message/content/parts/0", o: "append", v: part });
-    const marker = { type: "message_marker", conversation_id, message_id: answerId };
-    const start = [
-      ...ChatBackend.streamStart(conversation_id),
-      ChatBackend.data({ type: "input_message", input_message: prompt.inputMessage, conversation_id }),
-      ChatBackend.delta({ p: "", o: "add", v: { message: message(randomUUID(), "system", null, "finished_successfully"), conversation_id, error: null }, c: 0 }),
-      ChatBackend.delta({ v: { message: message(answerId, "assistant", "final", "in_progress"), conversation_id, error: null }, c: 1 }),
-      ChatBackend.data({ ...marker, marker: "final_channel_token", event: "first" }),
-      ChatBackend.delta({ o: "patch", v: [append(first)] }),
+    };
+  }
+
+  /**
+   * The messages of a tool use, in the form of
+   * conversation-web-search.response.sse: the tool call, an assistant
+   * message to the tool with no text; the tool response, a message of the
+   * tool with its output; and a thought about the output.
+   */
+  private static toolMessages({ tool, output }: ToolUse): Readonly<Record<string, unknown>>[] {
+    const finished = (role: string) => ChatBackend.message(randomUUID(), role, null, "finished_successfully");
+    const thought = { summary: "Reading the tool output", content: "The tool gave its output.", chunks: [], finished: true };
+    return [
+      { ...finished("assistant"), recipient: tool },
+      { ...finished("tool"), author: { role: "tool", name: tool, metadata: {} }, content: { content_type: "text", parts: [output] } },
+      { ...finished("assistant"), content: { content_type: "thoughts", thoughts: [thought] } },
     ];
-    const rest = [
-      ChatBackend.delta(append(second)),
-      ChatBackend.delta({ v: third }),
-      ChatBackend.delta({
-        p: "",
-        o: "patch",
-        v: [
-          { p: "/message/status", o: "replace", v: "finished_successfully" },
-          { p: "/message/end_turn", o: "replace", v: true },
-        ],
-      }),
-      ChatBackend.data({ ...marker, marker: "last_token", event: "last" }),
-      ChatBackend.data({ type: "message_stream_complete", conversation_id }),
-      ChatBackend.doneEvent,
-    ];
-    return { first: start, rest };
   }
 
   /**
@@ -329,7 +387,7 @@ export class ChatBackend {
    */
   private static interruptedEvent(): string {
     const finish = { finish_details: { type: "interrupted", reason: "client_stopped" }, is_complete: true };
-    return ChatBackend.delta({
+    return ChatGptStreamEvents.delta({
       p: "",
       o: "patch",
       v: [
@@ -337,14 +395,6 @@ export class ChatBackend {
         { p: "/message/metadata", o: "append", v: finish },
       ],
     });
-  }
-
-  private static data(event: object): string {
-    return `data: ${JSON.stringify(event)}\n\n`;
-  }
-
-  private static delta(event: object): string {
-    return `event: delta\n${ChatBackend.data(event)}`;
   }
 
   private static isObject(value: unknown): value is Readonly<Record<string, unknown>> {

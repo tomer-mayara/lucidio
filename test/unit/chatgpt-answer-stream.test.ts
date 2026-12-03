@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { EventStreamParser } from "../../src/lucidio-app/capture/event-stream-parser.ts";
 import { ChatGptAnswerStream } from "../../src/lucidio-app/capture/chatgpt/chatgpt-answer-stream.ts";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
+import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
 
+const { delta } = ChatGptStreamEvents;
 /** The topic of the hand-off in conversation-handoff-stopped.response.sse. */
 const stoppedTopic = "conversation-turn-33333333-3333-4333-8333-333333333302";
 
@@ -12,11 +14,6 @@ function read(stream: string): ChatGptAnswerStream {
   const answer = new ChatGptAnswerStream();
   for (const data of new EventStreamParser().push(stream)) answer.apply(data);
   return answer;
-}
-
-/** One delta event with this JSON data. */
-function delta(data: object): string {
-  return `event: delta\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
 /** The event that adds the answer: an assistant message on the final channel, with no text yet. */

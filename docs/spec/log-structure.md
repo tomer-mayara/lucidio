@@ -103,7 +103,7 @@ The AI product answers. The time is when the first text of the answer came.
 | Field | Type | Present | Meaning |
 |---|---|---|---|
 | `threadId` | string | Always | The conversation. |
-| `text` | string | Always | The text of the answer that the app received. |
+| `text` | string | Always | The text of the answer that the app received. ChatGPT marks a citation with characters that most programs do not show. The app writes such a marker in a readable form, for example `[cite: turn0search1]`. Other markup, for example `:::writing{…}` around a story, stays as ChatGPT sent it. |
 | `complete` | boolean | Always | `true` when the AI product finished the answer. `false` when the answer did not reach its end. |
 
 When `complete` is `false`, an error line in the same conversation can say why, for example `user-stopped`. When the employee reloads or closes the page during an answer, there is no error line.
@@ -120,7 +120,7 @@ The AI agent calls a tool while it answers, for example a web search. The time i
 |---|---|---|---|
 | `threadId` | string | Always | The conversation. |
 | `tool` | string | Always | The name of the tool, as the AI product gives it. ChatGPT's web search is `web.run`. |
-| `input` | string | When the AI product sends it | The input of the call. ChatGPT does not send the input of its web search. |
+| `input` | string | When the AI product sends it | The input of the call, for example the code that ChatGPT runs. ChatGPT does not send the input of its web search. |
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","seq":12,"product":"chatgpt","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
