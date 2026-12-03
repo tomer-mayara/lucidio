@@ -12,4 +12,12 @@ export class RecordingRecordSink implements RecordSink {
   types(): string[] {
     return this.records.map((record) => record.type);
   }
+
+  /** The lines sorted by time, and then by seq, as the log structure tells users to sort them. */
+  inLogOrder(): CaptureRecord[] {
+    return this.records.toSorted((first, second) => {
+      if (first.time !== second.time) return first.time < second.time ? -1 : 1;
+      return first.seq - second.seq;
+    });
+  }
 }

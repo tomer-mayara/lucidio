@@ -75,3 +75,30 @@ test("reads all of an answer that ChatGPT sent in the short form, after a hand-o
   assert.ok(text.endsWith("Arthur identified"), text.slice(-40));
   assert.equal(answer.complete, false);
 });
+
+test("marks the answer as interrupted when a patch appends finish_details of the type interrupted to its metadata", () => {
+  const stream =
+    ChatGptFixtures.text("conversation-handoff-stopped.response.sse") +
+    topicItems(ChatGptFixtures.frames("conversation-handoff-stopped.frames.json"), stoppedTopic);
+  // The last item of the topic sets the status and appends {"finish_details": {"type": "interrupted", ...}}.
+  const lastItem = stream.lastIndexOf("event: delta\n");
+
+  const beforeLastItem = read(stream.slice(0, lastItem));
+  const answer = read(stream);
+
+  assert.equal(beforeLastItem.interrupted, false);
+  assert.equal(answer.interrupted, true);
+  assert.equal(answer.complete, false);
+});
+
+test("finish_details of the type stop, or on a message that is not the answer, does not mark the answer as interrupted", () => {
+  const interrupted = { finish_details: { type: "interrupted", reason: "client_stopped" }, is_complete: true };
+  const thoughts = delta({ o: "add", v: { message: { author: { role: "assistant" }, channel: null, content: { content_type: "thoughts", thoughts: [] } } } });
+
+  const complete = read(ChatGptFixtures.text("conversation-complete.response.sse"));
+  const otherMessage = read(addAnswer + thoughts + delta({ p: "", o: "patch", v: [{ p: "/message/metadata", o: "append", v: interrupted }] }));
+
+  assert.equal(complete.interrupted, false);
+  assert.equal(complete.complete, true);
+  assert.equal(otherMessage.interrupted, false);
+});

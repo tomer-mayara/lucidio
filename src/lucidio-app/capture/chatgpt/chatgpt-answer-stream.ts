@@ -1,7 +1,9 @@
 import { JsonObject } from "../json-object.ts";
 
-/** A message of an answer stream, with its text so far. */
+/** A message of an answer stream: its text so far, and whether ChatGPT interrupted it. */
 class StreamMessage {
+  private stopped = false;
+
   private constructor(
     private readonly role: string | undefined,
     private readonly channel: string | undefined,
@@ -24,8 +26,18 @@ class StreamMessage {
     return this.content;
   }
 
+  /** True when the metadata of the message got finish_details of the type "interrupted". */
+  get interrupted(): boolean {
+    return this.stopped;
+  }
+
   append(text: string): void {
     this.content += text;
+  }
+
+  /** Takes metadata that the stream appends to the message. */
+  appendMetadata(metadata: JsonObject | undefined): void {
+    if (metadata?.object("finish_details")?.string("type") === "interrupted") this.stopped = true;
   }
 }
 
@@ -41,6 +53,7 @@ class StreamMessage {
  */
 export class ChatGptAnswerStream {
   private static readonly textPath = "/message/content/parts/0";
+  private static readonly metadataPath = "/message/metadata";
 
   private conversation: string | undefined;
   private topic: string | undefined;
@@ -79,6 +92,15 @@ export class ChatGptAnswerStream {
     return this.ended;
   }
 
+  /**
+   * True when the answer stopped before its end: its metadata got
+   * finish_details of the type "interrupted". ChatGPT sends this after the
+   * employee stops the answer.
+   */
+  get interrupted(): boolean {
+    return this.answer?.interrupted ?? false;
+  }
+
   /** Takes the data of the next event. */
   apply(data: string): void {
     // The data "[DONE]" and the "v1" of the delta encoding are not JSON objects.
@@ -107,11 +129,11 @@ export class ChatGptAnswerStream {
       // Each patch of a list names its own path and op.
       for (const patch of patches) {
         const change = JsonObject.from(patch);
-        this.change(change?.string("p"), change?.string("o"), change?.string("v"));
+        this.change(change?.string("p"), change?.string("o"), change?.field("v"));
       }
       return;
     }
-    this.change(this.path, this.op, event.string("v"));
+    this.change(this.path, this.op, event.field("v"));
   }
 
   private add(message: StreamMessage): void {
@@ -119,10 +141,14 @@ export class ChatGptAnswerStream {
     if (this.answer === undefined && message.isAnswer) this.answer = message;
   }
 
-  /** A change of the message that the stream added last. Only an append to the text changes the answer. */
-  private change(path: string | undefined, op: string | undefined, text: string | undefined): void {
-    if (text === undefined || op !== "append" || path !== ChatGptAnswerStream.textPath) return;
-    this.last?.append(text);
+  /**
+   * A change of the message that the stream added last. Only two changes
+   * have an effect: an append to the text, and an append to the metadata.
+   */
+  private change(path: string | undefined, op: string | undefined, value: unknown): void {
+    if (op !== "append") return;
+    if (path === ChatGptAnswerStream.textPath && typeof value === "string") this.last?.append(value);
+    if (path === ChatGptAnswerStream.metadataPath) this.last?.appendMetadata(JsonObject.from(value));
   }
 
   private static conversationOf(event: JsonObject): string | undefined {

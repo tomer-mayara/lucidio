@@ -3,6 +3,7 @@ import { After, Given, Then, When, World, setDefaultTimeout, setWorldConstructor
 import type { Page } from "playwright";
 import type { LogLine } from "../fixtures/event-log-file.ts";
 import { LucidioAppDriver } from "../fixtures/lucidio-app-driver.ts";
+import type { AnswerDelivery } from "../fixtures/test-site/chat-backend.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.ts";
 
@@ -15,6 +16,10 @@ class BrowserCaptureWorld extends World {
   app?: LucidioAppDriver;
   /** The lines that the last "the event log has" step found, in their order. */
   lines?: LogLine[];
+  /** The answer that the AI product sends now. It resolves when the AI product has ended the answer. */
+  answering?: Promise<string>;
+  /** How the AI product sends its answers. A step can set it before the AI product starts. */
+  private delivery: AnswerDelivery = "conversation-stream";
 
   /** The app, which a step before must start. */
   get runningApp(): LucidioAppDriver {
@@ -31,7 +36,46 @@ class BrowserCaptureWorld extends World {
   /** Starts the AI product and the app. */
   async start(options?: TestSiteOptions): Promise<void> {
     this.site = await TestSite.start(options);
+    this.site.sendAnswers(this.delivery);
     this.app = await LucidioAppDriver.start(this.site.url);
+  }
+
+  /** Sets how the AI product sends its answers, also when it has not started yet. */
+  sendAnswers(delivery: AnswerDelivery): void {
+    this.delivery = delivery;
+    this.site?.sendAnswers(delivery);
+  }
+
+  /** The start page of the AI product. If no step before started the AI product and the app, starts them first. */
+  async startPage(): Promise<Page> {
+    if (this.site === undefined) await this.start();
+    return this.runningApp.startPage();
+  }
+
+  /** The employee sends a prompt with the chat of the start page. */
+  async sendPrompt(prompt: string): Promise<void> {
+    const page = await this.startPage();
+    await page.getByLabel(ChatPage.promptLabel).fill(prompt);
+    await page.getByRole("button", { name: ChatPage.sendButton }).click();
+  }
+
+  /** Waits until the page shows this text of the answer. */
+  async waitForAnswer(text: string): Promise<void> {
+    const page = await this.runningApp.startPage();
+    await page.getByText(text, { exact: true }).waitFor();
+  }
+
+  /** The AI product answers the prompt with the complete answer `text`. Resolves when the page shows it. */
+  async answer(text: string): Promise<void> {
+    await this.runningSite.answer(text);
+    await this.waitForAnswer(text);
+  }
+
+  /** The employee clicks the Stop button of the page. Resolves when the AI product has answered the stop request. */
+  async clickStop(): Promise<void> {
+    const page = await this.runningApp.startPage();
+    await page.getByRole("button", { name: ChatPage.stopButton }).click();
+    await this.runningSite.stopRequested();
   }
 
   /** Starts the AI product and the app, and signs the employee in. Resolves with the start page. */
@@ -55,6 +99,16 @@ class BrowserCaptureWorld extends World {
     const [first, second, ...others] = this.lines ?? [];
     assert.ok(first && second && others.length === 0, "The scenario found no two lines");
     return [first, second];
+  }
+
+  /** Checks that the last "the event log has" step found `count` lines, and that they have the same thread ID. */
+  checkSameThread(count: number): void {
+    const lines = this.lines ?? [];
+    assert.equal(lines.length, count, `The scenario found ${lines.length} lines, not ${count}`);
+    const threadId = lines[0]?.threadId;
+    assert.equal(typeof threadId, "string");
+    assert.notEqual(threadId, "");
+    for (const line of lines) assert.equal(line.threadId, threadId, `The ${line.type} line has another thread ID`);
   }
 }
 
@@ -95,24 +149,53 @@ Given("the employee selected the model {string}", async function (this: BrowserC
   await page.getByLabel(ChatPage.modelLabel).selectOption(model);
 });
 
+// The scenarios of stopped answers start with this step, before the AI product starts.
 Given("the AI product sends its answers in the conversation stream", function (this: BrowserCaptureWorld) {
-  this.runningSite.sendAnswers("conversation-stream");
+  this.sendAnswers("conversation-stream");
 });
 
 Given("the AI product sends its answers through a WebSocket, after a hand-off", function (this: BrowserCaptureWorld) {
-  this.runningSite.sendAnswers("handoff");
+  this.sendAnswers("handoff");
 });
 
 When("the employee sends the prompt {string}", async function (this: BrowserCaptureWorld, prompt: string) {
-  const page = await this.runningApp.startPage();
-  await page.getByLabel(ChatPage.promptLabel).fill(prompt);
-  await page.getByRole("button", { name: ChatPage.sendButton }).click();
+  await this.sendPrompt(prompt);
 });
 
 When("the AI product answers {string}", async function (this: BrowserCaptureWorld, answer: string) {
-  await this.runningSite.answer(answer);
-  const page = await this.runningApp.startPage();
-  await page.getByText(answer, { exact: true }).waitFor();
+  await this.answer(answer);
+});
+
+Given(
+  "the AI product answered the prompt {string} with {string} and finished the answer",
+  async function (this: BrowserCaptureWorld, prompt: string, answer: string) {
+    await this.sendPrompt(prompt);
+    await this.answer(answer);
+  },
+);
+
+Given("the AI product started to answer the prompt {string}", async function (this: BrowserCaptureWorld, prompt: string) {
+  await this.sendPrompt(prompt);
+});
+
+Given("the AI product sent the first part {string}", async function (this: BrowserCaptureWorld, part: string) {
+  // The AI product sends nothing more until the employee stops the answer.
+  const answering = this.runningSite.startAnswer(part);
+  // A later step waits for the end of the answer. Until then, an error of the answer must not stop the test run.
+  answering.catch(() => {});
+  this.answering = answering;
+  await this.waitForAnswer(part);
+});
+
+When("the employee stops the answer", async function (this: BrowserCaptureWorld) {
+  await this.clickStop();
+  // The AI product ends the answer after the stop request. After a hand-off, the page then unsubscribes from the topic.
+  assert.ok(this.answering, "The AI product did not start to answer");
+  await this.answering;
+});
+
+When("the page sends the stop request for that answer", async function (this: BrowserCaptureWorld) {
+  await this.clickStop();
 });
 
 Then(
@@ -122,11 +205,24 @@ Then(
   },
 );
 
+Then(
+  "the event log has a/an {word} line, a/an {word} line and a/an {word} line, in this order",
+  async function (this: BrowserCaptureWorld, first: string, second: string, third: string) {
+    this.lines = await this.runningApp.eventLog.waitForTypes([first, second, third]);
+  },
+);
+
+Then("the event log has a prompt line and a complete response line, in this order", async function (this: BrowserCaptureWorld) {
+  this.lines = await this.runningApp.eventLog.waitForTypes(["prompt", "response"]);
+  assert.equal(this.foundLine("response").complete, true);
+});
+
 Then("both lines have the same thread ID", function (this: BrowserCaptureWorld) {
-  const [first, second] = this.foundPair();
-  assert.equal(typeof first.threadId, "string");
-  assert.notEqual(first.threadId, "");
-  assert.equal(second.threadId, first.threadId);
+  this.checkSameThread(2);
+});
+
+Then("the three lines have the same thread ID", function (this: BrowserCaptureWorld) {
+  this.checkSameThread(3);
 });
 
 Then("both lines name the user {string}", function (this: BrowserCaptureWorld, email: string) {
@@ -146,6 +242,16 @@ Then("the response line has the complete text {string}", function (this: Browser
   const response = this.foundLine("response");
   assert.equal(response.text, text);
   assert.equal(response.complete, true);
+});
+
+Then("the response line has the text {string} and is not complete", function (this: BrowserCaptureWorld, text: string) {
+  const response = this.foundLine("response");
+  assert.equal(response.text, text);
+  assert.equal(response.complete, false);
+});
+
+Then("the error line has the category {string}", function (this: BrowserCaptureWorld, category: string) {
+  assert.equal(this.foundLine("error").category, category);
 });
 
 Then("the event log has no {word} line", async function (this: BrowserCaptureWorld, type: string) {

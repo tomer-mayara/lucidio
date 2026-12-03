@@ -31,16 +31,44 @@ export class ChatGptReaderHarness {
   }
 
   /**
-   * Sends the prompt of conversation-new-chat.request.json, and the
-   * conversation stream of conversation-handoff.response.sse, which ends
-   * with a hand-off. Then the page aborts the request, as it does after
-   * `[DONE]`. Gives the time of the request.
+   * Sends the prompt of a request fixture, and the response with the events
+   * of an answer stream fixture. The request does not end. Gives the time
+   * of each event of the stream.
    */
-  sendHandoff(requestId: string): string {
+  sendAnswer(requestId: string, requestFixture: string, responseFixture: string): string[] {
+    this.sendPrompt(requestId, requestFixture);
+    this.feed.response(requestId);
+    return this.stream(requestId, ChatGptFixtures.events(responseFixture));
+  }
+
+  /**
+   * Sends the prompt of conversation-new-chat.request.json, and a
+   * conversation stream that ends with a hand-off: by default
+   * conversation-handoff.response.sse. Then the page aborts the request, as
+   * it does after `[DONE]`. Gives the time of the request.
+   */
+  sendHandoff(requestId: string, responseFixture = "conversation-handoff.response.sse"): string {
     const sent = this.sendPrompt(requestId, "conversation-new-chat.request.json");
     this.feed.response(requestId);
-    this.stream(requestId, ChatGptFixtures.events("conversation-handoff.response.sse"));
+    this.stream(requestId, ChatGptFixtures.events(responseFixture));
     this.feed.failed(requestId, "net::ERR_ABORTED");
+    return sent;
+  }
+
+  /**
+   * Sends the stop request of the page, with the body of
+   * stop-conversation.request.json, and the response of the AI product.
+   * With `conversationId`, the body names this conversation. Gives the time
+   * of the request.
+   */
+  sendStop(requestId: string, conversationId?: string): string {
+    const fixture = ChatGptFixtures.text("stop-conversation.request.json");
+    const fields = JSON.parse(fixture) as Record<string, unknown>;
+    const body = conversationId === undefined ? fixture : JSON.stringify({ ...fields, conversation_id: conversationId });
+    const sent = this.feed.request(requestId, "POST", ChatBackend.stopPath, body);
+    this.feed.response(requestId, 200, "application/json");
+    this.feed.data(requestId, JSON.stringify(ChatBackend.stopResponse));
+    this.feed.finished(requestId);
     return sent;
   }
 
