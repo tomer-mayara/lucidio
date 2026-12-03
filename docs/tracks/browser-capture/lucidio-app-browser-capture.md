@@ -186,6 +186,7 @@ On 2 December 2026, the owner sent a web search and a file summary to chatgpt.co
 - **File summary:** two code tool calls to `python` (the tool's name this time, not `container.exec`), each with the code as the input and the result as the output, then the response line.
 - **Web search:** the response line had readable citations, for example `[cite: turn167016search8, turn167016search11]`. The two `web.run` tool responses had no output, because ChatGPT now puts the search in their metadata, not in their text. A sample showed the queries in `search_model_queries` and 11 results in `search_result_groups`. The readable list of rule 9 fixes this (fixture `conversation-web-search-results.response.sse`).
 - The log had no token, no WebSocket data and no private-use characters. The app quit in 0.38 seconds.
+- **After the fix:** a second web search gave the query as the output of the first tool response, and 10 results as `[turn214247news0] Title — https://…` lines in the second. Both citations of the answer, `[cite: turn214247search8, turn214247search11]`, named results in the list. One result link had a query string: the log keeps links in text as they are, and the log structure now says so. The app quit in 0.33 seconds.
 
 ### Item 4: the live check
 

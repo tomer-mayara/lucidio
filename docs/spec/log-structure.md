@@ -237,7 +237,7 @@ The app never copies:
 
 - the headers of a request or of an HTTP response, and thus no cookies,
 - the content of a file,
-- the query string of a URL.
+- the query string of the address of a request. Links in a prompt, an answer or a tool output, for example the address of a search result, stay as the text has them.
 
 ## Limits of format version 1
 
