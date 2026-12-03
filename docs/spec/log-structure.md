@@ -134,7 +134,7 @@ A tool gives its result to the AI agent. The time is when the result came. One t
 |---|---|---|---|
 | `threadId` | string | Always | The conversation. |
 | `tool` | string | Always | The name of the tool. |
-| `output` | string | When there is output | The result of the tool, as text. |
+| `output` | string | When there is output | The result of the tool, as text. For ChatGPT's web search, the first tool response has the search queries, one on each line. The next one has one line for each result: its reference in square brackets, its title and its address, for example `[turn627807news0] Snow in Paris — https://www.example.com/snow`. The reference is the same as in the citations of the answer, for example `[cite: turn627807news0]`. |
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
@@ -237,7 +237,7 @@ The app never copies:
 
 - the headers of a request or of an HTTP response, and thus no cookies,
 - the content of a file,
-- the query string of a URL.
+- the query string of the address of a request. Links in a prompt, an answer or a tool output, for example the address of a search result, stay as the text has them.
 
 ## Limits of format version 1
 

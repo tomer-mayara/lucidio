@@ -1,9 +1,12 @@
 import { JsonObject } from "../json-object.ts";
+import { ChatGptSearch } from "./chatgpt-search.ts";
 
 /** A message of an answer stream: its text so far, its status, and whether ChatGPT interrupted it. */
 class StreamMessage {
   private stopped = false;
   private closed = false;
+  /** The metadata of the message, from the event that added it and from each later append, in their order. */
+  private readonly metadata: JsonObject[] = [];
 
   private constructor(
     private readonly role: string | undefined,
@@ -21,7 +24,9 @@ class StreamMessage {
     const content = message.object("content");
     const parts = content?.array("parts") ?? [];
     const text = content?.string("text") ?? parts.filter((part) => typeof part === "string").join("");
-    return new StreamMessage(message.object("author")?.string("role"), message.string("channel"), text, message.string("status"));
+    const added = new StreamMessage(message.object("author")?.string("role"), message.string("channel"), text, message.string("status"));
+    added.appendMetadata(message.object("metadata"));
+    return added;
   }
 
   /** True for the answer: an assistant message on the `final` channel. */
@@ -63,7 +68,14 @@ class StreamMessage {
 
   /** Takes metadata that the stream appends to the message. */
   appendMetadata(metadata: JsonObject | undefined): void {
-    if (metadata?.object("finish_details")?.string("type") === "interrupted") this.stopped = true;
+    if (metadata === undefined) return;
+    this.metadata.push(metadata);
+    if (metadata.object("finish_details")?.string("type") === "interrupted") this.stopped = true;
+  }
+
+  /** The text of the last web search in the metadata of the message, or undefined when it has none. */
+  get searchText(): string | undefined {
+    return this.metadata.map((metadata) => ChatGptSearch.textOf(metadata)).findLast((text) => text !== undefined);
   }
 }
 
@@ -100,9 +112,12 @@ export class ToolMessage {
     return new ToolMessage("tool-call", recipient, message);
   }
 
-  /** The text of the message so far. */
+  /**
+   * The text of the message so far. When the message has no text, it is the
+   * web search in its metadata, as a readable list, if it has one.
+   */
   get text(): string {
-    return this.message.text;
+    return this.message.text === "" ? (this.message.searchText ?? "") : this.message.text;
   }
 
   /** True when the message is finished: its status is finished, or the stream added a message after it. */
