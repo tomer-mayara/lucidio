@@ -14,6 +14,8 @@ import { ChatSocket } from "./chat-socket.ts";
  *   the system hint `search`, and the text starts with `@Web search `, as in
  *   conversation-web-search.request.json.
  * - It shows the answer as it streams, and aborts the request after `[DONE]`.
+ *   It shows only the text of the answer message, not the text of another
+ *   message, for example a note of the scratch pad.
  * - After a hand-off in the stream, it subscribes to the topic of the
  *   hand-off on the WebSocket. It shows the answer from the stream items of
  *   the topic, and unsubscribes after the `done` message.
@@ -75,7 +77,8 @@ export class ChatPage {
     return `"use strict";
 const settings = ${JSON.stringify(settings)};
 // stream: the AbortController of the last answer stream. interrupted: true when the answer on the topic is interrupted.
-const chat = { conversationId: undefined, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set(), stream: undefined, interrupted: false };
+// showsAnswer: true when the message that the stream added last is the answer, the message on the final channel.
+const chat = { conversationId: undefined, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set(), stream: undefined, interrupted: false, showsAnswer: false };
 const answer = document.getElementById(settings.answerId);
 let commandId = 0;
 const socket = openSocket();
@@ -257,9 +260,10 @@ function read(event) {
   delta.o = event.o ?? delta.o;
   const message = event.v?.message;
   if (message?.author?.role === "assistant") chat.parentMessageId = message.id;
+  if (message !== undefined) chat.showsAnswer = message.channel === "final";
   const changes = Array.isArray(event.v) && delta.o === "patch" ? event.v : [{ p: delta.p, o: delta.o, v: event.v }];
   for (const change of changes) {
-    if (change.o === "append" && change.p === "/message/content/parts/0") answer.textContent += change.v;
+    if (chat.showsAnswer && change.o === "append" && change.p === "/message/content/parts/0") answer.textContent += change.v;
     if (change.o === "append" && change.p === "/message/metadata" && change.v?.finish_details?.type === "interrupted") chat.interrupted = true;
   }
 }

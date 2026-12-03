@@ -22,6 +22,7 @@ union CaptureRecord {
   response: Response,
   toolCall: ToolCall,
   toolResponse: ToolResponse,
+  thinking: Thinking,
   fileUpload: FileUpload,
   error: RequestError,
   gap: Gap,
@@ -139,6 +140,32 @@ model ToolResponse {
 
   /** The result of the tool. */
   output?: string;
+}
+
+/** What the scratch pad of the AI product shows while it works on an answer. */
+enum ThinkingKind {
+  /** A short note before the work, for example "I'll use the writing skill to draft the story." */
+  note: "note",
+
+  /** The summary of one finished step of the work, for example "Planned and selected a lighthouse mystery premise". */
+  thought: "thought",
+
+  /** How long the work took, for example "Worked for 27s". */
+  recap: "recap",
+}
+
+/** One entry of the scratch pad that the page shows while the AI product works. It is never hidden reasoning. */
+model Thinking {
+  ...Record<never>;
+  ...RecordBase;
+  type: "thinking";
+  threadId: ThreadId;
+
+  /** What the entry is. */
+  kind: ThinkingKind;
+
+  /** The text that the page shows. */
+  text: Text;
 }
 
 /** A file that went to the AI product. It has no thread: its attachment line links it by `fileId`. */

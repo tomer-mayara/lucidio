@@ -80,14 +80,20 @@ Feature: Browser capture in the Lucidio app
       | in the conversation stream            |
       | through a WebSocket, after a hand-off |
 
-  @wip
-  Scenario: The scratch pad of an answer is recorded
-    Given the employee sent the prompt "Write a 600-word story about a lighthouse keeper"
+  Scenario Outline: The scratch pad of an answer is recorded
+    Given the AI product sends its answers <how>
+    And the employee sent the prompt "Write a 600-word story about a lighthouse keeper"
     When the AI product shows the note "I'll use the writing skill to draft the story."
     And the AI product shows the finished thought "Planned and selected a lighthouse mystery premise"
-    And the AI product answers, and shows the recap "Worked for 27s"
-    Then the event log has the prompt line, the scratch-pad lines and the response line, in this order
-    And the scratch-pad lines have the note, the thought and the recap, with the same thread ID as the prompt
+    And the AI product answers "Once upon a time", and shows the recap "Worked for 27s"
+    Then the event log has a prompt line, three thinking lines and a response line, in this order
+    And the thinking lines have the kinds note, thought and recap, with the texts "I'll use the writing skill to draft the story.", "Planned and selected a lighthouse mystery premise" and "Worked for 27s"
+    And the five lines have the same thread ID
+
+    Examples:
+      | how                                   |
+      | in the conversation stream            |
+      | through a WebSocket, after a hand-off |
 
   @wip
   Scenario: A subagent and its full work are recorded and linked to the turn that started it
