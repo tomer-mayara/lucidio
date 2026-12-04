@@ -180,6 +180,16 @@ Later on 2 December 2026, a sample of a stopped story found a bug: ChatGPT sent 
 
 After the fix, the owner sent four more prompts: a 300-word story, "OK" in the same chat, a web search, and a prompt with an attached file. Each prompt had a prompt line and a complete response line. The story's response line had all of its 1,870 characters. The web search answer came in the conversation stream, with no hand-off, so both forms are in use. The samples also showed a new upload flow and code tool calls. The section "Samples of 2 December 2026" of the fixtures README describes them.
 
+### Item 5c: the live check
+
+On 2 December 2026, the owner sent a story prompt to chatgpt.com in the app, two times.
+
+- **`gpt-6-2`:** this model shows no scratch pad. The log had a prompt line and a complete response line (4,013 characters), and no thinking line.
+- **`gpt-6-pro` (2 m 56 s of work):** the log had the prompt line, a `note` ("I’ll use the writing skill to draft a 600-word story about a lighthouse keeper."), 11 `thought` lines, a `recap` ("Worked for 2m 56s") and the complete response line, in order of time and `seq`, with one thread ID.
+- **`seq`:** it had no gap in the whole log.
+- **Two forms of one step:** ChatGPT sends a step in progress and the finished step as two thoughts, for example "Refining lighthouse premise" and "Refined lighthouse premise". The log keeps both.
+- **Clean log:** it had no token, no WebSocket data and no private-use characters. The app quit in 0.52 seconds.
+
 ### Item 5: the live check
 
 On 2 December 2026, the owner sent a web search and a file summary to chatgpt.com in the app.
