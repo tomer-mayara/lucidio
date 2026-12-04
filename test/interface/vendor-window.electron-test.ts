@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { AppIcon } from "../../src/lucidio-app/shell/app-icon.ts";
+import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
 import { VendorWindowHarness } from "../fixtures/vendor-window-harness.ts";
 
@@ -9,6 +11,16 @@ const blockedPage = "http://blocked.invalid/page";
 
 test("shows the start page of the AI product", async (t) => {
   const harness = await VendorWindowHarness.open(t);
+
+  assert.equal(harness.currentUrl(), harness.site.url.href);
+  assert.equal(harness.window.webContents.getTitle(), TestSite.startPageTitle);
+});
+
+test("opens the window with the Lucidio app icon", async (t) => {
+  const icon = AppIcon.load(RepositoryFolder.path());
+  assert.ok(icon);
+
+  const harness = await VendorWindowHarness.open(t, icon.image);
 
   assert.equal(harness.currentUrl(), harness.site.url.href);
   assert.equal(harness.window.webContents.getTitle(), TestSite.startPageTitle);

@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Lucidio mark</title>
+  <defs>
+    <linearGradient id="rimGrad" gradientUnits="userSpaceOnUse" x1="230" y1="240" x2="794" y2="790">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="28%" stop-color="#3B82F6"/>
+      <stop offset="68%" stop-color="#6D5BFF"/>
+      <stop offset="100%" stop-color="#9333EA"/>
+    </linearGradient>
+    <linearGradient id="rimTopGlow" gradientUnits="userSpaceOnUse" x1="512" y1="168" x2="512" y2="310">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rimOuterStroke" gradientUnits="userSpaceOnUse" x1="228" y1="220" x2="796" y2="820">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.88"/>
+      <stop offset="38%" stop-color="#60A5FA" stop-opacity="0.65"/>
+      <stop offset="72%" stop-color="#A78BFA" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#DDD6FE" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="plateBase" gradientUnits="userSpaceOnUse" x1="512" y1="218" x2="512" y2="799">
+      <stop offset="0%" stop-color="#3B4559"/>
+      <stop offset="45%" stop-color="#232B3B"/>
+      <stop offset="100%" stop-color="#131824"/>
+    </linearGradient>
+    <linearGradient id="plateRightFacet" gradientUnits="userSpaceOnUse" x1="512" y1="218" x2="740" y2="620">
+      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#94A3B8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="plateLeftFacet" gradientUnits="userSpaceOnUse" x1="274" y1="260" x2="512" y2="640">
+      <stop offset="0%" stop-color="#020617" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#020617" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="plateBevel" gradientUnits="userSpaceOnUse" x1="512" y1="218" x2="512" y2="799">
+      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.48"/>
+      <stop offset="40%" stop-color="#94A3B8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#020617" stop-opacity="0.55"/>
+    </linearGradient>
+    <radialGradient id="wellBg" gradientUnits="userSpaceOnUse" cx="512" cy="502" r="205">
+      <stop offset="0%" stop-color="#050811"/>
+      <stop offset="82%" stop-color="#0B101D"/>
+      <stop offset="100%" stop-color="#1A2233"/>
+    </radialGradient>
+    <linearGradient id="bladeMetal" gradientUnits="userSpaceOnUse" x1="360" y1="320" x2="660" y2="690">
+      <stop offset="0%" stop-color="#5B677E"/>
+      <stop offset="38%" stop-color="#384256"/>
+      <stop offset="76%" stop-color="#222938"/>
+      <stop offset="100%" stop-color="#171C28"/>
+    </linearGradient>
+    <linearGradient id="bladeRim" gradientUnits="userSpaceOnUse" x1="340" y1="310" x2="680" y2="690">
+      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#94A3B8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#475569" stop-opacity="0.28"/>
+    </linearGradient>
+    <radialGradient id="orbBody" gradientUnits="userSpaceOnUse" cx="504" cy="524" r="92">
+      <stop offset="0%" stop-color="#F0F9FF"/>
+      <stop offset="32%" stop-color="#BAE6FD"/>
+      <stop offset="64%" stop-color="#6B98D9"/>
+      <stop offset="88%" stop-color="#39578E"/>
+      <stop offset="100%" stop-color="#1E3056"/>
+    </radialGradient>
+    <radialGradient id="orbCaustic" gradientUnits="userSpaceOnUse" cx="502" cy="558" r="56">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="55%" stop-color="#BAE6FD" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="orbSpec" gradientUnits="userSpaceOnUse" x1="512" y1="426" x2="512" y2="496">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+      <stop offset="65%" stop-color="#E0F2FE" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="orbRing" gradientUnits="userSpaceOnUse" x1="440" y1="430" x2="584" y2="574">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.88"/>
+      <stop offset="50%" stop-color="#93C5FD" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#DBEAFE" stop-opacity="0.82"/>
+    </linearGradient>
+    <radialGradient id="orbHalo" gradientUnits="userSpaceOnUse" cx="512" cy="502" r="116">
+      <stop offset="42%" stop-color="#93C5FD" stop-opacity="0.34"/>
+      <stop offset="76%" stop-color="#3B82F6" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="innerClip">
+      <path d="M 512 218 L 728 282 Q 750 289 750 314 L 750 504 C 750 648, 642 738, 522 794 Q 512 799 502 794 C 382 738, 274 648, 274 504 L 274 314 Q 274 289 296 282 Z"/>
+    </clipPath>
+    <clipPath id="orbClip">
+      <circle cx="512" cy="502" r="80"/>
+    </clipPath>
+    <filter id="shieldDrop" x="-20%" y="-20%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#020617" flood-opacity="0.72"/>
+    </filter>
+    <filter id="rimGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="bladeShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#020617" flood-opacity="0.65"/>
+    </filter>
+    <filter id="orbShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#020617" flood-opacity="0.75"/>
+    </filter>
+    <filter id="softGlint" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="2.8"/>
+    </filter>
+  </defs>
+  <g filter="url(#shieldDrop)">
+    <path d="M 512 170 L 764 244 Q 796 254 796 288 L 796 504 C 796 678, 668 784, 528 848 Q 512 855 496 848 C 356 784, 228 678, 228 504 L 228 288 Q 228 254 260 244 Z" fill="none" stroke="url(#rimGrad)" stroke-width="14" stroke-linejoin="round" opacity="0.45" filter="url(#rimGlow)"/>
+    <path d="M 512 170 L 764 244 Q 796 254 796 288 L 796 504 C 796 678, 668 784, 528 848 Q 512 855 496 848 C 356 784, 228 678, 228 504 L 228 288 Q 228 254 260 244 Z" fill="url(#rimGrad)" stroke="url(#rimOuterStroke)" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M 512 187 L 751 257 Q 780 266 780 297 L 780 504 C 780 667, 659 768, 526 829 Q 512 835 498 829 C 365 768, 244 667, 244 504 L 244 297 Q 244 266 273 257 Z" fill="none" stroke="#0B1224" stroke-opacity="0.28" stroke-width="14" stroke-linejoin="round"/>
+    <path d="M 248 252 L 512 173 L 776 252" fill="none" stroke="url(#rimTopGlow)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 512 204 L 738 270 Q 764 278 764 306 L 764 504 C 764 656, 650 752, 524 810 Q 512 816 500 810 C 374 752, 260 656, 260 504 L 260 306 Q 260 278 286 270 Z" fill="#0C1324" stroke="#E0F2FE" stroke-opacity="0.38" stroke-width="2.5" stroke-linejoin="round"/>
+  </g>
+  <g>
+    <path d="M 512 218 L 728 282 Q 750 289 750 314 L 750 504 C 750 648, 642 738, 522 794 Q 512 799 502 794 C 382 738, 274 648, 274 504 L 274 314 Q 274 289 296 282 Z" fill="url(#plateBase)"/>
+    <g clip-path="url(#innerClip)">
+      <rect x="512" y="200" width="260" height="620" fill="url(#plateRightFacet)"/>
+      <rect x="252" y="200" width="260" height="620" fill="url(#plateLeftFacet)"/>
+      <line x1="512" y1="218" x2="512" y2="798" stroke="#E2E8F0" stroke-opacity="0.16" stroke-width="2"/>
+    </g>
+    <path d="M 512 218 L 728 282 Q 750 289 750 314 L 750 504 C 750 648, 642 738, 522 794 Q 512 799 502 794 C 382 738, 274 648, 274 504 L 274 314 Q 274 289 296 282 Z" fill="none" stroke="url(#plateBevel)" stroke-width="3.5" stroke-linejoin="round"/>
+  </g>
+  <circle cx="512" cy="502" r="202" fill="url(#wellBg)" stroke="#E2E8F0" stroke-opacity="0.14" stroke-width="2.5"/>
+  <g filter="url(#bladeShadow)">
+    <path d="M 556.21 418.00 L 521.85 312.26 A 190.00 190.00 0 0 0 341.58 418.00 Z" fill="url(#bladeMetal)" stroke="url(#bladeRim)" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M 605.55 518.09 L 695.50 452.73 A 190.00 190.00 0 0 0 539.23 313.96 Z" fill="url(#bladeMetal)" stroke="url(#bladeRim)" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M 525.61 595.94 L 615.56 661.29 A 190.00 190.00 0 0 0 699.25 469.79 Z" fill="url(#bladeMetal)" stroke="url(#bladeRim)" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M 426.86 543.97 L 392.50 649.72 A 190.00 190.00 0 0 0 600.50 670.13 Z" fill="url(#bladeMetal)" stroke="url(#bladeRim)" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M 445.77 434.00 L 334.59 434.00 A 190.00 190.00 0 0 0 379.45 638.12 Z" fill="url(#bladeMetal)" stroke="url(#bladeRim)" stroke-width="2.5" stroke-linejoin="round"/>
+  </g>
+  <circle cx="512" cy="502" r="116" fill="url(#orbHalo)"/>
+  <g filter="url(#orbShadow)">
+    <circle cx="512" cy="502" r="88" fill="#0A1020" stroke="#94A3B8" stroke-opacity="0.28" stroke-width="2.5"/>
+    <circle cx="512" cy="502" r="80" fill="url(#orbBody)"/>
+    <g clip-path="url(#orbClip)">
+      <ellipse cx="504" cy="552" rx="56" ry="38" fill="url(#orbCaustic)"/>
+      <ellipse cx="520" cy="460" rx="46" ry="26" transform="rotate(-10 520 460)" fill="url(#orbSpec)"/>
+      <ellipse cx="534" cy="452" rx="18" ry="9" transform="rotate(-16 534 452)" fill="#FFFFFF" opacity="0.82" filter="url(#softGlint)"/>
+    </g>
+    <circle cx="512" cy="502" r="80" fill="none" stroke="url(#orbRing)" stroke-width="3"/>
+  </g>
+</svg>

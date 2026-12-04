@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/icons/lucidio-icon.svg" alt="Lucidio" width="72" height="72" />
+</p>
+
 # Lucidio
 
 The TypeScript 6.0.2 entry point in `src/index.ts` prints `hello world`.
@@ -11,7 +15,7 @@ Use Bun 1.4.4 and Node.js 26.13.1. With nvm, run `nvm use` from the repository r
 
 ## Run the Lucidio app
 
-`bun run app` builds the Lucidio app and starts it with ChatGPT. `bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/browser-capture/lucidio-app-browser-capture.md) describes the app.
+`bun run app` builds the Lucidio app and starts it with ChatGPT. `bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/browser-capture/lucidio-app-browser-capture.md) describes the app. App icons live in [assets/icons](assets/icons/README.md).
 
 The app writes its event log to `event-log.jsonl` in its data folder. On macOS, this is `~/Library/Application Support/Lucidio/event-log.jsonl`.
 

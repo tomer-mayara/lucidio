@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { TestContext } from "node:test";
+import type { NativeImage } from "electron";
 import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
 import { TestSite } from "./test-site/test-site.ts";
@@ -18,7 +19,10 @@ export class VendorWindowHarness {
   /** A page of the test site at the sign-in host. */
   readonly signInPage: URL;
 
-  private constructor(readonly site: TestSite) {
+  private constructor(
+    readonly site: TestSite,
+    icon?: NativeImage,
+  ) {
     this.signInPage = site.page("/other");
     this.signInPage.hostname = "localhost";
     this.window = new VendorWindow({
@@ -26,13 +30,14 @@ export class VendorWindowHarness {
       signInHosts: [this.signInPage.host],
       partition: `vendor-window-test-${randomUUID()}`,
       externalLinks: this.opener,
+      icon,
       log: (message) => this.messages.push(message),
     });
   }
 
   /** Opens the window on the start page. The window closes when the test ends. */
-  static async open(t: TestContext): Promise<VendorWindowHarness> {
-    const harness = new VendorWindowHarness(await TestSite.start());
+  static async open(t: TestContext, icon?: NativeImage): Promise<VendorWindowHarness> {
+    const harness = new VendorWindowHarness(await TestSite.start(), icon);
     t.after(() => harness.close());
     await harness.window.load();
     return harness;

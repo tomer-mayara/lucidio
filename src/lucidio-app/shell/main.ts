@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { app } from "electron";
 import { LocalFileEventLog } from "../audit-log/event-log-local-file.ts";
 import { ChatGptReader } from "../capture/chatgpt/chatgpt-reader.ts";
+import { AppIcon } from "./app-icon.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { LaunchSettings } from "./launch-settings.ts";
 import { NetworkTap } from "./network-tap.ts";
@@ -47,6 +48,10 @@ async function startCapture(vendorWindow: VendorWindow): Promise<void> {
 app
   .whenReady()
   .then(async () => {
+    const appIcon = AppIcon.load(app.getAppPath(), {
+      onError: (message) => console.error(message),
+    });
+    appIcon?.applyToDock(app.dock);
     const vendorWindow = new VendorWindow({
       product: settings.productUrl,
       signInHosts: chatGptSignInHosts,
@@ -54,6 +59,7 @@ app
       // the employee's usual browser. The sign-in state stays after a restart.
       partition: "persist:chatgpt",
       externalLinks: new DefaultBrowser(),
+      icon: appIcon?.image,
       log: settings.development ? (message) => console.error(message) : undefined,
     });
     await vendorWindow.load(() => startCapture(vendorWindow));

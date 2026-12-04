@@ -58,6 +58,18 @@ export class LucidioAppDriver {
     );
   }
 
+  /** The pixel size of the app icon loaded from the running app folder, or undefined when empty. */
+  appIconSize(): Promise<{ width: number; height: number } | undefined> {
+    const fileName = process.platform === "win32" ? "lucidio.ico" : "lucidio-icon-512.png";
+    const relativePath = join("assets", "icons", fileName);
+    return this.application.evaluate(({ app, nativeImage }, iconPath) => {
+      const separator = process.platform === "win32" ? "\\" : "/";
+      const fullPath = `${app.getAppPath()}${separator}${iconPath}`;
+      const image = nativeImage.createFromPath(fullPath);
+      return image.isEmpty() ? undefined : image.getSize();
+    }, relativePath);
+  }
+
   /**
    * Quits the app, and starts it again with the same data folder. The quit is
    * clean: Playwright calls `app.quit()` in the app, and waits until the app
