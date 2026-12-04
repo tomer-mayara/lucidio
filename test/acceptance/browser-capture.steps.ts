@@ -134,11 +134,6 @@ Then("the app shows the start page of the AI product", async function (this: Bro
   assert.equal(await this.runningApp.visibleWindowCount(), 1);
 });
 
-Then("the app has its icon ready", async function (this: BrowserCaptureWorld) {
-  const size = await this.runningApp.appIconSize();
-  assert.ok(size !== undefined && size.width > 0 && size.height > 0, "The app icon did not load");
-});
-
 Then("the AI product shows that the employee is signed in", async function (this: BrowserCaptureWorld) {
   const page = await this.runningApp.startPage();
   assert.equal(await page.getByRole("status").textContent(), TestSite.signedInText);

@@ -2,53 +2,51 @@ import { join } from "node:path";
 import { nativeImage, type NativeImage } from "electron";
 
 /** The dock of the operating system, where present (macOS). */
-export interface DockIconTarget {
+export interface AppDock {
   setIcon(image: NativeImage): void;
 }
 
-export interface AppIconLoadOptions {
-  /** Operating system platform used to choose the icon format. Defaults to the current platform. */
-  readonly platform?: NodeJS.Platform;
-  /** Receives a message when the icon file is missing or cannot be read. */
-  readonly onError?: (message: string) => void;
-}
-
 /**
- * Loads the Lucidio app icon from the application folder and applies it to
- * the operating system dock where supported.
+ * Loads the Lucidio PNG icons from the app folder. Wraps Electron's
+ * `nativeImage` and returns `undefined` when an icon file is missing or cannot
+ * be decoded, so the app still opens.
  */
 export class AppIcon {
-  private static readonly folder = join("assets", "icons");
+  private static readonly windowFile = join("assets", "icons", "lucidio-icon-512.png");
+  private static readonly macDockFile = join("assets", "icons", "lucidio-dock-512.png");
 
   private constructor(
-    /** The absolute path of the loaded icon file. */
-    readonly filePath: string,
-    /** The decoded icon image for Electron window and dock APIs. */
-    readonly image: NativeImage,
+    private readonly appFolder: string,
+    private readonly onError?: (message: string) => void,
   ) {}
 
-  /** The relative path of the runtime icon for `platform`, from the app folder. */
-  static relativePath(platform: NodeJS.Platform = process.platform): string {
-    const fileName = platform === "win32" ? "lucidio.ico" : "lucidio-icon-512.png";
-    return join(AppIcon.folder, fileName);
+  static fromFolder(appFolder: string, onError?: (message: string) => void): AppIcon {
+    return new AppIcon(appFolder, onError);
+  }
+
+  /** The full-bleed PNG icon for the Electron window (Linux and Windows). */
+  windowIcon(): NativeImage | undefined {
+    return this.loadImage(AppIcon.windowFile);
   }
 
   /**
-   * Loads the app icon from `appFolder`. Returns `undefined` when the file is
-   * missing or cannot be decoded as an image.
+   * Sets the macOS Dock icon when the app is not packaged (for example with
+   * `bun run app`). Packaged macOS builds use `lucidio.icns` from the app
+   * bundle instead.
    */
-  static load(appFolder: string, options?: AppIconLoadOptions): AppIcon | undefined {
-    const filePath = join(appFolder, AppIcon.relativePath(options?.platform));
-    const image = nativeImage.createFromPath(filePath);
-    if (image.isEmpty()) {
-      options?.onError?.(`Lucidio could not load its app icon from ${filePath}.`);
-      return undefined;
-    }
-    return new AppIcon(filePath, image);
+  applyDockIcon(dock: AppDock | undefined, isPackaged: boolean): void {
+    if (isPackaged || dock === undefined) return;
+    const image = this.loadImage(AppIcon.macDockFile);
+    if (image !== undefined) dock.setIcon(image);
   }
 
-  /** Applies the icon to the dock when the platform provides one (macOS). */
-  applyToDock(dock: DockIconTarget | undefined): void {
-    dock?.setIcon(this.image);
+  private loadImage(relativePath: string): NativeImage | undefined {
+    const filePath = join(this.appFolder, relativePath);
+    const image = nativeImage.createFromPath(filePath);
+    if (image.isEmpty()) {
+      this.onError?.(`Lucidio could not load its app icon from ${filePath}.`);
+      return undefined;
+    }
+    return image;
   }
 }

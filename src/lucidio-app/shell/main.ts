@@ -48,10 +48,8 @@ async function startCapture(vendorWindow: VendorWindow): Promise<void> {
 app
   .whenReady()
   .then(async () => {
-    const appIcon = AppIcon.load(app.getAppPath(), {
-      onError: (message) => console.error(message),
-    });
-    appIcon?.applyToDock(app.dock);
+    const appIcon = AppIcon.fromFolder(app.getAppPath(), (message) => console.error(message));
+    appIcon.applyDockIcon(app.dock, app.isPackaged);
     const vendorWindow = new VendorWindow({
       product: settings.productUrl,
       signInHosts: chatGptSignInHosts,
@@ -59,7 +57,7 @@ app
       // the employee's usual browser. The sign-in state stays after a restart.
       partition: "persist:chatgpt",
       externalLinks: new DefaultBrowser(),
-      icon: appIcon?.image,
+      icon: appIcon.windowIcon(),
       log: settings.development ? (message) => console.error(message) : undefined,
     });
     await vendorWindow.load(() => startCapture(vendorWindow));

@@ -17,10 +17,10 @@ test("shows the start page of the AI product", async (t) => {
 });
 
 test("opens the window with the Lucidio app icon", async (t) => {
-  const icon = AppIcon.load(RepositoryFolder.path());
+  const icon = AppIcon.fromFolder(RepositoryFolder.path()).windowIcon();
   assert.ok(icon);
 
-  const harness = await VendorWindowHarness.open(t, icon.image);
+  const harness = await VendorWindowHarness.open(t, icon);
 
   assert.equal(harness.currentUrl(), harness.site.url.href);
   assert.equal(harness.window.webContents.getTitle(), TestSite.startPageTitle);

@@ -1,5 +1,5 @@
 <p align="left">
-  <img src="assets/icons/lucidio-icon.svg" alt="Lucidio" width="72" height="72" />
+  <img src="assets/icons/lucidio-icon-512.png" alt="Lucidio" width="72" height="72" />
 </p>
 
 # Lucidio

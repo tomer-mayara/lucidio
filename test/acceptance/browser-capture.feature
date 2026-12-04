@@ -17,7 +17,6 @@ Feature: Browser capture in the Lucidio app
   Scenario: The app opens the AI product
     When the employee starts the Lucidio app
     Then the app shows the start page of the AI product
-    And the app has its icon ready
 
   Scenario: The app keeps the sign-in state after a restart
     Given the employee signed in to the AI product in the Lucidio app

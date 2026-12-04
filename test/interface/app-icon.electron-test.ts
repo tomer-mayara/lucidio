@@ -1,58 +1,63 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import { test } from "node:test";
 import type { NativeImage } from "electron";
-import { AppIcon, type DockIconTarget } from "../../src/lucidio-app/shell/app-icon.ts";
+import { AppIcon, type AppDock } from "../../src/lucidio-app/shell/app-icon.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 
-test("chooses the Windows ICO icon on win32 and the PNG icon on other platforms", () => {
-  assert.equal(AppIcon.relativePath("win32"), join("assets", "icons", "lucidio.ico"));
-  assert.equal(AppIcon.relativePath("darwin"), join("assets", "icons", "lucidio-icon-512.png"));
-  assert.equal(AppIcon.relativePath("linux"), join("assets", "icons", "lucidio-icon-512.png"));
-});
+class RecordingDock implements AppDock {
+  readonly icons: NativeImage[] = [];
 
-test("loads the Lucidio app icon from the repository folder", () => {
+  setIcon(image: NativeImage): void {
+    this.icons.push(image);
+  }
+}
+
+test("loads the full-bleed window icon from the repository folder", () => {
   const errors: string[] = [];
-  const icon = AppIcon.load(RepositoryFolder.path(), {
-    platform: "linux",
-    onError: (message) => errors.push(message),
-  });
+  const icon = AppIcon.fromFolder(RepositoryFolder.path(), (message) => errors.push(message)).windowIcon();
 
-  assert.ok(icon, "AppIcon.load should return the icon");
+  assert.ok(icon, "windowIcon() should return a decoded image");
   assert.deepEqual(errors, []);
-  assert.equal(icon.filePath, RepositoryFolder.path("assets", "icons", "lucidio-icon-512.png"));
-  assert.equal(icon.image.isEmpty(), false);
-  assert.deepEqual(icon.image.getSize(), { width: 512, height: 512 });
+  assert.equal(icon.isEmpty(), false);
+  assert.deepEqual(icon.getSize(), { width: 512, height: 512 });
 });
 
-test("reports an error and returns undefined when the icon file is missing", (t) => {
-  const emptyFolder = TemporaryFolder.create(t);
+test("applies the padded Dock icon when the app is not packaged and a dock is present", () => {
   const errors: string[] = [];
+  const dock = new RecordingDock();
 
-  const icon = AppIcon.load(emptyFolder, {
-    platform: "linux",
-    onError: (message) => errors.push(message),
-  });
+  AppIcon.fromFolder(RepositoryFolder.path(), (message) => errors.push(message)).applyDockIcon(dock, false);
 
-  assert.equal(icon, undefined);
-  assert.equal(errors.length, 1);
-  assert.match(errors[0] ?? "", /lucidio-icon-512\.png/);
+  assert.deepEqual(errors, []);
+  assert.equal(dock.icons.length, 1);
+  assert.equal(dock.icons[0]?.isEmpty(), false);
+  assert.deepEqual(dock.icons[0]?.getSize(), { width: 512, height: 512 });
 });
 
-test("applies the icon to a dock when one is present, and ignores an absent dock", () => {
-  const icon = AppIcon.load(RepositoryFolder.path(), { platform: "linux" });
-  assert.ok(icon);
+test("does not override the Dock icon when the app is packaged or has no dock", () => {
+  const errors: string[] = [];
+  const dock = new RecordingDock();
+  const appIcon = AppIcon.fromFolder(RepositoryFolder.path(), (message) => errors.push(message));
 
-  const applied: NativeImage[] = [];
-  const dock: DockIconTarget = {
-    setIcon(image) {
-      applied.push(image);
-    },
-  };
+  appIcon.applyDockIcon(dock, true);
+  appIcon.applyDockIcon(undefined, false);
 
-  icon.applyToDock(dock);
-  icon.applyToDock(undefined);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(dock.icons, []);
+});
 
-  assert.deepEqual(applied, [icon.image]);
+test("reports an error and falls back cleanly when icon files are missing", (t) => {
+  const errors: string[] = [];
+  const dock = new RecordingDock();
+  const appIcon = AppIcon.fromFolder(TemporaryFolder.create(t), (message) => errors.push(message));
+
+  const windowImage = appIcon.windowIcon();
+  appIcon.applyDockIcon(dock, false);
+
+  assert.equal(windowImage, undefined);
+  assert.deepEqual(dock.icons, []);
+  assert.equal(errors.length, 2);
+  assert.match(errors[0] ?? "", /lucidio-icon-512\.png/);
+  assert.match(errors[1] ?? "", /lucidio-dock-512\.png/);
 });
