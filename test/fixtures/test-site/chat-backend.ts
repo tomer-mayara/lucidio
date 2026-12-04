@@ -25,6 +25,8 @@ export interface AnswerOptions {
    * before the first text of the answer.
    */
   readonly tool?: ToolUse;
+  /** When given, the AI product shows this scratch pad before the first text of the answer. */
+  readonly scratchPad?: ScratchPad;
 }
 
 /** A tool that the AI product calls, and the output that the tool gives. */
@@ -32,6 +34,22 @@ export interface ToolUse {
   /** The name of the tool, for example "web.run". */
   readonly tool: string;
   readonly output: string;
+}
+
+/** What the page shows while the AI product works on an answer. */
+export interface ScratchPad {
+  /** The note before the work, for example "I'll use the writing skill to draft the story." */
+  readonly note: string;
+  /** The final summary of the one thought of the work. */
+  readonly thought: string;
+  /** How long the work took, for example "Worked for 27s". */
+  readonly recap: string;
+}
+
+/** A message of an answer stream, and the events that change it after the event that adds it. */
+interface MessageWithChanges {
+  readonly message: Readonly<Record<string, unknown>>;
+  readonly changes?: readonly object[];
 }
 
 /**
@@ -65,6 +83,8 @@ interface AnswerEvents {
  * - An answer can start with a tool use, as in
  *   conversation-web-search.response.sse: a tool call, the tool response
  *   and a thought. Its text can have citation markers: see `citation()`.
+ * - An answer can start with a scratch pad, as in
+ *   conversation-handoff-stopped.frames.json: a note, a thought and a recap.
  * - `POST /backend-api/stop_conversation` names a conversation. The backend
  *   sends no more text of the answer of that conversation. After a
  *   hand-off, it sends the last item of a stopped answer, as in
@@ -144,7 +164,7 @@ export class ChatBackend {
    * sent.
    */
   answer(text: string, options: AnswerOptions = {}): Promise<string> {
-    return this.sendAnswer(ChatBackend.thirds(text), options.rest ?? Promise.resolve(), options.tool);
+    return this.sendAnswer(ChatBackend.thirds(text), options.rest ?? Promise.resolve(), options);
   }
 
   /**
@@ -160,13 +180,13 @@ export class ChatBackend {
   }
 
   /**
-   * Sends the answer to the next prompt, with the tool use first, if there
-   * is one. After its first text, it waits for `rest`, or for the stop of
-   * the employee.
+   * Sends the answer to the next prompt, with the tool use and the scratch
+   * pad of `options` first. After its first text, it waits for `rest`, or for
+   * the stop of the employee.
    */
-  private async sendAnswer(text: AnswerText, rest: Promise<void>, tool?: ToolUse): Promise<string> {
+  private async sendAnswer(text: AnswerText, rest: Promise<void>, options: AnswerOptions = {}): Promise<string> {
     const prompt = await Poll.until("prompt that the AI product received", () => this.waiting.shift());
-    const answer = ChatBackend.answerEvents(prompt, text, tool);
+    const answer = ChatBackend.answerEvents(prompt, text, options);
     const stop = Promise.withResolvers<void>();
     this.stops.set(prompt.conversationId, stop);
     const stopped = Promise.race([stop.promise.then(() => true), rest.then(() => false)]);
@@ -307,21 +327,27 @@ export class ChatBackend {
    * text of the answer. The text comes in three pieces, as ChatGPT sends a
    * longer answer: in a patch list, in an append that names its path, and in
    * the short form `{"v": "text"}`, which repeats the path and the op of the
-   * event before it. With a tool use, the messages of the tool use come
+   * event before it. With a tool use or a scratch pad, their messages come
    * before the answer message.
    */
-  private static answerEvents(prompt: WaitingPrompt, [first, second, third]: AnswerText, tool?: ToolUse): AnswerEvents {
+  private static answerEvents(prompt: WaitingPrompt, [first, second, third]: AnswerText, { tool, scratchPad }: AnswerOptions): AnswerEvents {
     const conversation_id = prompt.conversationId;
     const answerId = randomUUID();
-    const messages = [
-      ChatBackend.message(randomUUID(), "system", null, "finished_successfully"),
+    const messages: MessageWithChanges[] = [
+      { message: ChatBackend.message(randomUUID(), "system", null, "finished_successfully") },
       ...(tool === undefined ? [] : ChatBackend.toolMessages(tool)),
-      ChatBackend.message(answerId, "assistant", "final", "in_progress"),
+      ...(scratchPad === undefined ? [] : ChatBackend.scratchPadMessages(scratchPad)),
+      { message: ChatBackend.message(answerId, "assistant", "final", "in_progress") },
     ];
-    // The first event that adds a message names the path and the op. The next ones repeat them.
-    const adds = messages.map((message, c) =>
-      ChatGptStreamEvents.delta({ ...(c === 0 ? { p: "", o: "add" } : {}), v: { message, conversation_id, error: null }, c }),
-    );
+    // The first event that adds a message names the path and the op, and so does an event that adds a message after a change.
+    // The other events that add a message repeat them.
+    const adds: string[] = [];
+    let named = true;
+    for (const [c, { message, changes = [] }] of messages.entries()) {
+      adds.push(ChatGptStreamEvents.delta({ ...(named ? { p: "", o: "add" } : {}), v: { message, conversation_id, error: null }, c }));
+      adds.push(...changes.map((change) => ChatGptStreamEvents.delta(change)));
+      named = changes.length > 0;
+    }
     const append = (part: string) => ({ p: "/message/content/parts/0", o: "append", v: part });
     const marker = { type: "message_marker", conversation_id, message_id: answerId };
     const start = [
@@ -370,13 +396,44 @@ export class ChatBackend {
    * message to the tool with no text; the tool response, a message of the
    * tool with its output; and a thought about the output.
    */
-  private static toolMessages({ tool, output }: ToolUse): Readonly<Record<string, unknown>>[] {
+  private static toolMessages({ tool, output }: ToolUse): MessageWithChanges[] {
     const finished = (role: string) => ChatBackend.message(randomUUID(), role, null, "finished_successfully");
     const thought = { summary: "Reading the tool output", content: "The tool gave its output.", chunks: [], finished: true };
     return [
       { ...finished("assistant"), recipient: tool },
       { ...finished("tool"), author: { role: "tool", name: tool, metadata: {} }, content: { content_type: "text", parts: [output] } },
       { ...finished("assistant"), content: { content_type: "thoughts", thoughts: [thought] } },
+    ].map((message) => ({ message }));
+  }
+
+  /**
+   * The messages of a scratch pad, in the form of
+   * conversation-handoff-stopped.frames.json. The note is an assistant
+   * message on the commentary channel. Its text comes in three pieces, as the
+   * text of an answer, and then its status changes to finished. The thought
+   * first has a draft summary and is not finished. Then a patch gives it its
+   * final summary and finishes it, and the status of its message changes to
+   * finished. The recap comes last.
+   */
+  private static scratchPadMessages({ note, thought, recap }: ScratchPad): MessageWithChanges[] {
+    const [start, middle, end] = ChatBackend.thirds(note);
+    const assistant = (channel: string | null, status: string, content: object) => ({
+      ...ChatBackend.message(randomUUID(), "assistant", channel, status),
+      content,
+    });
+    const finished = { p: "/message/status", o: "replace", v: "finished_successfully" };
+    const draft = { summary: "Thinking", content: "Thinking", chunks: [], finished: false };
+    const replace = (field: string, value: unknown) => ({ p: `/message/content/thoughts/0/${field}`, o: "replace", v: value });
+    return [
+      {
+        message: assistant("commentary", "in_progress", { content_type: "text", parts: [start] }),
+        changes: [{ p: "/message/content/parts/0", o: "append", v: middle }, { v: end }, finished],
+      },
+      {
+        message: assistant(null, "in_progress", { content_type: "thoughts", thoughts: [draft] }),
+        changes: [{ p: "", o: "patch", v: [replace("summary", thought), replace("content", thought), replace("finished", true)] }, finished],
+      },
+      { message: assistant(null, "finished_successfully", { content_type: "reasoning_recap", content: recap }) },
     ];
   }
 

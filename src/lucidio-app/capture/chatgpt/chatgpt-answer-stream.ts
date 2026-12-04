@@ -1,10 +1,12 @@
 import { JsonObject } from "../json-object.ts";
+import { ScratchPadMessage } from "./chatgpt-scratch-pad.ts";
 import { ChatGptSearch } from "./chatgpt-search.ts";
 
 /** A message of an answer stream: its text so far, its status, and whether ChatGPT interrupted it. */
 class StreamMessage {
   private stopped = false;
-  private closed = false;
+  /** True when the stream added a message after this one. */
+  private followed = false;
   /** The metadata of the message, from the event that added it and from each later append, in their order. */
   private readonly metadata: JsonObject[] = [];
 
@@ -49,7 +51,12 @@ class StreamMessage {
    * An event changes only the message that the stream added last.
    */
   get finished(): boolean {
-    return this.closed || this.status?.startsWith("finished_") === true;
+    return this.followed || this.status?.startsWith("finished_") === true;
+  }
+
+  /** True when the stream added a message after this one. Then no event changes this message. */
+  get closed(): boolean {
+    return this.followed;
   }
 
   append(text: string): void {
@@ -63,7 +70,7 @@ class StreamMessage {
 
   /** The stream added a message after this one. */
   close(): void {
-    this.closed = true;
+    this.followed = true;
   }
 
   /** Takes metadata that the stream appends to the message. */
@@ -130,7 +137,8 @@ export class ToolMessage {
  * The state of one answer stream of ChatGPT, from the data of its events.
  * The section "How to read an answer stream" of test/fixtures/chatgpt/README.md
  * gives the rules. Other messages, for example tool messages, do not change
- * the answer. The stream keeps its tool messages in their order.
+ * the answer. The stream keeps its tool messages, and the messages of its
+ * scratch pad, in their order.
  *
  * After a hand-off, the rest of the stream comes as the stream items of a
  * WebSocket topic. The section "The answer hand-off" of the README gives the
@@ -147,6 +155,9 @@ export class ChatGptAnswerStream {
   private last: StreamMessage | undefined;
   private answer: StreamMessage | undefined;
   private readonly tools: ToolMessage[] = [];
+  private readonly scratchPadMessages: ScratchPadMessage[] = [];
+  /** The scratch-pad message of the message that the stream added last, if that message is in the scratch pad. */
+  private lastScratchPad: ScratchPadMessage | undefined;
   private ended = false;
   /**
    * The path and the op of the last delta event. In delta encoding v1, an
@@ -178,6 +189,11 @@ export class ChatGptAnswerStream {
   /** The tool calls and the tool responses of the stream, in their order. */
   get toolMessages(): readonly ToolMessage[] {
     return this.tools;
+  }
+
+  /** The messages of the scratch pad that the page shows while the model works, in their order. */
+  get scratchPad(): readonly ScratchPadMessage[] {
+    return this.scratchPadMessages;
   }
 
   /** True when the AI product finished the answer. */
@@ -237,15 +253,18 @@ export class ChatGptAnswerStream {
     if (this.answer === undefined && message.isAnswer) this.answer = message;
     const tool = ToolMessage.of(fields, message);
     if (tool !== undefined) this.tools.push(tool);
+    this.lastScratchPad = ScratchPadMessage.of(fields, message);
+    if (this.lastScratchPad !== undefined) this.scratchPadMessages.push(this.lastScratchPad);
   }
 
   /**
-   * A change of the message that the stream added last. Only three changes
-   * have an effect: an append to the text, an append to the metadata, and a
-   * new status.
+   * A change of the message that the stream added last. Only four changes
+   * have an effect: an append to the text, an append to the metadata, a new
+   * status, and a change of the thoughts of a thoughts message.
    */
   private change(path: string | undefined, op: string | undefined, value: unknown): void {
     if (op === "replace" && path === ChatGptAnswerStream.statusPath && typeof value === "string") this.last?.replaceStatus(value);
+    this.lastScratchPad?.change(path, op, value);
     if (op !== "append" || path === undefined) return;
     if (ChatGptAnswerStream.textPaths.has(path) && typeof value === "string") this.last?.append(value);
     if (path === ChatGptAnswerStream.metadataPath) this.last?.appendMetadata(JsonObject.from(value));

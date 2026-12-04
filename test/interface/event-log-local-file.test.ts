@@ -29,10 +29,11 @@ const records: readonly CaptureRecord[] = [
   { ...base, time: "2026-12-01T14:05:14.270Z", seq: 3, type: "response", threadId, text: "Zwölf € — 12 rows.\n😀", complete: true },
   { ...base, time: "2026-12-01T14:05:15.000Z", seq: 4, type: "tool-call", threadId, tool: "web.run", input: "weather Paris" },
   { ...base, time: "2026-12-01T14:05:16.000Z", seq: 5, type: "tool-response", threadId, tool: "web.run", output: "Paris: cloudy" },
-  { ...base, time: "2026-12-01T14:04:51.884Z", seq: 6, type: "file-upload", fileId: "file-AbC123", name: "expenses.csv", sizeBytes: 2048, mediaType: "text/csv" },
-  { ...base, time: "2026-12-01T14:07:30.016Z", seq: 7, type: "error", threadId, category: "auth", endpoint, httpStatus: 401 },
-  { ...base, time: "2026-12-01T14:07:31.016Z", seq: 8, type: "error", category: "network", endpoint, detail: "net::ERR_CONNECTION_RESET" },
-  { ...base, time: "2026-12-01T14:09:15.402Z", seq: 9, type: "gap", reason: "unreadable-request", message: "The body has no messages[0].content.parts.", threadId, endpoint },
+  { ...base, time: "2026-12-01T14:05:16.512Z", seq: 6, type: "thinking", threadId, kind: "thought", text: "Searched for the weather in Paris" },
+  { ...base, time: "2026-12-01T14:04:51.884Z", seq: 7, type: "file-upload", fileId: "file-AbC123", name: "expenses.csv", sizeBytes: 2048, mediaType: "text/csv" },
+  { ...base, time: "2026-12-01T14:07:30.016Z", seq: 8, type: "error", threadId, category: "auth", endpoint, httpStatus: 401 },
+  { ...base, time: "2026-12-01T14:07:31.016Z", seq: 9, type: "error", category: "network", endpoint, detail: "net::ERR_CONNECTION_RESET" },
+  { ...base, time: "2026-12-01T14:09:15.402Z", seq: 10, type: "gap", reason: "unreadable-request", message: "The body has no messages[0].content.parts.", threadId, endpoint },
 ];
 
 test("writes each record as one line of JSON that matches the JSON Schema of the contract", (t) => {
@@ -91,6 +92,14 @@ test("the JSON Schema refuses a null value, a field that the contract does not h
   assert.notEqual(schema.errors({ ...prompt, time: "2026-12-01T14:05:12Z" }), undefined);
 });
 
+test("the JSON Schema refuses a thinking line with an empty text or with another kind", () => {
+  const thinking = records.find((record) => record.type === "thinking");
+  assert.ok(thinking, "The test has no thinking line");
+
+  assert.notEqual(schema.errors({ ...thinking, text: "" }), undefined);
+  assert.notEqual(schema.errors({ ...thinking, kind: "reasoning" }), undefined);
+});
+
 test("each JSON example of the log structure matches the JSON Schema", () => {
   const document = readFileSync(RepositoryFolder.path("docs", "spec", "log-structure.md"), "utf8");
   const blocks = [...document.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((match) => match[1] ?? "");
@@ -104,6 +113,6 @@ test("each JSON example of the log structure matches the JSON Schema", () => {
   }
   assert.deepEqual(
     [...types].sort(),
-    ["attachment", "error", "file-upload", "gap", "prompt", "response", "tool-call", "tool-response"],
+    ["attachment", "error", "file-upload", "gap", "prompt", "response", "thinking", "tool-call", "tool-response"],
   );
 });

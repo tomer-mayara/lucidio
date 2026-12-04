@@ -15,6 +15,7 @@ This document tells you how to read the event log of the Lucidio app. The app ru
   - [response](#response)
   - [tool-call](#tool-call)
   - [tool-response](#tool-response)
+  - [thinking](#thinking)
   - [file-upload](#file-upload)
   - [error](#error)
   - [gap](#gap)
@@ -53,7 +54,7 @@ A later version of the app can also send the lines to your log tools through Ope
 | `seq` | number | Always | Goes up by one for each event, in the order of the events. It starts at 1 when the app starts. Use it to order lines that have the same time. |
 | `product` | string | Always | The AI product. Now always `"chatgpt"`. |
 | `user` | string | Always | The email of the employee's account in the AI product. For an action of the AI agent, it is the employee whose agent did the action. The value is `"unknown"` when the app does not know the email yet. |
-| `type` | string | Always | The line type: `prompt`, `attachment`, `response`, `tool-call`, `tool-response`, `file-upload`, `error` or `gap`. |
+| `type` | string | Always | The line type: `prompt`, `attachment`, `response`, `tool-call`, `tool-response`, `thinking`, `file-upload`, `error` or `gap`. |
 | `threadId` | string | Each type says | The AI product's ID of the conversation. |
 
 The thread ID has one special form. A new conversation gets its ID from the AI product. If its first request ends before that, the thread ID is `new:` and the ID of the prompt's message. Example: `"new:22222222-2222-4222-8222-222222222201"`. The prompt line and the error line of that request then have the same thread ID.
@@ -138,6 +139,22 @@ A tool gives its result to the AI agent. The time is when the result came. One t
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
+```
+
+### thinking
+
+One entry of the scratch pad that the AI product shows while it works on an answer: a short note before the work, the summary of a step of the work, or how long the work took. The app records only what the page shows. It never records the model's hidden reasoning. The time is when the entry came. In a conversation, the thinking lines come after the prompt line and before the response line.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `threadId` | string | Always | The conversation. |
+| `kind` | string | Always | `note`: a short note before the work. `thought`: the summary of one finished step. `recap`: how long the work took. |
+| `text` | string | Always | The text that the page shows. |
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:03:08.512Z","seq":10,"product":"chatgpt","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"note","text":"I'll search the web for today's weather in Paris."}
+{"formatVersion":1,"time":"2026-12-01T14:03:09.020Z","seq":11,"product":"chatgpt","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"thought","text":"Searched for the weather in Paris"}
+{"formatVersion":1,"time":"2026-12-01T14:03:11.004Z","seq":14,"product":"chatgpt","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"recap","text":"Worked for 4s"}
 ```
 
 ### file-upload
@@ -244,7 +261,7 @@ The app never copies:
 - The app reads only ChatGPT, in its Chat mode.
 - `user` is the email of the ChatGPT account. A personal account and a company account with the same email look the same.
 - The app sees a tool call only when the AI product shows it in its answer. ChatGPT does not send the input of its web search.
-- The log does not record the model's hidden reasoning. ChatGPT sends it, but it is not the answer.
+- The log does not record the model's hidden reasoning. It records only the scratch pad that the page shows, as thinking lines.
 - The log has no fingerprint (hash) of a file's content.
 - The `time` comes from the laptop's clock. If that clock is wrong, all times on that laptop are wrong by the same amount.
 

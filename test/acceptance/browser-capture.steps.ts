@@ -159,7 +159,7 @@ Given("the AI product sends its answers through a WebSocket, after a hand-off", 
   this.sendAnswers("handoff");
 });
 
-When("the employee sends the prompt {string}", async function (this: BrowserCaptureWorld, prompt: string) {
+When("the employee sends/sent the prompt {string}", async function (this: BrowserCaptureWorld, prompt: string) {
   await this.sendPrompt(prompt);
 });
 
@@ -235,6 +235,10 @@ Then("the three lines have the same thread ID", function (this: BrowserCaptureWo
 
 Then("the four lines have the same thread ID", function (this: BrowserCaptureWorld) {
   this.checkSameThread(4);
+});
+
+Then("the five lines have the same thread ID", function (this: BrowserCaptureWorld) {
+  this.checkSameThread(5);
 });
 
 Then("both lines name the user {string}", function (this: BrowserCaptureWorld, email: string) {

@@ -72,6 +72,21 @@ interface ToolResponseRecord extends RecordBase {
   readonly output?: string;
 }
 
+/**
+ * What an entry of the scratch pad is: a short note before the work, the
+ * summary of one step of the work, or how long the work took.
+ */
+export type ThinkingKind = "note" | "thought" | "recap";
+
+/** One entry of the scratch pad that the page shows while the AI product works. It is never hidden reasoning. */
+interface ThinkingRecord extends RecordBase {
+  readonly type: "thinking";
+  readonly threadId: string;
+  readonly kind: ThinkingKind;
+  /** The text that the page shows. It has one character or more. */
+  readonly text: string;
+}
+
 /** A file that went to the AI product. */
 interface FileUploadRecord extends RecordBase {
   readonly type: "file-upload";
@@ -111,6 +126,7 @@ export type CaptureRecord =
   | ResponseRecord
   | ToolCallRecord
   | ToolResponseRecord
+  | ThinkingRecord
   | FileUploadRecord
   | ErrorRecord
   | GapRecord;

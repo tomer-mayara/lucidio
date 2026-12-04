@@ -1,9 +1,10 @@
-import type { CaptureRecord, RecordBase, RecordSink } from "../../audit-log/capture-record.ts";
+import type { CaptureRecord, RecordBase, RecordSink, ThinkingKind } from "../../audit-log/capture-record.ts";
 import { EventStreamParser } from "../event-stream-parser.ts";
 import { JsonObject } from "../json-object.ts";
 import type { NetworkEvent, NetworkReader, RequestSent } from "../network-event.ts";
 import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
+import type { ScratchPadEntry } from "./chatgpt-scratch-pad.ts";
 
 /** Gives each line its time, seq and user when its event occurs, and writes the lines. */
 class LineWriter {
@@ -141,6 +142,63 @@ class ToolLines {
   }
 }
 
+/** A thinking line that has its stamp and its text, and waits for the thread ID. */
+interface WaitingThinkingLine {
+  readonly stamp: RecordBase;
+  readonly kind: ThinkingKind;
+  readonly text: string;
+}
+
+/**
+ * The thinking lines of one answer stream: one line for each entry of the
+ * scratch pad that has text. A line has the time of the event in which its
+ * entry came. Patches change the entries while the model works. Thus the
+ * lines of a message wait until the message ends: when the stream adds the
+ * next message, or when the answer ends. Then each entry of the message
+ * takes its seq, in the order of the entries, with the text that it has
+ * then. An entry that a patch removed before the end takes no seq. As the
+ * prompt line, the lines wait for the thread ID.
+ *
+ * A message can end when the stream adds the next message, and the next
+ * message can take its seq in the same event. Thus `update()` must come
+ * before the stamps of the other lines of the event.
+ */
+class ThinkingLines {
+  /** The time of the event in which each entry came. */
+  private readonly times = new WeakMap<ScratchPadEntry, string>();
+  /** The number of messages of the scratch pad whose entries took their seq. */
+  private ended = 0;
+  private waiting: WaitingThinkingLine[] = [];
+
+  constructor(
+    private readonly stream: ChatGptAnswerStream,
+    private readonly lines: LineWriter,
+  ) {}
+
+  /**
+   * After an event at `time`: keeps the time of each entry that came in the
+   * event, and stamps the lines of each message that ended. When the answer
+   * has ended, each message has ended.
+   */
+  update(time: string, answerEnded: boolean): void {
+    for (const message of this.stream.scratchPad.slice(this.ended)) {
+      const ended = message.ended || answerEnded;
+      for (const entry of message.entries) {
+        const came = this.times.get(entry) ?? time;
+        this.times.set(entry, came);
+        if (ended && entry.text !== "") this.waiting.push({ stamp: this.lines.stamp(came), kind: entry.kind, text: entry.text });
+      }
+      if (ended) this.ended += 1;
+    }
+  }
+
+  /** Writes the lines that have their stamps, in the thread `threadId`. */
+  write(threadId: string): void {
+    for (const { stamp, kind, text } of this.waiting) this.lines.write({ ...stamp, type: "thinking", threadId, kind, text });
+    this.waiting = [];
+  }
+}
+
 /**
  * `POST /backend-api/f/conversation`: the prompt, and its streamed answer.
  * The thread ID is the conversation ID of the request. A new conversation
@@ -157,8 +215,8 @@ class ToolLines {
  * message came, there is no response line.
  *
  * Each tool call and each tool response of the stream gives a tool line
- * (see `ToolLines`). As the prompt line, the tool lines wait for the thread
- * ID.
+ * (see `ToolLines`). Each entry of the scratch pad gives a thinking line (see
+ * `ThinkingLines`). As the prompt line, these lines wait for the thread ID.
  *
  * The exchange stays the latest answer of its thread until a new answer of
  * the thread replaces it. Thus a stop request finds it, also after the
@@ -179,6 +237,7 @@ class ConversationExchange implements Exchange {
   /** True when the exchange wrote the user-stopped error line of its answer. */
   private stopWritten = false;
   private readonly tools: ToolLines;
+  private readonly thinking: ThinkingLines;
 
   constructor(
     private readonly request: ConversationRequest,
@@ -188,6 +247,7 @@ class ConversationExchange implements Exchange {
     private readonly answers: LatestAnswers,
   ) {
     this.tools = new ToolLines(this.stream, lines);
+    this.thinking = new ThinkingLines(this.stream, lines);
     if (request.conversationId !== undefined) this.writePrompt(request.conversationId);
   }
 
@@ -242,6 +302,7 @@ class ConversationExchange implements Exchange {
       this.handedOff = true;
       this.topics.add(topic, this);
     }
+    this.thinking.update(time, this.ending !== undefined);
     this.tools.stamp(time);
     const text = this.stream.answerText;
     if (this.answerStamp === undefined && text !== undefined && text !== "") this.answerStamp = this.lines.stamp(time);
@@ -268,6 +329,7 @@ class ConversationExchange implements Exchange {
   private endAnswer(time: string): void {
     if (this.ending !== undefined) return;
     this.ending = this.stream.complete ? "complete" : "incomplete";
+    this.thinking.update(time, true);
     if (this.answerStamp === undefined && this.stream.answerText !== undefined) this.answerStamp = this.lines.stamp(time);
     this.writeLines();
   }
@@ -288,13 +350,15 @@ class ConversationExchange implements Exchange {
   }
 
   /**
-   * Writes the lines that are ready, when the thread ID is known: the tool
-   * lines, and then the response line, once, when the answer has ended. The
-   * text of the response line has ChatGPT's markers in a readable form.
+   * Writes the lines that are ready, when the thread ID is known: the
+   * thinking lines, the tool lines, and then the response line, once, when
+   * the answer has ended. The text of the response line has ChatGPT's
+   * markers in a readable form.
    */
   private writeLines(): void {
     const { threadId } = this;
     if (threadId === undefined) return;
+    this.thinking.write(threadId);
     this.tools.write(threadId, this.ending !== undefined);
     const text = this.stream.answerText;
     if (this.responseWritten || this.ending === undefined || text === undefined || this.answerStamp === undefined) return;
@@ -378,12 +442,12 @@ class AnswerTopics {
 
 /**
  * Changes the network events of ChatGPT's Chat mode into prompt, response,
- * tool-call, tool-response and error lines. It reads three requests of the
- * AI product: the conversation request, the stop request and the account
- * request. It also reads the frames of the WebSockets to the host of the AI
- * product and its subdomains, for the answers after a hand-off. Each line
- * names the email of the account, or "unknown" until the account request
- * gives it.
+ * tool-call, tool-response, thinking and error lines. It reads three
+ * requests of the AI product: the conversation request, the stop request and
+ * the account request. It also reads the frames of the WebSockets to the
+ * host of the AI product and its subdomains, for the answers after a
+ * hand-off. Each line names the email of the account, or "unknown" until the
+ * account request gives it.
  */
 export class ChatGptReader implements NetworkReader {
   private readonly conversationUrl: string;
