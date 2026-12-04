@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { BaseWindow, session, WebContentsView, type Session, type WebContents } from "electron";
+import { BaseWindow, session, WebContentsView, type NativeImage, type Session, type WebContents } from "electron";
 import { WebAddress } from "./web-address.ts";
 
 /** Opens a link outside the app, in the employee's default browser. */
@@ -16,6 +16,8 @@ export interface VendorWindowOptions {
   readonly partition: string;
   /** Opens the links that the window keeps out of the app. */
   readonly externalLinks: ExternalLinkOpener;
+  /** The app icon for the window on Linux and Windows. */
+  readonly icon?: NativeImage;
   /** In development, receives a message for each link that the window keeps out of the app. */
   readonly log?: (message: string) => void;
 }
@@ -67,7 +69,12 @@ export class VendorWindow {
     contents.on("will-navigate", (navigation) => this.checkNavigation(navigation));
     contents.on("will-redirect", (navigation) => this.checkNavigation(navigation));
 
-    this.window = new BaseWindow({ width: 1280, height: 860, title: "Lucidio" });
+    this.window = new BaseWindow({
+      width: 1280,
+      height: 860,
+      title: "Lucidio",
+      ...(options.icon === undefined ? {} : { icon: options.icon }),
+    });
     this.window.contentView.addChildView(this.view);
     this.fitViewToWindow();
     this.window.on("resize", () => this.fitViewToWindow());
