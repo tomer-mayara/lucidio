@@ -20,8 +20,8 @@ When("the AI product calls the tool {string}", function (this: ToolCallWorld, to
   this.calledTool = tool;
 });
 
-When("the tool responds {string}", function (this: ToolCallWorld, output: string) {
-  this.toolOutput = output;
+When("the tool responds {string} with a citation of {string}", function (this: ToolCallWorld, output: string, reference: string) {
+  this.toolOutput = `${output} ${ChatBackend.citation(reference)}`;
 });
 
 When(

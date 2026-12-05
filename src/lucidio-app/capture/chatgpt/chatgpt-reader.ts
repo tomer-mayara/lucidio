@@ -132,9 +132,14 @@ class ToolLines {
     }
   }
 
-  /** The line of a tool message. The text of the message is the input of a tool call, or the output of a tool response. */
+  /**
+   * The line of a tool message. The text of the message, with ChatGPT's
+   * markers in a readable form, is the input of a tool call, or the output of
+   * a tool response.
+   */
   private static line(stamp: RecordBase, threadId: string, message: ToolMessage): CaptureRecord {
-    const { tool, text } = message;
+    const { tool } = message;
+    const text = ChatGptMarkers.readable(message.text);
     if (message.type === "tool-call") return { ...stamp, type: "tool-call", threadId, tool, ...(text === "" ? {} : { input: text }) };
     return { ...stamp, type: "tool-response", threadId, tool, ...(text === "" ? {} : { output: text }) };
   }

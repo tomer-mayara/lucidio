@@ -608,16 +608,29 @@ test("after a hand-off, the done message of the topic with no message_stream_com
   assert.deepEqual(harness.sink.types(), ["prompt", "thinking", "response"]);
 });
 
-test("the response line has ChatGPT's markers in a readable form, also a marker that comes in two pieces, and a tool line keeps them as they are", () => {
+test("the response line, the output of a tool response and the input of a tool call have ChatGPT's markers in a readable form, also a marker that comes in two pieces", () => {
   const harness = new ChatGptReaderHarness();
   harness.sendPrompt("r1", followUp);
   harness.feed.response("r1");
-  const output = { author: { role: "tool", name: "web.run" }, recipient: "all", status: "finished_successfully", content: { content_type: "text", parts: ["Cloudy \ue200cite\ue202turn0search1\ue201"] } };
+  const call = { author: { role: "assistant" }, recipient: "api_tool", status: "finished_successfully", content: { content_type: "text", parts: ["Read \ue200filecite\ue202turn0file0\ue201"] } };
+  const output = { author: { role: "tool", name: "api_tool" }, recipient: "all", status: "in_progress", content: { content_type: "text", parts: ["Minutes: \ue200filecite\ue202turn0"] } };
+  const finished = delta({ p: "/message/status", o: "replace", v: "finished_successfully" });
 
-  harness.stream("r1", [add(output), add(answerMessage), appendText("It is cloudy in Paris. \ue200cite\ue202turn0"), delta({ v: "search1\ue202turn0search3\ue201" }), streamComplete]);
+  harness.stream("r1", [
+    add(call),
+    add(output),
+    appendText("file0\ue202L5-L8\ue201"),
+    finished,
+    add(answerMessage),
+    appendText("It is cloudy in Paris. \ue200cite\ue202turn0"),
+    delta({ v: "search1\ue202turn0search3\ue201" }),
+    streamComplete,
+  ]);
 
-  const [, tool, response] = harness.sink.records;
-  assert.equal(tool?.type === "tool-response" && tool.output, "Cloudy \ue200cite\ue202turn0search1\ue201");
+  assert.deepEqual(harness.sink.types(), ["prompt", "tool-call", "tool-response", "response"]);
+  const [, toolCall, toolResponse, response] = harness.sink.records;
+  assert.equal(toolCall?.type === "tool-call" && toolCall.input, "Read [filecite: turn0file0]");
+  assert.equal(toolResponse?.type === "tool-response" && toolResponse.output, "Minutes: [filecite: turn0file0, L5-L8]");
   assert.equal(response?.type === "response" && response.text, "It is cloudy in Paris. [cite: turn0search1, turn0search3]");
 });
 
