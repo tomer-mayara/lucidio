@@ -1,9 +1,10 @@
-import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { ChatBackend, type AnswerDelivery, type AnswerOptions } from "./chat-backend.ts";
 import { ChatPage } from "./chat-page.ts";
 import { ChatSocket } from "./chat-socket.ts";
+import { LocalServer } from "./local-server.ts";
+import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
 
 export interface TestSiteOptions {
   /** The email of the employee's account. The default is an empty email. */
@@ -14,7 +15,9 @@ export interface TestSiteOptions {
  * A local web site that acts as the AI product. It listens on 127.0.0.1, on a
  * free port. Its start page, its backend and its WebSocket send the requests,
  * responses and frames of ChatGPT: see `ChatPage`, `ChatBackend` and
- * `ChatSocket`.
+ * `ChatSocket`. Its upload backend acts as ChatGPT in its two upload flows:
+ * see `UploadBackend`. The files go to a storage host on another port, so on
+ * another origin than the page, as on chatgpt.com: see `FileStorage`.
  *
  * The start page shows the sign-in state. When the employee is signed out, the
  * start page also has a sign-in button. The sign-in sets a cookie with an
@@ -41,21 +44,21 @@ export class TestSite {
     readonly url: URL,
     private readonly backend: ChatBackend,
     private readonly socket: ChatSocket,
+    private readonly uploads: UploadBackend,
   ) {}
 
   static async start(options: TestSiteOptions = {}): Promise<TestSite> {
     const socket = new ChatSocket();
     const backend = new ChatBackend(options.account ?? "", socket);
-    const server = createServer((request, response) => TestSite.respond(backend, request, response));
+    const uploads = await UploadBackend.start();
+    const server = createServer((request, response) => TestSite.respond(backend, uploads, request, response));
     server.on("upgrade", (request: IncomingMessage, stream: Duplex, head: Buffer) => TestSite.upgrade(socket, request, stream, head));
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (address === null || typeof address === "string") {
-      server.close();
-      throw new Error("The test site did not get a TCP port.");
+    try {
+      return new TestSite(server, await LocalServer.listen(server), backend, socket, uploads);
+    } catch (error) {
+      await uploads.close();
+      throw error;
     }
-    return new TestSite(server, new URL(`http://127.0.0.1:${address.port}/`), backend, socket);
   }
 
   /** The address of a path on this site. */
@@ -97,6 +100,25 @@ export class TestSite {
     this.backend.sendAnswers(delivery);
   }
 
+  /** Sets how the page uploads files, from its next load. The default is the reservation flow. */
+  uploadFiles(flow: UploadFlow): void {
+    this.uploads.flow = flow;
+  }
+
+  /**
+   * Resolves with the file ID that the site gave to the file with this name,
+   * when the site has the whole upload of the file: the claim of its
+   * reservation, or its process request.
+   */
+  uploaded(name: string): Promise<string> {
+    return this.uploads.uploaded(name);
+  }
+
+  /** The bytes that the site received in the PUTs of the file with this ID, or undefined when it received none. */
+  receivedFile(fileId: string): Buffer | undefined {
+    return this.uploads.receivedFile(fileId);
+  }
+
   /** The text of each frame that the page sent on its WebSocket, in their order. */
   get framesFromPage(): readonly string[] {
     return this.socket.framesFromPage;
@@ -116,12 +138,10 @@ export class TestSite {
   }
 
   async close(): Promise<void> {
-    const closed = once(this.server, "close");
-    this.server.close();
-    this.server.closeAllConnections();
+    const closed = LocalServer.close(this.server);
     // The server does not close the connections that changed to WebSockets.
     this.socket.close();
-    await closed;
+    await Promise.all([closed, this.uploads.close()]);
   }
 
   /** Accepts a WebSocket to the path of the chat socket, and refuses the others. */
@@ -135,12 +155,13 @@ export class TestSite {
     return new URL(request.url ?? "/", "http://test-site.invalid");
   }
 
-  private static respond(backend: ChatBackend, request: IncomingMessage, response: ServerResponse): void {
+  private static respond(backend: ChatBackend, uploads: UploadBackend, request: IncomingMessage, response: ServerResponse): void {
     const url = TestSite.urlOf(request);
     if (backend.handle(request, response, url.pathname, TestSite.signedIn(request))) return;
+    if (uploads.handle(request, response, url.pathname)) return;
     switch (url.pathname) {
       case "/":
-        TestSite.sendStartPage(request, response);
+        TestSite.sendStartPage(request, response, uploads.flow);
         return;
       case "/other":
         TestSite.sendPage(response, TestSite.otherPageTitle, TestSite.otherPageTitle);
@@ -179,12 +200,13 @@ export class TestSite {
     return request.headers.cookie?.split("; ").includes(TestSite.signInCookie) === true;
   }
 
-  private static sendStartPage(request: IncomingMessage, response: ServerResponse): void {
+  /** Sends the start page, with the chat. The page uploads files in `uploadFlow`. */
+  private static sendStartPage(request: IncomingMessage, response: ServerResponse, uploadFlow: UploadFlow): void {
     const signInState = TestSite.signedIn(request)
       ? `<p role="status">${TestSite.signedInText}</p>`
       : `<p role="status">${TestSite.signedOutText}</p>` +
         `<form method="post" action="/sign-in"><button>${TestSite.signInButton}</button></form>`;
-    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + ChatPage.html());
+    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + ChatPage.html(uploadFlow));
   }
 
   private static sendPage(response: ServerResponse, title: string, heading: string, content = ""): void {

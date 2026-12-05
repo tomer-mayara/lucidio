@@ -1,45 +1,12 @@
 import type { CaptureRecord, RecordBase, RecordSink, ThinkingKind } from "../../audit-log/capture-record.ts";
 import { EventStreamParser } from "../event-stream-parser.ts";
 import { JsonObject } from "../json-object.ts";
-import type { NetworkEvent, NetworkReader, RequestSent } from "../network-event.ts";
+import type { NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.ts";
+import { type Exchange, LineWriter } from "./chatgpt-exchange.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
 import type { ScratchPadEntry } from "./chatgpt-scratch-pad.ts";
-
-/** Gives each line its time, seq and user when its event occurs, and writes the lines. */
-class LineWriter {
-  private static readonly unknownUser = "unknown";
-
-  private seq = 0;
-  private user = LineWriter.unknownUser;
-
-  constructor(private readonly sink: RecordSink) {}
-
-  /** The email of the account. An empty email gives "unknown". */
-  setUser(email: string): void {
-    this.user = email === "" ? LineWriter.unknownUser : email;
-  }
-
-  /** The fields of a line whose event occurs now, at `time`. */
-  stamp(time: string): RecordBase {
-    this.seq += 1;
-    return { formatVersion: 1, time, seq: this.seq, product: "chatgpt", user: this.user };
-  }
-
-  write(record: CaptureRecord): void {
-    this.sink.write(record);
-  }
-}
-
-/** One request that the reader reads, from the request to its end. */
-interface Exchange {
-  /** Takes the next piece of the response body. */
-  data(time: string, text: string): void;
-  /** The response body is complete at `time`. */
-  finished(time: string): void;
-  /** The request failed, or the page aborted it, at `time`. */
-  failed(time: string): void;
-}
+import { ChatGptUploads } from "./chatgpt-uploads.ts";
 
 /**
  * `GET /backend-api/me`. The reader keeps only the email. A body with no
@@ -63,6 +30,16 @@ class AccountExchange implements Exchange {
   failed(): void {}
 }
 
+/** One file of an attachment line. */
+type AttachedFile = Extract<CaptureRecord, { type: "attachment" }>["files"][number];
+
+/** The fields of the attachment line of a prompt. */
+interface Attachment {
+  /** The message ID of the prompt. */
+  readonly messageId: string;
+  readonly files: readonly [AttachedFile, ...AttachedFile[]];
+}
+
 /** The fields of a conversation request that the lines use. */
 class ConversationRequest {
   private constructor(
@@ -72,6 +49,8 @@ class ConversationRequest {
     readonly messageId: string | undefined,
     readonly model: string | undefined,
     readonly text: string | undefined,
+    /** The fields of the attachment line, when the prompt has one. */
+    readonly attachment: Attachment | undefined,
   ) {}
 
   /**
@@ -92,7 +71,26 @@ class ConversationRequest {
     if (conversationId === undefined && messageId === undefined) return undefined;
     const prompt = parts?.[0];
     const text = typeof prompt === "string" ? prompt : undefined;
-    return new ConversationRequest(`${request.method} ${request.url}`, conversationId, messageId, body.text("model"), text);
+    const attachment = ConversationRequest.attachmentOf(messageId, message);
+    return new ConversationRequest(`${request.method} ${request.url}`, conversationId, messageId, body.text("model"), text, attachment);
+  }
+
+  /**
+   * The attachment line of the prompt: the files in
+   * `messages[0].metadata.attachments`, in their order, each with its `name`,
+   * and with its `id` as the file ID when it is a text. A file with no name
+   * is left out. Undefined when the prompt has no message ID, or no file is
+   * left.
+   */
+  private static attachmentOf(messageId: string | undefined, message: JsonObject | undefined): Attachment | undefined {
+    const files = (message?.object("metadata")?.array("attachments") ?? []).flatMap((item) => {
+      const file = JsonObject.from(item);
+      const name = file?.text("name");
+      const fileId = file?.text("id");
+      return name === undefined ? [] : [{ name, ...(fileId === undefined ? {} : { fileId }) }];
+    });
+    const [first, ...others] = files;
+    return messageId === undefined || first === undefined ? undefined : { messageId, files: [first, ...others] };
   }
 }
 
@@ -206,6 +204,10 @@ class ThinkingLines {
  * comes. If the request ends first, the thread ID is `new:` and the message
  * ID.
  *
+ * When the prompt uses files, the attachment line comes right after the
+ * prompt line. It has the time of the prompt line and the next seq, and it
+ * waits with the prompt line for the thread ID.
+ *
  * After a hand-off in the answer stream, the stream continues with the
  * stream items of a WebSocket topic, also after the request ends.
  *
@@ -238,14 +240,20 @@ class ConversationExchange implements Exchange {
   private stopWritten = false;
   private readonly tools: ToolLines;
   private readonly thinking: ThinkingLines;
+  private readonly promptStamp: RecordBase;
+  /** The stamp of the attachment line, when the prompt has one. It has the seq after the prompt's. */
+  private readonly attachmentStamp: RecordBase | undefined;
 
   constructor(
     private readonly request: ConversationRequest,
-    private readonly promptStamp: RecordBase,
+    /** The time of the request. */
+    time: string,
     private readonly lines: LineWriter,
     private readonly topics: AnswerTopics,
     private readonly answers: LatestAnswers,
   ) {
+    this.promptStamp = lines.stamp(time);
+    this.attachmentStamp = request.attachment === undefined ? undefined : lines.stamp(time);
     this.tools = new ToolLines(this.stream, lines);
     this.thinking = new ThinkingLines(this.stream, lines);
     if (request.conversationId !== undefined) this.writePrompt(request.conversationId);
@@ -334,7 +342,7 @@ class ConversationExchange implements Exchange {
     this.writeLines();
   }
 
-  /** Writes the prompt line, when its thread ID is known. From then on, the exchange is the latest answer of the thread. */
+  /** Writes the prompt line and the attachment line, when the thread ID is known. From then on, the exchange is the latest answer of the thread. */
   private writePrompt(threadId: string): void {
     this.threadId = threadId;
     this.answers.set(threadId, this);
@@ -347,6 +355,9 @@ class ConversationExchange implements Exchange {
       ...(model === undefined ? {} : { model }),
       ...(text === undefined ? {} : { text }),
     });
+    const { attachment } = this.request;
+    if (attachment === undefined || this.attachmentStamp === undefined) return;
+    this.lines.write({ ...this.attachmentStamp, type: "attachment", threadId, ...attachment });
   }
 
   /**
@@ -440,16 +451,29 @@ class AnswerTopics {
   }
 }
 
+/** A request of the AI product that the reader reads. */
+type RequestKind = "conversation" | "stop" | "account";
+
 /**
- * Changes the network events of ChatGPT's Chat mode into prompt, response,
- * tool-call, tool-response, thinking and error lines. It reads three
- * requests of the AI product: the conversation request, the stop request and
- * the account request. It also reads the frames of the WebSockets to the
- * host of the AI product and its subdomains, for the answers after a
- * hand-off. Each line names the email of the account, or "unknown" until the
- * account request gives it.
+ * Changes the network events of ChatGPT's Chat mode into prompt,
+ * attachment, response, tool-call, tool-response, thinking, file-upload and
+ * error lines. It reads these requests of the AI product, each with only the
+ * bodies that it needs: the conversation request, the stop request, the
+ * account request, and the upload requests (see `ChatGptUploads`). It also
+ * reads the PUT of an upload to the upload address that the AI product
+ * gives, with no body, and the frames of the WebSockets to the host of the
+ * AI product and its subdomains, for the answers after a hand-off. Each line
+ * names the email of the account, or "unknown" until the account request
+ * gives it.
  */
 export class ChatGptReader implements NetworkReader {
+  /** The bodies that the reader reads of each request. The stop request and the account request need only one body. */
+  private static readonly bodies: Readonly<Record<RequestKind, ReadBodies>> = {
+    conversation: { requestBody: true, responseBody: true },
+    stop: { requestBody: true, responseBody: false },
+    account: { requestBody: false, responseBody: true },
+  };
+
   private readonly conversationUrl: string;
   private readonly stopUrl: string;
   private readonly accountUrl: string;
@@ -458,18 +482,25 @@ export class ChatGptReader implements NetworkReader {
   private readonly exchanges = new Map<string, Exchange>();
   private readonly topics = new AnswerTopics();
   private readonly answers = new LatestAnswers();
+  private readonly uploads: ChatGptUploads;
 
-  /** `product` is the address of the AI product. The reader reads only requests to its origin. */
+  /**
+   * `product` is the address of the AI product. The reader reads only
+   * requests to its origin, and the PUT of an upload to the upload address
+   * that the AI product gives, for example on a storage host.
+   */
   constructor(product: URL, sink: RecordSink) {
     this.conversationUrl = new URL("/backend-api/f/conversation", product.origin).href;
     this.stopUrl = new URL("/backend-api/stop_conversation", product.origin).href;
     this.accountUrl = new URL("/backend-api/me", product.origin).href;
     this.productHost = product.hostname;
     this.lines = new LineWriter(sink);
+    this.uploads = new ChatGptUploads(product, this.lines);
   }
 
-  reads(method: string, url: string): boolean {
-    return this.requestKind(method, url) !== undefined;
+  reads(method: string, url: string): ReadBodies | undefined {
+    const kind = this.requestKind(method, url);
+    return kind === undefined ? this.uploads.reads(method, url) : ChatGptReader.bodies[kind];
   }
 
   /** True for a ws or wss address on the host of the AI product or on one of its subdomains, for example ws.chatgpt.com. */
@@ -500,14 +531,25 @@ export class ChatGptReader implements NetworkReader {
 
   private start(event: RequestSent): void {
     this.exchanges.delete(event.requestId);
-    const kind = this.requestKind(event.method, event.url);
-    if (kind === "account") this.exchanges.set(event.requestId, new AccountExchange(this.lines));
-    if (kind === "stop") this.stop(event);
-    if (kind !== "conversation") return;
-    const request = ConversationRequest.from(event);
-    if (request === undefined) return;
-    const exchange = new ConversationExchange(request, this.lines.stamp(event.time), this.lines, this.topics, this.answers);
-    this.exchanges.set(event.requestId, exchange);
+    const exchange = this.exchangeOf(event);
+    if (exchange !== undefined) this.exchanges.set(event.requestId, exchange);
+  }
+
+  /** Takes the request event of a request. Gives the exchange that reads the rest of the request, when the reader reads its response. */
+  private exchangeOf(event: RequestSent): Exchange | undefined {
+    switch (this.requestKind(event.method, event.url)) {
+      case "conversation": {
+        const request = ConversationRequest.from(event);
+        return request === undefined ? undefined : new ConversationExchange(request, event.time, this.lines, this.topics, this.answers);
+      }
+      case "account":
+        return new AccountExchange(this.lines);
+      case "stop":
+        this.stop(event);
+        return undefined;
+      case undefined:
+        return this.uploads.start(event);
+    }
   }
 
   /**
@@ -520,7 +562,7 @@ export class ChatGptReader implements NetworkReader {
     if (conversationId !== undefined) this.answers.stop(conversationId, event.time);
   }
 
-  private requestKind(method: string, url: string): "conversation" | "stop" | "account" | undefined {
+  private requestKind(method: string, url: string): RequestKind | undefined {
     if (method === "POST" && url === this.conversationUrl) return "conversation";
     if (method === "POST" && url === this.stopUrl) return "stop";
     if (method === "GET" && url === this.accountUrl) return "account";

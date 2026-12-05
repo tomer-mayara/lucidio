@@ -31,6 +31,15 @@ class BrowserClock {
 class TappedRequest extends BrowserClock {
   private readonly decoder = new TextDecoder();
 
+  constructor(
+    wallTime: number,
+    timestamp: number,
+    /** True when the reader reads the response body. */
+    readonly readsResponseBody: boolean,
+  ) {
+    super(wallTime, timestamp);
+  }
+
   /** The text of the next bytes of the body. A character can start in one piece and end in the next. */
   text(bytes: Uint8Array): string {
     return this.decoder.decode(bytes, { stream: true });
@@ -48,14 +57,17 @@ class TappedRequest extends BrowserClock {
  * `Network` domain:
  *
  * - It enables only the `Network` domain, and adds no script to the page.
- * - It gets bodies, and gives events, only for the requests that the reader
- *   reads. It keeps no header.
- * - It reads each response as it streams: it calls
- *   `Network.streamResourceContent` when the response starts, and uses the
- *   data that came before the call, and then the data of each later
+ * - It gives events only for the requests that the reader reads. For each of
+ *   these requests, it gets only the bodies that the reader names: the
+ *   request body, the response body, both or none. It keeps no header.
+ * - It reads each response body that the reader reads as it streams: it
+ *   calls `Network.streamResourceContent` when the response starts, and uses
+ *   the data that came before the call, and then the data of each later
  *   `Network.dataReceived`. Thus it has all of an answer also when the page
  *   aborts the request after the answer. If the response is already
- *   complete, it uses `Network.getResponseBody`.
+ *   complete, it uses `Network.getResponseBody`. When the reader does not
+ *   read the response body, the tap gives the response and the end of the
+ *   request, with no data.
  * - It gives the text frames that the page receives on the WebSockets that
  *   the reader reads. It never reads a frame that the page sends, because
  *   such a frame can carry the page's sign-in.
@@ -155,10 +167,12 @@ export class NetworkTap {
     const timestamp = params.number("timestamp");
     this.requests.delete(requestId);
     if (request === undefined || method === undefined || url === undefined) return;
-    if (wallTime === undefined || timestamp === undefined || !this.reader.reads(method, url)) return;
-    const tapped = new TappedRequest(wallTime, timestamp);
+    if (wallTime === undefined || timestamp === undefined) return;
+    const bodies = this.reader.reads(method, url);
+    if (bodies === undefined) return;
+    const tapped = new TappedRequest(wallTime, timestamp, bodies.responseBody);
     this.requests.set(requestId, tapped);
-    const body = request.string("postData") ?? (request.field("hasPostData") === true ? await this.requestBody(requestId) : undefined);
+    const body = bodies.requestBody ? await this.requestBody(requestId, request) : undefined;
     this.reader.receive({ kind: "request", requestId, time: tapped.time(timestamp), method, url, ...(body === undefined ? {} : { body }) });
   }
 
@@ -197,7 +211,7 @@ export class NetworkTap {
     const status = response?.number("status");
     if (response === undefined || status === undefined) return;
     this.reader.receive({ kind: "response", requestId, time, status, contentType: response.string("mimeType") ?? "" });
-    this.giveData(requestId, request, time, await this.bodySoFar(requestId));
+    if (request.readsResponseBody) this.giveData(requestId, request, time, await this.bodySoFar(requestId));
   }
 
   /**
@@ -226,8 +240,13 @@ export class NetworkTap {
     }
   }
 
-  /** The body of a request that the event does not include, for example a Blob. */
-  private async requestBody(requestId: string): Promise<string | undefined> {
+  /**
+   * The body of a request, as text. When the event does not include the body,
+   * for example a Blob, the tap asks the browser for it.
+   */
+  private async requestBody(requestId: string, request: JsonObject): Promise<string | undefined> {
+    const body = request.string("postData");
+    if (body !== undefined || request.field("hasPostData") !== true) return body;
     try {
       const result = JsonObject.from(await this.session.sendCommand("Network.getRequestPostData", { requestId }));
       const bytes = NetworkTap.bytes(result?.string("postData"), result?.field("base64Encoded") === true);
@@ -238,8 +257,10 @@ export class NetworkTap {
     }
   }
 
+  /** Gives the next piece of the response body. The tap gives no data of a response body that the reader does not read. */
   private giveData(requestId: string, request: TappedRequest, time: string, bytes: Uint8Array | undefined): void {
-    const data = bytes === undefined ? "" : request.text(bytes);
+    if (!request.readsResponseBody || bytes === undefined) return;
+    const data = request.text(bytes);
     if (data !== "") this.reader.receive({ kind: "data", requestId, time, data });
   }
 

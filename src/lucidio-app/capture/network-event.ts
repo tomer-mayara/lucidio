@@ -21,7 +21,7 @@ export interface RequestSent extends RequestEvent {
   readonly method: string;
   /** The origin and the path of the address, with no query. */
   readonly url: string;
-  /** The body, as text. Absent when the request has no body. */
+  /** The body, as text. Absent when the request has no body, or when the reader does not read it. */
   readonly body?: string;
 }
 
@@ -58,14 +58,23 @@ export interface FrameReceived extends RequestEvent {
   readonly data: string;
 }
 
+/** The bodies of one request that the reader reads. */
+export interface ReadBodies {
+  /** True when the request event has the body of the request. */
+  readonly requestBody: boolean;
+  /** True when the tap gives the response body in data events. */
+  readonly responseBody: boolean;
+}
+
 /** Reads the network events of the requests and the WebSockets that it names. */
 export interface NetworkReader {
   /**
-   * True when the reader reads the request with this method and address. The
-   * address has the origin and the path, with no query. The tap gets the
-   * bodies only of these requests.
+   * The bodies that the reader reads of the request with this method and
+   * address, or undefined when the reader does not read the request. The
+   * address has the origin and the path, with no query. The tap gets only
+   * these bodies.
    */
-  reads(method: string, url: string): boolean;
+  reads(method: string, url: string): ReadBodies | undefined;
 
   /**
    * True when the reader reads the WebSocket to this ws or wss address. The

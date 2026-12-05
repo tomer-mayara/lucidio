@@ -5,7 +5,7 @@ import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.t
 import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 
-const { product, handoffTopic } = ChatGptReaderHarness;
+const { product, handoffTopic, reservationFlow, createFlow } = ChatGptReaderHarness;
 const { conversationPath, accountPath, stopPath } = ChatBackend;
 const { data, delta } = ChatGptStreamEvents;
 const threadId = "11111111-1111-4111-8111-111111111111";
@@ -49,6 +49,30 @@ const userStopped = (time: string | undefined, thread: string) => ({
   endpoint: `POST ${product.origin}${conversationPath}`,
 });
 
+/** The fields of the file-upload line of the create flow of the fixtures, with no time and no seq. */
+const createdFile = { ...base, type: "file-upload", fileId: "file_00000000000040008000000000000001", name: "expenses.csv", sizeBytes: 2048, mediaType: "text/csv" };
+/** The fields of the file-upload line of the reservation flow of the fixtures, with no time and no seq. */
+const reservedFile = { ...base, type: "file-upload", fileId: ChatGptReaderHarness.reservedFileId, name: "minutes.txt", sizeBytes: 5625, mediaType: "text/plain" };
+
+/** A next prompt in the thread `threadId` that names two files: minutes.txt of the reservation flow, and expenses.csv of the create flow. */
+const twoAttachments = "conversation-with-two-attachments.request.json";
+/** The message ID of the prompt of conversation-with-two-attachments.request.json. */
+const attachingMessage = "22222222-2222-4222-8222-222222222203";
+/** The body of conversation-with-two-attachments.request.json, with the fields that the tests change. */
+const attachingRequest = JSON.parse(ChatGptFixtures.text(twoAttachments)) as { readonly messages: readonly [{ readonly metadata: { readonly attachments: readonly object[] } }] };
+/** The files of conversation-with-two-attachments.request.json, as the request names them. */
+const [minutesAttachment = {}, expensesAttachment = {}] = attachingRequest.messages[0].metadata.attachments;
+
+/**
+ * The body of conversation-with-two-attachments.request.json with these
+ * items in messages[0].metadata.attachments, and with these other fields of
+ * messages[0] changed. A field with the value undefined is removed.
+ */
+function withAttachments(attachments: readonly unknown[], fields: object = {}): string {
+  const [message] = attachingRequest.messages;
+  return JSON.stringify({ ...attachingRequest, messages: [{ ...message, ...fields, metadata: { ...message.metadata, attachments } }] });
+}
+
 /** The event that adds this message to a stream of the thread `threadId`. */
 const add = (message: object) => delta({ p: "", o: "add", v: { message, conversation_id: threadId } });
 /** The answer message: an assistant message on the final channel, with no text yet. */
@@ -72,17 +96,17 @@ function inLogOrder(harness: ChatGptReaderHarness): unknown[][] {
   return harness.sink.inLogOrder().map((record) => [record.type, record.seq, "threadId" in record ? record.threadId : undefined]);
 }
 
-test("reads only the conversation request, the stop request and the account request of the AI product", () => {
+test("reads both bodies of the conversation request, only the request body of the stop request and only the response body of the account request, and no other of these addresses", () => {
   const { reader } = new ChatGptReaderHarness();
 
-  assert.equal(reader.reads("POST", `${product.origin}${conversationPath}`), true);
-  assert.equal(reader.reads("POST", `${product.origin}${stopPath}`), true);
-  assert.equal(reader.reads("GET", `${product.origin}${accountPath}`), true);
-  assert.equal(reader.reads("GET", `${product.origin}${conversationPath}`), false);
-  assert.equal(reader.reads("GET", `${product.origin}${stopPath}`), false);
-  assert.equal(reader.reads("POST", `https://other.example${conversationPath}`), false);
-  assert.equal(reader.reads("POST", `https://other.example${stopPath}`), false);
-  assert.equal(reader.reads("GET", `${product.origin}/api/auth/session`), false);
+  assert.deepEqual(reader.reads("POST", `${product.origin}${conversationPath}`), { requestBody: true, responseBody: true });
+  assert.deepEqual(reader.reads("POST", `${product.origin}${stopPath}`), { requestBody: true, responseBody: false });
+  assert.deepEqual(reader.reads("GET", `${product.origin}${accountPath}`), { requestBody: false, responseBody: true });
+  assert.equal(reader.reads("GET", `${product.origin}${conversationPath}`), undefined);
+  assert.equal(reader.reads("GET", `${product.origin}${stopPath}`), undefined);
+  assert.equal(reader.reads("POST", `https://other.example${conversationPath}`), undefined);
+  assert.equal(reader.reads("POST", `https://other.example${stopPath}`), undefined);
+  assert.equal(reader.reads("GET", `${product.origin}/api/auth/session`), undefined);
 });
 
 test("the prompt line of a new conversation waits for the conversation ID from the answer stream", () => {
@@ -854,5 +878,246 @@ test("the thinking line of a new conversation waits for the conversation ID, or 
 
     const line = { ...base, time: added, seq: 2, type: "thinking", threadId: thread, kind: "note", text: "I'll search the web." };
     assert.deepEqual(harness.sink.records.slice(1), [line], end);
+  }
+});
+
+test("the create flow gives one file-upload line, with the file of the request, the file ID of the response and the time of the PUT", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendUploadRequest("u1", createFlow);
+  harness.feed.finished("u1");
+
+  const put = harness.sendPut("p1", createFlow);
+
+  assert.deepEqual(harness.sink.records, [{ ...createdFile, time: put, seq: 1 }]);
+});
+
+test("the reservation flow gives one file-upload line at the claim, with the time of the PUT, so it comes before a line that the reader wrote between the PUT and the claim", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendUploadRequest("u1", reservationFlow);
+  harness.feed.finished("u1");
+  const put = harness.sendPut("p1", reservationFlow);
+  const sent = harness.sendPrompt("r1", followUp);
+  assert.deepEqual(harness.sink.types(), ["prompt"]);
+
+  harness.sendClaim("c1");
+
+  assert.deepEqual(harness.sink.records[1], { ...reservedFile, time: put, seq: 2 });
+  assert.ok(put < sent, "The PUT does not come before the prompt");
+  assert.deepEqual(inLogOrder(harness), [
+    ["file-upload", 2, undefined],
+    ["prompt", 1, threadId],
+  ]);
+});
+
+test("more than one PUT to the upload address gives one file-upload line, with the time of the first PUT", () => {
+  for (const flow of [reservationFlow, createFlow]) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendUploadRequest("u1", flow);
+    harness.feed.finished("u1");
+    const first = harness.sendPut("p1", flow);
+    harness.sendPut("p2", flow);
+    if (flow === reservationFlow) harness.sendClaim("c1");
+
+    harness.sendPut("p3", flow);
+
+    assert.deepEqual(
+      harness.sink.records.map((record) => [record.type, record.time, record.seq]),
+      [["file-upload", first, 1]],
+      flow.path,
+    );
+  }
+});
+
+test("the reader reads the response of an upload request as its data comes, so a PUT before the end of the response gives the line", () => {
+  for (const flow of [reservationFlow, createFlow]) {
+    const harness = new ChatGptReaderHarness();
+    // The response comes in two pieces, and the first piece ends inside the upload_url.
+    harness.sendUploadRequest("u1", flow);
+    const put = harness.sendPut("p1", flow);
+    harness.feed.finished("u1");
+
+    if (flow === reservationFlow) harness.sendClaim("c1");
+
+    assert.deepEqual(
+      harness.sink.records.map((record) => [record.type, record.time]),
+      [["file-upload", put]],
+      flow.path,
+    );
+  }
+});
+
+test("reads only the response of a reservation, only the request of a claim and both bodies of a create request, and reads the PUT to an upload address that it has, with no body, until the line of the upload is written", () => {
+  const harness = new ChatGptReaderHarness();
+  const { reader } = harness;
+  const at = (path: string) => `${product.origin}${path}`;
+  const claimPath = `${reservationFlow.path}/${ChatGptReaderHarness.reservedFileId}/claim_and_finish`;
+  // The origin and the path of the upload_url of each flow.
+  const created = "https://sdmntprcentralus.oaiusercontent.com/files/00000000-0000-4000-8000-000000000001/raw";
+  const reserved = "https://sdmntprcentralus.oaiusercontent.com/files/00000000-0000-4000-8000-000000000002/raw";
+  const noBody = { requestBody: false, responseBody: false };
+  const readsNothing = (requests: readonly (readonly [string, string])[]) => {
+    for (const [method, url] of requests) assert.equal(reader.reads(method, url), undefined, `${method} ${url}`);
+  };
+
+  assert.deepEqual(reader.reads("POST", at(reservationFlow.path)), { requestBody: false, responseBody: true });
+  assert.deepEqual(reader.reads("POST", at(claimPath)), { requestBody: true, responseBody: false });
+  assert.deepEqual(reader.reads("POST", at(createFlow.path)), { requestBody: true, responseBody: true });
+  readsNothing([
+    ["POST", at("/backend-api/files/process_upload_stream")],
+    ["GET", at(`/backend-api/files/${createdFile.fileId}/simple`)],
+    ["GET", at(`/backend-api/files/download/${createdFile.fileId}`)],
+    ["GET", at(createFlow.path)],
+    ["POST", `https://other.example${reservationFlow.path}`],
+    ["POST", `https://other.example${claimPath}`],
+    ["POST", `https://other.example${createFlow.path}`],
+    ["POST", at(`${reservationFlow.path}//claim_and_finish`)],
+    ["POST", at(`${reservationFlow.path}/${ChatGptReaderHarness.reservedFileId}/more/claim_and_finish`)],
+    // The reader has no upload address yet.
+    ["PUT", created],
+  ]);
+
+  // The create flow writes the line at the PUT.
+  harness.sendUploadRequest("u1", createFlow);
+  assert.deepEqual(reader.reads("PUT", created), noBody);
+  // The browser sends a CORS request to the upload address before the PUT.
+  readsNothing([
+    ["OPTIONS", created],
+    ["POST", created],
+    ["PUT", created.replace("https:", "http:")],
+    ["PUT", created.replace("sdmntprcentralus", "other")],
+    ["PUT", `${created}/more`],
+  ]);
+  harness.sendPut("p1", createFlow);
+  readsNothing([["PUT", created]]);
+
+  // The reservation flow writes the line at the claim, after the PUT.
+  harness.sendUploadRequest("u2", reservationFlow);
+  harness.sendPut("p2", reservationFlow);
+  assert.deepEqual(reader.reads("PUT", reserved), noBody);
+  harness.sendClaim("c2");
+  readsNothing([["PUT", reserved]]);
+});
+
+test("a claim of a reservation that the reader does not know, and a reservation and its PUT with no claim, give no line", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendClaim("c1");
+  harness.sendUploadRequest("u1", reservationFlow);
+  harness.feed.finished("u1");
+  harness.sendPut("p1", reservationFlow);
+
+  harness.sendClaim("c2", { fileId: "file_00000000000040008000000000000009" });
+
+  assert.deepEqual(harness.sink.records, []);
+});
+
+test("a file with no name, or with a size that is not a whole number of 0 or more, gives no line, and a file with no media type gives a line with no media type", () => {
+  const unreadable = [{ file_name: undefined }, { file_name: "" }, { file_name: 7 }, { file_size: undefined }, { file_size: -1 }, { file_size: 1.5 }, { file_size: "2048" }];
+  for (const changes of unreadable) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendUploadRequest("u1", reservationFlow);
+    harness.sendPut("p1", reservationFlow);
+    harness.sendClaim("c1", { changes });
+    harness.sendUploadRequest("u2", createFlow, changes);
+    harness.sendPut("p2", createFlow);
+
+    assert.deepEqual(harness.sink.records, [], JSON.stringify(changes));
+  }
+
+  const harness = new ChatGptReaderHarness();
+  harness.sendUploadRequest("u1", reservationFlow);
+  const reservedPut = harness.sendPut("p1", reservationFlow);
+  harness.sendClaim("c1", { changes: { mime_type: undefined, file_size: 0 } });
+  harness.sendUploadRequest("u2", createFlow, { mime_type: "" });
+  const createdPut = harness.sendPut("p2", createFlow);
+
+  const { mediaType: _reserved, ...reservedWithNoType } = reservedFile;
+  const { mediaType: _created, ...createdWithNoType } = createdFile;
+  assert.deepEqual(harness.sink.records, [
+    { ...reservedWithNoType, sizeBytes: 0, time: reservedPut, seq: 1 },
+    { ...createdWithNoType, time: createdPut, seq: 2 },
+  ]);
+});
+
+test("the attachment line lists the files of the prompt in their order, right after the prompt line, and each file has the file ID of its file-upload line", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendUploadRequest("u1", reservationFlow);
+  harness.sendPut("p1", reservationFlow);
+  harness.sendClaim("c1");
+  harness.sendUploadRequest("u2", createFlow);
+  harness.sendPut("p2", createFlow);
+
+  const sent = harness.sendPrompt("r1", twoAttachments);
+
+  const files = [
+    { name: "minutes.txt", fileId: reservedFile.fileId },
+    { name: "expenses.csv", fileId: createdFile.fileId },
+  ];
+  assert.deepEqual(harness.sink.records.slice(2), [
+    { ...base, time: sent, seq: 3, type: "prompt", threadId, messageId: attachingMessage, model: "gpt-6-2", text: "Summarize these files in one sentence." },
+    { ...base, time: sent, seq: 4, type: "attachment", threadId, messageId: attachingMessage, files },
+  ]);
+  const uploaded = harness.sink.records.flatMap((record) => (record.type === "file-upload" ? [{ name: record.name, fileId: record.fileId }] : []));
+  assert.deepEqual(uploaded, files);
+  // No line has the signed query of an upload address.
+  assert.doesNotMatch(JSON.stringify(harness.sink.records), /sig=|\?/u);
+});
+
+test("the attachment line of a new conversation waits with the prompt line for the conversation ID, or gets the thread new: and the message ID when the request ends first, and has the seq after the prompt's", () => {
+  const threads = { "conversation ID": threadId, "failed request": `new:${attachingMessage}` };
+  for (const [end, thread] of Object.entries(threads)) {
+    const harness = new ChatGptReaderHarness();
+    const sent = harness.feed.request("r1", "POST", conversationPath, ChatGptFixtures.changed(twoAttachments, { conversation_id: undefined }));
+    const next = harness.sendPrompt("r2", followUp);
+    harness.feed.response("r1");
+    assert.deepEqual(harness.sink.types(), ["prompt"], end);
+
+    if (end === "conversation ID") harness.stream("r1", completeAnswer.slice(0, 2));
+    else harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+
+    assert.deepEqual(
+      harness.sink.records.map((record) => [record.type, record.seq, record.time, "threadId" in record && record.threadId, "messageId" in record && record.messageId]),
+      [
+        ["prompt", 3, next, threadId, "22222222-2222-4222-8222-222222222202"],
+        ["prompt", 1, sent, thread, attachingMessage],
+        ["attachment", 2, sent, thread, attachingMessage],
+      ],
+      end,
+    );
+  }
+});
+
+test("the attachment line leaves out a file with no name, and gives no file ID to a file with no ID", () => {
+  const harness = new ChatGptReaderHarness();
+  const attachments = [
+    { ...minutesAttachment, name: undefined },
+    { ...minutesAttachment, name: "" },
+    { ...minutesAttachment, name: 7 },
+    "minutes.txt",
+    { ...expensesAttachment, id: undefined },
+    { ...expensesAttachment, id: "" },
+    expensesAttachment,
+  ];
+
+  harness.feed.request("r1", "POST", conversationPath, withAttachments(attachments));
+
+  const [, attachment, ...others] = harness.sink.records;
+  const expenses = { name: "expenses.csv" };
+  assert.deepEqual(attachment?.type === "attachment" && attachment.files, [expenses, expenses, { ...expenses, fileId: createdFile.fileId }]);
+  assert.deepEqual(others, []);
+});
+
+test("a prompt with no file that has a name, or with no message ID, gives no attachment line", () => {
+  const bodies = {
+    "no attachments": withAttachments([]),
+    "attachments that are not a list": withAttachments([]).replace('"attachments":[]', '"attachments":{}'),
+    "no file with a name": withAttachments([{ ...minutesAttachment, name: undefined }, { ...expensesAttachment, name: "" }]),
+    "no message ID": withAttachments([minutesAttachment, expensesAttachment], { id: undefined }),
+  };
+  for (const [name, body] of Object.entries(bodies)) {
+    const harness = new ChatGptReaderHarness();
+
+    harness.feed.request("r1", "POST", conversationPath, body);
+
+    assert.deepEqual(harness.sink.types(), ["prompt"], name);
   }
 });

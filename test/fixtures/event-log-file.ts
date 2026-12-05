@@ -13,19 +13,23 @@ export interface LogLine {
 export class EventLogFile {
   constructor(private readonly path: string) {}
 
+  /** The text of the log, also of a line that is not complete. Empty when the app has not made the file yet. */
+  async text(): Promise<string> {
+    try {
+      return await readFile(this.path, "utf8");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return "";
+      throw error;
+    }
+  }
+
   /**
    * The complete lines of the log, sorted by time and then by seq. Empty when
    * the app has not made the file yet. A line with no line end yet is not
    * complete, because the app can still write it.
    */
   async lines(): Promise<LogLine[]> {
-    let text: string;
-    try {
-      text = await readFile(this.path, "utf8");
-    } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
-      throw error;
-    }
+    const text = await this.text();
     const complete = text.slice(0, text.lastIndexOf("\n") + 1);
     const lines = complete.split("\n").filter((line) => line !== "");
     return lines.map((line) => EventLogFile.parse(line)).sort(EventLogFile.compare);

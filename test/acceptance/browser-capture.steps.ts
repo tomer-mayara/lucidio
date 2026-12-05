@@ -6,6 +6,7 @@ import { LucidioAppDriver } from "../fixtures/lucidio-app-driver.ts";
 import type { AnswerDelivery, AnswerOptions } from "../fixtures/test-site/chat-backend.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.ts";
+import type { UploadFlow } from "../fixtures/test-site/upload-backend.ts";
 
 // Electron needs some seconds to start, and more on a CI runner.
 setDefaultTimeout(60_000);
@@ -20,6 +21,8 @@ export class BrowserCaptureWorld extends World {
   answering?: Promise<string>;
   /** How the AI product sends its answers. A step can set it before the AI product starts. */
   private delivery: AnswerDelivery = "conversation-stream";
+  /** How the AI product uploads files. A step can set it before the AI product starts. */
+  private uploadFlow: UploadFlow = "reservation";
 
   /** The app, which a step before must start. */
   get runningApp(): LucidioAppDriver {
@@ -37,6 +40,7 @@ export class BrowserCaptureWorld extends World {
   async start(options?: TestSiteOptions): Promise<void> {
     this.site = await TestSite.start(options);
     this.site.sendAnswers(this.delivery);
+    this.site.uploadFiles(this.uploadFlow);
     this.app = await LucidioAppDriver.start(this.site.url);
   }
 
@@ -44,6 +48,12 @@ export class BrowserCaptureWorld extends World {
   sendAnswers(delivery: AnswerDelivery): void {
     this.delivery = delivery;
     this.site?.sendAnswers(delivery);
+  }
+
+  /** Sets how the AI product uploads files, also when it has not started yet. The page uses the flow from its next load. */
+  uploadFiles(flow: UploadFlow): void {
+    this.uploadFlow = flow;
+    this.site?.uploadFiles(flow);
   }
 
   /** The start page of the AI product. If no step before started the AI product and the app, starts them first. */

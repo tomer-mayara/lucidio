@@ -11,6 +11,13 @@ export class ChatGptFixtures {
     return readFileSync(join(ChatGptFixtures.folder, name), "utf8");
   }
 
+  /** The text of a JSON object fixture, with these fields changed. A field with the value undefined is removed. */
+  static changed(name: string, fields: object): string {
+    const value: unknown = JSON.parse(ChatGptFixtures.text(name));
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${name} is not a JSON object.`);
+    return JSON.stringify({ ...value, ...fields });
+  }
+
   /** The events of an answer stream fixture, each with the empty line at its end. */
   static events(name: string): string[] {
     return ChatGptFixtures.text(name)

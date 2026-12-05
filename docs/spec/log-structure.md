@@ -90,8 +90,8 @@ Each item of `files` has these fields:
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
-| `name` | string | Always | The file name. |
-| `fileId` | string | When known | The AI product's ID of the file. The file-upload line of the file has the same `fileId`. |
+| `name` | string | Always | The file name, as the prompt names it. It can be different from the name in the file-upload line, for example `expenses(1).csv` for `expenses.csv`. |
+| `fileId` | string | When known | The AI product's ID of the file. The file-upload line of the file has the same `fileId`. Use the `fileId`, not the name, to find the file-upload line. |
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:05:12.031Z","seq":22,"product":"chatgpt","user":"alex@example.com","type":"attachment","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","files":[{"name":"expenses.csv","fileId":"file-AbC123"},{"name":"budget, final.xlsx","fileId":"file-DeF456"}]}

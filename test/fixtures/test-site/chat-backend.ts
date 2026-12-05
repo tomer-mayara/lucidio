@@ -11,6 +11,8 @@ interface WaitingPrompt {
   readonly conversationId: string;
   /** The message of the prompt, as the request gives it. */
   readonly inputMessage: unknown;
+  /** The start of the answer stream, which the backend sent when the prompt came. */
+  readonly started: string;
 }
 
 export interface AnswerOptions {
@@ -73,10 +75,12 @@ interface AnswerEvents {
  *
  * - `GET /backend-api/me` gives the account email. Without a sign-in, the
  *   email is empty.
- * - `POST /backend-api/f/conversation` waits until the test gives the answer.
- *   Then it streams the answer as `text/event-stream`. After `[DONE]`, it
- *   keeps the connection open, as ChatGPT does, and the page aborts the
- *   request. A new conversation gets its ID from the stream.
+ * - `POST /backend-api/f/conversation` starts the answer stream at once, as
+ *   `text/event-stream`, as ChatGPT does. Its resume token names the
+ *   conversation, so a new conversation gets its ID before the answer. Then
+ *   the backend waits until the test gives the answer, and streams it. After
+ *   `[DONE]`, it keeps the connection open, as ChatGPT does, and the page
+ *   aborts the request.
  * - After `sendAnswers("handoff")`, the conversation stream has a hand-off.
  *   Then the answer comes on a topic of the WebSocket, as ChatGPT did on
  *   2 December 2026.
@@ -191,10 +195,9 @@ export class ChatBackend {
     this.stops.set(prompt.conversationId, stop);
     const stopped = Promise.race([stop.promise.then(() => true), rest.then(() => false)]);
     try {
-      prompt.response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
       // ChatGPT keeps the connection open after [DONE]. The page aborts the request.
-      if (this.delivery === "handoff") return await this.handOff(prompt, answer, stopped);
-      let sent = await ChatBackend.send(prompt.response, answer.first);
+      if (this.delivery === "handoff") return prompt.started + (await this.handOff(prompt, answer, stopped));
+      let sent = prompt.started + (await ChatBackend.send(prompt.response, answer.first));
       // After a stop, the page has aborted the request.
       if (!(await stopped)) sent += await ChatBackend.send(prompt.response, answer.rest);
       return sent;
@@ -211,16 +214,18 @@ export class ChatBackend {
    * topic, and then the `done` message and a message of another topic. If
    * the employee stops the answer first, the last message of the topic
    * interrupts the answer, and no `done` message comes. Resolves with the
-   * conversation stream after the page unsubscribes from the topic.
+   * rest of the conversation stream, after the start, when the page
+   * unsubscribes from the topic.
    */
   private async handOff(prompt: WaitingPrompt, answer: AnswerEvents, stopped: Promise<boolean>): Promise<string> {
     const conversation_id = prompt.conversationId;
     const topic = new TurnTopic(conversation_id);
-    const start = [...ChatBackend.streamStart(conversation_id), ChatGptStreamEvents.data(topic.handoff())];
-    const sent = await ChatBackend.send(prompt.response, [...start, ChatBackend.doneEvent]);
+    const handoff = ChatGptStreamEvents.data(topic.handoff());
+    const sent = await ChatBackend.send(prompt.response, [handoff, ChatBackend.doneEvent]);
     const subscribe = await this.socket.waitForCommand("subscribe", topic.id);
     const send = (message: SocketMessage) => this.socket.send(subscribe.connection, [message]);
-    send(topic.subscribeReply(subscribe.id, [...start, ...answer.first.slice(0, -1)]));
+    // The topic has the events of the conversation stream from its start.
+    send(topic.subscribeReply(subscribe.id, [...ChatBackend.streamStart(conversation_id), handoff, ...answer.first.slice(0, -1)]));
     await ChatBackend.sendItems(send, topic, answer.first.slice(-1));
     if (await stopped) {
       send(topic.streamItem(ChatBackend.interruptedEvent()));
@@ -250,11 +255,14 @@ export class ChatBackend {
       .end(JSON.stringify({ ...account, picture: "", created: 1700000000, country: "US" }));
   }
 
+  /** Starts the answer stream of the prompt, and keeps the prompt until the test gives the answer. */
   private async receivePrompt(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const fields = await ChatBackend.readBody(request);
     const conversationId = typeof fields.conversation_id === "string" ? fields.conversation_id : randomUUID();
     const messages = Array.isArray(fields.messages) ? fields.messages : [];
-    this.waiting.push({ response, conversationId, inputMessage: messages[0] ?? null });
+    response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+    const started = await ChatBackend.send(response, ChatBackend.streamStart(conversationId));
+    this.waiting.push({ response, conversationId, inputMessage: messages[0] ?? null, started });
   }
 
   /** Stops the answer of the conversation that the body names, if the backend sends it now, and answers the stop request. */
@@ -266,7 +274,7 @@ export class ChatBackend {
   }
 
   /** The fields of a JSON body. Rejects when the body is not JSON. */
-  private static async readBody(request: IncomingMessage): Promise<Readonly<Record<string, unknown>>> {
+  static async readBody(request: IncomingMessage): Promise<Readonly<Record<string, unknown>>> {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -278,7 +286,7 @@ export class ChatBackend {
    * each event in two pieces, with a pause after each piece. Resolves with
    * the text of the events that it wrote.
    */
-  private static async send(response: ServerResponse, events: readonly string[]): Promise<string> {
+  static async send(response: ServerResponse, events: readonly string[]): Promise<string> {
     let sent = "";
     for (const event of events) {
       for (const piece of ChatBackend.pieces(event)) {
@@ -322,13 +330,13 @@ export class ChatBackend {
   }
 
   /**
-   * The events of a complete answer, in the form of
-   * conversation-complete.response.sse. The first part ends with the first
-   * text of the answer. The text comes in three pieces, as ChatGPT sends a
-   * longer answer: in a patch list, in an append that names its path, and in
-   * the short form `{"v": "text"}`, which repeats the path and the op of the
-   * event before it. With a tool use or a scratch pad, their messages come
-   * before the answer message.
+   * The events of a complete answer, after the start of the stream, in the
+   * form of conversation-complete.response.sse. The first part ends with the
+   * first text of the answer. The text comes in three pieces, as ChatGPT
+   * sends a longer answer: in a patch list, in an append that names its
+   * path, and in the short form `{"v": "text"}`, which repeats the path and
+   * the op of the event before it. With a tool use or a scratch pad, their
+   * messages come before the answer message.
    */
   private static answerEvents(prompt: WaitingPrompt, [first, second, third]: AnswerText, { tool, scratchPad }: AnswerOptions): AnswerEvents {
     const conversation_id = prompt.conversationId;
@@ -351,7 +359,6 @@ export class ChatBackend {
     const append = (part: string) => ({ p: "/message/content/parts/0", o: "append", v: part });
     const marker = { type: "message_marker", conversation_id, message_id: answerId };
     const start = [
-      ...ChatBackend.streamStart(conversation_id),
       ChatGptStreamEvents.data({ type: "input_message", input_message: prompt.inputMessage, conversation_id }),
       ...adds,
       ChatGptStreamEvents.data({ ...marker, marker: "final_channel_token", event: "first" }),
