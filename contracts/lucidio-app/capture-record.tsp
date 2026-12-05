@@ -230,6 +230,9 @@ model RequestError {
 
   /** The browser's error text, if the connection failed. */
   detail?: Text;
+
+  /** The AI product's ID of the file, for a failed upload request, if the app knows it. The file-upload line of the file has the same ID. */
+  fileId?: Text;
 }
 
 /** Why the app wrote a gap line. */

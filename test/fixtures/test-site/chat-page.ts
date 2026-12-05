@@ -21,7 +21,9 @@ import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
  * - After a hand-off in the stream, it subscribes to the topic of the
  *   hand-off on the WebSocket. It shows the answer from the stream items of
  *   the topic, and unsubscribes after the `done` message.
- * - It sends the next prompt in the same conversation.
+ * - It sends the next prompt in the same conversation. The site can open
+ *   the page in a conversation that exists: then the first prompt continues
+ *   that conversation.
  * - When the employee attaches files, it uploads each file at once, before
  *   any prompt, in the upload flow that the site gives it: see
  *   `UploadBackend`. The requests have the bodies of the upload fixtures,
@@ -62,8 +64,12 @@ export class ChatPage {
   /** The ID of the element that shows the answer. */
   static readonly answerId = "answer";
 
-  /** The HTML of the chat, with its script. The page uploads files in `uploadFlow`. */
-  static html(uploadFlow: UploadFlow): string {
+  /**
+   * The HTML of the chat, with its script. The page uploads files in
+   * `uploadFlow`. With `conversationId`, the page continues that
+   * conversation. Without it, the first prompt starts a new conversation.
+   */
+  static html(uploadFlow: UploadFlow, conversationId?: string): string {
     const options = ChatPage.models.map((model) => `<option>${model}</option>`).join("");
     return (
       `<p id="account"></p>` +
@@ -76,11 +82,11 @@ export class ChatPage {
       `</form>` +
       `<button type="button" id="stop">${ChatPage.stopButton}</button>` +
       `<p id="${ChatPage.answerId}"></p>` +
-      `<script>${ChatPage.script(uploadFlow)}</script>`
+      `<script>${ChatPage.script(uploadFlow, conversationId)}</script>`
     );
   }
 
-  private static script(uploadFlow: UploadFlow): string {
+  private static script(uploadFlow: UploadFlow, conversationId: string | undefined): string {
     const fixture = (name: string): unknown => JSON.parse(ChatGptFixtures.text(name));
     const settings = {
       accountPath: ChatBackend.accountPath,
@@ -90,6 +96,7 @@ export class ChatPage {
       authorization: `Bearer ${ChatPage.accessToken}`,
       socketToken: ChatPage.socketToken,
       answerId: ChatPage.answerId,
+      conversationId,
       uploads: {
         flow: uploadFlow,
         reservationsPath: UploadBackend.reservationsPath,
@@ -109,7 +116,7 @@ const settings = ${JSON.stringify(settings)};
 // stream: the AbortController of the last answer stream. interrupted: true when the answer on the topic is interrupted.
 // showsAnswer: true when the message that the stream added last is the answer, the message on the final channel.
 // attachments: for each file that the employee attached since the last prompt, the promise of its attachment, in the order of attaching.
-const chat = { conversationId: undefined, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set(), stream: undefined, interrupted: false, showsAnswer: false, attachments: [] };
+const chat = { conversationId: settings.conversationId, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set(), stream: undefined, interrupted: false, showsAnswer: false, attachments: [] };
 const answer = document.getElementById(settings.answerId);
 let commandId = 0;
 const socket = openSocket();

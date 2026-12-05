@@ -2,16 +2,17 @@ import type { CaptureRecord, RecordBase, RecordSink, ThinkingKind } from "../../
 import { EventStreamParser } from "../event-stream-parser.ts";
 import { JsonObject } from "../json-object.ts";
 import type { NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
+import { RequestFailure } from "../request-failure.ts";
 import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.ts";
-import { type Exchange, LineWriter } from "./chatgpt-exchange.ts";
+import { type Exchange, LinkedRequest, LineWriter } from "./chatgpt-exchange.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
 import type { ScratchPadEntry } from "./chatgpt-scratch-pad.ts";
 import { ChatGptUploads } from "./chatgpt-uploads.ts";
 
 /**
  * `GET /backend-api/me`. The reader keeps only the email. A body with no
- * `email` field, for example the body of a 429 response, does not change the
- * user. An empty email means that the employee signed out.
+ * `email` field does not change the user. An empty email means that the
+ * employee signed out. The reader does not read the body of an HTTP error.
  */
 class AccountExchange implements Exchange {
   private body = "";
@@ -234,7 +235,7 @@ class ConversationExchange implements Exchange {
   private readonly stream = new ChatGptAnswerStream();
   /** The IDs of the stream items that the exchange has from the topic of the hand-off. */
   private readonly streamItems = new Set<string>();
-  private threadId: string | undefined;
+  private thread: string | undefined;
   /** True when the exchange gave the topic of its hand-off to the topics. */
   private handedOff = false;
   private answerStamp: RecordBase | undefined;
@@ -262,6 +263,11 @@ class ConversationExchange implements Exchange {
     this.tools = new ToolLines(this.stream, lines);
     this.thinking = new ThinkingLines(this.stream, lines);
     if (request.conversationId !== undefined) this.writePrompt(request.conversationId);
+  }
+
+  /** The thread of the answer, when it is known. */
+  get threadId(): string | undefined {
+    return this.thread;
   }
 
   data(time: string, text: string): void {
@@ -302,14 +308,14 @@ class ConversationExchange implements Exchange {
    * the stop.
    */
   stop(time: string): void {
-    if (this.ending === "complete" || this.stopWritten || this.threadId === undefined) return;
+    if (this.ending === "complete" || this.stopWritten || this.thread === undefined) return;
     this.stopWritten = true;
-    this.lines.write({ ...this.lines.stamp(time), type: "error", threadId: this.threadId, category: "user-stopped", endpoint: this.request.endpoint });
+    this.lines.write({ ...this.lines.stamp(time), type: "error", threadId: this.thread, category: "user-stopped", endpoint: this.request.endpoint });
   }
 
   private update(time: string): void {
     const conversationId = this.stream.conversationId;
-    if (this.threadId === undefined && conversationId !== undefined) this.writePrompt(conversationId);
+    if (this.thread === undefined && conversationId !== undefined) this.writePrompt(conversationId);
     const topic = this.stream.handoffTopic;
     if (!this.handedOff && topic !== undefined) {
       this.handedOff = true;
@@ -325,7 +331,7 @@ class ConversationExchange implements Exchange {
 
   /** The request ended at `time`. After a hand-off, this does not end the answer: it continues on the topic. */
   private end(time: string): void {
-    if (this.threadId === undefined && this.request.messageId !== undefined) this.writePrompt(`new:${this.request.messageId}`);
+    if (this.thread === undefined && this.request.messageId !== undefined) this.writePrompt(`new:${this.request.messageId}`);
     if (!this.handedOff) this.endAnswer(time);
     this.writeLines();
   }
@@ -349,7 +355,7 @@ class ConversationExchange implements Exchange {
 
   /** Writes the prompt line and the attachment line, when the thread ID is known. From then on, the exchange is the latest answer of the thread. */
   private writePrompt(threadId: string): void {
-    this.threadId = threadId;
+    this.thread = threadId;
     this.answers.set(threadId, this);
     const { messageId, model, text } = this.request;
     this.lines.write({
@@ -459,6 +465,14 @@ class AnswerTopics {
 /** A request of the AI product that the reader reads. */
 type RequestKind = "conversation" | "stop" | "account";
 
+/** A request that the reader reads, from the request to its end. */
+interface OpenRequest {
+  /** The method, the origin and the path. The error line of the request has it. */
+  readonly endpoint: string;
+  /** The exchange that reads the rest of the request, if any. */
+  readonly exchange: Exchange | undefined;
+}
+
 /**
  * Changes the network events of ChatGPT's Chat mode into prompt,
  * attachment, response, tool-call, tool-response, thinking, file-upload and
@@ -469,7 +483,7 @@ type RequestKind = "conversation" | "stop" | "account";
  * gives, with no body, and the frames of the WebSockets to the host of the
  * AI product and its subdomains, for the answers after a hand-off. Each line
  * names the email of the account, or "unknown" until the account request
- * gives it.
+ * gives it. A failed request gives an error line (see `RequestFailure`).
  */
 export class ChatGptReader implements NetworkReader {
   /** The bodies that the reader reads of each request. The stop request and the account request need only one body. */
@@ -484,7 +498,8 @@ export class ChatGptReader implements NetworkReader {
   private readonly accountUrl: string;
   private readonly productHost: string;
   private readonly lines: LineWriter;
-  private readonly exchanges = new Map<string, Exchange>();
+  /** The requests that the reader reads and that have not ended, by the browser's request ID. */
+  private readonly requests = new Map<string, OpenRequest>();
   private readonly topics = new AnswerTopics();
   private readonly answers = new LatestAnswers();
   private readonly uploads: ChatGptUploads;
@@ -524,25 +539,51 @@ export class ChatGptReader implements NetworkReader {
       this.topics.receive(event.time, event.data);
       return;
     }
-    const exchange = this.exchanges.get(event.requestId);
-    if (exchange === undefined) return;
-    if (event.kind === "data") exchange.data(event.time, event.data);
-    if (event.kind === "finished" || event.kind === "failed") {
-      this.exchanges.delete(event.requestId);
-      if (event.kind === "finished") exchange.finished(event.time);
-      else exchange.failed(event.time);
+    const request = this.requests.get(event.requestId);
+    if (request === undefined) return;
+    switch (event.kind) {
+      case "response": {
+        // An HTTP error ends the request when its status comes. The reader does not read the body of the error.
+        const failure = RequestFailure.ofStatus(event.status);
+        if (failure !== undefined) this.failed(event.requestId, request, event.time, failure);
+        return;
+      }
+      case "data":
+        request.exchange?.data(event.time, event.data);
+        return;
+      case "finished":
+        this.requests.delete(event.requestId);
+        request.exchange?.finished(event.time);
+        return;
+      case "failed":
+        this.failed(event.requestId, request, event.time, RequestFailure.ofErrorText(event.errorText));
+        return;
     }
   }
 
   private start(event: RequestSent): void {
-    this.exchanges.delete(event.requestId);
-    const exchange = this.exchangeOf(event);
-    if (exchange !== undefined) this.exchanges.set(event.requestId, exchange);
+    const exchange = this.exchangeOf(this.requestKind(event.method, event.url), event);
+    this.requests.set(event.requestId, { endpoint: `${event.method} ${event.url}`, exchange });
   }
 
-  /** Takes the request event of a request. Gives the exchange that reads the rest of the request, when the reader reads its response. */
-  private exchangeOf(event: RequestSent): Exchange | undefined {
-    switch (this.requestKind(event.method, event.url)) {
+  /**
+   * The request ended at `time` with no complete response. The exchange ends
+   * first, so that the lines that it writes then come before the error line.
+   * Then the reader writes the error line of the failure, or nothing when the
+   * page aborted the request (`failure` is undefined).
+   */
+  private failed(requestId: string, request: OpenRequest, time: string, failure: RequestFailure | undefined): void {
+    this.requests.delete(requestId);
+    request.exchange?.failed(time);
+    if (failure !== undefined) this.lines.write(failure.line(this.lines.stamp(time), request.endpoint, request.exchange ?? {}));
+  }
+
+  /**
+   * Takes the request event of a request of this kind. Gives the exchange
+   * that reads the rest of the request, if any.
+   */
+  private exchangeOf(kind: RequestKind | undefined, event: RequestSent): Exchange | undefined {
+    switch (kind) {
       case "conversation": {
         const request = ConversationRequest.from(event);
         return request === undefined ? undefined : new ConversationExchange(request, event.time, this.lines, this.topics, this.answers);
@@ -550,8 +591,7 @@ export class ChatGptReader implements NetworkReader {
       case "account":
         return new AccountExchange(this.lines);
       case "stop":
-        this.stop(event);
-        return undefined;
+        return this.stop(event);
       case undefined:
         return this.uploads.start(event);
     }
@@ -560,11 +600,13 @@ export class ChatGptReader implements NetworkReader {
   /**
    * `POST /backend-api/stop_conversation`: the employee stopped the answer.
    * The JSON body names the conversation in `conversation_id`. The reader
-   * does not read the response.
+   * does not read the response. The error line of a failed stop request
+   * has the thread of the `conversation_id`.
    */
-  private stop(event: RequestSent): void {
+  private stop(event: RequestSent): LinkedRequest {
     const conversationId = event.body === undefined ? undefined : JsonObject.parse(event.body)?.text("conversation_id");
     if (conversationId !== undefined) this.answers.stop(conversationId, event.time);
+    return new LinkedRequest({ threadId: conversationId });
   }
 
   private requestKind(method: string, url: string): RequestKind | undefined {

@@ -42,6 +42,7 @@ A later version of the app can also send the lines to your log tools through Ope
    - All lines of one conversation have the same `threadId`.
    - A prompt line and its attachment line have the same `messageId`.
    - A file-upload line and the attachment line that lists the file have the same `fileId`.
+   - The error line of a failed upload has the `fileId` of the file, when the app knows it.
 4. **No null values.** An optional field that has no value is absent. It is never `null`.
 5. **No other fields.** A line has only the fields in this document. A later format version can add fields or types, or change a meaning. It then changes `formatVersion`.
 
@@ -107,7 +108,7 @@ The AI product answers. The time is when the first text of the answer came.
 | `text` | string | Always | The text of the answer that the app received. ChatGPT marks a citation with characters that most programs do not show. The app writes such a marker in a readable form, for example `[cite: turn0search1]`. Other markup, for example `:::writing{…}` around a story, stays as ChatGPT sent it. |
 | `complete` | boolean | Always | `true` when the AI product finished the answer. `false` when the answer did not reach its end. |
 
-When `complete` is `false`, an error line in the same conversation can say why, for example `user-stopped`. When the employee reloads or closes the page during an answer, there is no error line.
+When `complete` is `false`, an error line in the same conversation can say why, for example `user-stopped` or `network`. When the employee reloads or closes the page during an answer, there is no error line.
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:05:14.270Z","seq":23,"product":"chatgpt","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"expenses.csv has 54 data rows. budget, final.xlsx has 12.","complete":true}
@@ -163,6 +164,8 @@ A file goes to the AI product. The upload starts when the employee attaches the 
 
 A file-upload line has no thread ID, because a new conversation has no ID yet.
 
+A file-upload line does not tell you that the upload was successful. When an upload request fails, there is an error line, with the same `fileId` when the app knows it.
+
 | Field | Type | Present | Meaning |
 |---|---|---|---|
 | `fileId` | string | When known | The AI product's ID of the file. |
@@ -176,7 +179,11 @@ A file-upload line has no thread ID, because a new conversation has no ID yet.
 
 ### error
 
-A request did not end normally: the network failed, the AI product's service failed, or the employee stopped the answer. Text that the model writes, for example a refusal, is a response line, not an error line. The time is when the request failed, or when the employee stopped the answer.
+A request did not end normally: the connection failed, the AI product refused the request or its service failed, or the employee stopped the answer. Text that the model writes, for example a refusal, is a response line, not an error line. When the page itself cancels a request, for example when the employee reloads the page, there is no error line. The time is when the request failed, or when the employee stopped the answer. A request fails when an HTTP status from 400 to 599 comes, or when the connection fails.
+
+When the request of a prompt fails, its error line comes after the prompt line. If the answer started, the response line of the answer so far comes between them, with `complete: false`.
+
+When an upload request fails, the error line has no thread ID. If the request sends the file or ends the upload, the line has the `fileId` of the file. The request that sends the file goes to the storage host of the AI product. Thus its `endpoint` has the address of that host, with no query string. A large file can use more than one such request, and each request that fails gives an error line. The file-upload line can come before the error line, because the app can write the file-upload line when the browser starts to send the file.
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
@@ -185,6 +192,7 @@ A request did not end normally: the network failed, the AI product's service fai
 | `endpoint` | string | Always | The method, the origin and the path of the request. It has no query string. |
 | `httpStatus` | number | When the AI product answered with an error | The HTTP status, from 400 to 599. |
 | `detail` | string | When the connection failed | The browser's error text, for example `"net::ERR_CONNECTION_RESET"`. |
+| `fileId` | string | When the request of an upload failed, and the app knows the file | The AI product's ID of the file. The file-upload line of the file has the same `fileId`. |
 
 | `category` | Meaning |
 |---|---|
@@ -197,6 +205,13 @@ A request did not end normally: the network failed, the AI product's service fai
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:07:30.016Z","seq":30,"product":"chatgpt","user":"alex@example.com","type":"error","threadId":"11111111-1111-4111-8111-111111111111","category":"auth","endpoint":"POST https://chatgpt.com/backend-api/f/conversation","httpStatus":401}
+```
+
+An upload that failed after the browser started to send the file:
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:04:51.884Z","seq":18,"product":"chatgpt","user":"alex@example.com","type":"file-upload","fileId":"file-AbC123","name":"expenses.csv","sizeBytes":2048,"mediaType":"text/csv"}
+{"formatVersion":1,"time":"2026-12-01T14:04:53.402Z","seq":19,"product":"chatgpt","user":"alex@example.com","type":"error","category":"network","endpoint":"PUT https://files.example.com/files/00000000-0000-4000-8000-000000000001/raw","detail":"net::ERR_CONNECTION_RESET","fileId":"file-AbC123"}
 ```
 
 ### gap

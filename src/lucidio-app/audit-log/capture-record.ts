@@ -107,6 +107,8 @@ interface ErrorRecord extends RecordBase {
   readonly httpStatus?: number;
   /** The browser's error text. */
   readonly detail?: string;
+  /** The AI product's ID of the file, for a failed upload request. */
+  readonly fileId?: string;
 }
 
 /** Something that the app missed. */
