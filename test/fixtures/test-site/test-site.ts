@@ -5,6 +5,7 @@ import { ChatPage } from "./chat-page.ts";
 import { ChatSocket } from "./chat-socket.ts";
 import { LocalServer } from "./local-server.ts";
 import { PageSession } from "./page-session.ts";
+import { ReceivedRequests, type ReceivedRequest } from "./received-requests.ts";
 import { SubagentBackend, type StartedSubagent, type Subagent, type SubagentRequest } from "./subagent-backend.ts";
 import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
 
@@ -32,6 +33,9 @@ export interface TestSiteOptions {
  * start page also has a sign-in button. The sign-in sets a cookie with an
  * expiry, as the sign-in of ChatGPT does. The browser keeps such a cookie
  * after a restart, but not a cookie with no expiry.
+ *
+ * The site keeps each request that it receives, also each WebSocket upgrade
+ * request: see `ReceivedRequests`. The storage host keeps no requests.
  */
 export class TestSite {
   static readonly startPageTitle = "Test AI product";
@@ -47,6 +51,7 @@ export class TestSite {
   /** The sign-in cookie expires after 30 days. */
   private static readonly signInSeconds = 30 * 24 * 60 * 60;
 
+  private readonly received = new ReceivedRequests();
   private readonly socket = new ChatSocket();
   private readonly session = new PageSession();
   private readonly subagents = new SubagentBackend(this.session);
@@ -170,6 +175,15 @@ export class TestSite {
     return this.subagents.requests;
   }
 
+  /**
+   * Resolves with the requests that the site received since the last call, in
+   * their order, also the WebSocket upgrade requests, when their bodies have
+   * ended. Then the site starts a new list.
+   */
+  takeReceivedRequests(): Promise<readonly ReceivedRequest[]> {
+    return this.received.take();
+  }
+
   /** The text of each frame that the page sent on its WebSocket, in their order. */
   get framesFromPage(): readonly string[] {
     return this.socket.framesFromPage;
@@ -197,6 +211,7 @@ export class TestSite {
 
   /** Accepts a WebSocket to the path of the chat socket, and refuses the others. */
   private upgrade(request: IncomingMessage, stream: Duplex, head: Buffer): void {
+    this.received.keepUpgrade(request);
     if (TestSite.urlOf(request).pathname === ChatSocket.path) this.socket.upgrade(request, stream, head);
     else stream.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
   }
@@ -208,6 +223,8 @@ export class TestSite {
 
   /** Answers a request: a request to a backend in that backend, and else a page. */
   private respond(request: IncomingMessage, response: ServerResponse): void {
+    // Before a handler reads the body, so that the site gets a copy of each piece.
+    this.received.keep(request);
     const url = TestSite.urlOf(request);
     if (this.session.handle(request, response, url) || this.subagents.handle(request, response, url)) return;
     if (this.backend.handle(request, response, url.pathname, TestSite.signedIn(request))) return;

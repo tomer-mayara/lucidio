@@ -150,11 +150,11 @@ Feature: Browser capture in the Lucidio app
       | refuses the request because the sign-in has expired | auth     |
       | drops the connection                                | network  |
 
-  @wip
   Scenario: The capture does not change what the AI product receives
     When the employee sends the prompt "Hello" with the capture on
     And the employee sends the prompt "Hello" with the capture off
     Then the AI product received the same requests both times, apart from IDs and times
+    And the app wrote no event log with the capture off
 
   @wip
   Scenario Outline: A request that the app cannot read is recorded as a gap

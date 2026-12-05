@@ -1,6 +1,6 @@
 # Browser capture spike for the Lucidio app
 
-Plan · 5 December 2026 · Version 10 · Items 0 to 7 done, item 5b included.
+Plan · 5 December 2026 · Version 11 · Items 0 to 8 done, item 5b included.
 
 ## Goal
 
@@ -128,7 +128,7 @@ Pin exact versions. Add no other package.
 14. **Never break the page.** The tap does its work after each event, so it never delays a request. If the debugger detaches, a CDP command fails or does not end in time, or the page crashes, the page continues. The app writes a `capture-stopped` gap line, and then attaches again. After a crash, it also loads the page again. When the app quits, the reader writes the prompt lines that it holds, with a `new:` thread ID.
 15. **Window defaults.** Turn off DevTools in the view of the AI product, because DevTools ends the debugger session. Refuse all permission requests, except `clipboard-sanitized-write` from the AI product's origin, which the Copy button needs. Refuse new windows, and open their links in the default browser. Top-level navigations stay in the app only for the AI product and the sign-in hosts in `main.ts`. Use Electron's default user agent, which names Lucidio and its version. Do not hide that the app is Electron.
 16. **The log file.** The product name of the app is "Lucidio". Thus the log file is `~/Library/Application Support/Lucidio/event-log.jsonl`. Create it with mode `0600`, so that only the employee's account can read it.
-17. **Development settings.** Only when the app is not packaged, environment variables can set the AI product's address, the data folder and the event log file. Item 8 adds one to turn the capture off. Tests use a new data folder for each scenario.
+17. **Development settings.** Only when the app is not packaged, environment variables can set the AI product's address, the data folder and the event log file. `LUCIDIO_CAPTURE=off` turns the capture off (item 8). Then the app attaches no debugger, sends no request of its own, and does not open the event log. The page loads as it does with the capture on. A packaged app always captures. Tests use a new data folder for each scenario.
 
 ### Subagents
 
@@ -150,7 +150,7 @@ Pin exact versions. Add no other package.
 
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
-| Behavior | The feature file has sixteen scenarios. Seven are outlines with two examples each. CI runs each scenario that has no `@wip` tag: twelve after item 5b. The owner runs a checklist against chatgpt.com at the end (item 11). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. Remove the `@wip` tag from a scenario when its work starts. |
+| Behavior | The feature file has sixteen scenarios. Seven are outlines with two examples each. CI runs each scenario that has no `@wip` tag: thirteen after item 8. The owner runs a checklist against chatgpt.com at the end (item 11). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. Remove the `@wip` tag from a scenario when its work starts. |
 | Observability | The event log is the signal. Error lines show failed requests. Gap lines show what the app knows that it missed. The spike is a local app with no service, so it has no service objective. The brief's build item 3 adds the first one: the share of prompts that the app records with no gap. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) and the [log structure](../../spec/log-structure.md) | Each scenario checks the lines, except "The app opens the AI product", "The app keeps the sign-in state after a restart" and "The capture does not change what the AI product receives". Unit tests check the cases that no scenario covers. |
 | Architecture | `capture/` has no input or output. It imports only its own files and the line types in `audit-log/`. Its own request to the AI product goes through the port `ProductRequests`, which `shell/` gives (rule 18). The files in `capture/` itself do not import a product folder, for example `capture/chatgpt/`. `audit-log/` does not import the other parts or Electron, so its tests run in Node and Bun. Production code uses no development package except `electron`. | Four rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/lucidio-app/component.yaml) | `bun run boundaries`. When you add or change a rule, break it once with a temporary file, and make sure that the check finds it. |
 | Interface | The event log line is the boundary that the project owns. Each release of the app gives customers its JSON Schema, `CaptureRecord.json`, as the log structure says. The spike has no release. `NetworkEvent`, `NetworkReader` and `ProductRequests` stay inside the app. The interface tests of `NetworkTap` and `SignedInRequests` check them. `NetworkReader.reads` names the bodies that the tap gives (rule 2). The fixtures are the contract for ChatGPT's traffic. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | `bun run contracts` compiles it to JSON Schema, with warnings as errors. The TypeScript types in `audit-log/capture-record.ts` are written by hand. An interface test writes one line of each type with `LocalFileEventLog`. It checks each line, and each example in the log structure, against the JSON Schema. |
@@ -190,10 +190,37 @@ Do one scenario at a time. The manager reviews the change after each item. `bun 
 | 5c | Record the scratch pad as `thinking` lines (rule 10). The owner approved the line type, with a `kind` of `note`, `thought` or `recap`: a contract change. Fixtures: `conversation-handoff-stopped`, `conversation-handoff-code-tool`, `conversation-web-search` and `conversation-web-search-results` have notes, thoughts and recaps. | The scratch pad of an answer is recorded | Done |
 | 6 | Read uploads and attachments, in both upload flows (rule 5). `NetworkReader.reads` names the bodies that the reader reads (rule 2). The reader reads the `PUT` of an upload with no body, and the stop request with no response body. The test site uploads in both flows, from another origin, as chatgpt.com does. The upload sample of 4 December 2026 is below. | An attached file is recorded when it is uploaded. The files of a prompt are recorded in an attachment line. | Done. The live check passed on 4 December 2026: see below. |
 | 7 | Write error lines for failed requests. Decide the lines of a failed upload request. In the create flow, the file-upload line is written when the `PUT` starts, so a `PUT` that fails later still has a line. | A failed request is recorded as an error line | Done. The owner decisions of 4 December 2026 are below. |
-| 8 | Add the setting that turns the capture off. | The capture does not change what the AI product receives | |
+| 8 | Add the development setting `LUCIDIO_CAPTURE=off`, which turns the capture off (rule 17). The test site keeps the requests that it receives, so that a scenario can compare them. The four constraints are below. | The capture does not change what the AI product receives | Done. See the result below. |
 | 9 | Write gap lines for requests and answers that the app cannot read, also for a hand-off whose topic never comes on a WebSocket. Give the reader the response event of each POST to the AI product. A redirect can send a request that the reader reads to an address that it does not read. Then end the request, so that the reader writes the prompt line that it holds. Write a gap line for an upload that the reader cannot read: a response with no file ID or upload address, or a file with no name or size. | A request that the app cannot read is recorded as a gap. An answer that the app cannot read is recorded as a gap. | |
 | 10 | Start the capture again after a crash, a detach or a failed CDP command, with a `capture-stopped` gap line. Give each CDP command a time limit. At quit, write the lines that the reader holds: prompt lines, response lines, and the scratch-pad lines of a message that did not end. An upload with a `PUT` and no claim has no name, so it gives a gap line. | The capture starts again after the page crashes | |
 | 11 | Do the live run, by hand. See below. | None | |
+
+### Item 8: the four constraints
+
+The setting is for development and for the scenario of item 8. The scenario shows that the capture does not change what the AI product receives.
+
+| Constraint | Decision | Check |
+|---|---|---|
+| Behavior | The scenario "The capture does not change what the AI product receives" has no `@wip` tag. The employee sends "Hello" two times to one test site: first with the capture on, then with the capture off. Each time is a new start of the app, with a new data folder. The test site keeps each request that it receives, also a WebSocket upgrade. Of each request, it keeps the method, the path and the query, the headers in their order, and the body. The step replaces the IDs and the times that the page makes with placeholders, and then compares the two lists. It ignores no header. A new step checks that the app writes no event log with the capture off. Unit tests check the values of the setting. | `bun run test:acceptance`, `bun run test:node` and `bun run test:bun` |
+| Observability | No new signal and no service objective. With the capture off, the app writes no line. In development, it writes one console message that says that the capture is off, so that a developer does not look for missing lines. | The new step of the scenario |
+| Architecture | No new dependency rule. `LaunchSettings` in `shell/` reads the setting. When the capture is off, `main.ts` does not start the capture: no debugger, no `NetworkTap`, no `SignedInRequests`, no reader and no event log. `VendorWindow.load()` still loads the empty page first, so the page loads in the same way both times. | `bun run boundaries` |
+| Interface | The line contract does not change. The new development setting `LUCIDIO_CAPTURE` (rule 17): `off` turns the capture off. `on`, an empty value or no variable keeps it on. Another value stops the start of the app with an error that names the variable, as a wrong `LUCIDIO_PRODUCT_URL` does. A packaged app ignores the variable and always captures. The test driver of the app does not pass a `LUCIDIO_CAPTURE` of the person who runs the tests. | The unit tests of `LaunchSettings` |
+
+**The app's own request.** The prompt of the scenario starts no subagent. With a subagent, the AI product gets one more request when the capture is on: the request of rule 18. This is the only difference that the owner allowed (rule 1).
+
+**The result of 5 December 2026.**
+
+- **The same requests.** Each run sent the same five requests: `GET /`, `GET /api/auth/session`, the WebSocket upgrade, `GET /backend-api/me` and `POST /backend-api/f/conversation`. The header names, the order of the headers and the number of requests did not change.
+- **IDs and times only.** A run with the capture on and a run with the capture off had these differences:
+  - the `oai-device-id` and the ID of the prompt message, which are UUIDs;
+  - the `create_time` of the prompt;
+  - the `Sec-WebSocket-Key`;
+  - the `Content-Length`, because the number of digits of the time changes.
+  Two runs with the capture on had the same differences. The step replaces these values with placeholders. A comment in the step file lists them.
+- **The order.** The WebSocket upgrade and `GET /api/auth/session` came in either order. Thus the step sorts the requests by their request line.
+- **The event log.** The step looks for the file of the event log after the app quits, and before the driver deletes the data folder.
+- **The step fails when it must.** With an extra header or an extra request, the comparison failed and showed the difference. When the app started the capture with `LUCIDIO_CAPTURE=off`, the step of the event log failed.
+- **Limits.** The step does not see a request that the app sends after it quits, or the frames that the page sends on the WebSocket. The storage host keeps no requests, because the prompt has no file.
 
 ### Item 5b: the subagent sample
 

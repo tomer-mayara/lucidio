@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { Poll } from "./poll.ts";
 
 /** A line of the event log, as a test reads it. */
@@ -18,7 +18,18 @@ export class EventLogFile {
     try {
       return await readFile(this.path, "utf8");
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return "";
+      if (EventLogFile.isMissingFile(error)) return "";
+      throw error;
+    }
+  }
+
+  /** True when the app made the file of the log, also when the file is empty. */
+  async exists(): Promise<boolean> {
+    try {
+      await stat(this.path);
+      return true;
+    } catch (error) {
+      if (EventLogFile.isMissingFile(error)) return false;
       throw error;
     }
   }
@@ -84,5 +95,9 @@ export class EventLogFile {
   private static compare(first: LogLine, second: LogLine): number {
     if (first.time !== second.time) return first.time < second.time ? -1 : 1;
     return first.seq - second.seq;
+  }
+
+  private static isMissingFile(error: unknown): boolean {
+    return error instanceof Error && "code" in error && error.code === "ENOENT";
   }
 }
