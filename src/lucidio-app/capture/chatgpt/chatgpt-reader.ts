@@ -2,11 +2,13 @@ import type { CaptureRecord, RecordBase, RecordSink, ThinkingKind } from "../../
 import { EventStreamParser } from "../event-stream-parser.ts";
 import { JsonObject } from "../json-object.ts";
 import type { NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
+import type { ProductRequests } from "../product-request.ts";
 import { RequestFailure } from "../request-failure.ts";
 import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.ts";
 import { type Exchange, LinkedRequest, LineWriter } from "./chatgpt-exchange.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
 import type { ScratchPadEntry } from "./chatgpt-scratch-pad.ts";
+import { SubagentLines, SubagentResponses } from "./chatgpt-subagents.ts";
 import { ChatGptUploads } from "./chatgpt-uploads.ts";
 
 /**
@@ -224,13 +226,19 @@ class ThinkingLines {
  *
  * Each tool call and each tool response of the stream gives a tool line
  * (see `ToolLines`). Each entry of the scratch pad gives a thinking line (see
- * `ThinkingLines`). As the prompt line, these lines wait for the thread ID.
+ * `ThinkingLines`). The start and the end of each subagent give tool lines
+ * and a gap line (see `SubagentLines`). As the prompt line, these lines wait
+ * for the thread ID. When the answer ends, the app requests the final
+ * response of each subagent that the stream started.
  *
  * The exchange stays the latest answer of its thread until a new answer of
  * the thread replaces it. Thus a stop request finds it, also after the
  * request ends.
  */
 class ConversationExchange implements Exchange {
+  /** The start of the thread ID of a new conversation whose request ended before the conversation ID came. */
+  private static readonly newThread = "new:";
+
   private readonly parser = new EventStreamParser();
   private readonly stream = new ChatGptAnswerStream();
   /** The IDs of the stream items that the exchange has from the topic of the hand-off. */
@@ -246,6 +254,7 @@ class ConversationExchange implements Exchange {
   private stopWritten = false;
   private readonly tools: ToolLines;
   private readonly thinking: ThinkingLines;
+  private readonly subagents: SubagentLines;
   private readonly promptStamp: RecordBase;
   /** The stamp of the attachment line, when the prompt has one. It has the seq after the prompt's. */
   private readonly attachmentStamp: RecordBase | undefined;
@@ -257,17 +266,24 @@ class ConversationExchange implements Exchange {
     private readonly lines: LineWriter,
     private readonly topics: AnswerTopics,
     private readonly answers: LatestAnswers,
+    responses: SubagentResponses,
   ) {
     this.promptStamp = lines.stamp(time);
     this.attachmentStamp = request.attachment === undefined ? undefined : lines.stamp(time);
     this.tools = new ToolLines(this.stream, lines);
     this.thinking = new ThinkingLines(this.stream, lines);
+    this.subagents = new SubagentLines(this.stream, lines, responses);
     if (request.conversationId !== undefined) this.writePrompt(request.conversationId);
   }
 
   /** The thread of the answer, when it is known. */
   get threadId(): string | undefined {
     return this.thread;
+  }
+
+  /** The AI product's ID of the conversation, when the exchange knows it. A `new:` thread is not such an ID. */
+  private get conversationId(): string | undefined {
+    return this.thread?.startsWith(ConversationExchange.newThread) === true ? undefined : this.thread;
   }
 
   data(time: string, text: string): void {
@@ -323,6 +339,7 @@ class ConversationExchange implements Exchange {
     }
     this.thinking.update(time, this.ending !== undefined);
     this.tools.stamp(time);
+    this.subagents.stamp(time);
     const text = this.stream.answerText;
     if (this.answerStamp === undefined && text !== undefined && text !== "") this.answerStamp = this.lines.stamp(time);
     if (this.stream.complete || this.stream.interrupted) this.endAnswer(time);
@@ -331,7 +348,7 @@ class ConversationExchange implements Exchange {
 
   /** The request ended at `time`. After a hand-off, this does not end the answer: it continues on the topic. */
   private end(time: string): void {
-    if (this.thread === undefined && this.request.messageId !== undefined) this.writePrompt(`new:${this.request.messageId}`);
+    if (this.thread === undefined && this.request.messageId !== undefined) this.writePrompt(`${ConversationExchange.newThread}${this.request.messageId}`);
     if (!this.handedOff) this.endAnswer(time);
     this.writeLines();
   }
@@ -350,6 +367,7 @@ class ConversationExchange implements Exchange {
     this.ending = this.stream.complete ? "complete" : "incomplete";
     this.thinking.update(time, true);
     if (this.answerStamp === undefined && this.stream.answerText !== undefined) this.answerStamp = this.lines.stamp(time);
+    this.subagents.end(time, this.conversationId);
     this.writeLines();
   }
 
@@ -382,6 +400,7 @@ class ConversationExchange implements Exchange {
     if (threadId === undefined) return;
     this.thinking.write(threadId);
     this.tools.write(threadId, this.ending !== undefined);
+    this.subagents.write(threadId);
     const text = this.stream.answerText;
     if (this.responseWritten || this.ending === undefined || text === undefined || this.answerStamp === undefined) return;
     this.responseWritten = true;
@@ -475,15 +494,17 @@ interface OpenRequest {
 
 /**
  * Changes the network events of ChatGPT's Chat mode into prompt,
- * attachment, response, tool-call, tool-response, thinking, file-upload and
- * error lines. It reads these requests of the AI product, each with only the
- * bodies that it needs: the conversation request, the stop request, the
+ * attachment, response, tool-call, tool-response, thinking, file-upload, gap
+ * and error lines. It reads these requests of the AI product, each with only
+ * the bodies that it needs: the conversation request, the stop request, the
  * account request, and the upload requests (see `ChatGptUploads`). It also
  * reads the PUT of an upload to the upload address that the AI product
  * gives, with no body, and the frames of the WebSockets to the host of the
  * AI product and its subdomains, for the answers after a hand-off. Each line
  * names the email of the account, or "unknown" until the account request
- * gives it. A failed request gives an error line (see `RequestFailure`).
+ * gives it. A failed request gives an error line (see `RequestFailure`). The
+ * reader also sends its own requests for the final responses of the
+ * subagents (see `SubagentResponses`).
  */
 export class ChatGptReader implements NetworkReader {
   /** The bodies that the reader reads of each request. The stop request and the account request need only one body. */
@@ -503,19 +524,27 @@ export class ChatGptReader implements NetworkReader {
   private readonly topics = new AnswerTopics();
   private readonly answers = new LatestAnswers();
   private readonly uploads: ChatGptUploads;
+  private readonly subagents: SubagentResponses;
 
   /**
    * `product` is the address of the AI product. The reader reads only
    * requests to its origin, and the PUT of an upload to the upload address
-   * that the AI product gives, for example on a storage host.
+   * that the AI product gives, for example on a storage host. The reader
+   * sends its own requests for the final responses of the subagents through
+   * `requests`.
+   *
+   * An error in a call to the reader goes to the caller. An error that
+   * occurs after the end of the reader's own request goes to `reportError`,
+   * for example when `sink` cannot write the line of the result.
    */
-  constructor(product: URL, sink: RecordSink) {
+  constructor(product: URL, sink: RecordSink, requests: ProductRequests, reportError: (error: unknown) => void) {
     this.conversationUrl = new URL("/backend-api/f/conversation", product.origin).href;
     this.stopUrl = new URL("/backend-api/stop_conversation", product.origin).href;
     this.accountUrl = new URL("/backend-api/me", product.origin).href;
     this.productHost = product.hostname;
     this.lines = new LineWriter(sink);
     this.uploads = new ChatGptUploads(product, this.lines);
+    this.subagents = new SubagentResponses(product, requests, this.lines, reportError);
   }
 
   reads(method: string, url: string): ReadBodies | undefined {
@@ -586,7 +615,7 @@ export class ChatGptReader implements NetworkReader {
     switch (kind) {
       case "conversation": {
         const request = ConversationRequest.from(event);
-        return request === undefined ? undefined : new ConversationExchange(request, event.time, this.lines, this.topics, this.answers);
+        return request === undefined ? undefined : new ConversationExchange(request, event.time, this.lines, this.topics, this.answers, this.subagents);
       }
       case "account":
         return new AccountExchange(this.lines);

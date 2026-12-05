@@ -10,14 +10,17 @@ type FailureCategory = Exclude<ErrorRecord["category"], "user-stopped">;
 export interface ErrorLinks {
   /** The thread of the request. */
   readonly threadId?: string | undefined;
+  /** The thread of the turn that started a subagent, for the app's own request for the final response of the subagent. `threadId` is then the thread of the subagent. */
+  readonly parentThreadId?: string | undefined;
   /** The AI product's ID of the file of an upload request. */
   readonly fileId?: string | undefined;
 }
 
 /**
- * Why a request that a reader reads failed (plan, rule 11): the AI product
- * answered with an HTTP status from 400 to 599, or the connection failed. The
- * page's own abort of a request is not a failure.
+ * Why a request failed (plan, rule 11): a request that a reader reads, or a
+ * request that the app sends itself. The AI product answered with an HTTP
+ * status from 400 to 599, or the connection failed. The page's own abort of
+ * a request is not a failure.
  */
 export class RequestFailure {
   /** The browser's error text when the page aborts a request, for example after the end of an answer, or at a reload. */
@@ -46,11 +49,12 @@ export class RequestFailure {
   }
 
   /** The error line of the failure of the request `endpoint`, with the fields of `stamp`, and with the links that the reader knows. */
-  line(stamp: RecordBase, endpoint: string, { threadId, fileId }: ErrorLinks): ErrorRecord {
+  line(stamp: RecordBase, endpoint: string, { threadId, parentThreadId, fileId }: ErrorLinks): ErrorRecord {
     return {
       ...stamp,
       type: "error",
       ...(threadId === undefined ? {} : { threadId }),
+      ...(parentThreadId === undefined ? {} : { parentThreadId }),
       category: this.category,
       endpoint,
       ...this.cause,

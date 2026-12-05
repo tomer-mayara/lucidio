@@ -135,7 +135,8 @@ test("keeps no header and no cookie", async (t) => {
     for (const field of Object.keys(event)) assert.ok(fieldsOf[event.kind].includes(field), `A ${event.kind} event has ${field}`);
   }
   const events = JSON.stringify(harness.reader.events);
-  assert.doesNotMatch(events, new RegExp(`${ChatPage.accessToken}|Bearer|authorization|test-session|no-cache|charset`, "i"));
+  assert.ok(!events.includes(harness.site.accessToken), "An event has the access token of the page");
+  assert.doesNotMatch(events, /eyJ|Bearer|authorization|test-session|no-cache|charset/i);
   assert.match(events, new RegExp(NetworkTapHarness.account));
 });
 

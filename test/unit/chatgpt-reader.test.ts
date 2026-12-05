@@ -37,8 +37,16 @@ const stoppedHandoffFrames = ChatGptFixtures.frames("conversation-handoff-stoppe
 const stoppedHandoffFirstText = stoppedHandoffFrames.findIndex((frame) => frame.includes(":::writing"));
 /** The frame with the last stream item of the stopped answer after the hand-off: finish_details of the type interrupted. */
 const interruptedFrame = stoppedHandoffFrames.findIndex((frame) => frame.includes("interrupted"));
-/** The types of the thinking lines of conversation-handoff-stopped.frames.json: a note, 12 thoughts and a recap. */
-const stoppedHandoffThinking = Array<string>(14).fill("thinking");
+/** The thread of the subagent in conversation-handoff-stopped.frames.json. */
+const stoppedHandoffSubagent = "44444444-4444-4444-8444-000000000133";
+/**
+ * The types of the lines of conversation-handoff-stopped.frames.json before
+ * its response line: a note and 10 thoughts, the lines of the start and the
+ * end of a subagent, 2 thoughts and a recap.
+ */
+const stoppedHandoffLines = [...Array<string>(11).fill("thinking"), "tool-call", "gap", "tool-response", ...Array<string>(3).fill("thinking")];
+/** The type, the seq and the thread of each line of `stoppedHandoffLines`. The gap line is in the thread of the subagent. */
+const stoppedHandoffLinesInLogOrder = stoppedHandoffLines.map((type, index) => [type, index + 2, type === "gap" ? stoppedHandoffSubagent : stoppedHandoffThread]);
 /** The endpoints of the conversation request, the stop request and the account request. */
 const conversationEndpoint = `POST ${product.origin}${conversationPath}`;
 const stopEndpoint = `POST ${product.origin}${stopPath}`;
@@ -512,15 +520,15 @@ test("a stopped answer after a hand-off gives the same lines: the stop request c
 
   const stopped = harness.sendStop("s1", stoppedHandoffThread);
   // The stop does not end the answer. The last item of the topic ends it.
-  assert.deepEqual(harness.sink.types(), ["prompt", ...stoppedHandoffThinking, "error"]);
+  assert.deepEqual(harness.sink.types(), ["prompt", ...stoppedHandoffLines, "error"]);
   harness.receiveFrames(stoppedHandoffFrames.slice(interruptedFrame));
 
-  // The scratch pad came before the answer. Another test checks its thinking lines.
-  const [, error, response, ...others] = harness.sink.records.filter((record) => record.type !== "thinking");
-  assert.deepEqual(error, { ...userStopped(stopped, stoppedHandoffThread), seq: 17 });
-  assert.ok(response?.type === "response", "The third line is not a response line");
+  // The scratch pad and the subagent came before the answer. Other tests check their lines.
+  const [error, response, ...others] = harness.sink.records.slice(1 + stoppedHandoffLines.length);
+  assert.deepEqual(error, { ...userStopped(stopped, stoppedHandoffThread), seq: 20 });
+  assert.ok(response?.type === "response", "The line after the error line is not a response line");
   const { text, ...fields } = response;
-  assert.deepEqual(fields, { ...base, time: times[stoppedHandoffFirstText], seq: 16, type: "response", threadId: stoppedHandoffThread, complete: false });
+  assert.deepEqual(fields, { ...base, time: times[stoppedHandoffFirstText], seq: 19, type: "response", threadId: stoppedHandoffThread, complete: false });
   // All of the text so far: the 1,186 characters of the sample.
   assert.equal(text.length, 1186);
   assert.ok(text.startsWith(':::writing{variant="standard" id="71382" title="The Last Watch"}\nOn his last evening'), text.slice(0, 80));
@@ -528,9 +536,9 @@ test("a stopped answer after a hand-off gives the same lines: the stop request c
   assert.deepEqual(others, []);
   assert.deepEqual(inLogOrder(harness), [
     ["prompt", 1, stoppedHandoffThread],
-    ...stoppedHandoffThinking.map((type, index) => [type, index + 2, stoppedHandoffThread]),
-    ["response", 16, stoppedHandoffThread],
-    ["error", 17, stoppedHandoffThread],
+    ...stoppedHandoffLinesInLogOrder,
+    ["response", 19, stoppedHandoffThread],
+    ["error", 20, stoppedHandoffThread],
   ]);
 });
 
@@ -796,7 +804,7 @@ test("the response line, the output of a tool response and the input of a tool c
   assert.equal(response?.type === "response" && response.text, "It is cloudy in Paris. [cite: turn0search1, turn0search3]");
 });
 
-test("the messages that mark the start and the end of a subagent, or the wait for it, give no tool line", () => {
+test("the messages that mark the start and the end of a subagent give only the tool lines of the subagent, and the wait for it gives no line", () => {
   const harness = new ChatGptReaderHarness();
   harness.sendHandoff("r1", "conversation-handoff-stopped.response.sse");
   // The fixture has the start and the end of a subagent, but no wait. This wait has the form that the fixtures README gives.
@@ -807,7 +815,11 @@ test("the messages that mark the start and the end of a subagent, or the wait fo
 
   harness.receiveFrames([...stoppedHandoffFrames.slice(0, subagentEnd + 1), waitFrame, ...stoppedHandoffFrames.slice(subagentEnd + 1)]);
 
-  assert.deepEqual(harness.sink.types(), ["prompt", ...stoppedHandoffThinking, "response"]);
+  assert.deepEqual(harness.sink.types(), ["prompt", ...stoppedHandoffLines, "response"]);
+  assert.deepEqual(
+    harness.sink.records.flatMap((record) => ("tool" in record ? [record.tool] : [])),
+    ["subagent", "subagent"],
+  );
 });
 
 test("code tool calls after a hand-off give lines with the code as the input and the execution output as the output", () => {
@@ -966,10 +978,7 @@ test("the scratch pad after a hand-off gives the note, the final summary of each
       ["recap", "Worked for 3m 13s", came("Worked for 3m 13s"), stoppedHandoffThread],
     ],
   );
-  assert.deepEqual(
-    harness.sink.inLogOrder().map((record) => [record.type, record.seq]),
-    [["prompt", 1], ...stoppedHandoffThinking.map((type, index) => [type, index + 2]), ["response", 16]],
-  );
+  assert.deepEqual(inLogOrder(harness), [["prompt", 1, stoppedHandoffThread], ...stoppedHandoffLinesInLogOrder, ["response", 19, stoppedHandoffThread]]);
 });
 
 test("a thought that a truncate patch cuts gives no line and takes no seq, also when its message was finished before", () => {

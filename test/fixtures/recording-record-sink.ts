@@ -3,9 +3,17 @@ import type { CaptureRecord, RecordSink } from "../../src/lucidio-app/audit-log/
 /** Keeps the lines that a reader writes, in their order, instead of a file. */
 export class RecordingRecordSink implements RecordSink {
   readonly records: CaptureRecord[] = [];
+  /** The error that each write throws, after `failWith()`. */
+  private failure: Error | undefined;
 
   write(record: CaptureRecord): void {
+    if (this.failure !== undefined) throw this.failure;
     this.records.push(record);
+  }
+
+  /** After this call, each write throws `error`, as the event log does when it is closed. */
+  failWith(error: Error): void {
+    this.failure = error;
   }
 
   /** The line types, in the order of writing. */

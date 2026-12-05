@@ -1,0 +1,33 @@
+event: delta_encoding
+data: "v1"
+
+data: {"type":"resume_conversation_token","kind":"topic","token":"FAKE.RESUME.TOKEN","conversation_id":"11111111-1111-4111-8111-111111111111"}
+
+data: {"type":"input_message","input_message":{"id":"22222222-2222-4222-8222-222222222207","author":{"role":"user","name":null,"metadata":{}},"channel":null,"content":{"content_type":"text","parts":["Write a 600-word story about a lighthouse keeper"]},"create_time":1796100000.0,"end_turn":null,"metadata":{},"recipient":"all","status":null,"update_time":null,"weight":1.0},"conversation_id":"11111111-1111-4111-8111-111111111111"}
+
+event: delta
+data: {"p":"","o":"add","v":{"message":{"id":"44444444-4444-4444-8444-444444444407","author":{"role":"system","name":null,"metadata":{}},"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0.0,"metadata":{},"recipient":"all","channel":null},"conversation_id":"11111111-1111-4111-8111-111111111111","error":null},"c":0}
+
+event: delta
+data: {"v":{"message":{"id":"44444444-4444-4444-8444-444444444408","author":{"role":"assistant","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":false,"weight":1.0,"metadata":{"codex_sub_agent_activity":{"agentPath":"/root/story_review","agentThreadId":"66666666-6666-4666-8666-666666666601","id":"call_00000000000000000000000000000002","kind":"started","type":"subAgentActivity"},"is_visually_hidden_from_conversation":true,"model_slug":"gpt-6-pro","parent_id":"44444444-4444-4444-8444-444444444407","turn_exchange_id":"33333333-3333-4333-8333-333333333307"},"recipient":"SubAgentActivityThreadItem.started","channel":"commentary"},"conversation_id":"11111111-1111-4111-8111-111111111111","error":null},"c":1}
+
+event: delta
+data: {"v":{"message":{"id":"44444444-4444-4444-8444-444444444409","author":{"role":"assistant","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":false,"weight":1.0,"metadata":{"codex_sub_agent_activity":{"agentPath":"/root/story_review","agentThreadId":"66666666-6666-4666-8666-666666666601","id":"subagent-completed-55555555-5555-4555-8555-555555555502","kind":"completed","type":"subAgentActivity"},"is_visually_hidden_from_conversation":true,"model_slug":"gpt-6-pro","parent_id":"44444444-4444-4444-8444-444444444408","turn_exchange_id":"33333333-3333-4333-8333-333333333307"},"recipient":"SubAgentActivityThreadItem.completed","channel":"commentary"},"conversation_id":"11111111-1111-4111-8111-111111111111","error":null},"c":2}
+
+event: delta
+data: {"v":{"message":{"id":"33333333-3333-4333-8333-333333333307","author":{"role":"assistant","name":null,"metadata":{}},"create_time":1796100001.0,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"in_progress","end_turn":null,"weight":1.0,"metadata":{},"recipient":"all","channel":"final"},"conversation_id":"11111111-1111-4111-8111-111111111111","error":null},"c":3}
+
+data: {"type":"message_marker","conversation_id":"11111111-1111-4111-8111-111111111111","message_id":"33333333-3333-4333-8333-333333333307","marker":"final_channel_token","event":"first"}
+
+event: delta
+data: {"o":"patch","v":[{"p":"/message/content/parts/0","o":"append","v":"Here is your story."}]}
+
+event: delta
+data: {"v":[{"p":"/message/status","o":"replace","v":"finished_successfully"},{"p":"/message/end_turn","o":"replace","v":true},{"p":"/message/metadata","o":"append","v":{"finish_details":{"type":"stop"},"is_complete":true}}]}
+
+data: {"type":"message_marker","conversation_id":"11111111-1111-4111-8111-111111111111","message_id":"33333333-3333-4333-8333-333333333307","marker":"last_token","event":"last"}
+
+data: {"type":"message_stream_complete","conversation_id":"11111111-1111-4111-8111-111111111111"}
+
+data: [DONE]
+
