@@ -67,11 +67,11 @@ Each cell gives the **coverage**, then who does the control or makes the record.
 | 2 | Control model access | Yes | **Prevent** · vendor setting, for each group | **Prevent** · vendor setting, for each group |
 | 3 | Limit tools by user, product and model | Yes | **Partial** · vendor setting, for each group. We found no rule that links a tool to a model | **Partial** · vendor setting, for each group. No control for one person. We found no rule that links a tool to a model |
 | 4 | Inspect inputs | Yes | **Detect** · vendor logs. To **prevent**, the Lucidio app is necessary | **Prevent** · vendor setting, for prompts and uploads only |
-| 5 | Inspect outputs and actions | Yes. Answers, and tool calls through the MCP proxy | **Partial** · vendor logs show answers. One switch blocks all writes for a connector. No check of content | **Partial** · a Bedrock or Azure guardrail can check answers. A switch turns each tool on or off. No check of the content of tool calls or connector data |
+| 5 | Inspect outputs and actions | Yes. Answers, and tool calls through the MCP proxy. For other tools, records of what the page receives | **Partial** · vendor logs show answers. One switch blocks all writes for a connector. No check of content | **Partial** · a Bedrock or Azure guardrail can check answers. A switch turns each tool on or off. No check of the content of tool calls or connector data |
 | 6 | Audit by person | Yes | **Detect** · vendor logs | **Partial** · vendor logs do not always name the person or the tool |
 | 7 | Detect risky behavior | Partly. Analysis across conversations is in the console add-on | **Detect** · analysis of vendor logs, some minutes late | **Partial** · vendor guardrails act during model calls. The logs limit analysis across conversations |
 | 8 | Respond immediately | Partly. No stop of a job | **Partial** · removal of access: yes. Stop of a job in progress: not checked | **Partial** · removal of access: yes. Stop of a job: only for jobs that WRITER's MCP server started |
-| 9 | Sandbox test of MCP servers and skills | Partly. One place to accept each tool server. No sandbox test | **Partial** · vendor setting controls who publishes, keeps approved tools fixed, and scans uploaded skills. No sandbox test | **Partial** · vendor setting limits who adds connectors, and can require approval before a skill is shared. No new approval when a server or a skill changes. No sandbox test |
+| 9 | Sandbox test of MCP servers and skills | Partly. One place to accept each tool server. Records of skill events in step 1. No sandbox test | **Partial** · vendor setting controls who publishes, keeps approved tools fixed, and scans uploaded skills. No sandbox test | **Partial** · vendor setting limits who adds connectors, and can require approval before a skill is shared. No new approval when a server or a skill changes. No sandbox test |
 
 ## Conditions for the plan
 
@@ -97,7 +97,7 @@ These are not customer requirements. The plan depends on them.
 
 1. **Vendor settings already do tool and model control (rows 1 to 3).** They work for each group, not for one person. Row 3 is partial. An admin sets them by hand.
 2. **Input checks (row 4) are the largest difference between the vendors.** WRITER blocks sensitive prompts and uploads. ChatGPT documents no check before the model gets the prompt. To block prompts in ChatGPT, a check in the employee's browser is the only method that we found.
-3. **Neither vendor inspects the content of tool calls and connector data (row 5).** These occur in the vendor's cloud, thus a browser on the device cannot see them. The vendors' controls are the switches. The MCP proxy can inspect them, for tools that connect through it.
+3. **Neither vendor inspects the content of tool calls and connector data (row 5).** These occur in the vendor's cloud, thus a browser on the device sees only what the page receives. The vendors' controls are the switches. The MCP proxy can inspect them, for tools that connect through it.
 4. **ChatGPT's logs name the person (row 6). WRITER's logs possibly do not.** A test in a live workspace must confirm this.
 5. **Neither vendor has a sandbox test (row 9).** Both have an approval step. In ChatGPT, an admin can download a skill. In WRITER, the owner can export it.
 
@@ -176,6 +176,8 @@ All rows in this table: *read once*.
 | Is there a sandbox test? | Not in the documents. | Not in the documents. |
 | Can a person get the package out for a test? | An admin can download a skill. | The owner can export a skill. |
 
+**Skill monitoring is not the sandbox test.** Monitoring records the installed skills, the skill changes and the skill use. It is in step 1 of the [product brief](product-brief.md). Copies of skill files in the customer's file store come later. The sandbox test comes later too, through a partner. Phase 0 task 15 shows which skill events the browser can see.
+
 **What a sandbox test would add.** *Design not tested.*
 
 - **The test.** Get the skill package, or connect to the server. Run it with a model, with false data and false tools. Record what it reads, writes and sends.
@@ -233,6 +235,8 @@ All rows in this table: *read once*.
 5. Phase 0. In each product, select a model and cause an approval question. Record what the site sends and shows.
 6. Phase 0. Add a test MCP server as a custom connector in each product. Record what a tool call contains. Record if the product asks before a write tool.
 7. Phase 0. Open each product in a test app that has its own browser. Sign in with the customer's sign-in method.
+8. Phase 0. In each web app, run a built-in connector and a custom MCP server. Run one read that runs with no question, and one write that asks for approval. Read all the browser traffic for the tool name, the full inputs, the raw results and background calls. This is Phase 0 task 14.
+9. Phase 0. In each web app, open the list of skills. Install, upload, import, edit and remove a skill. Use a skill by hand, and let the agent select one. Record what the browser traffic shows for the list, the changes, the use and the files of a skill. This is Phase 0 task 15.
 
 ## Sources
 
