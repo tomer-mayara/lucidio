@@ -4,6 +4,21 @@ import { ChatGptFixtures } from "./chatgpt/chatgpt-fixtures.ts";
 import { NetworkEventFeed } from "./network-event-feed.ts";
 import { RecordingRecordSink } from "./recording-record-sink.ts";
 import { ChatBackend } from "./test-site/chat-backend.ts";
+import { UploadBackend } from "./test-site/upload-backend.ts";
+
+/**
+ * An upload flow of the section "An attached file" of
+ * test/fixtures/chatgpt/README.md: the request that gives the file ID and the
+ * upload address, and its fixtures.
+ */
+interface UploadFlow {
+  /** The path of the request, on the origin of the AI product. */
+  readonly path: string;
+  /** The fixture of the request body, when the reader reads it. */
+  readonly request?: string;
+  /** The fixture of the response, with the file ID and the `upload_url`. */
+  readonly response: string;
+}
 
 /**
  * A ChatGptReader for chatgpt.com that writes to a recording sink, and a feed
@@ -13,6 +28,12 @@ export class ChatGptReaderHarness {
   static readonly product = new URL("https://chatgpt.com/");
   /** The topic of the hand-off in conversation-handoff.response.sse. */
   static readonly handoffTopic = "conversation-turn-33333333-3333-4333-8333-333333333301";
+  /** The reservation flow. Its file is minutes.txt. The reader does not read the body of its request. */
+  static readonly reservationFlow: UploadFlow = { path: UploadBackend.reservationsPath, response: "files-upload-reservations.response.json" };
+  /** The create flow. Its file is expenses.csv. */
+  static readonly createFlow: UploadFlow = { path: UploadBackend.createPath, request: "files-create.request.json", response: "files-create.response.json" };
+  /** The file ID of the reservation in files-upload-reservations.response.json. */
+  static readonly reservedFileId = "file_00000000000040008000000000000002";
   /** The browser's ID of the WebSocket of the page. */
   private static readonly socketId = "socket-1";
 
@@ -62,9 +83,8 @@ export class ChatGptReaderHarness {
    * of the request.
    */
   sendStop(requestId: string, conversationId?: string): string {
-    const fixture = ChatGptFixtures.text("stop-conversation.request.json");
-    const fields = JSON.parse(fixture) as Record<string, unknown>;
-    const body = conversationId === undefined ? fixture : JSON.stringify({ ...fields, conversation_id: conversationId });
+    const fixture = "stop-conversation.request.json";
+    const body = conversationId === undefined ? ChatGptFixtures.text(fixture) : ChatGptFixtures.changed(fixture, { conversation_id: conversationId });
     const sent = this.feed.request(requestId, "POST", ChatBackend.stopPath, body);
     this.feed.response(requestId, 200, "application/json");
     this.feed.data(requestId, JSON.stringify(ChatBackend.stopResponse));
@@ -97,6 +117,55 @@ export class ChatGptReaderHarness {
     );
     const reply = { id: 7, type: "reply", reply: { type: "subscribe", topic_id: ChatGptReaderHarness.handoffTopic, recovered: true, catchups } };
     return [JSON.stringify([reply]), ...frames.slice(count)];
+  }
+
+  /**
+   * Sends the request of an upload flow that gives the file ID and the
+   * upload address, and the response of its fixture in two pieces. The first
+   * piece ends inside the `upload_url`, so it is not complete JSON. As from
+   * the tap, the request has a body only when the reader reads it. `changes`
+   * changes the fields of that body. The request does not end. Gives the
+   * time of the request.
+   */
+  sendUploadRequest(requestId: string, flow: UploadFlow, changes: object = {}): string {
+    const sent = this.feed.request(requestId, "POST", flow.path, flow.request === undefined ? undefined : ChatGptFixtures.changed(flow.request, changes));
+    this.feed.response(requestId, 200, "application/json");
+    const response = ChatGptFixtures.text(flow.response);
+    const cut = response.indexOf("/raw");
+    if (cut === -1) throw new Error(`The upload_url of ${flow.response} has no /raw.`);
+    this.feed.data(requestId, response.slice(0, cut));
+    this.feed.data(requestId, response.slice(cut));
+    return sent;
+  }
+
+  /**
+   * Sends the PUT of the file to the `upload_url` of the response of an
+   * upload flow, with no body, and its response. The page sends the signed
+   * query of the address, but the reader gets only its origin and its path.
+   * Gives the time of the PUT.
+   */
+  sendPut(requestId: string, flow: UploadFlow): string {
+    const address = JsonObject.parse(ChatGptFixtures.text(flow.response))?.string("upload_url");
+    if (address === undefined) throw new Error(`${flow.response} has no upload_url.`);
+    const sent = this.feed.requestTo(requestId, "PUT", address);
+    this.feed.response(requestId, 201, "");
+    this.feed.finished(requestId);
+    return sent;
+  }
+
+  /**
+   * Sends the claim of a reservation, by default the reservation of the
+   * reservation flow, with the body of files-claim-and-finish.request.json.
+   * `changes` changes the fields of the body. The page aborts the response,
+   * and the tap gives no response body, because the reader does not read
+   * it. Gives the time of the claim.
+   */
+  sendClaim(requestId: string, { fileId = ChatGptReaderHarness.reservedFileId, changes = {} }: { fileId?: string; changes?: object } = {}): string {
+    const path = `${ChatGptReaderHarness.reservationFlow.path}/${fileId}/claim_and_finish`;
+    const sent = this.feed.request(requestId, "POST", path, ChatGptFixtures.changed("files-claim-and-finish.request.json", changes));
+    this.feed.response(requestId);
+    this.feed.failed(requestId, "net::ERR_ABORTED");
+    return sent;
   }
 
   /** Sends the request and the response of GET /backend-api/me. The body comes in two pieces. */

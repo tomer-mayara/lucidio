@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { TestContext } from "node:test";
+import type { ReadBodies } from "../../src/lucidio-app/capture/network-event.ts";
 import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
 import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
 import { DebuggerProbe } from "./debugger-probe.ts";
@@ -19,13 +20,20 @@ export interface NetworkTapHarnessOptions {
   readonly enableTimeLimit?: number;
   /** False when the reader does not read the WebSocket of the page. The default is true. */
   readonly readsSocket?: boolean;
+  /**
+   * The bodies that the reader reads of the conversation request or the
+   * account request, by method and path, for example "GET /backend-api/me".
+   * The default is both bodies.
+   */
+  readonly bodies?: Readonly<Partial<Record<string, ReadBodies>>>;
 }
 
 /**
  * A NetworkTap on a VendorWindow that shows the test site. Runs only in
  * Electron. The tap reads the real debugger of the page through a probe. The
  * reader reads the conversation request, the account request and the
- * WebSocket of the page.
+ * WebSocket of the page. It reads both bodies of each request, unless the
+ * test names other bodies.
  */
 export class NetworkTapHarness {
   static readonly account = "alex@example.com";
@@ -52,6 +60,7 @@ export class NetworkTapHarness {
       site.url,
       [`POST ${ChatBackend.conversationPath}`, `GET ${ChatBackend.accountPath}`],
       options.readsSocket === false ? [] : [ChatSocket.path],
+      options.bodies,
     );
     this.tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), options.enableTimeLimit);
   }

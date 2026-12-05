@@ -2,9 +2,10 @@ import type { NetworkReader } from "../../src/lucidio-app/capture/network-event.
 
 /**
  * Gives network events to a reader, as the network tap does, for requests to
- * one origin and for the frames of its WebSockets. Its clock starts at
- * `start`, and goes forward 10 ms for each event. Each method returns the
- * time of its event.
+ * one origin and for the frames of its WebSockets. `requestTo()` sends a
+ * request to another origin, for example the PUT of an upload to a storage
+ * host. Its clock starts at `start`, and goes forward 10 ms for each event.
+ * Each method returns the time of its event.
  */
 export class NetworkEventFeed {
   private static readonly start = "2026-12-01T14:05:12.000Z";
@@ -16,10 +17,16 @@ export class NetworkEventFeed {
     private readonly origin: string,
   ) {}
 
+  /** A request to a path on the origin of the feed. */
   request(requestId: string, method: string, path: string, body?: string): string {
+    return this.requestTo(requestId, method, `${this.origin}${path}`, body);
+  }
+
+  /** A request to an address on any origin. As from the tap, the event has the origin and the path of the address, with no query. */
+  requestTo(requestId: string, method: string, address: string, body?: string): string {
     const time = this.tick();
-    const url = `${this.origin}${path}`;
-    this.reader.receive({ kind: "request", requestId, time, method, url, ...(body === undefined ? {} : { body }) });
+    const { origin, pathname } = new URL(address);
+    this.reader.receive({ kind: "request", requestId, time, method, url: `${origin}${pathname}`, ...(body === undefined ? {} : { body }) });
     return time;
   }
 

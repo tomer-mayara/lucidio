@@ -52,17 +52,35 @@ In the real web search sample, the stream had 369,089 characters, because each t
 
 ## An attached file
 
-The upload starts when the employee attaches the file, before the employee sends the prompt.
+The upload starts when the employee attaches the file, before the employee sends the prompt. ChatGPT has two upload flows, and it selects one for each file. On 4 December 2026, one prompt had a text file in the reservation flow and a CSV file in the create flow. The fixtures come from that sample, with fake IDs and fake names.
+
+**The reservation flow**
 
 | Order | Request | Files |
 |---|---|---|
-| 1 | `POST https://chatgpt.com/backend-api/files`, JSON, with the name, the size and the media type | `files-create.request.json`, `files-create.response.json` |
-| 2 | `PUT` of the file to the `upload_url` of step 1, on a storage host such as `sdmntprcentralus.oaiusercontent.com` | `expenses.csv` (2048 bytes) |
-| 3 | `POST https://chatgpt.com/backend-api/files/process_upload_stream`, JSON, with a streamed HTTP response. It is not a prompt. | `process-upload-stream.request.json` |
-| 4 | The conversation request names the file in `messages[0].metadata.attachments` | `conversation-with-attachment.request.json` |
+| 1 | `POST https://chatgpt.com/backend-api/files/upload_reservations`, JSON, with no name and no size. The response has the file ID (`reservation_id`) and the `upload_url`. | `files-upload-reservations.request.json`, `files-upload-reservations.response.json` |
+| 2 | `PUT` of the file to the `upload_url` of step 1. The response is HTTP 201. | — |
+| 3 | `POST https://chatgpt.com/backend-api/files/upload_reservations/<file ID>/claim_and_finish`, JSON, with the name, the size and the media type. The response is a `text/event-stream`, with one JSON object for each line. | `files-claim-and-finish.request.json`, `files-claim-and-finish.response.jsonl` |
 
-- The response of step 1 has the `file_id` and the `upload_url`. The `upload_url` has a signed query. Match the `PUT` to it by origin and path, and never keep the query.
-- The request of step 1 says `supports_direct_azure_multipart: true`. A large file can thus use more than one `PUT` to the same path. The sample had only a 2 KB file.
+**The create flow**
+
+| Order | Request | Files |
+|---|---|---|
+| 1 | `POST https://chatgpt.com/backend-api/files`, JSON, with the name, the size and the media type. The response has the `file_id` and the `upload_url`. | `files-create.request.json`, `files-create.response.json` |
+| 2 | `PUT` of the file to the `upload_url` of step 1 | `expenses.csv` (2048 bytes) |
+| 3 | `POST https://chatgpt.com/backend-api/files/process_upload_stream`, JSON, with the file ID, the name and the media type, but no size. The response is a `text/event-stream`. It is not a prompt. | `process-upload-stream.request.json` |
+
+**Then** the conversation request names the files in `messages[0].metadata.attachments`, in the order of the composer. Each file has `id` (the file ID), `name`, `size`, `mime_type`, `library_file_id` and `source`. The `name` is the name in the employee's file library. It can be different from the name in the upload requests. On 4 December 2026, ChatGPT added `(1)` to two names, for example `expenses(1).csv`, because the library already had files with these names from an earlier sample. See `conversation-with-attachment.request.json` and `conversation-with-two-attachments.request.json`.
+
+- **The upload address.** The `upload_url` is on a storage host such as `sdmntprcentralus.oaiusercontent.com`. Its path is `/files/<the digits of the file ID, as a UUID>/raw`, and it has a signed query. Match the `PUT` to it by origin and path, and never keep the query.
+- **The file ID** has the form `file_` and 32 hexadecimal digits. Example: `file_00000000000040008000000000000001` has the path `/files/00000000-0000-4000-8000-000000000001/raw`.
+- **Other requests to the upload address.** Before each `PUT`, the browser sends a CORS `OPTIONS` request to the same address.
+- **The order is not fixed.** In the sample, a reservation came 3 and 6 seconds before its `PUT`. The `PUT` of one file came between the request and the response of `POST /backend-api/files` for the other file.
+- **Step 3 is aborted.** The page aborted the responses of step 3 (`net::ERR_ABORTED`) after they started.
+- **A removed file is uploaded.** The employee attached a file and then removed it. Its reservation, its `PUT` and its claim still occurred, and no prompt named it. Its claim had `metadata.library_file_info`, with the thread ID and a message ID.
+- **A large file.** The request of `POST /backend-api/files` says `supports_direct_azure_multipart: true`. A large file can thus use more than one `PUT` to the same path. The samples had only small files.
+- **After the prompt,** the page gets the file again to show it: `GET /backend-api/files/<file ID>/simple`, `GET /backend-api/files/download/<file ID>` and `GET /backend-api/estuary/content`. The reader does not read these requests.
+- **The model reads the file with a tool.** In the sample, the answer had three tool responses from `api_tool`. One had the text of the file (6,636 characters). The event log records it as a tool-response line, as it records each tool response.
 
 ## The answer hand-off
 
@@ -85,10 +103,5 @@ The page did not use `resume_sse_endpoint` in the live check. The hand-off fixtu
   - When the employee opens the subagent in the page, the page sends `GET /backend-api/flora/subagent/thread/turns`. The sample did not keep its query. The response has one turn with `status`, `startedAt`, `completedAt`, `durationMs` and `itemsView: "summary"`, and one item: the final answer (`type: "agentMessage"`, `phase: "final_answer"`, `text`). See `subagent-thread-turns.response.json`.
   - The browser never got the task of the subagent or its steps. The owner decided that the app may request the full thread itself (plan, rule 1 and item 5b).
 - **Citation markers.** A citation in the text is `\ue200cite\ue202turn…search12\ue201`: private-use characters around the word `cite` and a reference. The page shows a link.
-- **A new upload flow.** It replaces `POST /backend-api/files` and `process_upload_stream`:
-  1. `POST /backend-api/files/upload_reservations`. The sample did not keep its body or its response.
-  2. A `PUT` of the file to `https://sdmntprcentralus.oaiusercontent.com/files/<file ID as a UUID>/raw`, with a signed query. The response is HTTP 201.
-  3. `POST /backend-api/files/upload_reservations/<file_id>/claim_and_finish`. Its response is one JSON object for each line: `file.processing.started`, `file.processing.file_ready` and `file.processing.completed`, with the name and the media type. See `files-claim-and-finish.response.jsonl`.
-  4. The prompt names the file in `messages[0].metadata.attachments`, in the same form as `conversation-with-attachment.request.json`. A file ID now has the form `file_` and 32 hexadecimal digits.
-  5. After the prompt, the page downloads the file again to show it (`GET /backend-api/files/download/…` and `GET /backend-api/estuary/content`). The reader does not read these requests.
+- **The reservation upload flow.** These samples had only the reservation flow. The sample of 4 December 2026 showed that the create flow (`POST /backend-api/files`) is also in use (see "An attached file"). The response of `claim_and_finish` came in full, with one JSON object for each line: `file.processing.started`, `file.processing.file_ready` and `file.processing.completed`.
 

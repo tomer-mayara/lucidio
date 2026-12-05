@@ -106,7 +106,7 @@ test("keeps the data that came before it asked for the stream", async (t) => {
   assert.ok(prompt !== undefined, "The page sent no prompt");
   const sent = harness.site.answer(answer, { rest: sendRest.promise });
 
-  // The first part of the answer is in the browser before the tap asks for the stream.
+  // The start of the answer stream is in the browser before the tap asks for the stream.
   const early = await harness.probe.waitForEvent(
     "data of the answer",
     ({ method, requestId }) => method === "Network.dataReceived" && requestId === prompt.requestId,
@@ -176,6 +176,51 @@ test("uses only the Network domain, and asks for bodies only of the requests tha
     harness.reader.events.filter((event) => event.kind === "request" && !event.url.includes("/backend-api/")),
     [],
   );
+});
+
+test("gives no request body that the reader does not read, and does not ask the browser for it", async (t) => {
+  const harness = await NetworkTapHarness.open(t, { bodies: { [`POST ${conversation}`]: { requestBody: false, responseBody: true } } });
+  // A marker in the request bodies, as the content of an uploaded file.
+  const content = "File content 5f0c1e";
+
+  // The event of the prompt includes its body. The event of a Blob request does not include its body.
+  await harness.sendPrompt(content);
+  await harness.runInPage(`void fetch("${conversation}", { method: "POST", body: new Blob(['{"text":"${content}"}']) })`);
+
+  const sent = await harness.reader.waitForRequests(conversation, 2);
+  for (const request of sent) assert.deepEqual(Object.keys(request).toSorted(), ["kind", "method", "requestId", "time", "url"]);
+  assert.doesNotMatch(JSON.stringify(harness.reader.events), new RegExp(content));
+  assert.deepEqual(
+    harness.probe.commands.filter(({ method }) => method === "Network.getRequestPostData"),
+    [],
+  );
+  assert.deepEqual(harness.errors, []);
+});
+
+test("gives no response body that the reader does not read, and does not ask the browser for it, but gives the response and the end", async (t) => {
+  const noResponseBody = { requestBody: true, responseBody: false };
+  const harness = await NetworkTapHarness.open(t, { bodies: { [`GET ${account}`]: noResponseBody, [`POST ${conversation}`]: noResponseBody } });
+  await harness.sendPrompt("Summarize the expense report");
+  await harness.site.answer(answer);
+
+  // The account response is small and complete. The answer streams, and the page aborts it after [DONE].
+  const requests = [await harness.reader.waitForEnd(account), await harness.reader.waitForEnd(conversation)];
+
+  assert.deepEqual(
+    requests.map(({ events }) => events.map((event) => event.kind)),
+    [
+      ["request", "response", "finished"],
+      ["request", "response", "failed"],
+    ],
+  );
+  // The tap gives the request body, because the reader reads it.
+  const [prompt] = await harness.reader.waitForRequests(conversation, 1);
+  assert.match(prompt?.body ?? "", /Summarize the expense report/);
+  assert.deepEqual(
+    harness.probe.commands.filter(({ method }) => method === "Network.streamResourceContent" || method === "Network.getResponseBody"),
+    [],
+  );
+  assert.deepEqual(harness.errors, []);
 });
 
 test("gives the text frames that the page receives on a WebSocket that the reader reads, in order, at the time of each frame", async (t) => {

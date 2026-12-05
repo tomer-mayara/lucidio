@@ -1,0 +1,70 @@
+{
+  "turn_attribution": {
+    "turn_trigger": "composer"
+  },
+  "action": "next",
+  "model": "gpt-6-2",
+  "conversation_id": "11111111-1111-4111-8111-111111111111",
+  "parent_message_id": "33333333-3333-4333-8333-333333333302",
+  "timezone": "UTC",
+  "timezone_offset_min": 0,
+  "model_response_contracts": [
+    {
+      "id": "web.mica.v1"
+    }
+  ],
+  "is_do_not_remember": false,
+  "client_contextual_info": {
+    "app_name": "chatgpt.com"
+  },
+  "supported_encodings": [
+    "v1"
+  ],
+  "browser_context": {},
+  "genui_state_snapshots": [],
+  "client_prepare_state": {},
+  "local_function_names": [],
+  "messages": [
+    {
+      "id": "22222222-2222-4222-8222-222222222203",
+      "author": {
+        "role": "user",
+        "name": null,
+        "metadata": {}
+      },
+      "channel": null,
+      "content": {
+        "content_type": "text",
+        "parts": [
+          "Summarize these files in one sentence."
+        ]
+      },
+      "create_time": 1796100000.0,
+      "end_turn": null,
+      "metadata": {
+        "attachments": [
+          {
+            "id": "file_00000000000040008000000000000002",
+            "library_file_id": "libfile_FAKE0002",
+            "mime_type": "text/plain",
+            "name": "minutes.txt",
+            "size": 5625,
+            "source": "local"
+          },
+          {
+            "id": "file_00000000000040008000000000000001",
+            "library_file_id": "libfile_FAKE0001",
+            "mime_type": "text/csv",
+            "name": "expenses.csv",
+            "size": 2048,
+            "source": "local"
+          }
+        ]
+      },
+      "recipient": "all",
+      "status": null,
+      "update_time": null,
+      "weight": 1.0
+    }
+  ]
+}

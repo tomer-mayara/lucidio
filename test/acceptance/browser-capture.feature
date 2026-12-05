@@ -106,13 +106,19 @@ Feature: Browser capture in the Lucidio app
     And the event log has the task, the steps and the final response of the subagent, as lines in its thread
     And no line has the sign-in token of the page
 
-  @wip
-  Scenario: An attached file is recorded when it is uploaded
+  Scenario Outline: An attached file is recorded when it is uploaded
+    Given the AI product uploads files <flow>
     When the employee attaches the file "expenses.csv" of 2048 bytes
-    Then the event log has one file-upload line with the name "expenses.csv", the size 2048 and a file ID
+    Then the event log has one file-upload line with the name "expenses.csv", the size 2048 and the media type "text/csv"
+    And the file-upload line has the file ID that the AI product gave to the file
+    And no line has the content of the file
     And the event log has no prompt line
 
-  @wip
+    Examples:
+      | flow                  |
+      | with a reservation    |
+      | with a create request |
+
   Scenario: The files of a prompt are recorded in an attachment line
     Given the employee attached the files "expenses.csv" and "budget, final.xlsx"
     When the employee sends the prompt "Compare these files"

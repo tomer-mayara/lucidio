@@ -1,4 +1,4 @@
-import type { FrameReceived, NetworkEvent, NetworkReader, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
+import type { FrameReceived, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
 import { Poll } from "./poll.ts";
 
 /** The events of one request, in their order. */
@@ -9,19 +9,29 @@ export interface RecordedRequest {
 
 /** A reader that reads the requests and the WebSockets that it names, and keeps their events. */
 export class RecordingNetworkReader implements NetworkReader {
+  private static readonly bothBodies: ReadBodies = { requestBody: true, responseBody: true };
+
   readonly events: NetworkEvent[] = [];
-  private readonly named: ReadonlySet<string>;
+  /** The bodies that the reader reads of each request that it names, by the method and the address. */
+  private readonly named: ReadonlyMap<string, ReadBodies>;
   private readonly namedSockets: ReadonlySet<string>;
 
   /**
    * `requests` names each request with its method and path, for example
    * "GET /backend-api/me". `sockets` names each WebSocket with its path.
+   * `bodies` gives the bodies that the reader reads of a request, by the same
+   * name. The default is both bodies.
    */
-  constructor(site: URL, requests: readonly string[], sockets: readonly string[]) {
-    this.named = new Set(
-      requests.map((request) => {
+  constructor(
+    site: URL,
+    requests: readonly string[],
+    sockets: readonly string[],
+    bodies: Readonly<Partial<Record<string, ReadBodies>>> = {},
+  ) {
+    this.named = new Map(
+      requests.map((request): [string, ReadBodies] => {
         const [method = "", path = ""] = request.split(" ");
-        return `${method} ${new URL(path, site).href}`;
+        return [`${method} ${new URL(path, site).href}`, bodies[request] ?? RecordingNetworkReader.bothBodies];
       }),
     );
     this.namedSockets = new Set(
@@ -33,8 +43,8 @@ export class RecordingNetworkReader implements NetworkReader {
     );
   }
 
-  reads(method: string, url: string): boolean {
-    return this.named.has(`${method} ${url}`);
+  reads(method: string, url: string): ReadBodies | undefined {
+    return this.named.get(`${method} ${url}`);
   }
 
   readsSocket(url: string): boolean {

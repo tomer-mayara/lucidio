@@ -1,5 +1,7 @@
+import { ChatGptFixtures } from "../chatgpt/chatgpt-fixtures.ts";
 import { ChatBackend } from "./chat-backend.ts";
 import { ChatSocket } from "./chat-socket.ts";
+import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
 
 /**
  * The chat part of the start page of the test AI product. It acts as the
@@ -20,6 +22,17 @@ import { ChatSocket } from "./chat-socket.ts";
  *   hand-off on the WebSocket. It shows the answer from the stream items of
  *   the topic, and unsubscribes after the `done` message.
  * - It sends the next prompt in the same conversation.
+ * - When the employee attaches files, it uploads each file at once, before
+ *   any prompt, in the upload flow that the site gives it: see
+ *   `UploadBackend`. The requests have the bodies of the upload fixtures,
+ *   with the name, the size and the media type of the file. The PUT of the
+ *   file goes to the upload address on the storage host, with the signed
+ *   query. The page reads the processing events of the file until the file
+ *   is processed, and then aborts the response.
+ * - The next prompt waits for the uploads of its files, and names them in
+ *   `messages[0].metadata.attachments`, in the order of attaching, as in
+ *   conversation-with-two-attachments.request.json. Then the page clears
+ *   them.
  * - Its Stop button acts as the Stop button of ChatGPT. When the answer
  *   stream still runs, the page aborts it. Then the page sends
  *   `POST /backend-api/stop_conversation` for the conversation. After a
@@ -36,6 +49,8 @@ export class ChatPage {
   static readonly promptLabel = "Prompt";
   /** The label of the check box that turns on web search for the next prompt. */
   static readonly webSearchLabel = "Web search";
+  /** The label of the file input. The employee can select more than one file. */
+  static readonly attachLabel = "Attach files";
   /** The name of the button that sends the prompt. */
   static readonly sendButton = "Send";
   /** The name of the button that stops the answer. */
@@ -47,8 +62,8 @@ export class ChatPage {
   /** The ID of the element that shows the answer. */
   static readonly answerId = "answer";
 
-  /** The HTML of the chat, with its script. */
-  static html(): string {
+  /** The HTML of the chat, with its script. The page uploads files in `uploadFlow`. */
+  static html(uploadFlow: UploadFlow): string {
     const options = ChatPage.models.map((model) => `<option>${model}</option>`).join("");
     return (
       `<p id="account"></p>` +
@@ -56,15 +71,17 @@ export class ChatPage {
       `<label>${ChatPage.modelLabel} <select name="model">${options}</select></label>` +
       `<label>${ChatPage.promptLabel} <textarea name="prompt"></textarea></label>` +
       `<label><input type="checkbox" name="search"> ${ChatPage.webSearchLabel}</label>` +
+      `<label>${ChatPage.attachLabel} <input type="file" id="files" multiple></label>` +
       `<button>${ChatPage.sendButton}</button>` +
       `</form>` +
       `<button type="button" id="stop">${ChatPage.stopButton}</button>` +
       `<p id="${ChatPage.answerId}"></p>` +
-      `<script>${ChatPage.script()}</script>`
+      `<script>${ChatPage.script(uploadFlow)}</script>`
     );
   }
 
-  private static script(): string {
+  private static script(uploadFlow: UploadFlow): string {
+    const fixture = (name: string): unknown => JSON.parse(ChatGptFixtures.text(name));
     const settings = {
       accountPath: ChatBackend.accountPath,
       conversationPath: ChatBackend.conversationPath,
@@ -73,12 +90,26 @@ export class ChatPage {
       authorization: `Bearer ${ChatPage.accessToken}`,
       socketToken: ChatPage.socketToken,
       answerId: ChatPage.answerId,
+      uploads: {
+        flow: uploadFlow,
+        reservationsPath: UploadBackend.reservationsPath,
+        createPath: UploadBackend.createPath,
+        processPath: UploadBackend.processPath,
+        // The page changes the fields of the file in these bodies.
+        requests: {
+          reservation: fixture("files-upload-reservations.request.json"),
+          claim: fixture("files-claim-and-finish.request.json"),
+          create: fixture("files-create.request.json"),
+          process: fixture("process-upload-stream.request.json"),
+        },
+      },
     };
     return `"use strict";
 const settings = ${JSON.stringify(settings)};
 // stream: the AbortController of the last answer stream. interrupted: true when the answer on the topic is interrupted.
 // showsAnswer: true when the message that the stream added last is the answer, the message on the final channel.
-const chat = { conversationId: undefined, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set(), stream: undefined, interrupted: false, showsAnswer: false };
+// attachments: for each file that the employee attached since the last prompt, the promise of its attachment, in the order of attaching.
+const chat = { conversationId: undefined, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set(), stream: undefined, interrupted: false, showsAnswer: false, attachments: [] };
 const answer = document.getElementById(settings.answerId);
 let commandId = 0;
 const socket = openSocket();
@@ -94,6 +125,12 @@ document.getElementById("composer").addEventListener("submit", (event) => {
 });
 
 document.getElementById("stop").addEventListener("click", () => stop());
+
+// As ChatGPT does: each file uploads when the employee attaches it.
+document.getElementById("files").addEventListener("change", (event) => {
+  for (const file of event.currentTarget.files) chat.attachments.push(upload(file));
+  event.currentTarget.value = "";
+});
 
 function openSocket() {
   const url = new URL(settings.socketPath, location.href);
@@ -112,6 +149,8 @@ function command(fields) {
 }
 
 async function send(model, text, search) {
+  // As ChatGPT does: the prompt waits for the uploads of its files. Then the page clears them.
+  const attachments = await Promise.all(chat.attachments.splice(0));
   const hints = search ? { system_hints: ["search"] } : {};
   const body = {
     turn_attribution: { turn_trigger: "composer" },
@@ -137,7 +176,7 @@ async function send(model, text, search) {
       content: { content_type: "text", parts: [search ? "@Web search " + text : text] },
       create_time: Date.now() / 1000,
       end_turn: null,
-      metadata: hints,
+      metadata: attachments.length === 0 ? hints : { ...hints, attachments },
       recipient: "all",
       status: null,
       update_time: null,
@@ -190,11 +229,70 @@ async function readStream(response, controller) {
  */
 function stop() {
   chat.stream?.abort();
-  fetch(settings.stopPath, {
+  post(settings.stopPath, { conversation_id: chat.conversationId, exclude_async_types: [] }).then((response) => response.json());
+}
+
+function post(path, body, signal) {
+  return fetch(path, {
     method: "POST",
     headers: { authorization: settings.authorization, "content-type": "application/json" },
-    body: JSON.stringify({ conversation_id: chat.conversationId, exclude_async_types: [] }),
-  }).then((response) => response.json());
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+/** Uploads the file in the flow of the site. Resolves with the attachment of the file, in the form of the conversation request. */
+async function upload(file) {
+  const { fileId, libraryFileId } = settings.uploads.flow === "create" ? await uploadCreated(file) : await uploadReserved(file);
+  return { id: fileId, library_file_id: libraryFileId, mime_type: file.type, name: file.name, size: file.size, source: "local" };
+}
+
+/** The reservation flow: the reservation gives the file ID and the upload address. After the PUT, the claim names the file. */
+async function uploadReserved(file) {
+  const { reservationsPath, requests } = settings.uploads;
+  const reservation = await (await post(reservationsPath, requests.reservation)).json();
+  await put(reservation.upload_url, file);
+  const claim = { ...requests.claim, file_name: file.name, file_size: file.size, mime_type: file.type };
+  const claimPath = reservationsPath + "/" + reservation.reservation_id + "/claim_and_finish";
+  return { fileId: reservation.reservation_id, libraryFileId: await processFile(claimPath, claim) };
+}
+
+/** The create flow: the create request names the file, and gets the file ID and the upload address. After the PUT, the page asks to process the file. */
+async function uploadCreated(file) {
+  const { createPath, processPath, requests } = settings.uploads;
+  const create = { ...requests.create, file_name: file.name, file_size: file.size, client_resolved_mime_type: file.type, mime_type: file.type };
+  const created = await (await post(createPath, create)).json();
+  await put(created.upload_url, file);
+  const processing = { ...requests.process, file_id: created.file_id, file_name: file.name, mime_type: file.type };
+  return { fileId: created.file_id, libraryFileId: await processFile(processPath, processing) };
+}
+
+/** Sends the file to its upload address on the storage host, with the signed query of the address, as ChatGPT sends it to Azure storage. */
+async function put(url, file) {
+  const response = await fetch(url, { method: "PUT", headers: { "x-ms-blob-type": "BlockBlob" }, body: file });
+  if (response.status !== 201) throw new Error("The storage host did not take " + file.name);
+}
+
+/**
+ * Sends the claim or the process request, and reads the processing events of the file, one JSON object for each line,
+ * until the file is processed. Then it aborts the response, as ChatGPT does. Resolves with the ID of the file in the library.
+ */
+async function processFile(path, body) {
+  const controller = new AbortController();
+  const response = await post(path, body, controller.signal);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("The processing of " + body.file_name + " ended before the file was processed");
+    const lines = (pending + value).split("\\n");
+    pending = lines.pop();
+    const processed = lines.filter((line) => line !== "").map((line) => JSON.parse(line)).find((event) => event.event === "file.processing.completed");
+    if (processed !== undefined) {
+      controller.abort();
+      return processed.extra.metadata_object_id;
+    }
+  }
 }
 
 /** The data of each complete event of an event stream, and the text after the last complete event. */

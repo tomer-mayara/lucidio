@@ -1,0 +1,7 @@
+{
+  "intended_use_case": "my_files",
+  "entry_surface": "chat_composer",
+  "requires_gizmo_id": false,
+  "store_in_library": true,
+  "library_persistence_mode": "opportunistic"
+}

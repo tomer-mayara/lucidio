@@ -1,5 +1,5 @@
 {
   "status": "success",
-  "upload_url": "https://sdmntprcentralus.oaiusercontent.com/fake-container/fake-blob-path?fake-signature=not-a-real-token",
-  "file_id": "file-FAKE00000000000000000001"
+  "upload_url": "https://sdmntprcentralus.oaiusercontent.com/files/00000000-0000-4000-8000-000000000001/raw?se=fake&sp=cw&sig=not-a-real-signature",
+  "file_id": "file_00000000000040008000000000000001"
 }

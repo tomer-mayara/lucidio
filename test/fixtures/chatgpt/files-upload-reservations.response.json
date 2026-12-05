@@ -1,0 +1,7 @@
+{
+  "eligible": true,
+  "reservation_id": "file_00000000000040008000000000000002",
+  "upload_url": "https://sdmntprcentralus.oaiusercontent.com/files/00000000-0000-4000-8000-000000000002/raw?se=fake&sp=cw&sig=not-a-real-signature",
+  "upload_url_expires_at": "2026-12-05T01:33:18.316940Z",
+  "reservation_expires_at": "2026-12-05T01:43:18.316940Z"
+}

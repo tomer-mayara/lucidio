@@ -1,0 +1,14 @@
+{
+  "file_name": "minutes.txt",
+  "file_size": 5625,
+  "use_case": "my_files",
+  "index_for_retrieval": true,
+  "store_in_library": true,
+  "library_persistence_mode": "opportunistic",
+  "mime_type": "text/plain",
+  "entry_surface": "chat_composer",
+  "metadata": {
+    "store_in_library": true,
+    "is_project_thread": false
+  }
+}
