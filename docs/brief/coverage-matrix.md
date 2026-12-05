@@ -176,6 +176,8 @@ All rows in this table: *read once*.
 | Is there a sandbox test? | Not in the documents. | Not in the documents. |
 | Can a person get the package out for a test? | An admin can download a skill. | The owner can export a skill. |
 
+**Skill monitoring is not the sandbox test.** Monitoring records the installed skills, the skill changes and the skill use. It is in step 1 of the [product brief](product-brief.md). Copies of skill files in the customer's file store come later. The sandbox test comes later too, through a partner. Phase 0 task 15 shows which skill events the browser can see.
+
 **What a sandbox test would add.** *Design not tested.*
 
 - **The test.** Get the skill package, or connect to the server. Run it with a model, with false data and false tools. Record what it reads, writes and sends.
@@ -233,6 +235,8 @@ All rows in this table: *read once*.
 5. Phase 0. In each product, select a model and cause an approval question. Record what the site sends and shows.
 6. Phase 0. Add a test MCP server as a custom connector in each product. Record what a tool call contains. Record if the product asks before a write tool.
 7. Phase 0. Open each product in a test app that has its own browser. Sign in with the customer's sign-in method.
+8. Phase 0. In each web app, run a built-in connector and a custom MCP server. Read the browser traffic (HTTP, event streams and the WebSocket hand-off) for the tool name, the full inputs ("to MCP") and the raw results ("from MCP"). This is Phase 0 task 14.
+9. Phase 0. In each web app, open the list of skills. Install, upload, import, edit and remove a skill. Use a skill by hand, and let the agent select one. Record what the browser traffic shows for the list, the changes, the use and the files of a skill. This is Phase 0 task 15.
 
 ## Sources
 
