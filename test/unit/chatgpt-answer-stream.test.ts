@@ -4,6 +4,7 @@ import { EventStreamParser } from "../../src/lucidio-app/capture/event-stream-pa
 import { ChatGptAnswerStream } from "../../src/lucidio-app/capture/chatgpt/chatgpt-answer-stream.ts";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
 import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
+import { ChatGptSubagentMarkers } from "../fixtures/chatgpt/chatgpt-subagent-markers.ts";
 
 const { delta } = ChatGptStreamEvents;
 /** The topic of the hand-off in conversation-handoff-stopped.response.sse. */
@@ -86,6 +87,46 @@ test("marks the answer as interrupted when a patch appends finish_details of the
   assert.equal(beforeLastItem.interrupted, false);
   assert.equal(answer.interrupted, true);
   assert.equal(answer.complete, false);
+});
+
+test("reads the start and the end markers of a subagent after a hand-off, in their order", () => {
+  const stream =
+    ChatGptFixtures.text("conversation-handoff-stopped.response.sse") +
+    topicItems(ChatGptFixtures.frames("conversation-handoff-stopped.frames.json"), stoppedTopic);
+
+  const answer = read(stream);
+
+  const subagent = { agentPath: "/root/story_review", agentThreadId: "44444444-4444-4444-8444-000000000133" };
+  assert.deepEqual(
+    answer.subagentMarkers.map(({ kind, agentPath, agentThreadId }) => ({ kind, agentPath, agentThreadId })),
+    [
+      { kind: "started", ...subagent },
+      { kind: "completed", ...subagent },
+    ],
+  );
+});
+
+test("a wait marker, a marker with no agentPath or agentThreadId, a kind that is not the kind of the recipient, and a marker that is not from the assistant are not subagent markers", () => {
+  const { message } = ChatGptSubagentMarkers;
+  const started = message("started", "/root/opening", "thread-1");
+  const activity = { agentPath: "/root/opening", agentThreadId: "thread-1", kind: "started" };
+  const withActivity = (fields: object) => ({ ...started, metadata: { codex_sub_agent_activity: { ...activity, ...fields } } });
+  const others = [
+    { ...started, recipient: "CollabAgentToolCallThreadItem.wait", metadata: { codex_collab_agent_tool_call: { tool: "wait", status: "completed", prompt: null } } },
+    withActivity({ agentPath: undefined }),
+    withActivity({ agentThreadId: "" }),
+    withActivity({ kind: "completed" }),
+    withActivity({ kind: "wait" }),
+    { ...started, author: { role: "tool", name: "subagent" } },
+    { ...started, metadata: {} },
+  ];
+
+  const answer = read([...others, started].map((fields) => delta({ p: "", o: "add", v: { message: fields } })).join(""));
+
+  assert.deepEqual(
+    answer.subagentMarkers.map(({ kind, agentPath, agentThreadId }) => [kind, agentPath, agentThreadId]),
+    [["started", "/root/opening", "thread-1"]],
+  );
 });
 
 test("finish_details of the type stop, or on a message that is not the answer, does not mark the answer as interrupted", () => {

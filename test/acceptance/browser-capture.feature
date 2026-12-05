@@ -95,16 +95,26 @@ Feature: Browser capture in the Lucidio app
       | in the conversation stream            |
       | through a WebSocket, after a hand-off |
 
-  @wip
-  Scenario: A subagent and its full work are recorded and linked to the turn that started it
+  Scenario: A subagent and its final response are recorded and linked to the turn that started it
     Given the employee sent the prompt "Write a 600-word story about a lighthouse keeper"
     When the AI product starts the subagent "/root/story_review"
-    And the subagent ends
-    And the AI product answers
-    Then the event log has a tool-call line for the start of the subagent and a tool-response line for its end, before the response line
+    And the subagent ends with the final response "The story is clear and complete."
+    And the AI product answers "Here is your story."
+    Then the event log has a tool-call line for the start of the subagent and a tool-response line for its end, before the response line of the turn
     And both lines name the subagent "/root/story_review", its thread and the thread of the turn
-    And the event log has the task, the steps and the final response of the subagent, as lines in its thread
+    And the thread of the subagent has a gap line with the reason "not-available"
+    And the thread of the subagent has a response line with the text "The story is clear and complete."
+    And both lines in the thread of the subagent are linked to the thread of the turn
     And no line has the sign-in token of the page
+
+  Scenario: A subagent whose final response the app cannot get is recorded with an error line
+    Given the AI product refuses each request for the work of a subagent
+    And the employee sent the prompt "Write a 600-word story about a lighthouse keeper"
+    When the AI product starts the subagent "/root/story_review"
+    And the subagent ends with the final response "The story is clear and complete."
+    And the AI product answers "Here is your story."
+    Then the thread of the subagent has an error line with the category "auth", linked to the thread of the turn
+    And the thread of the subagent has no response line
 
   Scenario Outline: An attached file is recorded when it is uploaded
     Given the AI product uploads files <flow>

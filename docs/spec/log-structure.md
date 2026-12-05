@@ -43,6 +43,7 @@ A later version of the app can also send the lines to your log tools through Ope
    - A prompt line and its attachment line have the same `messageId`.
    - A file-upload line and the attachment line that lists the file have the same `fileId`.
    - The error line of a failed upload has the `fileId` of the file, when the app knows it.
+   - A subagent has its own thread. The tool-call and tool-response lines of its start and its end are in the conversation, and their `subagentThreadId` is the thread of the subagent. The lines in the thread of the subagent have a `parentThreadId`: the conversation.
 4. **No null values.** An optional field that has no value is absent. It is never `null`.
 5. **No other fields.** A line has only the fields in this document. A later format version can add fields or types, or change a meaning. It then changes `formatVersion`.
 
@@ -56,7 +57,7 @@ A later version of the app can also send the lines to your log tools through Ope
 | `product` | string | Always | The AI product. Now always `"chatgpt"`. |
 | `user` | string | Always | The email of the employee's account in the AI product. For an action of the AI agent, it is the employee whose agent did the action. The value is `"unknown"` when the app does not know the email yet. |
 | `type` | string | Always | The line type: `prompt`, `attachment`, `response`, `tool-call`, `tool-response`, `thinking`, `file-upload`, `error` or `gap`. |
-| `threadId` | string | Each type says | The AI product's ID of the conversation. |
+| `threadId` | string | Each type says | The AI product's ID of the conversation, or of the thread of a subagent. |
 
 The thread ID has one special form. A new conversation gets its ID from the AI product. If its first request ends before that, the thread ID is `new:` and the ID of the prompt's message. Example: `"new:22222222-2222-4222-8222-222222222201"`. The prompt line and the error line of that request then have the same thread ID.
 
@@ -107,6 +108,9 @@ The AI product answers. The time is when the first text of the answer came.
 | `threadId` | string | Always | The conversation. |
 | `text` | string | Always | The text of the answer that the app received. ChatGPT marks a citation with characters that most programs do not show. The app writes such a marker in a readable form, for example `[cite: turn0search1]`. Other markup, for example `:::writing{…}` around a story, stays as ChatGPT sent it. |
 | `complete` | boolean | Always | `true` when the AI product finished the answer. `false` when the answer did not reach its end. |
+| `parentThreadId` | string | Only for the final response of a subagent | The conversation of the turn that started the subagent. The `threadId` is then the thread of the subagent. |
+
+The final response of a subagent is a response line in the thread of the subagent. The time is when the subagent ended. The app asks the AI product for it when the answer of the turn ends. Thus its `seq` can be higher than the `seq` of later lines.
 
 When `complete` is `false`, an error line in the same conversation can say why, for example `user-stopped` or `network`. When the employee reloads or closes the page during an answer, there is no error line.
 
@@ -123,6 +127,10 @@ The AI agent calls a tool while it answers, for example a web search. The time i
 | `threadId` | string | Always | The conversation. |
 | `tool` | string | Always | The name of the tool, as the AI product gives it. ChatGPT's web search is `web.run`. |
 | `input` | string | When the AI product sends it | The input of the call, for example the code that ChatGPT runs. ChatGPT does not send the input of its web search. The app writes ChatGPT's markers in a readable form, as in the `text` of a response line. |
+| `subagent` | string | Only for the start of a subagent | The name of the subagent, for example `"/root/story_review"`. The `tool` is then `"subagent"`. |
+| `subagentThreadId` | string | Only for the start of a subagent | The thread of the subagent. The lines in that thread have this `threadId`. |
+
+A subagent is a second AI agent that the AI agent starts. Its start is a tool-call line with the tool `subagent`, and its end is a tool-response line with the same `subagent` and `subagentThreadId`. ChatGPT does not give the task of a subagent, so its tool-call line has no `input`.
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","seq":12,"product":"chatgpt","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
@@ -136,7 +144,9 @@ A tool gives its result to the AI agent. The time is when the result came. One t
 |---|---|---|---|
 | `threadId` | string | Always | The conversation. |
 | `tool` | string | Always | The name of the tool. |
-| `output` | string | When there is output | The result of the tool, as text. ChatGPT marks a reference, for example to a part of a file, with characters that most programs do not show. The app writes such a marker in a readable form, as in the `text` of a response line, for example `[filecite: turn0file0, L20-L30]`. For ChatGPT's web search, the first tool response has the search queries, one on each line. The next one has one line for each result: its reference in square brackets, its title and its address, for example `[turn627807news0] Snow in Paris — https://www.example.com/snow`. The reference is the same as in the citations of the answer, for example `[cite: turn627807news0]`. |
+| `output` | string | When there is output | The result of the tool, as text. ChatGPT marks a reference, for example to a part of a file, with characters that most programs do not show. The app writes such a marker in a readable form, as in the `text` of a response line, for example `[filecite: turn0file0, L20-L30]`. For ChatGPT's web search, the first tool response has the search queries, one on each line. The next one has one line for each result: its reference in square brackets, its title and its address, for example `[turn627807news0] Snow in Paris — https://www.example.com/snow`. The reference is the same as in the citations of the answer, for example `[cite: turn627807news0]`. The end of a subagent has no `output`: its final response is a response line in its thread. |
+| `subagent` | string | Only for the end of a subagent | The name of the subagent, for example `"/root/story_review"`. The `tool` is then `"subagent"`. |
+| `subagentThreadId` | string | Only for the end of a subagent | The thread of the subagent. The lines in that thread have this `threadId`. |
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
@@ -193,6 +203,7 @@ When an upload request fails, the error line has no thread ID. If the request se
 | `httpStatus` | number | When the AI product answered with an error | The HTTP status, from 400 to 599. |
 | `detail` | string | When the connection failed | The browser's error text, for example `"net::ERR_CONNECTION_RESET"`. |
 | `fileId` | string | When the request of an upload failed, and the app knows the file | The AI product's ID of the file. The file-upload line of the file has the same `fileId`. |
+| `parentThreadId` | string | Only when the app's request for the final response of a subagent failed | The conversation of the turn that started the subagent. The `threadId` is then the thread of the subagent. |
 
 | `category` | Meaning |
 |---|---|
@@ -224,6 +235,7 @@ The app knows that it missed something. The page continued as usual, but the log
 | `message` | string | Always | What the app could not read, and why, for people. It names field names and URL paths. It never contains a prompt, an answer or another value from the traffic. |
 | `threadId` | string | When known | The conversation. |
 | `endpoint` | string | When there is a request | The method, the origin and the path of the request. It has no query string. |
+| `parentThreadId` | string | Only in the thread of a subagent | The conversation of the turn that started the subagent. The `threadId` is then the thread of the subagent. |
 
 | `reason` | Meaning |
 |---|---|
@@ -231,6 +243,7 @@ The app knows that it missed something. The page continued as usual, but the log
 | `unreadable-request` | The app knows the address, but the request does not have the expected form. There is no prompt line and no response line for it. |
 | `unreadable-response` | The app read the prompt, but the answer does not have the expected form. There is a prompt line, but no response line. |
 | `capture-stopped` | The app stopped reading for a time, for example because the page crashed. Then it started to read again. Events in that time are not in the log. |
+| `not-available` | The AI product does not give the data to the browser, or the app could not ask for it. Example: ChatGPT does not give the task and the steps of a subagent. Each subagent has such a gap line in its thread. |
 
 The first three reasons can occur after the AI product changes its site. Many such gap lines in a short time tell you that the app needs an update.
 
@@ -259,6 +272,17 @@ An answer that the employee stopped:
 {"formatVersion":1,"time":"2026-12-01T14:06:41.973Z","seq":27,"product":"chatgpt","user":"alex@example.com","type":"error","threadId":"11111111-1111-4111-8111-111111111111","category":"user-stopped","endpoint":"POST https://chatgpt.com/backend-api/f/conversation"}
 ```
 
+A prompt that made the AI agent start a subagent. The subagent's lines have its own `threadId`, and their `parentThreadId` is the conversation. To read a conversation with its subagents, also select the lines whose `parentThreadId` is the conversation.
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:10:01.006Z","seq":40,"product":"chatgpt","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222207","model":"gpt-6-pro","text":"Write a 600-word story about a lighthouse keeper"}
+{"formatVersion":1,"time":"2026-12-01T14:10:05.118Z","seq":41,"product":"chatgpt","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"subagent","subagent":"/root/story_review","subagentThreadId":"66666666-6666-4666-8666-666666666601"}
+{"formatVersion":1,"time":"2026-12-01T14:10:05.118Z","seq":42,"product":"chatgpt","user":"alex@example.com","type":"gap","reason":"not-available","message":"ChatGPT does not give the task and the steps of a subagent to the browser.","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111"}
+{"formatVersion":1,"time":"2026-12-01T14:10:31.904Z","seq":43,"product":"chatgpt","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"subagent","subagent":"/root/story_review","subagentThreadId":"66666666-6666-4666-8666-666666666601"}
+{"formatVersion":1,"time":"2026-12-01T14:10:31.904Z","seq":45,"product":"chatgpt","user":"alex@example.com","type":"response","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111","text":"The story is clear and complete.","complete":true}
+{"formatVersion":1,"time":"2026-12-01T14:10:33.020Z","seq":44,"product":"chatgpt","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"Here is your story.","complete":true}
+```
+
 To find which prompt used a file, find the `fileId` of its file-upload line in the `files` of the attachment lines. The prompt line with the same `messageId` is the prompt.
 
 ## What the log contains
@@ -267,7 +291,7 @@ The app copies the text of prompts, answers and tool results as it is. This text
 
 The app never copies:
 
-- the headers of a request or of an HTTP response, and thus no cookies,
+- the headers of a request or of an HTTP response, and thus no cookies or sign-in tokens,
 - the content of a file,
 - the query string of the address of a request. Links in a prompt, an answer or a tool output, for example the address of a search result, stay as the text has them.
 
@@ -277,6 +301,7 @@ The app never copies:
 - `user` is the email of the ChatGPT account. A personal account and a company account with the same email look the same.
 - The app sees a tool call only when the AI product shows it in its answer. ChatGPT does not send the input of its web search.
 - The log does not record the model's hidden reasoning. It records only the scratch pad that the page shows, as thinking lines.
+- The log does not have the task or the steps of a ChatGPT subagent, because ChatGPT does not give them to the browser. A gap line in the thread of each subagent shows this. To get the final response of a subagent, the app sends one request of its own to ChatGPT, with the page's sign-in. It never writes the sign-in.
 - The log has no fingerprint (hash) of a file's content.
 - The `time` comes from the laptop's clock. If that clock is wrong, all times on that laptop are wrong by the same amount.
 

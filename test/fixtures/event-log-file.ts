@@ -39,23 +39,35 @@ export class EventLogFile {
    * Waits until the log has lines of these types, in this order. Other lines
    * can come between them. Resolves with these lines.
    */
-  async waitForTypes(types: readonly string[]): Promise<LogLine[]> {
-    const wanted = `${types.join(", ")} lines in this order`;
+  waitForTypes(types: readonly string[]): Promise<LogLine[]> {
+    const matches = types.map((type) => (line: LogLine) => line.type === type);
+    return this.waitForLines(`${types.join(", ")} lines in this order`, matches);
+  }
+
+  /**
+   * Waits until the log has lines that match these tests, in this order: the
+   * first line that matches the first test, then the first line after it
+   * that matches the second test, and so on. Other lines can come between
+   * them. Resolves with these lines. `wanted` names the lines for the error
+   * message.
+   */
+  async waitForLines(wanted: string, matches: readonly ((line: LogLine) => boolean)[]): Promise<LogLine[]> {
     try {
-      return await Poll.until(wanted, async () => EventLogFile.find(await this.lines(), types));
+      return await Poll.until(wanted, async () => EventLogFile.find(await this.lines(), matches));
     } catch (error) {
       const actual = (await this.lines()).map((line) => line.type).join(", ") || "no lines";
       throw new Error(`The event log has no ${wanted}. It has: ${actual}.`, { cause: error });
     }
   }
 
-  /** The first lines with these types, in this order, or undefined. */
-  private static find(lines: readonly LogLine[], types: readonly string[]): LogLine[] | undefined {
+  /** The first lines that match these tests, in this order, or undefined. */
+  private static find(lines: readonly LogLine[], matches: readonly ((line: LogLine) => boolean)[]): LogLine[] | undefined {
     const found: LogLine[] = [];
     for (const line of lines) {
-      if (found.length < types.length && line.type === types[found.length]) found.push(line);
+      const match = matches[found.length];
+      if (match !== undefined && match(line)) found.push(line);
     }
-    return found.length === types.length ? found : undefined;
+    return found.length === matches.length ? found : undefined;
   }
 
   private static parse(text: string): LogLine {

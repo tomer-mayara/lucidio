@@ -1,0 +1,239 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { TestContext } from "node:test";
+import type { Session } from "electron";
+import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
+import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
+import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
+import { DebuggerProbe } from "./debugger-probe.ts";
+import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
+import { LocalServer } from "./test-site/local-server.ts";
+
+/** A request that a test server received. */
+interface ReceivedRequest {
+  readonly method: string;
+  /** The path and the query. */
+  readonly path: string;
+  /** The headers, with names in lower case. */
+  readonly headers: IncomingHttpHeaders;
+}
+
+/** How a test server answers a request. */
+type Answer = (response: ServerResponse) => void;
+
+/** The answers that a test server can give. */
+export class ServerAnswer {
+  /** Never answers. */
+  static readonly none: Answer = () => {};
+
+  /** Sends the status and the start of the body, and then nothing more. */
+  static readonly stalledBody: Answer = (response) => {
+    response.writeHead(200, { "content-type": "application/json" }).write('{"data":');
+  };
+
+  /** Answers with this HTTP status and this JSON body. */
+  static json(status: number, body: string): Answer {
+    return (response) => response.writeHead(status, { "content-type": "application/json" }).end(body);
+  }
+
+  /** Redirects to this address. */
+  static redirect(to: URL): Answer {
+    return (response) => response.writeHead(302, { location: to.href }).end();
+  }
+}
+
+/**
+ * An HTTP server of a test. It listens on 127.0.0.1, on a free port, and
+ * records each request that it receives. It answers each path as the test
+ * sets, and each other path with an empty JSON object. A page of each origin
+ * can send requests to it, with each header (CORS).
+ */
+class RecordingServer {
+  /** The requests that the server received, in their order. */
+  readonly received: ReceivedRequest[] = [];
+  private readonly answers = new Map<string, Answer>();
+  private closed: Promise<void> | undefined;
+
+  private constructor(
+    private readonly server: Server,
+    /** The address of the server, for example `http://127.0.0.1:53211/`. */
+    readonly url: URL,
+  ) {
+    server.on("request", (request: IncomingMessage, response: ServerResponse) => this.receive(request, response));
+  }
+
+  /** Starts a server. It stops when the test ends. */
+  static async start(t: TestContext): Promise<RecordingServer> {
+    const server = createServer();
+    const recording = new RecordingServer(server, await LocalServer.listen(server));
+    t.after(() => recording.close());
+    return recording;
+  }
+
+  /** The address of a path on this server. */
+  page(path: string): URL {
+    return new URL(path, this.url);
+  }
+
+  /** The requests that the server received for this path, with any query, in their order. */
+  receivedAt(path: string): readonly ReceivedRequest[] {
+    return this.received.filter((request) => RecordingServer.pathOf(request.path) === path);
+  }
+
+  /** Answers each next request to this path with `answer`. */
+  answer(path: string, answer: Answer): void {
+    this.answers.set(path, answer);
+  }
+
+  /** Stops the server, and closes its connections. A second call has no effect. */
+  close(): Promise<void> {
+    this.closed ??= LocalServer.close(this.server);
+    return this.closed;
+  }
+
+  private receive(request: IncomingMessage, response: ServerResponse): void {
+    const path = request.url ?? "/";
+    this.received.push({ method: request.method ?? "", path, headers: request.headers });
+    response.setHeader("access-control-allow-origin", "*");
+    if (request.method === "OPTIONS") {
+      response.writeHead(204, { "access-control-allow-headers": request.headers["access-control-request-headers"] ?? "" }).end();
+      return;
+    }
+    (this.answers.get(RecordingServer.pathOf(path)) ?? ServerAnswer.json(200, "{}"))(response);
+  }
+
+  /** The path of a request target, with no query. */
+  private static pathOf(target: string): string {
+    return target.split("?", 1)[0] ?? target;
+  }
+}
+
+/** A new fake sign-in of the page, for one test. The token has the form of a JWT, as the token of ChatGPT. */
+export class FakeSignIn {
+  readonly token = FakeSignIn.jwt();
+  readonly deviceId = randomUUID();
+  readonly accountId = randomUUID();
+
+  /** The sign-in headers of a request of the page. The names are not in lower case, so that the test checks this case. */
+  headers(): Record<string, string> {
+    return { Authorization: `Bearer ${this.token}`, "OAI-Device-Id": this.deviceId, "ChatGPT-Account-Id": this.accountId };
+  }
+
+  private static jwt(): string {
+    const part = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url");
+    return [part({ alg: "RS256", typ: "JWT" }), part({ sub: randomUUID() }), randomBytes(32).toString("base64url")].join(".");
+  }
+}
+
+export interface SignedInRequestsHarnessOptions {
+  /** The longest time of one request of the app, in ms. The default is the default of the app. */
+  readonly timeLimit?: number;
+  /** Sends the requests of the app instead of the session of the page. */
+  readonly session?: Pick<Session, "fetch">;
+}
+
+/**
+ * `SignedInRequests` on the page of a `VendorWindow`, as in the app. Runs
+ * only in Electron. The page shows the start page of a test AI product,
+ * which sets a sign-in cookie. A second server is another host. Both servers
+ * record each request that they receive. The app may request only the turns
+ * of a subagent, as in the app.
+ *
+ * The harness attaches the debugger of the page and enables the `Network`
+ * domain, as `NetworkTap` does in the app. It does this after it creates
+ * `SignedInRequests`. Thus the attach fails if `SignedInRequests` attached
+ * the debugger itself.
+ */
+export class SignedInRequestsHarness {
+  /** The only path that the app may request: the turns of a subagent. */
+  static readonly turnsPath = "/backend-api/flora/subagent/thread/turns";
+  /** A path of the API of the AI product, other than the turns. */
+  static readonly accountPath = "/backend-api/me";
+  /** The body of the answer to the app's request. It has characters of more than one byte. */
+  static readonly turns = JSON.stringify({
+    data: [{ id: "turn-1", items: [{ type: "agentMessage", phase: "final_answer", text: "Zwölf € — fertig. 😀" }] }],
+  });
+
+  /** The sign-in cookie of the page, as the browser sends it back. */
+  readonly cookie = `page-session=${randomUUID()}`;
+  readonly requests: SignedInRequests;
+  private readonly window: VendorWindow;
+  private readonly probe: DebuggerProbe;
+
+  private constructor(
+    /** The AI product. */
+    readonly product: RecordingServer,
+    /** Another host. */
+    readonly otherHost: RecordingServer,
+    options: SignedInRequestsHarnessOptions,
+  ) {
+    product.answer("/", (response) => this.startPage(response));
+    product.answer(SignedInRequestsHarness.turnsPath, ServerAnswer.json(200, SignedInRequestsHarness.turns));
+    this.window = new VendorWindow({
+      product: product.url,
+      signInHosts: [],
+      partition: `signed-in-requests-test-${randomUUID()}`,
+      externalLinks: new FakeExternalLinkOpener(),
+    });
+    const contents = this.window.webContents;
+    this.requests = new SignedInRequests(contents.debugger, options.session ?? contents.session, {
+      product: product.url,
+      paths: [SignedInRequestsHarness.turnsPath],
+      timeLimit: options.timeLimit,
+    });
+    // The probe listens after SignedInRequests. Thus SignedInRequests has each event that the probe has.
+    this.probe = new DebuggerProbe(contents.debugger);
+  }
+
+  /** Opens the window on the start page of the AI product. The window and the servers close when the test ends. */
+  static async open(t: TestContext, options: SignedInRequestsHarnessOptions = {}): Promise<SignedInRequestsHarness> {
+    const harness = new SignedInRequestsHarness(await RecordingServer.start(t), await RecordingServer.start(t), options);
+    t.after(() => harness.window.close());
+    await harness.window.load(() => harness.enableNetwork());
+    return harness;
+  }
+
+  /**
+   * Sends `GET` from the page to the address, with these headers, as the
+   * page of the AI product does. Resolves when the page has the response,
+   * and `SignedInRequests` has the request.
+   */
+  async sendFromPage(address: URL, headers: Readonly<Record<string, string>>): Promise<void> {
+    // The query makes the request different from each other request of the test.
+    const url = new URL(address);
+    url.searchParams.set("page-request", randomUUID());
+    const script = `fetch(${JSON.stringify(url.href)}, { headers: ${JSON.stringify(headers)} }).then((response) => response.text())`;
+    await this.window.webContents.executeJavaScript(script, true);
+    await this.probe.waitForEvent(
+      `the page's request to ${url.href}`,
+      ({ method, params }) => method === "Network.requestWillBeSent" && SignedInRequestsHarness.isGet(params, url),
+    );
+  }
+
+  /** An address of the turns of a subagent, with a new query in the form of the page's request. */
+  turnsAddress(): URL {
+    const url = this.product.page(SignedInRequestsHarness.turnsPath);
+    url.search = new URLSearchParams({ conversationId: randomUUID(), threadId: randomUUID(), limit: "1" }).toString();
+    return url;
+  }
+
+  private async enableNetwork(): Promise<void> {
+    const pageDebugger = this.window.webContents.debugger;
+    pageDebugger.attach();
+    await pageDebugger.sendCommand("Network.enable");
+  }
+
+  private startPage(response: ServerResponse): void {
+    response.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "set-cookie": `${this.cookie}; Path=/; HttpOnly; SameSite=Lax`,
+    });
+    // The page has an icon, so that the browser does not request /favicon.ico.
+    response.end('<!doctype html><title>Test AI product</title><link rel="icon" href="data:,">');
+  }
+
+  private static isGet(params: unknown, url: URL): boolean {
+    const request = JsonObject.from(params)?.object("request");
+    return request?.string("url") === url.href && request.string("method") === "GET";
+  }
+}

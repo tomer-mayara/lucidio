@@ -54,6 +54,8 @@ interface ResponseRecord extends RecordBase {
   readonly text: string;
   /** True when the AI product finished the answer. */
   readonly complete: boolean;
+  /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
+  readonly parentThreadId?: string;
 }
 
 /** The AI agent calls a tool. */
@@ -62,6 +64,10 @@ interface ToolCallRecord extends RecordBase {
   readonly threadId: string;
   readonly tool: string;
   readonly input?: string;
+  /** The name of the subagent, for example "/root/story_review". Only on the lines of the start and the end of a subagent. */
+  readonly subagent?: string;
+  /** The thread of the subagent. Only on the lines of the start and the end of a subagent. */
+  readonly subagentThreadId?: string;
 }
 
 /** A tool gives its result to the AI agent. */
@@ -70,6 +76,10 @@ interface ToolResponseRecord extends RecordBase {
   readonly threadId: string;
   readonly tool: string;
   readonly output?: string;
+  /** The name of the subagent, for example "/root/story_review". Only on the lines of the start and the end of a subagent. */
+  readonly subagent?: string;
+  /** The thread of the subagent. Only on the lines of the start and the end of a subagent. */
+  readonly subagentThreadId?: string;
 }
 
 /**
@@ -109,16 +119,20 @@ interface ErrorRecord extends RecordBase {
   readonly detail?: string;
   /** The AI product's ID of the file, for a failed upload request. */
   readonly fileId?: string;
+  /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
+  readonly parentThreadId?: string;
 }
 
 /** Something that the app missed. */
 interface GapRecord extends RecordBase {
   readonly type: "gap";
-  readonly reason: "unknown-request" | "unreadable-request" | "unreadable-response" | "capture-stopped";
+  readonly reason: "unknown-request" | "unreadable-request" | "unreadable-response" | "capture-stopped" | "not-available";
   /** For people. It names fields and URL paths, never a value from the traffic. */
   readonly message: string;
   readonly threadId?: string;
   readonly endpoint?: string;
+  /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
+  readonly parentThreadId?: string;
 }
 
 /** One line of the event log. The `type` field tells which line it is. */

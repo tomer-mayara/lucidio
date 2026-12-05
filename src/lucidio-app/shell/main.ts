@@ -6,6 +6,7 @@ import { AppIcon } from "./app-icon.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { LaunchSettings } from "./launch-settings.ts";
 import { NetworkTap } from "./network-tap.ts";
+import { SignedInRequests } from "./signed-in-requests.ts";
 import { VendorWindow } from "./vendor-window.ts";
 
 // The main process of the Lucidio app. It starts the app and connects the parts.
@@ -25,17 +26,31 @@ app.setPath("userData", settings.dataFolder ?? join(app.getPath("appData"), app.
 app.on("window-all-closed", () => app.quit());
 
 /**
+ * The only address that the app requests itself, with the page's sign-in:
+ * the final response of a subagent (plan, rules 1 and 18).
+ */
+const ownRequestPaths = ["/backend-api/flora/subagent/thread/turns"];
+
+/**
  * Starts the capture. The traffic goes from the tap to the reader, and then
  * to the event log. `VendorWindow.load()` calls this function on a blank
  * page, before the AI product loads, so that the tap sees the first
  * requests. If the capture cannot start, the page still opens. The event log
  * stays open while the app runs. It writes each line immediately.
+ *
+ * The reader asks for the final response of a subagent through
+ * `SignedInRequests`, which listens to the same debugger. It must listen
+ * before the tap attaches, so that it sees the first requests.
  */
 async function startCapture(vendorWindow: VendorWindow): Promise<void> {
   try {
     const eventLog = LocalFileEventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), LocalFileEventLog.fileName));
-    const reader = new ChatGptReader(settings.productUrl, eventLog);
-    const tap = new NetworkTap(vendorWindow.webContents.debugger, reader, (error) => {
+    const { webContents } = vendorWindow;
+    const requests = new SignedInRequests(webContents.debugger, webContents.session, { product: settings.productUrl, paths: ownRequestPaths });
+    const reader = new ChatGptReader(settings.productUrl, eventLog, requests, (error) => {
+      console.error("Lucidio could not write a line of a subagent.", error);
+    });
+    const tap = new NetworkTap(webContents.debugger, reader, (error) => {
       console.error("Lucidio could not read the network traffic.", error);
     });
     await tap.attach();

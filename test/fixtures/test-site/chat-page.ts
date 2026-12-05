@@ -1,20 +1,28 @@
 import { ChatGptFixtures } from "../chatgpt/chatgpt-fixtures.ts";
 import { ChatBackend } from "./chat-backend.ts";
 import { ChatSocket } from "./chat-socket.ts";
+import { PageSession } from "./page-session.ts";
 import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
 
 /**
  * The chat part of the start page of the test AI product. It acts as the
  * page of ChatGPT:
  *
+ * - When it opens, it gets its access token from `GET /api/auth/session`:
+ *   see `PageSession`. It sends the token as `authorization: Bearer <token>`,
+ *   and a device ID as `oai-device-id`, on each of its requests to
+ *   `/backend-api/`, as ChatGPT does. The PUT of a file to the storage host
+ *   has neither. The script waits for the session before it continues, so
+ *   that the page has the token before the load ends. Thus a test can send a
+ *   prompt as soon as the page has loaded, and the prompt request goes at
+ *   once.
  * - When it opens, it sends `GET /backend-api/me` and shows the email.
  * - When it opens, it opens a WebSocket to the site. Its first command has
- *   the page's sign-in token.
+ *   the page's sign-in token for the socket.
  * - It sends each prompt as `POST /backend-api/f/conversation`, with a JSON
- *   body in the form of the request fixtures, and with the page's sign-in
- *   token in the `authorization` header. With web search on, the body has
- *   the system hint `search`, and the text starts with `@Web search `, as in
- *   conversation-web-search.request.json.
+ *   body in the form of the request fixtures. With web search on, the body
+ *   has the system hint `search`, and the text starts with `@Web search `, as
+ *   in conversation-web-search.request.json.
  * - It shows the answer as it streams, and aborts the request after `[DONE]`.
  *   It shows only the text of the answer message, not the text of another
  *   message, for example a note of the scratch pad.
@@ -57,8 +65,6 @@ export class ChatPage {
   static readonly sendButton = "Send";
   /** The name of the button that stops the answer. */
   static readonly stopButton = "Stop";
-  /** The sign-in token that the page sends in its `authorization` header. It is fake. */
-  static readonly accessToken = "FAKE-ACCESS-TOKEN";
   /** The sign-in token that the page sends in its first command on the WebSocket. It is fake. */
   static readonly socketToken = "FAKE.SOCKET.TOKEN";
   /** The ID of the element that shows the answer. */
@@ -89,11 +95,11 @@ export class ChatPage {
   private static script(uploadFlow: UploadFlow, conversationId: string | undefined): string {
     const fixture = (name: string): unknown => JSON.parse(ChatGptFixtures.text(name));
     const settings = {
+      sessionPath: PageSession.path,
       accountPath: ChatBackend.accountPath,
       conversationPath: ChatBackend.conversationPath,
       stopPath: ChatBackend.stopPath,
       socketPath: ChatSocket.path,
-      authorization: `Bearer ${ChatPage.accessToken}`,
       socketToken: ChatPage.socketToken,
       answerId: ChatPage.answerId,
       conversationId,
@@ -120,8 +126,9 @@ const chat = { conversationId: settings.conversationId, parentMessageId: "client
 const answer = document.getElementById(settings.answerId);
 let commandId = 0;
 const socket = openSocket();
+const signIn = readSession();
 
-fetch(settings.accountPath, { headers: { authorization: settings.authorization } })
+fetch(settings.accountPath, { headers: backendHeaders({}) })
   .then((response) => response.json())
   .then((account) => { document.getElementById("account").textContent = account.email; });
 
@@ -195,7 +202,7 @@ async function send(model, text, search) {
   try {
     const response = await fetch(settings.conversationPath, {
       method: "POST",
-      headers: { authorization: settings.authorization, "content-type": "application/json", accept: "text/event-stream" },
+      headers: backendHeaders({ "content-type": "application/json", accept: "text/event-stream" }),
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -242,10 +249,26 @@ function stop() {
 function post(path, body, signal) {
   return fetch(path, {
     method: "POST",
-    headers: { authorization: settings.authorization, "content-type": "application/json" },
+    headers: backendHeaders({ "content-type": "application/json" }),
     body: JSON.stringify(body),
     signal,
   });
+}
+
+/**
+ * As ChatGPT does: the page gets its access token from the session when it opens, and makes a device ID.
+ * The request is synchronous, so that the page has the token before the load ends.
+ */
+function readSession() {
+  const request = new XMLHttpRequest();
+  request.open("GET", settings.sessionPath, false);
+  request.send();
+  return { authorization: "Bearer " + JSON.parse(request.responseText).accessToken, "oai-device-id": crypto.randomUUID() };
+}
+
+/** The headers of a request to /backend-api/: the sign-in of the page, and these headers. */
+function backendHeaders(headers) {
+  return { ...signIn, ...headers };
 }
 
 /** Uploads the file in the flow of the site. Resolves with the attachment of the file, in the form of the conversation request. */

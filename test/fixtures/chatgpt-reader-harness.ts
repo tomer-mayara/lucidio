@@ -1,6 +1,7 @@
 import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-reader.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { ChatGptFixtures } from "./chatgpt/chatgpt-fixtures.ts";
+import { FakeProductRequests } from "./fake-product-requests.ts";
 import { NetworkEventFeed } from "./network-event-feed.ts";
 import { RecordingRecordSink } from "./recording-record-sink.ts";
 import { ChatBackend } from "./test-site/chat-backend.ts";
@@ -22,7 +23,9 @@ interface UploadFlow {
 
 /**
  * A ChatGptReader for chatgpt.com that writes to a recording sink, and a feed
- * that gives it network events, as the network tap does.
+ * that gives it network events, as the network tap does. The requests that
+ * the reader sends itself go to a fake, and end only when a test ends them.
+ * The harness keeps the errors that the reader reports.
  */
 export class ChatGptReaderHarness {
   static readonly product = new URL("https://chatgpt.com/");
@@ -38,7 +41,10 @@ export class ChatGptReaderHarness {
   private static readonly socketId = "socket-1";
 
   readonly sink = new RecordingRecordSink();
-  readonly reader = new ChatGptReader(ChatGptReaderHarness.product, this.sink);
+  readonly requests = new FakeProductRequests();
+  /** The errors that the reader reported. */
+  readonly errors: unknown[] = [];
+  readonly reader = new ChatGptReader(ChatGptReaderHarness.product, this.sink, this.requests, (error) => this.errors.push(error));
   readonly feed = new NetworkEventFeed(this.reader, ChatGptReaderHarness.product.origin);
 
   /** Sends a conversation request with the body of a request fixture. Gives the time of the request. */

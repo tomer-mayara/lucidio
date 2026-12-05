@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { ChatGptStreamEvents } from "../chatgpt/chatgpt-stream-events.ts";
+import { ChatGptSubagentMarkers, type SubagentMarkerKind } from "../chatgpt/chatgpt-subagent-markers.ts";
 import { Poll } from "../poll.ts";
 import { TurnTopic, type ChatSocket, type SocketMessage } from "./chat-socket.ts";
+import type { StartedSubagent, SubagentBackend } from "./subagent-backend.ts";
 
 /** A prompt that the AI product received, and that waits for its answer. */
 interface WaitingPrompt {
@@ -95,6 +97,9 @@ interface AnswerEvents {
  *   and a thought. Its text can have citation markers: see `citation()`.
  * - An answer can start with a scratch pad, as in
  *   conversation-handoff-stopped.frames.json: a note, a thought and a recap.
+ * - An answer can start subagents, as in conversation-subagent.response.sse:
+ *   the start markers, and then the end markers. The subagent backend gives
+ *   the work of each subagent: see `SubagentBackend`.
  * - `POST /backend-api/stop_conversation` names a conversation. The backend
  *   sends no more text of the answer of that conversation. After a
  *   hand-off, it sends the last item of a stopped answer, as in
@@ -129,6 +134,8 @@ export class ChatBackend {
     private readonly account: string,
     /** The WebSocket that carries the answers after a hand-off. */
     private readonly socket: ChatSocket,
+    /** The subagents that the next answer starts. */
+    private readonly subagents: SubagentBackend,
   ) {}
 
   /** Handles a request to a backend path. Returns false for another path. */
@@ -205,13 +212,14 @@ export class ChatBackend {
   }
 
   /**
-   * Sends the answer to the next prompt, with the tool use and the scratch
-   * pad of `options` first. After its first text, it waits for `rest`, or for
-   * the stop of the employee.
+   * Sends the answer to the next prompt, with the tool use, the scratch pad
+   * of `options` and the subagents of the answer first. After its first text,
+   * it waits for `rest`, or for the stop of the employee.
    */
   private async sendAnswer(text: AnswerText, rest: Promise<void>, options: AnswerOptions = {}): Promise<string> {
     const prompt = await Poll.until("prompt that the AI product received", () => this.waiting.shift());
-    const answer = ChatBackend.answerEvents(prompt, text, options);
+    const subagents = this.subagents.startInTurn(prompt.conversationId);
+    const answer = ChatBackend.answerEvents(prompt, text, options, subagents);
     const stop = Promise.withResolvers<void>();
     this.stops.set(prompt.conversationId, stop);
     const stopped = Promise.race([stop.promise.then(() => true), rest.then(() => false)]);
@@ -369,16 +377,22 @@ export class ChatBackend {
    * first text of the answer. The text comes in three pieces, as ChatGPT
    * sends a longer answer: in a patch list, in an append that names its
    * path, and in the short form `{"v": "text"}`, which repeats the path and
-   * the op of the event before it. With a tool use or a scratch pad, their
-   * messages come before the answer message.
+   * the op of the event before it. With a tool use, a scratch pad or
+   * subagents, their messages come before the answer message.
    */
-  private static answerEvents(prompt: WaitingPrompt, [first, second, third]: AnswerText, { tool, scratchPad }: AnswerOptions): AnswerEvents {
+  private static answerEvents(
+    prompt: WaitingPrompt,
+    [first, second, third]: AnswerText,
+    { tool, scratchPad }: AnswerOptions,
+    subagents: readonly StartedSubagent[],
+  ): AnswerEvents {
     const conversation_id = prompt.conversationId;
     const answerId = randomUUID();
     const messages: MessageWithChanges[] = [
       { message: ChatBackend.message(randomUUID(), "system", null, "finished_successfully") },
       ...(tool === undefined ? [] : ChatBackend.toolMessages(tool)),
       ...(scratchPad === undefined ? [] : ChatBackend.scratchPadMessages(scratchPad)),
+      ...ChatBackend.subagentMessages(subagents),
       { message: ChatBackend.message(answerId, "assistant", "final", "in_progress") },
     ];
     // The first event that adds a message names the path and the op, and so does an event that adds a message after a change.
@@ -476,6 +490,20 @@ export class ChatBackend {
       },
       { message: assistant(null, "finished_successfully", { content_type: "reasoning_recap", content: recap }) },
     ];
+  }
+
+  /**
+   * The markers of subagents, in the form of
+   * conversation-subagent.response.sse: see `ChatGptSubagentMarkers`. The
+   * start marker of each subagent comes first, and then the end marker of
+   * each one, as in the sample of 4 December 2026 in the README of the
+   * fixtures.
+   */
+  private static subagentMessages(subagents: readonly StartedSubagent[]): MessageWithChanges[] {
+    const marker = (subagent: StartedSubagent, kind: SubagentMarkerKind): MessageWithChanges => ({
+      message: { id: randomUUID(), ...ChatGptSubagentMarkers.message(kind, subagent.path, subagent.threadId, subagent.markerId(kind)), end_turn: false },
+    });
+    return [...subagents.map((subagent) => marker(subagent, "started")), ...subagents.map((subagent) => marker(subagent, "completed"))];
   }
 
   /**

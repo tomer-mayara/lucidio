@@ -1,6 +1,7 @@
 import { JsonObject } from "../json-object.ts";
 import { ScratchPadMessage } from "./chatgpt-scratch-pad.ts";
 import { ChatGptSearch } from "./chatgpt-search.ts";
+import { SubagentMarker } from "./chatgpt-subagents.ts";
 
 /** A message of an answer stream: its text so far, its status, and whether ChatGPT interrupted it. */
 class StreamMessage {
@@ -137,8 +138,9 @@ export class ToolMessage {
  * The state of one answer stream of ChatGPT, from the data of its events.
  * The section "How to read an answer stream" of test/fixtures/chatgpt/README.md
  * gives the rules. Other messages, for example tool messages, do not change
- * the answer. The stream keeps its tool messages, and the messages of its
- * scratch pad, in their order.
+ * the answer. The stream keeps its tool messages, the markers of the start
+ * and the end of its subagents, and the messages of its scratch pad, in their
+ * order.
  *
  * After a hand-off, the rest of the stream comes as the stream items of a
  * WebSocket topic. The section "The answer hand-off" of the README gives the
@@ -155,6 +157,7 @@ export class ChatGptAnswerStream {
   private last: StreamMessage | undefined;
   private answer: StreamMessage | undefined;
   private readonly tools: ToolMessage[] = [];
+  private readonly subagents: SubagentMarker[] = [];
   private readonly scratchPadMessages: ScratchPadMessage[] = [];
   /** The scratch-pad message of the message that the stream added last, if that message is in the scratch pad. */
   private lastScratchPad: ScratchPadMessage | undefined;
@@ -189,6 +192,11 @@ export class ChatGptAnswerStream {
   /** The tool calls and the tool responses of the stream, in their order. */
   get toolMessages(): readonly ToolMessage[] {
     return this.tools;
+  }
+
+  /** The markers of the start and the end of each subagent of the stream, in their order. */
+  get subagentMarkers(): readonly SubagentMarker[] {
+    return this.subagents;
   }
 
   /** The messages of the scratch pad that the page shows while the model works, in their order. */
@@ -253,6 +261,8 @@ export class ChatGptAnswerStream {
     if (this.answer === undefined && message.isAnswer) this.answer = message;
     const tool = ToolMessage.of(fields, message);
     if (tool !== undefined) this.tools.push(tool);
+    const subagent = SubagentMarker.of(fields);
+    if (subagent !== undefined) this.subagents.push(subagent);
     this.lastScratchPad = ScratchPadMessage.of(fields, message);
     if (this.lastScratchPad !== undefined) this.scratchPadMessages.push(this.lastScratchPad);
   }

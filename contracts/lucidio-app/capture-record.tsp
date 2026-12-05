@@ -32,7 +32,7 @@ union CaptureRecord {
 @minLength(1)
 scalar Text extends string;
 
-/** The AI product's ID of a conversation. */
+/** The AI product's ID of a conversation, or of the thread of a subagent. */
 @minLength(1)
 scalar ThreadId extends string;
 
@@ -112,6 +112,9 @@ model Response {
 
   /** True when the AI product finished the answer. */
   complete: boolean;
+
+  /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
+  parentThreadId?: ThreadId;
 }
 
 /** The AI agent calls a tool. */
@@ -126,6 +129,12 @@ model ToolCall {
 
   /** The input of the call. Absent when the AI product does not send it. */
   input?: string;
+
+  /** The name of the subagent, for example "/root/story_review". Only on the lines of the start and the end of a subagent. */
+  subagent?: Text;
+
+  /** The thread of the subagent. Its lines have this `threadId`. Only on the lines of the start and the end of a subagent. */
+  subagentThreadId?: ThreadId;
 }
 
 /** A tool gives its result to the AI agent. */
@@ -140,6 +149,12 @@ model ToolResponse {
 
   /** The result of the tool. */
   output?: string;
+
+  /** The name of the subagent, for example "/root/story_review". Only on the lines of the start and the end of a subagent. */
+  subagent?: Text;
+
+  /** The thread of the subagent. Its lines have this `threadId`. Only on the lines of the start and the end of a subagent. */
+  subagentThreadId?: ThreadId;
 }
 
 /** What the scratch pad of the AI product shows while it works on an answer. */
@@ -233,6 +248,9 @@ model RequestError {
 
   /** The AI product's ID of the file, for a failed upload request, if the app knows it. The file-upload line of the file has the same ID. */
   fileId?: Text;
+
+  /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
+  parentThreadId?: ThreadId;
 }
 
 /** Why the app wrote a gap line. */
@@ -248,6 +266,9 @@ enum GapReason {
 
   /** The app stopped reading for a time. */
   captureStopped: "capture-stopped",
+
+  /** The AI product does not give the data to the browser, or the app could not ask for it. */
+  notAvailable: "not-available",
 }
 
 /** Something that the app missed. */
@@ -265,4 +286,7 @@ model Gap {
 
   /** The method, origin and path of the request, with no query string. */
   endpoint?: Text;
+
+  /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
+  parentThreadId?: ThreadId;
 }

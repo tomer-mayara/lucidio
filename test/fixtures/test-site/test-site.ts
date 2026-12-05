@@ -4,6 +4,8 @@ import { ChatBackend, type AnswerDelivery, type AnswerOptions } from "./chat-bac
 import { ChatPage } from "./chat-page.ts";
 import { ChatSocket } from "./chat-socket.ts";
 import { LocalServer } from "./local-server.ts";
+import { PageSession } from "./page-session.ts";
+import { SubagentBackend, type StartedSubagent, type Subagent, type SubagentRequest } from "./subagent-backend.ts";
 import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
 
 export interface TestSiteOptions {
@@ -20,6 +22,11 @@ export interface TestSiteOptions {
  * `ChatSocket`. Its upload backend acts as ChatGPT in its two upload flows:
  * see `UploadBackend`. The files go to a storage host on another port, so on
  * another origin than the page, as on chatgpt.com: see `FileStorage`.
+ *
+ * The page gets its access token from the site, and sends it on its requests
+ * to `/backend-api/`, as on chatgpt.com: see `PageSession`. An answer can
+ * start subagents. The subagent backend gives their work only with that
+ * token: see `SubagentBackend`.
  *
  * The start page shows the sign-in state. When the employee is signed out, the
  * start page also has a sign-in button. The sign-in sets a cookie with an
@@ -40,23 +47,30 @@ export class TestSite {
   /** The sign-in cookie expires after 30 days. */
   private static readonly signInSeconds = 30 * 24 * 60 * 60;
 
+  private readonly socket = new ChatSocket();
+  private readonly session = new PageSession();
+  private readonly subagents = new SubagentBackend(this.session);
+  private readonly backend: ChatBackend;
+
   private constructor(
     private readonly server: Server,
     /** The start page of the site. */
     readonly url: URL,
-    private readonly backend: ChatBackend,
-    private readonly socket: ChatSocket,
+    private readonly options: TestSiteOptions,
     private readonly uploads: UploadBackend,
-  ) {}
+  ) {
+    this.backend = new ChatBackend(options.account ?? "", this.socket, this.subagents);
+  }
 
   static async start(options: TestSiteOptions = {}): Promise<TestSite> {
-    const socket = new ChatSocket();
-    const backend = new ChatBackend(options.account ?? "", socket);
     const uploads = await UploadBackend.start();
-    const server = createServer((request, response) => TestSite.respond(backend, uploads, options.conversationId, request, response));
-    server.on("upgrade", (request: IncomingMessage, stream: Duplex, head: Buffer) => TestSite.upgrade(socket, request, stream, head));
+    const server = createServer();
     try {
-      return new TestSite(server, await LocalServer.listen(server), backend, socket, uploads);
+      const site = new TestSite(server, await LocalServer.listen(server), options, uploads);
+      // No request can come before this, because no page has the address of the site yet.
+      server.on("request", (request: IncomingMessage, response: ServerResponse) => site.respond(request, response));
+      server.on("upgrade", (request: IncomingMessage, stream: Duplex, head: Buffer) => site.upgrade(request, stream, head));
+      return site;
     } catch (error) {
       await uploads.close();
       throw error;
@@ -131,6 +145,31 @@ export class TestSite {
     return this.uploads.receivedFile(fileId);
   }
 
+  /** The access token that the page gets from the site, and sends on its requests to `/backend-api/`. It is new for each site. */
+  get accessToken(): string {
+    return this.session.accessToken;
+  }
+
+  /** In the next answer, the AI product starts this subagent, and the subagent ends with its final response. */
+  startSubagentInNextAnswer(subagent: Subagent): void {
+    this.subagents.addToNextAnswer(subagent);
+  }
+
+  /** The subagents that the AI product started, in their order, with the IDs that the site gave them. */
+  get startedSubagents(): readonly StartedSubagent[] {
+    return this.subagents.started;
+  }
+
+  /** Refuses each next request for the work of a subagent, also with the access token of the page. */
+  refuseSubagentRequests(): void {
+    this.subagents.refuseEach();
+  }
+
+  /** The requests for the work of a subagent that the site received, with or without the access token, in their order. */
+  get subagentRequests(): readonly SubagentRequest[] {
+    return this.subagents.requests;
+  }
+
   /** The text of each frame that the page sent on its WebSocket, in their order. */
   get framesFromPage(): readonly string[] {
     return this.socket.framesFromPage;
@@ -157,8 +196,8 @@ export class TestSite {
   }
 
   /** Accepts a WebSocket to the path of the chat socket, and refuses the others. */
-  private static upgrade(socket: ChatSocket, request: IncomingMessage, stream: Duplex, head: Buffer): void {
-    if (TestSite.urlOf(request).pathname === ChatSocket.path) socket.upgrade(request, stream, head);
+  private upgrade(request: IncomingMessage, stream: Duplex, head: Buffer): void {
+    if (TestSite.urlOf(request).pathname === ChatSocket.path) this.socket.upgrade(request, stream, head);
     else stream.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
   }
 
@@ -167,20 +206,15 @@ export class TestSite {
     return new URL(request.url ?? "/", "http://test-site.invalid");
   }
 
-  /** Answers a request. The start page continues the conversation `conversationId`, when it is given. */
-  private static respond(
-    backend: ChatBackend,
-    uploads: UploadBackend,
-    conversationId: string | undefined,
-    request: IncomingMessage,
-    response: ServerResponse,
-  ): void {
+  /** Answers a request: a request to a backend in that backend, and else a page. */
+  private respond(request: IncomingMessage, response: ServerResponse): void {
     const url = TestSite.urlOf(request);
-    if (backend.handle(request, response, url.pathname, TestSite.signedIn(request))) return;
-    if (uploads.handle(request, response, url.pathname)) return;
+    if (this.session.handle(request, response, url) || this.subagents.handle(request, response, url)) return;
+    if (this.backend.handle(request, response, url.pathname, TestSite.signedIn(request))) return;
+    if (this.uploads.handle(request, response, url.pathname)) return;
     switch (url.pathname) {
       case "/":
-        TestSite.sendStartPage(request, response, uploads.flow, conversationId);
+        this.sendStartPage(request, response);
         return;
       case "/other":
         TestSite.sendPage(response, TestSite.otherPageTitle, TestSite.otherPageTitle);
@@ -219,13 +253,18 @@ export class TestSite {
     return request.headers.cookie?.split("; ").includes(TestSite.signInCookie) === true;
   }
 
-  /** Sends the start page, with the chat. The page uploads files in `uploadFlow`, and continues the conversation `conversationId`, when it is given. */
-  private static sendStartPage(request: IncomingMessage, response: ServerResponse, uploadFlow: UploadFlow, conversationId: string | undefined): void {
+  /**
+   * Sends the start page, with the chat. The page uploads files in the flow
+   * of the upload backend, and continues the conversation of the options,
+   * when they give one.
+   */
+  private sendStartPage(request: IncomingMessage, response: ServerResponse): void {
     const signInState = TestSite.signedIn(request)
       ? `<p role="status">${TestSite.signedInText}</p>`
       : `<p role="status">${TestSite.signedOutText}</p>` +
         `<form method="post" action="/sign-in"><button>${TestSite.signInButton}</button></form>`;
-    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + ChatPage.html(uploadFlow, conversationId));
+    const chat = ChatPage.html(this.uploads.flow, this.options.conversationId);
+    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + chat);
   }
 
   private static sendPage(response: ServerResponse, title: string, heading: string, content = ""): void {
