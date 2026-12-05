@@ -39,6 +39,10 @@ const stoppedHandoffFirstText = stoppedHandoffFrames.findIndex((frame) => frame.
 const interruptedFrame = stoppedHandoffFrames.findIndex((frame) => frame.includes("interrupted"));
 /** The types of the thinking lines of conversation-handoff-stopped.frames.json: a note, 12 thoughts and a recap. */
 const stoppedHandoffThinking = Array<string>(14).fill("thinking");
+/** The endpoints of the conversation request, the stop request and the account request. */
+const conversationEndpoint = `POST ${product.origin}${conversationPath}`;
+const stopEndpoint = `POST ${product.origin}${stopPath}`;
+const accountEndpoint = `GET ${product.origin}${accountPath}`;
 /** The user-stopped error line of a stop at `time`, with no seq. */
 const userStopped = (time: string | undefined, thread: string) => ({
   ...base,
@@ -46,13 +50,20 @@ const userStopped = (time: string | undefined, thread: string) => ({
   type: "error",
   threadId: thread,
   category: "user-stopped",
-  endpoint: `POST ${product.origin}${conversationPath}`,
+  endpoint: conversationEndpoint,
 });
 
 /** The fields of the file-upload line of the create flow of the fixtures, with no time and no seq. */
 const createdFile = { ...base, type: "file-upload", fileId: "file_00000000000040008000000000000001", name: "expenses.csv", sizeBytes: 2048, mediaType: "text/csv" };
 /** The fields of the file-upload line of the reservation flow of the fixtures, with no time and no seq. */
 const reservedFile = { ...base, type: "file-upload", fileId: ChatGptReaderHarness.reservedFileId, name: "minutes.txt", sizeBytes: 5625, mediaType: "text/plain" };
+/** The endpoint of the PUT of an upload flow: the origin and the path of its upload_url, with no query. */
+const putEndpoint = (flow: typeof createFlow) => {
+  const { origin, pathname } = new URL(ChatGptReaderHarness.uploadUrl(flow));
+  return `PUT ${origin}${pathname}`;
+};
+/** The endpoint of the claim of the reservation with this file ID. */
+const claimEndpoint = (fileId: string) => `POST ${product.origin}${reservationFlow.path}/${fileId}/claim_and_finish`;
 
 /** A next prompt in the thread `threadId` that names two files: minutes.txt of the reservation flow, and expenses.csv of the create flow. */
 const twoAttachments = "conversation-with-two-attachments.request.json";
@@ -210,12 +221,12 @@ test("the user is unknown before GET /backend-api/me, and when the account has n
   );
 });
 
-test("a GET /backend-api/me body with no email field, for example a 429 body, does not change the user", () => {
+test("a GET /backend-api/me body with no email field does not change the user", () => {
   const harness = new ChatGptReaderHarness();
   harness.sendAccount("m1", "me.response.json");
   harness.feed.request("m2", "GET", accountPath);
-  harness.feed.response("m2", 429, "application/json");
-  harness.feed.data("m2", '{"detail":"Too many requests"}');
+  harness.feed.response("m2", 200, "application/json");
+  harness.feed.data("m2", '{"detail":"No account"}');
   harness.feed.finished("m2");
 
   harness.sendPrompt("r1", followUp);
@@ -344,13 +355,13 @@ test("reads the answer stream in pieces of 3 characters, with LF, CRLF or CR lin
 });
 
 test("a new conversation whose request ends before the conversation ID has the thread new: and the message ID", () => {
-  for (const end of ["failed", "finished"] as const) {
+  for (const end of ["aborted", "finished"] as const) {
     const harness = new ChatGptReaderHarness();
     const sent = harness.sendPrompt("r1", newChat);
-    if (end === "failed") harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+    // A failed request ends too, but it also gives an error line: see the tests of failed requests.
+    if (end === "aborted") harness.feed.failed("r1", "net::ERR_ABORTED");
     else {
-      harness.feed.response("r1", 401, "application/json");
-      harness.feed.data("r1", '{"detail":"Unauthorized"}');
+      harness.feed.response("r1");
       harness.feed.finished("r1");
     }
 
@@ -608,6 +619,157 @@ test("after a hand-off, the done message of the topic with no message_stream_com
   assert.deepEqual(harness.sink.types(), ["prompt", "thinking", "response"]);
 });
 
+test("an HTTP error of the conversation request gives an error line at the time of the status, with the category of the status, the HTTP status and the thread ID of the prompt", () => {
+  const categories: readonly (readonly [number, string])[] = [
+    [400, "other"],
+    [401, "auth"],
+    [403, "auth"],
+    [404, "other"],
+    [429, "rate-limit"],
+    [499, "other"],
+    [500, "server"],
+    [503, "server"],
+    [599, "server"],
+  ];
+  for (const [status, category] of categories) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendPrompt("r1", followUp);
+
+    const refused = harness.feed.response("r1", status, "application/json");
+    harness.feed.finished("r1");
+
+    assert.deepEqual(
+      harness.sink.records.slice(1),
+      [{ ...base, time: refused, seq: 2, type: "error", threadId, category, endpoint: conversationEndpoint, httpStatus: status }],
+      `HTTP ${status}`,
+    );
+  }
+});
+
+test("a status below 400 or above 599 is not an error", () => {
+  for (const status of [200, 399, 600]) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendPrompt("r1", followUp);
+    harness.feed.response("r1", status);
+
+    harness.stream("r1", completeAnswer);
+
+    assert.deepEqual(harness.sink.types(), ["prompt", "response"], `HTTP ${status}`);
+  }
+});
+
+test("an HTTP error ends the request: the reader does not read the body, and the prompt line and the error line of a new conversation have the thread new: and the message ID", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendPrompt("r1", newChat);
+  const refused = harness.feed.response("r1", 500);
+
+  // A body with the events of an answer, and the conversation ID.
+  harness.stream("r1", completeAnswer);
+  harness.feed.finished("r1");
+
+  const thread = "new:22222222-2222-4222-8222-222222222201";
+  assert.deepEqual(inLogOrder(harness), [
+    ["prompt", 1, thread],
+    ["error", 2, thread],
+  ]);
+  assert.deepEqual(harness.sink.records[1], { ...base, time: refused, seq: 2, type: "error", threadId: thread, category: "server", endpoint: conversationEndpoint, httpStatus: 500 });
+});
+
+test("a failed connection of the conversation request gives a network error line with the browser's error text, after the response line of the answer so far", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendAnswer("r1", followUp, stoppedAnswer);
+
+  const failed = harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+
+  assert.deepEqual(
+    harness.sink.records.map((record) => [record.type, record.type === "response" && record.complete]),
+    [
+      ["prompt", false],
+      ["response", false],
+      ["error", false],
+    ],
+  );
+  assert.deepEqual(harness.sink.records[2], {
+    ...base,
+    time: failed,
+    seq: 3,
+    type: "error",
+    threadId,
+    category: "network",
+    endpoint: conversationEndpoint,
+    detail: "net::ERR_CONNECTION_RESET",
+  });
+});
+
+test("a failed connection with no error text gives a network error line with no detail", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendPrompt("r1", followUp);
+
+  const failed = harness.feed.failed("r1", "");
+
+  assert.deepEqual(harness.sink.records[1], { ...base, time: failed, seq: 2, type: "error", threadId, category: "network", endpoint: conversationEndpoint });
+});
+
+test("the page's own abort of a request, with the error text net::ERR_ABORTED, is not an error", () => {
+  const harness = new ChatGptReaderHarness();
+  // The stop request, before the thread has an answer, and the account request.
+  harness.feed.request("s1", "POST", stopPath, ChatGptFixtures.text("stop-conversation.request.json"));
+  harness.feed.failed("s1", "net::ERR_ABORTED");
+  harness.feed.request("m1", "GET", accountPath);
+  harness.feed.failed("m1", "net::ERR_ABORTED");
+  // After [DONE].
+  harness.sendAnswer("r1", followUp, "conversation-complete.response.sse");
+  harness.feed.failed("r1", "net::ERR_ABORTED");
+  // At a reload, during an answer.
+  harness.sendAnswer("r2", followUp, stoppedAnswer);
+  harness.feed.failed("r2", "net::ERR_ABORTED");
+
+  assert.deepEqual(harness.sink.types(), ["prompt", "response", "prompt", "response"]);
+});
+
+test("a failed conversation request with a body that the reader cannot read gives an error line with no thread ID", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.feed.request("r1", "POST", conversationPath, "{}");
+
+  const refused = harness.feed.response("r1", 429, "application/json");
+
+  assert.deepEqual(harness.sink.records, [{ ...base, time: refused, seq: 1, type: "error", category: "rate-limit", endpoint: conversationEndpoint, httpStatus: 429 }]);
+});
+
+test("a failed stop request gives an error line with the thread ID of its conversation_id, after the user-stopped error line of the answer", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendAnswer("r1", followUp, stoppedAnswer);
+  harness.feed.failed("r1", "net::ERR_ABORTED");
+  const stopped = harness.feed.request("s1", "POST", stopPath, ChatGptFixtures.text("stop-conversation.request.json"));
+
+  const refused = harness.feed.response("s1", 503, "application/json");
+  harness.feed.finished("s1");
+
+  assert.deepEqual(harness.sink.records.slice(2), [
+    { ...userStopped(stopped, threadId), seq: 3 },
+    { ...base, time: refused, seq: 4, type: "error", threadId, category: "server", endpoint: stopEndpoint, httpStatus: 503 },
+  ]);
+});
+
+test("a failed account request gives an error line with no thread ID, and does not change the user", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendAccount("m1", "me.response.json");
+  harness.feed.request("m2", "GET", accountPath);
+  const refused = harness.feed.response("m2", 401, "application/json");
+  // The reader does not read the body of the error.
+  harness.feed.data("m2", JSON.stringify({ email: "" }));
+  harness.feed.finished("m2");
+  harness.feed.request("m3", "GET", accountPath);
+
+  const failed = harness.feed.failed("m3", "net::ERR_INTERNET_DISCONNECTED");
+
+  const user = "alex@example.com";
+  assert.deepEqual(harness.sink.records, [
+    { ...base, user, time: refused, seq: 1, type: "error", category: "auth", endpoint: accountEndpoint, httpStatus: 401 },
+    { ...base, user, time: failed, seq: 2, type: "error", category: "network", endpoint: accountEndpoint, detail: "net::ERR_INTERNET_DISCONNECTED" },
+  ]);
+});
+
 test("the response line, the output of a tool response and the input of a tool call have ChatGPT's markers in a readable form, also a marker that comes in two pieces", () => {
   const harness = new ChatGptReaderHarness();
   harness.sendPrompt("r1", followUp);
@@ -707,7 +869,7 @@ test("code tool calls after a hand-off give lines with the code as the input and
 });
 
 test("the tool line of a new conversation waits for the conversation ID, or gets the thread new: and the message ID when the request ends first", () => {
-  for (const end of ["conversation ID", "failed request"] as const) {
+  for (const end of ["conversation ID", "aborted request"] as const) {
     const harness = new ChatGptReaderHarness();
     const sent = harness.sendPrompt("r1", newChat);
     harness.feed.response("r1");
@@ -717,7 +879,7 @@ test("the tool line of a new conversation waits for the conversation ID, or gets
     assert.deepEqual(harness.sink.types(), []);
 
     if (end === "conversation ID") harness.stream("r1", [data({ type: "title_generation", title: "Weather", conversation_id: threadId })]);
-    else harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+    else harness.feed.failed("r1", "net::ERR_ABORTED");
 
     const thread = end === "conversation ID" ? threadId : "new:22222222-2222-4222-8222-222222222201";
     assert.deepEqual(
@@ -765,7 +927,7 @@ test("a tool message with no finished status gives its line with the text so far
     assert.deepEqual(harness.sink.types(), ["prompt"], next);
 
     if (next === "next message") harness.stream("r1", [add(answerMessage)]);
-    else harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+    else harness.feed.failed("r1", "net::ERR_ABORTED");
 
     const line = { ...base, time: added, seq: 2, type: "tool-response", threadId, tool: "web.run", output: "Paris: cloudy" };
     assert.deepEqual(harness.sink.records.slice(1), [line], next);
@@ -877,7 +1039,7 @@ test("a hidden commentary message or a subagent marker gives no note, and a thou
 
 test("the thinking line of a new conversation waits for the conversation ID, or gets the thread new: and the message ID when the request ends first", () => {
   const note = { author: { role: "assistant" }, recipient: "all", channel: "commentary", status: "finished_successfully", content: { content_type: "text", parts: ["I'll search the web."] } };
-  const threads = { "conversation ID": threadId, "failed request": "new:22222222-2222-4222-8222-222222222201" };
+  const threads = { "conversation ID": threadId, "aborted request": "new:22222222-2222-4222-8222-222222222201" };
   for (const [end, thread] of Object.entries(threads)) {
     const harness = new ChatGptReaderHarness();
     harness.sendPrompt("r1", newChat);
@@ -887,7 +1049,7 @@ test("the thinking line of a new conversation waits for the conversation ID, or 
     assert.deepEqual(harness.sink.records, [], end);
 
     if (end === "conversation ID") harness.stream("r1", [data({ type: "title_generation", title: "Search", conversation_id: threadId })]);
-    else harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+    else harness.feed.failed("r1", "net::ERR_ABORTED");
 
     const line = { ...base, time: added, seq: 2, type: "thinking", threadId: thread, kind: "note", text: "I'll search the web." };
     assert.deepEqual(harness.sink.records.slice(1), [line], end);
@@ -959,7 +1121,7 @@ test("the reader reads the response of an upload request as its data comes, so a
   }
 });
 
-test("reads only the response of a reservation, only the request of a claim and both bodies of a create request, and reads the PUT to an upload address that it has, with no body, until the line of the upload is written", () => {
+test("reads only the response of a reservation, only the request of a claim and both bodies of a create request, and reads each PUT to an upload address that it has, with no body, also after the line of the upload is written", () => {
   const harness = new ChatGptReaderHarness();
   const { reader } = harness;
   const at = (path: string) => `${product.origin}${path}`;
@@ -1001,14 +1163,109 @@ test("reads only the response of a reservation, only the request of a claim and 
     ["PUT", `${created}/more`],
   ]);
   harness.sendPut("p1", createFlow);
-  readsNothing([["PUT", created]]);
+  // A large file can use more than one PUT, and a later PUT can fail.
+  assert.deepEqual(reader.reads("PUT", created), noBody);
 
   // The reservation flow writes the line at the claim, after the PUT.
   harness.sendUploadRequest("u2", reservationFlow);
   harness.sendPut("p2", reservationFlow);
   assert.deepEqual(reader.reads("PUT", reserved), noBody);
   harness.sendClaim("c2");
-  readsNothing([["PUT", reserved]]);
+  assert.deepEqual(reader.reads("PUT", reserved), noBody);
+});
+
+test("a failed reservation or create request gives an error line with no thread ID and no file ID, and no file-upload line", () => {
+  const failures = [
+    { flow: reservationFlow, status: 500, category: "server" },
+    { flow: createFlow, status: 429, category: "rate-limit" },
+  ];
+  for (const { flow, status, category } of failures) {
+    const harness = new ChatGptReaderHarness();
+    harness.feed.request("u1", "POST", flow.path, flow.request === undefined ? undefined : ChatGptFixtures.text(flow.request));
+
+    const refused = harness.feed.response("u1", status, "application/json");
+    harness.feed.finished("u1");
+
+    assert.deepEqual(
+      harness.sink.records,
+      [{ ...base, time: refused, seq: 1, type: "error", category, endpoint: `POST ${product.origin}${flow.path}`, httpStatus: status }],
+      flow.path,
+    );
+  }
+});
+
+test("a failed PUT in the create flow gives an error line with the file ID and the address of the PUT, after the file-upload line that the PUT started", () => {
+  const endings = [
+    { fields: { category: "auth", httpStatus: 403 }, end: (harness: ChatGptReaderHarness) => harness.feed.response("p1", 403, "application/xml") },
+    { fields: { category: "network", detail: "net::ERR_CONNECTION_RESET" }, end: (harness: ChatGptReaderHarness) => harness.feed.failed("p1", "net::ERR_CONNECTION_RESET") },
+  ];
+  for (const { fields, end } of endings) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendUploadRequest("u1", createFlow);
+    harness.feed.finished("u1");
+    const put = harness.startPut("p1", createFlow);
+
+    const failed = end(harness);
+
+    assert.deepEqual(
+      harness.sink.records,
+      [
+        { ...createdFile, time: put, seq: 1 },
+        { ...base, time: failed, seq: 2, type: "error", endpoint: putEndpoint(createFlow), fileId: createdFile.fileId, ...fields },
+      ],
+      fields.category,
+    );
+  }
+});
+
+test("a failed PUT in the reservation flow gives an error line with the file ID of the reservation, and no file-upload line when no claim comes", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendUploadRequest("u1", reservationFlow);
+  harness.feed.finished("u1");
+  harness.startPut("p1", reservationFlow);
+
+  const refused = harness.feed.response("p1", 500, "application/xml");
+  harness.feed.finished("p1");
+
+  assert.deepEqual(harness.sink.records, [
+    { ...base, time: refused, seq: 1, type: "error", category: "server", endpoint: putEndpoint(reservationFlow), httpStatus: 500, fileId: reservedFile.fileId },
+  ]);
+});
+
+test("a failed later PUT of a large file gives an error line with the file ID", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendUploadRequest("u1", createFlow);
+  harness.feed.finished("u1");
+  const put = harness.sendPut("p1", createFlow);
+  harness.startPut("p2", createFlow);
+
+  const failed = harness.feed.failed("p2", "net::ERR_TIMED_OUT");
+
+  assert.deepEqual(harness.sink.records, [
+    { ...createdFile, time: put, seq: 1 },
+    { ...base, time: failed, seq: 2, type: "error", category: "network", endpoint: putEndpoint(createFlow), detail: "net::ERR_TIMED_OUT", fileId: createdFile.fileId },
+  ]);
+});
+
+test("a claim with an HTTP error gives an error line with the file ID of its path, after the file-upload line that the claim wrote", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendUploadRequest("u1", reservationFlow);
+  harness.feed.finished("u1");
+  const put = harness.sendPut("p1", reservationFlow);
+  harness.startClaim("c1");
+  const refused = harness.feed.response("c1", 500, "application/json");
+  harness.feed.finished("c1");
+  // A claim of a reservation that the reader does not know.
+  const unknownFile = "file_00000000000040008000000000000009";
+  harness.startClaim("c2", { fileId: unknownFile });
+
+  const missing = harness.feed.response("c2", 404, "application/json");
+
+  assert.deepEqual(harness.sink.records, [
+    { ...reservedFile, time: put, seq: 1 },
+    { ...base, time: refused, seq: 2, type: "error", category: "server", endpoint: claimEndpoint(reservedFile.fileId), httpStatus: 500, fileId: reservedFile.fileId },
+    { ...base, time: missing, seq: 3, type: "error", category: "other", endpoint: claimEndpoint(unknownFile), httpStatus: 404, fileId: unknownFile },
+  ]);
 });
 
 test("a claim of a reservation that the reader does not know, and a reservation and its PUT with no claim, give no line", () => {
@@ -1076,7 +1333,7 @@ test("the attachment line lists the files of the prompt in their order, right af
 });
 
 test("the attachment line of a new conversation waits with the prompt line for the conversation ID, or gets the thread new: and the message ID when the request ends first, and has the seq after the prompt's", () => {
-  const threads = { "conversation ID": threadId, "failed request": `new:${attachingMessage}` };
+  const threads = { "conversation ID": threadId, "aborted request": `new:${attachingMessage}` };
   for (const [end, thread] of Object.entries(threads)) {
     const harness = new ChatGptReaderHarness();
     const sent = harness.feed.request("r1", "POST", conversationPath, ChatGptFixtures.changed(twoAttachments, { conversation_id: undefined }));
@@ -1085,7 +1342,7 @@ test("the attachment line of a new conversation waits with the prompt line for t
     assert.deepEqual(harness.sink.types(), ["prompt"], end);
 
     if (end === "conversation ID") harness.stream("r1", completeAnswer.slice(0, 2));
-    else harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+    else harness.feed.failed("r1", "net::ERR_ABORTED");
 
     assert.deepEqual(
       harness.sink.records.map((record) => [record.type, record.seq, record.time, "threadId" in record && record.threadId, "messageId" in record && record.messageId]),

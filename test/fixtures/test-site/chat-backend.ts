@@ -60,6 +60,12 @@ interface MessageWithChanges {
  */
 export type AnswerDelivery = "conversation-stream" | "handoff";
 
+/**
+ * How the backend fails each next prompt: it refuses the prompt with an HTTP
+ * status, or it drops the connection after the start of the answer stream.
+ */
+type PromptFailure = { readonly status: number } | "drop-connection";
+
 /** The text of an answer in three pieces: see `ChatBackend.answerEvents()`. */
 type AnswerText = readonly [string, string, string];
 
@@ -93,6 +99,9 @@ interface AnswerEvents {
  *   sends no more text of the answer of that conversation. After a
  *   hand-off, it sends the last item of a stopped answer, as in
  *   conversation-handoff-stopped.frames.json.
+ * - After `refusePrompts()` or `dropPrompts()`, the backend fails each next
+ *   prompt. No sample shows the body of an HTTP error of ChatGPT, so the
+ *   backend sends a short JSON body. The capture never reads it.
  */
 export class ChatBackend {
   static readonly accountPath = "/backend-api/me";
@@ -112,6 +121,8 @@ export class ChatBackend {
   /** The stop of the answer that the backend sends now, for each conversation. A stop request resolves it. */
   private readonly stops = new Map<string, PromiseWithResolvers<void>>();
   private delivery: AnswerDelivery = "conversation-stream";
+  /** How the backend fails each next prompt. Undefined when it answers the prompts. */
+  private failure: PromptFailure | undefined;
 
   constructor(
     /** The email of the account, when the employee is signed in. */
@@ -151,6 +162,16 @@ export class ChatBackend {
   /** Sets how the backend sends the next answers. The default is in the conversation stream. */
   sendAnswers(delivery: AnswerDelivery): void {
     this.delivery = delivery;
+  }
+
+  /** Refuses each next prompt with this HTTP status, for example 401 when the sign-in has expired. */
+  refusePrompts(status: number): void {
+    this.failure = { status };
+  }
+
+  /** Drops the connection of each next prompt after the start of the answer stream, before the answer. */
+  dropPrompts(): void {
+    this.failure = "drop-connection";
   }
 
   /**
@@ -255,13 +276,26 @@ export class ChatBackend {
       .end(JSON.stringify({ ...account, picture: "", created: 1700000000, country: "US" }));
   }
 
-  /** Starts the answer stream of the prompt, and keeps the prompt until the test gives the answer. */
+  /**
+   * Starts the answer stream of the prompt, and keeps the prompt until the
+   * test gives the answer. When the backend fails the prompts, it refuses the
+   * prompt, or drops the connection after the start of the stream.
+   */
   private async receivePrompt(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const fields = await ChatBackend.readBody(request);
+    const { failure } = this;
+    if (failure !== undefined && failure !== "drop-connection") {
+      response.writeHead(failure.status, { "content-type": "application/json" }).end(JSON.stringify({ detail: "The test AI product refused the request." }));
+      return;
+    }
     const conversationId = typeof fields.conversation_id === "string" ? fields.conversation_id : randomUUID();
     const messages = Array.isArray(fields.messages) ? fields.messages : [];
     response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
     const started = await ChatBackend.send(response, ChatBackend.streamStart(conversationId));
+    if (failure === "drop-connection") {
+      response.destroy();
+      return;
+    }
     this.waiting.push({ response, conversationId, inputMessage: messages[0] ?? null, started });
   }
 

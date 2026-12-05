@@ -33,7 +33,17 @@ const records: readonly CaptureRecord[] = [
   { ...base, time: "2026-12-01T14:04:51.884Z", seq: 7, type: "file-upload", fileId: "file-AbC123", name: "expenses.csv", sizeBytes: 2048, mediaType: "text/csv" },
   { ...base, time: "2026-12-01T14:07:30.016Z", seq: 8, type: "error", threadId, category: "auth", endpoint, httpStatus: 401 },
   { ...base, time: "2026-12-01T14:07:31.016Z", seq: 9, type: "error", category: "network", endpoint, detail: "net::ERR_CONNECTION_RESET" },
-  { ...base, time: "2026-12-01T14:09:15.402Z", seq: 10, type: "gap", reason: "unreadable-request", message: "The body has no messages[0].content.parts.", threadId, endpoint },
+  {
+    ...base,
+    time: "2026-12-01T14:08:02.511Z",
+    seq: 10,
+    type: "error",
+    category: "server",
+    endpoint: "PUT https://files.example.com/files/00000000-0000-4000-8000-000000000001/raw",
+    httpStatus: 503,
+    fileId: "file-AbC123",
+  },
+  { ...base, time: "2026-12-01T14:09:15.402Z", seq: 11, type: "gap", reason: "unreadable-request", message: "The body has no messages[0].content.parts.", threadId, endpoint },
 ];
 
 test("writes each record as one line of JSON that matches the JSON Schema of the contract", (t) => {

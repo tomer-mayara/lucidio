@@ -138,6 +138,13 @@ export class ChatGptReaderHarness {
     return sent;
   }
 
+  /** The `upload_url` of the response of an upload flow, with its signed query. */
+  static uploadUrl(flow: UploadFlow): string {
+    const address = JsonObject.parse(ChatGptFixtures.text(flow.response))?.string("upload_url");
+    if (address === undefined) throw new Error(`${flow.response} has no upload_url.`);
+    return address;
+  }
+
   /**
    * Sends the PUT of the file to the `upload_url` of the response of an
    * upload flow, with no body, and its response. The page sends the signed
@@ -145,12 +152,15 @@ export class ChatGptReaderHarness {
    * Gives the time of the PUT.
    */
   sendPut(requestId: string, flow: UploadFlow): string {
-    const address = JsonObject.parse(ChatGptFixtures.text(flow.response))?.string("upload_url");
-    if (address === undefined) throw new Error(`${flow.response} has no upload_url.`);
-    const sent = this.feed.requestTo(requestId, "PUT", address);
+    const sent = this.startPut(requestId, flow);
     this.feed.response(requestId, 201, "");
     this.feed.finished(requestId);
     return sent;
+  }
+
+  /** Sends the PUT of `sendPut()`, with no response. The PUT does not end. Gives the time of the PUT. */
+  startPut(requestId: string, flow: UploadFlow): string {
+    return this.feed.requestTo(requestId, "PUT", ChatGptReaderHarness.uploadUrl(flow));
   }
 
   /**
@@ -160,12 +170,17 @@ export class ChatGptReaderHarness {
    * and the tap gives no response body, because the reader does not read
    * it. Gives the time of the claim.
    */
-  sendClaim(requestId: string, { fileId = ChatGptReaderHarness.reservedFileId, changes = {} }: { fileId?: string; changes?: object } = {}): string {
-    const path = `${ChatGptReaderHarness.reservationFlow.path}/${fileId}/claim_and_finish`;
-    const sent = this.feed.request(requestId, "POST", path, ChatGptFixtures.changed("files-claim-and-finish.request.json", changes));
+  sendClaim(requestId: string, claim: { fileId?: string; changes?: object } = {}): string {
+    const sent = this.startClaim(requestId, claim);
     this.feed.response(requestId);
     this.feed.failed(requestId, "net::ERR_ABORTED");
     return sent;
+  }
+
+  /** Sends the claim of `sendClaim()`, with no response. The claim does not end. Gives the time of the claim. */
+  startClaim(requestId: string, { fileId = ChatGptReaderHarness.reservedFileId, changes = {} }: { fileId?: string; changes?: object } = {}): string {
+    const path = `${ChatGptReaderHarness.reservationFlow.path}/${fileId}/claim_and_finish`;
+    return this.feed.request(requestId, "POST", path, ChatGptFixtures.changed("files-claim-and-finish.request.json", changes));
   }
 
   /** Sends the request and the response of GET /backend-api/me. The body comes in two pieces. */

@@ -127,7 +127,6 @@ Feature: Browser capture in the Lucidio app
     And the attachment line lists "expenses.csv" and "budget, final.xlsx", in this order
     And each file in the attachment line has the file ID of its file-upload line
 
-  @wip
   Scenario Outline: A failed request is recorded as an error line
     Given the employee is in a conversation
     And the AI product <failure>

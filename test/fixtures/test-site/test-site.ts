@@ -9,6 +9,8 @@ import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
 export interface TestSiteOptions {
   /** The email of the employee's account. The default is an empty email. */
   readonly account?: string;
+  /** The conversation that the start page continues. The default is a new conversation. */
+  readonly conversationId?: string;
 }
 
 /**
@@ -51,7 +53,7 @@ export class TestSite {
     const socket = new ChatSocket();
     const backend = new ChatBackend(options.account ?? "", socket);
     const uploads = await UploadBackend.start();
-    const server = createServer((request, response) => TestSite.respond(backend, uploads, request, response));
+    const server = createServer((request, response) => TestSite.respond(backend, uploads, options.conversationId, request, response));
     server.on("upgrade", (request: IncomingMessage, stream: Duplex, head: Buffer) => TestSite.upgrade(socket, request, stream, head));
     try {
       return new TestSite(server, await LocalServer.listen(server), backend, socket, uploads);
@@ -98,6 +100,16 @@ export class TestSite {
   /** Sets how the site sends the next answers. The default is in the conversation stream. */
   sendAnswers(delivery: AnswerDelivery): void {
     this.backend.sendAnswers(delivery);
+  }
+
+  /** Refuses each next prompt with this HTTP status, for example 401 when the sign-in has expired. */
+  refusePrompts(status: number): void {
+    this.backend.refusePrompts(status);
+  }
+
+  /** Drops the connection of each next prompt after the start of the answer stream, before the answer. */
+  dropPrompts(): void {
+    this.backend.dropPrompts();
   }
 
   /** Sets how the page uploads files, from its next load. The default is the reservation flow. */
@@ -155,13 +167,20 @@ export class TestSite {
     return new URL(request.url ?? "/", "http://test-site.invalid");
   }
 
-  private static respond(backend: ChatBackend, uploads: UploadBackend, request: IncomingMessage, response: ServerResponse): void {
+  /** Answers a request. The start page continues the conversation `conversationId`, when it is given. */
+  private static respond(
+    backend: ChatBackend,
+    uploads: UploadBackend,
+    conversationId: string | undefined,
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): void {
     const url = TestSite.urlOf(request);
     if (backend.handle(request, response, url.pathname, TestSite.signedIn(request))) return;
     if (uploads.handle(request, response, url.pathname)) return;
     switch (url.pathname) {
       case "/":
-        TestSite.sendStartPage(request, response, uploads.flow);
+        TestSite.sendStartPage(request, response, uploads.flow, conversationId);
         return;
       case "/other":
         TestSite.sendPage(response, TestSite.otherPageTitle, TestSite.otherPageTitle);
@@ -200,13 +219,13 @@ export class TestSite {
     return request.headers.cookie?.split("; ").includes(TestSite.signInCookie) === true;
   }
 
-  /** Sends the start page, with the chat. The page uploads files in `uploadFlow`. */
-  private static sendStartPage(request: IncomingMessage, response: ServerResponse, uploadFlow: UploadFlow): void {
+  /** Sends the start page, with the chat. The page uploads files in `uploadFlow`, and continues the conversation `conversationId`, when it is given. */
+  private static sendStartPage(request: IncomingMessage, response: ServerResponse, uploadFlow: UploadFlow, conversationId: string | undefined): void {
     const signInState = TestSite.signedIn(request)
       ? `<p role="status">${TestSite.signedInText}</p>`
       : `<p role="status">${TestSite.signedOutText}</p>` +
         `<form method="post" action="/sign-in"><button>${TestSite.signInButton}</button></form>`;
-    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + ChatPage.html(uploadFlow));
+    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + ChatPage.html(uploadFlow, conversationId));
   }
 
   private static sendPage(response: ServerResponse, title: string, heading: string, content = ""): void {
