@@ -61,6 +61,8 @@ export class TestSite {
   static readonly signedInText = "Signed in";
   /** The path of the page that sends a redirect: see `redirectTo()`. */
   static readonly redirectPath = "/redirect";
+  /** The path of a page of the AI product that the app does not read. */
+  static readonly otherPath = "/other";
   private static readonly signedOutText = "Signed out";
   private static readonly otherPageTitle = "Other page of the test AI product";
   /** The sign-in cookie, as the browser sends it back. */
@@ -244,6 +246,16 @@ export class TestSite {
     return this.socket.framesToPage;
   }
 
+  /** The number of WebSockets that the page opened to the site, also the WebSockets that closed. */
+  get openedSockets(): number {
+    return this.socket.opened;
+  }
+
+  /** Waits until the page has its WebSocket open, and has sent its `connect` command on it. */
+  waitForSocket(): Promise<void> {
+    return this.socket.waitForConnect();
+  }
+
   /**
    * Sends frames to the page on its WebSocket: a string as a text frame, and
    * bytes as a binary frame. Waits until the page has its WebSocket open.
@@ -283,7 +295,7 @@ export class TestSite {
       case "/":
         this.sendStartPage(request, response);
         return;
-      case "/other":
+      case TestSite.otherPath:
         TestSite.sendPage(response, TestSite.otherPageTitle, TestSite.otherPageTitle);
         return;
       case TestSite.redirectPath:

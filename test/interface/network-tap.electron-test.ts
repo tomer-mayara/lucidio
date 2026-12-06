@@ -731,6 +731,54 @@ test("forgets the open requests at a stop: gives no more events of them, and rea
   assert.deepEqual(harness.errors, []);
 });
 
+test("keeps reading a WebSocket at a stop for a detach or a failed Network.enable, because the page keeps it open", async (t) => {
+  const harness = await NetworkTapHarness.open(t);
+  // The account request of the page load ends first, so that only the frames come after the stops.
+  await harness.reader.waitForEnd(account);
+  const texts = ['[{"type":"message","topic_id":"first"}]', '[{"type":"message","topic_id":"after-detach"}]', '[{"type":"message","topic_id":"after-enable"}]'];
+  await harness.site.sendFramesToPage([texts[0] ?? ""]);
+  await harness.reader.waitForFrames(1);
+
+  await stopNow(harness, "detach");
+  await harness.site.sendFramesToPage([texts[1] ?? ""]);
+  await harness.reader.waitForFrames(2);
+  await stopNow(harness, "enable");
+  await harness.site.sendFramesToPage([texts[2] ?? ""]);
+
+  const frames = await harness.reader.waitForFrames(3);
+  assert.deepEqual(
+    frames.map(({ data }) => data),
+    texts,
+  );
+  assert.equal(new Set(frames.map(({ requestId }) => requestId)).size, 1);
+  assert.deepEqual(harness.reader.eventsAfterStop(0), frames.slice(1));
+  assert.deepEqual(harness.reader.eventsAfterStop(1), frames.slice(2));
+  assert.deepEqual(harness.errors, []);
+});
+
+test("forgets the WebSockets at a crash stop, because the page loses them", async (t) => {
+  const harness = await NetworkTapHarness.open(t);
+  // The account request of the page load ends first, so that the account request after the stop is the second one.
+  await harness.reader.waitForEnd(account);
+  const [first, after] = ['[{"type":"message","topic_id":"first"}]', '[{"type":"message","topic_id":"after-crash"}]'];
+  await harness.site.sendFramesToPage([first]);
+  await harness.reader.waitForFrames(1);
+
+  await stopNow(harness, "crash");
+  // In this test, the page did not crash, so the browser still gives the frames of its WebSocket.
+  await harness.site.sendFramesToPage([after]);
+  await harness.probe.waitForEvent("frame after the crash stop", ({ method, params }) => method === "Network.webSocketFrameReceived" && JSON.stringify(params).includes("after-crash"));
+  // The tap gives the events in their order. The page sends this request after the browser gave the frame.
+  await endedAccountRequest(harness, "after=crash");
+  await harness.reader.waitForRequests(account, 2);
+
+  assert.deepEqual(
+    harness.reader.frames().map(({ data }) => data),
+    [first],
+  );
+  assert.deepEqual(harness.errors, []);
+});
+
 test("gives no more events after the stop at quit, and stops to listen to the debugger", async (t) => {
   const harness = await NetworkTapHarness.open(t);
   await harness.reader.waitForEnd(account);

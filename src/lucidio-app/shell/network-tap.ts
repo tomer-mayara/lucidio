@@ -128,11 +128,14 @@ type CommandResult = { readonly ok: true; readonly result: JsonObject | undefine
  *   names, the tap gives a `lost` event in the place of that body, and
  *   continues (plan, rule 14). A result that comes after the time limit is
  *   ignored.
- * - At a stop of the capture, it forgets each open request and WebSocket,
- *   and then gives the stop to the reader. At a stop for a cause other than
- *   a quit, it stops at once to wait for each body command. Until the stop
- *   has its turn in the queue, it also sends no new body command. Then it
- *   gives no `lost` event for these bodies: see `stop()`.
+ * - At a stop of the capture, it forgets each open request, and then gives
+ *   the stop to the reader. It forgets the WebSockets only at a crash or a
+ *   quit: after a detach or a failed `Network.enable`, the page keeps its
+ *   WebSockets open, and the tap reads them again when the domain is on
+ *   again. At a stop for a cause other than a quit, it stops at once to wait
+ *   for each body command. Until the stop has its turn in the queue, it also
+ *   sends no new body command. Then it gives no `lost` event for these
+ *   bodies: see `stop()`.
  *
  * The tap handles the events one at a time, in their order, after the
  * browser has sent them, so it never delays a request of the page. It
@@ -145,7 +148,7 @@ export class NetworkTap {
   private static readonly textFrame = 1;
 
   private readonly requests = new Map<string, TappedRequest>();
-  /** The IDs of the WebSockets that the reader reads. */
+  /** The IDs of the WebSockets that the reader reads. They stay at a stop for which the page keeps its WebSockets: see `keepsSockets()`. */
   private readonly readSockets = new Set<string>();
   /** The clock of each WebSocket that the reader reads, from its handshake request. */
   private readonly socketClocks = new Map<string, BrowserClock>();
@@ -205,9 +208,14 @@ export class NetworkTap {
    * Stops the capture at `time`, in UTC, with milliseconds (plan, rule 14).
    * The stop takes its place in the queue of the events. Thus the reader
    * first gets each event that came before the stop. Then the tap forgets
-   * each open request and WebSocket, and gives the stop to the reader. The
-   * tap ignores the later events of these requests and WebSockets. It reads
-   * the new requests as usual, when the domain is on again.
+   * each open request, and gives the stop to the reader. The tap ignores the
+   * later events of these requests. It reads the new requests and WebSockets
+   * as usual, when the domain is on again.
+   *
+   * At a crash or a quit, the tap also forgets each WebSocket, and ignores
+   * its later frames. At a detach or a failed `Network.enable`, it keeps the
+   * WebSockets that the reader reads, with their clocks, and gives their
+   * frames again when the domain is on again: see `keepsSockets()`.
    *
    * For each cause other than "quit", the tap stops at once to wait for each
    * body command that waits for its result. Until the stop has its turn in
@@ -238,8 +246,10 @@ export class NetworkTap {
         // First, so that `stopsInQueue` is correct also after an error of the reader.
         if (cause !== "quit") this.stopsInQueue -= 1;
         this.requests.clear();
-        this.readSockets.clear();
-        this.socketClocks.clear();
+        if (!NetworkTap.keepsSockets(cause)) {
+          this.readSockets.clear();
+          this.socketClocks.clear();
+        }
         this.reader.captureStopped(time, cause);
       })
       .catch((error: unknown) => this.reportError(error));
@@ -499,6 +509,24 @@ export class NetworkTap {
   private static responseEvent(requestId: string, time: string, response: JsonObject): ResponseStarted | undefined {
     const status = response.number("status");
     return status === undefined ? undefined : { kind: "response", requestId, time, status, contentType: response.string("mimeType") ?? "" };
+  }
+
+  /**
+   * True when the page keeps its WebSockets at a stop with this cause: a
+   * detach or a failed `Network.enable`. Then the page does not load again,
+   * and a WebSocket stays open, for example the WebSocket of the answers
+   * after a hand-off. A new `Network.enable` gives no
+   * `Network.webSocketCreated` for a WebSocket that is already open, but the
+   * browser gives its frames with the same ID. A WebSocket that closes while
+   * the domain is off gives no `Network.webSocketClosed`. Its ID stays until
+   * a later stop for a crash, or the quit. A crash while the capture is
+   * stopped, for example after a detach, gives no second stop, so the IDs of
+   * the page that crashed also stay. Both do no harm: the browser does not
+   * use an ID again, and `Network.webSocketCreated` forgets an ID first. At
+   * a crash stop, the page loses its WebSockets.
+   */
+  private static keepsSockets(cause: CaptureStop): boolean {
+    return cause === "detach" || cause === "enable";
   }
 
   /** True for an HTTP error: a status from 400 to 599. The tap never asks for the body of an HTTP error. */
