@@ -77,6 +77,46 @@ export class VendorWindowHarness {
     return this.window.webContents.getURL();
   }
 
+  /**
+   * Makes the page stop its load of the start page at each of the first
+   * `loads` requests for the start page, before the request goes out. Then
+   * the page stays on the page that it showed, with no error page. Gives the
+   * number of requests for the start page so far. Ends when the test ends.
+   */
+  stopStartPageLoads(t: TestContext, loads = Number.POSITIVE_INFINITY): () => number {
+    return this.onStartPageRequest(t, (count) => {
+      if (count <= loads) this.window.webContents.stop();
+      return false;
+    });
+  }
+
+  /**
+   * Blocks each request for the start page, as a browser extension can. Then
+   * the page shows an error page. Gives the number of requests for the start
+   * page so far. Ends when the test ends.
+   */
+  blockStartPage(t: TestContext): () => number {
+    return this.onStartPageRequest(t, () => true);
+  }
+
+  /**
+   * Calls `cancel` at each request of the page for the start page, with the
+   * number of these requests so far. The request is cancelled when `cancel`
+   * gives true.
+   */
+  private onStartPageRequest(t: TestContext, cancel: (count: number) => boolean): () => number {
+    // The page is closed when the hook below runs, but its session stays.
+    const { webRequest } = this.window.webContents.session;
+    let count = 0;
+    webRequest.onBeforeRequest((details, callback) => {
+      const startPage = details.resourceType === "mainFrame" && details.url === this.site.url.href;
+      if (startPage) count += 1;
+      callback({ cancel: startPage && cancel(count) });
+    });
+    t.after(() => webRequest.onBeforeRequest(null));
+    return () => count;
+  }
+
   private async close(): Promise<void> {
     await this.window.close();
     await this.site.close();

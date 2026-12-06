@@ -51,6 +51,38 @@ test("loads an address of the AI product again: the blank page first, then the w
   assert.equal(harness.window.webContents.navigationHistory.canGoBack(), false);
 });
 
+// On Linux CI, the load of the AI product after a crash sometimes stops before the page shows a document (plan, rule 14).
+test("loads the AI product again when its load stops before the page shows it", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const startPageRequests = harness.stopStartPageLoads(t, 1);
+
+  await harness.window.load();
+
+  assert.equal(startPageRequests(), 2);
+  assert.equal(harness.currentUrl(), harness.site.url.href);
+  assert.equal(harness.window.webContents.getTitle(), TestSite.startPageTitle);
+  assert.equal(harness.window.webContents.navigationHistory.canGoBack(), false);
+});
+
+test("loads the AI product at most three times when each load stops before the page shows it", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const startPageRequests = harness.stopStartPageLoads(t);
+
+  await assert.rejects(harness.window.load(), { code: "ERR_FAILED" });
+
+  assert.equal(startPageRequests(), 3);
+  assert.equal(harness.currentUrl(), "about:blank");
+});
+
+test("does not load the AI product again when the page shows an error page for it", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const startPageRequests = harness.blockStartPage(t);
+
+  await assert.rejects(harness.window.load(), { code: "ERR_BLOCKED_BY_CLIENT" });
+
+  assert.equal(startPageRequests(), 1);
+});
+
 test("loads the start page again instead of an address that is not on the host of the AI product", async (t) => {
   const harness = await VendorWindowHarness.open(t);
   const otherPort = harness.site.page("/other");

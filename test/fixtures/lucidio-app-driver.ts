@@ -46,11 +46,15 @@ export class LucidioAppDriver {
    * the options turn the capture off.
    */
   private static readonly droppedVariables: ReadonlySet<string> = new Set(["LUCIDIO_EVENT_LOG", "LUCIDIO_CAPTURE"]);
+  /** The number of last lines of the error output of the app that the driver keeps. */
+  private static readonly outputLines = 40;
 
   /** The event log that the app writes. */
   readonly eventLog: EventLogFile;
   /** False after a quit, until a restart. */
   private running = true;
+  /** The last lines of the error output of the app, with no lines about the D-Bus of Linux. */
+  private readonly output: string[] = [];
 
   private constructor(
     private application: ElectronApplication,
@@ -59,6 +63,7 @@ export class LucidioAppDriver {
     private readonly options: AppOptions,
   ) {
     this.eventLog = new EventLogFile(LucidioAppDriver.eventLogPath(dataFolder));
+    this.keepOutput(application);
   }
 
   /** Starts the app with the AI product at `productUrl`, and a new data folder. */
@@ -104,10 +109,44 @@ export class LucidioAppDriver {
       const pid = page.getOSProcessId();
       // On POSIX, the process ID 0 kills the process group, thus also the app. The ID -1 kills all processes of the user.
       if (pid <= 0) throw new Error(`The page has no process: its process ID is ${pid}.`);
+      // The events of the page after the kill, with their time in ms, for `crashReport()`.
+      const start = Date.now();
+      const events: string[] = [];
+      (globalThis as { lucidioCrashEvents?: string[] }).lucidioCrashEvents = events;
+      const note = (event: string): void => void events.push(`${Date.now() - start} ms ${event}`);
+      page.on("render-process-gone", (_event, details) => note(`render-process-gone ${details.reason}`));
+      page.on("did-start-navigation", (details) => {
+        if (details.isMainFrame) note(`did-start-navigation ${details.url}`);
+      });
+      page.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
+        if (isMainFrame) note(`did-fail-load ${url} ${code} ${description}`);
+      });
+      page.on("did-finish-load", () => note(`did-finish-load ${page.getURL()}`));
+      page.on("did-stop-loading", () => note("did-stop-loading"));
       const gone = new Promise<void>((resolve) => page.once("render-process-gone", () => resolve()));
       process.kill(pid, "SIGKILL");
       await gone;
     });
+  }
+
+  /**
+   * What the app did after `crashPage()`, for the message of a failed step:
+   * the events of the page, the state of each page, and the last lines of
+   * the error output of the app.
+   */
+  async crashReport(): Promise<string> {
+    const state = await this.application.evaluate(({ webContents }) => {
+      const events = (globalThis as { lucidioCrashEvents?: string[] }).lucidioCrashEvents ?? [];
+      const pages = webContents
+        .getAllWebContents()
+        .map((contents) =>
+          contents.isDestroyed()
+            ? "destroyed"
+            : `${contents.getURL()}: crashed ${contents.isCrashed()}, loading ${contents.isLoading()}, main frame loading ${contents.isLoadingMainFrame()}, waits for a response ${contents.isWaitingForResponse()}`,
+        );
+      return `Events after the crash: [${events.join("; ")}]. Pages: [${pages.join("; ")}].`;
+    });
+    return `${state} Error output of the app: [${this.output.join(" | ")}].`;
   }
 
   /**
@@ -159,6 +198,7 @@ export class LucidioAppDriver {
     await this.quit();
     this.application = await LucidioAppDriver.launch(this.productUrl, this.dataFolder, this.options);
     this.running = true;
+    this.keepOutput(this.application);
   }
 
   /**
@@ -198,6 +238,16 @@ export class LucidioAppDriver {
     } finally {
       await rm(this.dataFolder, { recursive: true, force: true });
     }
+  }
+
+  /** Keeps the last lines of the error output of the app, for `crashReport()`. */
+  private keepOutput(application: ElectronApplication): void {
+    application.process().stderr?.on("data", (chunk: Buffer) => {
+      for (const line of chunk.toString("utf8").split("\n")) {
+        if (line.trim() !== "" && !line.includes("dbus")) this.output.push(line.trim());
+      }
+      this.output.splice(0, Math.max(0, this.output.length - LucidioAppDriver.outputLines));
+    });
   }
 
   /** Starts the app. Quits it again if it does not use `dataFolder`. */

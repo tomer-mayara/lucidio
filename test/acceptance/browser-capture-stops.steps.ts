@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Then, When } from "@cucumber/cucumber";
+import type { PageState } from "../fixtures/lucidio-app-driver.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
@@ -38,9 +39,14 @@ When("the employee quits the Lucidio app", async function (this: BrowserCaptureW
 
 Then("the app shows the AI product again", async function (this: BrowserCaptureWorld) {
   const start = this.runningSite.url.href;
+  let last: PageState | undefined;
   const page = await Poll.until("start page of the AI product after the crash", async () => {
     const state = await this.runningApp.pageState();
+    last = state ?? last;
     return state?.url === start && state.loaded ? state : undefined;
+  }).catch(async (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message} Last page state: ${JSON.stringify(last)}. ${await this.runningApp.crashReport()}`);
   });
   assert.equal(page.title, TestSite.startPageTitle);
   assert.equal(page.heading, TestSite.startPageText);
