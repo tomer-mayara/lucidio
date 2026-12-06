@@ -681,7 +681,7 @@ test("an HTTP error of the conversation request gives an error line at the time 
 });
 
 test("a status below 400 or above 599 is not an error", () => {
-  // A status from 300 to 399 that is not a redirect is a normal response. For the redirects, see test/unit/chatgpt-gap-lines.test.ts.
+  // A status from 300 to 399 that is not a redirect is a normal response. For the redirects, see test/unit/chatgpt-gap-lines-redirects.test.ts.
   for (const status of [200, 299, 300, 304, 399, 600]) {
     const harness = new ChatGptReaderHarness();
     harness.sendPrompt("r1", followUp);
