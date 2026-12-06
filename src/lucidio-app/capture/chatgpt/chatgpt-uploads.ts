@@ -17,8 +17,10 @@ class UploadedFile {
    * The file in a JSON body with `file_name`, `file_size` and `mime_type`,
    * as the claim and the create request have. Gives the gap line when the
    * name is not a text of one character or more, or when the size is not a
-   * whole number of 0 or more. The media type is absent when `mime_type` is
-   * not a text.
+   * whole number of 0 or more. The media type is the `mime_type` when it is
+   * a text of one character or more. Else it is the
+   * `client_resolved_mime_type` when that is such a text, because a browser
+   * can give no type for a file. Else the file has no media type.
    */
   static read(body: string | undefined): UploadedFile | RequestGap {
     const fields = body === undefined ? undefined : JsonObject.parse(body);
@@ -26,7 +28,7 @@ class UploadedFile {
     const size = fields?.number("file_size");
     if (name === undefined) return UploadedFile.noName;
     if (size === undefined || !Number.isSafeInteger(size) || size < 0) return UploadedFile.noSize;
-    return new UploadedFile(name, size, fields?.text("mime_type"));
+    return new UploadedFile(name, size, fields?.text("mime_type") ?? fields?.text("client_resolved_mime_type"));
   }
 }
 
@@ -74,14 +76,20 @@ class Upload {
  * body so far at each piece of data, and at the end.
  *
  * A response with a status from 200 to 299 can end with no text file ID, or
- * with no `upload_url` that is an address. Then the exchange writes an
- * unreadable-response gap line at the end of the response, with the file ID
- * if the body has it (plan, rule 13).
+ * with no `upload_url` that is an http or https address. Then the exchange
+ * writes an unreadable-response gap line at the end of the response, with
+ * the file ID if the body has it (plan, rule 13).
  */
 class UploadResponse implements Exchange {
   private static readonly noAddress = new RequestGap("unreadable-response", "The response has no upload_url that is an address.");
+  /** The protocols of an upload address. Another address, for example a data or a file address, is not an upload address. */
+  private static readonly protocols: ReadonlySet<string> = new Set(["http:", "https:"]);
 
-  /** The body so far. It has the signed query of the upload address, so the exchange drops it when it has the address. */
+  /**
+   * The body so far. It can have the signed query of the upload address.
+   * Thus the exchange clears it when it has the address, at the end of the
+   * response, and when the request fails or the page aborts it.
+   */
   private body = "";
   private read = false;
   /** True when the response has a status from 200 to 299. */
@@ -107,16 +115,25 @@ class UploadResponse implements Exchange {
     this.readBody();
   }
 
+  /**
+   * The response is complete. When it has a status from 200 to 299 but did
+   * not give the file ID and the upload address, the exchange writes its gap
+   * line. Then the exchange clears the body.
+   */
   finished(time: string): void {
     if (!this.read) this.readBody();
-    if (this.read || !this.succeeded) return;
-    const fileId = JsonObject.parse(this.body)?.text(this.idField);
-    const gap = fileId === undefined ? new RequestGap("unreadable-response", `The response has no ${this.idField}.`) : UploadResponse.noAddress;
-    this.lines.write(gap.line(this.lines.stamp(time), this.endpoint, { fileId }));
+    if (!this.read && this.succeeded) {
+      const fileId = JsonObject.parse(this.body)?.text(this.idField);
+      const gap = fileId === undefined ? new RequestGap("unreadable-response", `The response has no ${this.idField}.`) : UploadResponse.noAddress;
+      this.lines.write(gap.line(this.lines.stamp(time), this.endpoint, { fileId }));
+    }
+    this.body = "";
   }
 
-  /** The reader writes the error line of a failed request. It has no file ID, because the response did not give it. */
-  failed(): void {}
+  /** Clears the body. The reader writes the error line of a failed request. It has no file ID, because the response did not give it. */
+  failed(): void {
+    this.body = "";
+  }
 
   redirected(): void {}
 
@@ -124,12 +141,17 @@ class UploadResponse implements Exchange {
   private readBody(): void {
     const response = JsonObject.parse(this.body);
     const fileId = response?.text(this.idField);
-    const url = response?.string("upload_url");
-    if (fileId === undefined || url === undefined || !URL.canParse(url)) return;
+    const address = UploadResponse.addressOf(response?.string("upload_url"));
+    if (fileId === undefined || address === undefined) return;
     this.read = true;
     this.body = "";
-    const { origin, pathname } = new URL(url);
-    this.found(fileId, `${origin}${pathname}`);
+    this.found(fileId, address);
+  }
+
+  /** The origin and the path of an http or https address, with no query. Undefined for another value, because it is not an upload address. */
+  private static addressOf(url: string | undefined): string | undefined {
+    const address = url !== undefined && URL.canParse(url) ? new URL(url) : undefined;
+    return address !== undefined && UploadResponse.protocols.has(address.protocol) ? `${address.origin}${address.pathname}` : undefined;
   }
 }
 
@@ -178,16 +200,22 @@ export class ChatGptUploads {
     create: { requestBody: true, responseBody: true },
     put: { requestBody: false, responseBody: false },
   };
-  /** The path of a claim. Its group is the file ID of the reservation. */
+  /** The path of a claim. Its group is the file ID of the reservation, with percent-encoding. */
   private static readonly claimPath = /^\/backend-api\/files\/upload_reservations\/([^/]+)\/claim_and_finish$/u;
 
   private readonly origin: string;
   private readonly reservationsUrl: string;
   private readonly createUrl: string;
-  /** The uploads, by their upload address. */
-  private readonly uploads = new Map<string, Upload>();
-  /** The same uploads, by their file ID. When two uploads have the same file ID, it has the first. */
-  private readonly uploadsByFileId = new Map<string, Upload>();
+  /**
+   * The uploads, by their upload address: its origin and its path. The tap
+   * gives the address of a PUT with no query, so a PUT can match only these.
+   */
+  private readonly byAddress = new Map<string, Upload>();
+  /**
+   * The same uploads, by their file ID. A claim names only the file ID. When
+   * two uploads have the same file ID, it has the first.
+   */
+  private readonly byFileId = new Map<string, Upload>();
 
   /** `product` is the address of the AI product. */
   constructor(
@@ -242,15 +270,18 @@ export class ChatGptUploads {
     }
   }
 
-  /** Keeps the upload until the app quits, because each later PUT to its address can fail. */
+  /**
+   * Keeps the upload until the app quits, by its upload address and by its
+   * file ID, because each later PUT to its address can fail.
+   */
   private add(upload: Upload): void {
-    this.uploads.set(upload.address, upload);
-    if (!this.uploadsByFileId.has(upload.fileId)) this.uploadsByFileId.set(upload.fileId, upload);
+    this.byAddress.set(upload.address, upload);
+    if (!this.byFileId.has(upload.fileId)) this.byFileId.set(upload.fileId, upload);
   }
 
   /** The page sent a PUT to the upload address at `time`. Gives the upload of the address. */
   private put(address: string, time: string): Upload | undefined {
-    const upload = this.uploads.get(address);
+    const upload = this.byAddress.get(address);
     upload?.put(time);
     upload?.write(this.lines);
     return upload;
@@ -258,14 +289,14 @@ export class ChatGptUploads {
 
   /** The claim of the reservation with this file ID gives the file. A claim of a reservation that the uploads do not have gives nothing. */
   private claim(fileId: string, file: UploadedFile): void {
-    const upload = this.uploadsByFileId.get(fileId);
+    const upload = this.byFileId.get(fileId);
     upload?.claim(file);
     upload?.write(this.lines);
   }
 
   /** The upload request with this method and address, or undefined for another request. */
   private requestOf(method: string, url: string): UploadRequest | undefined {
-    if (method === "PUT") return this.uploads.has(url) ? { kind: "put" } : undefined;
+    if (method === "PUT") return this.byAddress.has(url) ? { kind: "put" } : undefined;
     if (method !== "POST") return undefined;
     if (url === this.reservationsUrl) return { kind: "reservation" };
     if (url === this.createUrl) return { kind: "create" };
@@ -273,9 +304,24 @@ export class ChatGptUploads {
     return fileId === undefined ? undefined : { kind: "claim", fileId };
   }
 
-  /** The file ID in the address of a claim on the origin of the AI product, or undefined for another address. */
+  /**
+   * The file ID in the address of a claim on the origin of the AI product,
+   * with its percent-encoding decoded, or undefined for another address.
+   * The decoded file ID links the claim to its reservation, and goes on the
+   * gap line and the error line of the claim.
+   */
   private claimedFileId(url: string): string | undefined {
     if (!url.startsWith(`${this.origin}/`)) return undefined;
-    return ChatGptUploads.claimPath.exec(url.slice(this.origin.length))?.[1];
+    const segment = ChatGptUploads.claimPath.exec(url.slice(this.origin.length))?.[1];
+    return segment === undefined ? undefined : ChatGptUploads.decoded(segment);
+  }
+
+  /** The path segment with its percent-encoding decoded. A segment that does not decode, for example `%E0%A4%A`, stays as it is. */
+  private static decoded(segment: string): string {
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      return segment;
+    }
   }
 }

@@ -40,9 +40,10 @@ export class ConversationRequest {
   ) {}
 
   /**
-   * Reads the JSON body. The prompt is in `messages[0].content.parts[0]`. A
-   * new answer to the same prompt has no message. Another `action`, a second
-   * message, or a first part that is not a text does not change this.
+   * Reads the JSON body. The prompt is in `messages[0].content.parts`, and
+   * its text is the parts that are a text. A new answer to the same prompt
+   * has no message. Another `action`, a second message, or a part that is
+   * not a text, for example an image, is not a gap.
    *
    * Gives the gap line when the reader cannot read the request (plan, rule
    * 13): the body is missing or is not a JSON object, or it has no
@@ -62,10 +63,20 @@ export class ConversationRequest {
     if (messages.length > 0 && parts === undefined) return { gap: ConversationRequest.noParts, threadId: conversationId };
     const messageId = message?.text("id");
     if (conversationId === undefined && messageId === undefined) return { gap: ConversationRequest.noIds, threadId: undefined };
-    const prompt = parts?.[0];
-    const text = typeof prompt === "string" ? prompt : undefined;
+    const text = ConversationRequest.textOf(parts);
     const attachment = ConversationRequest.attachmentOf(messageId, message);
     return new ConversationRequest(`${request.method} ${request.url}`, conversationId, messageId, body.text("model"), text, attachment);
+  }
+
+  /**
+   * The text of the prompt: the parts that are a text, joined in order with
+   * nothing between them, as for a message in the answer stream. A part that
+   * is not a text, for example an image, is left out. Undefined when no part
+   * is a text.
+   */
+  private static textOf(parts: readonly unknown[] | undefined): string | undefined {
+    const texts = parts?.filter((part) => typeof part === "string") ?? [];
+    return texts.length === 0 ? undefined : texts.join("");
   }
 
   /**
