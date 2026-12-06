@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { CaptureStop } from "../../src/lucidio-app/capture/network-event.ts";
 import { ChatGptFixtures } from "./chatgpt/chatgpt-fixtures.ts";
 import { ChatGptStreamEvents } from "./chatgpt/chatgpt-stream-events.ts";
 import { ChatGptReaderHarness } from "./chatgpt-reader-harness.ts";
@@ -14,11 +15,19 @@ export interface GapLinks {
   readonly fileId?: string;
 }
 
+/** The times of `ChatGptGapLines.lateHandOff()`. */
+interface LateHandOff {
+  /** The time of the first text of the answer, before the hand-off. */
+  readonly firstText: string;
+  readonly handedOff: string;
+}
+
 /**
  * The request fixtures, the events and the lines that the tests of the gap
- * lines of the reader use (plan, rule 13), in
- * test/unit/chatgpt-gap-lines-*.test.ts. The members do not use `this`, so a
- * test can destructure them.
+ * lines of the reader use (plan, rules 13 and 14). The tests are in
+ * test/unit/chatgpt-gap-lines-*.test.ts, chatgpt-capture-stop.test.ts and
+ * chatgpt-lost-body.test.ts. The members do not use `this`, so a test can
+ * destructure them.
  */
 export class ChatGptGapLines {
   static readonly threadId = "11111111-1111-4111-8111-111111111111";
@@ -72,7 +81,18 @@ export class ChatGptGapLines {
     noReservationId: "The response has no reservation_id.",
     noFileId: "The response has no file_id.",
     noUploadUrl: "The response has no upload_url that is an address.",
+    lostRequest: "The browser did not give the request body in 5 seconds.",
+    lostResponse: "The browser did not give the response body in 5 seconds.",
+    notClaimed: "The app stopped reading before the claim of the upload, so it does not know the file name.",
   } as const;
+  /** The message of the capture-stopped gap line of each cause of a stop of the capture. A quit gives no such line. */
+  static readonly stopped = {
+    crash: "The page crashed.",
+    detach: "The debugger of the page detached.",
+    enable: "The command Network.enable failed or did not end in 5 seconds.",
+  } as const;
+  /** Each cause of a stop of the capture. */
+  static readonly causes: readonly CaptureStop[] = ["crash", "detach", "enable", "quit"];
 
   /** A system message. It is not an answer message, not a tool message and not a subagent marker. */
   static readonly systemMessage = ChatGptGapLines.add({
@@ -87,6 +107,16 @@ export class ChatGptGapLines {
   /** A gap line about the request `endpoint`, with the links that it has. */
   static gap(time: string | undefined, seq: number, reason: string, message: string, endpoint: string, links: GapLinks = {}): object {
     return { ...ChatGptGapLines.base, time, seq, type: "gap", reason, message, ...links, endpoint };
+  }
+
+  /**
+   * The lines that a stop of the capture for this cause writes after the
+   * lines that the reader holds. A quit writes no line. Another cause writes
+   * the capture-stopped gap line with the time of the stop, with no thread
+   * and no endpoint.
+   */
+  static stopLines(time: string, seq: number, cause: CaptureStop): object[] {
+    return cause === "quit" ? [] : [{ ...ChatGptGapLines.base, time, seq, type: "gap", reason: "capture-stopped", message: ChatGptGapLines.stopped[cause] }];
   }
 
   /** The time `ms` milliseconds after `time`. */
@@ -148,6 +178,34 @@ export class ChatGptGapLines {
     const handoff = times[ChatGptGapLines.handoffIndex];
     if (handoff === undefined) throw new Error("The stream has no hand-off.");
     return handoff;
+  }
+
+  /**
+   * Sends the prompt of conversation-follow-up.request.json and an answer
+   * stream whose text "O" starts before a hand-off. Then the page aborts the
+   * request, and more than 60 seconds pass with no stream item and no done
+   * on the topic. Thus the next event finds the topic late. Gives the time
+   * of the first text and of the hand-off.
+   */
+  static lateHandOff(harness: ChatGptReaderHarness): LateHandOff {
+    const handoff = data({ type: "stream_handoff", conversation_id: ChatGptGapLines.threadId, options: [{ type: "subscribe_ws_topic", topic_id: handoffTopic }] });
+    const [, firstText = "", handedOff = ""] = ChatGptGapLines.answer(harness, [ChatGptGapLines.encoding("v1"), ChatGptGapLines.answerMessage("O"), handoff]);
+    harness.feed.failed("r1", "net::ERR_ABORTED");
+    harness.feed.waitUntil(ChatGptGapLines.after(handedOff, 60_001));
+    return { firstText, handedOff };
+  }
+
+  /**
+   * The lines after the prompt line of `lateHandOff()`, when the answer ends
+   * with no more text. The gap line of the late topic comes first. Then the
+   * response line has the text "O", keeps its seq, and is not complete.
+   */
+  static lateHandOffLines({ firstText, handedOff }: LateHandOff): object[] {
+    const { threadId } = ChatGptGapLines;
+    return [
+      ChatGptGapLines.gap(handedOff, 3, "unreadable-response", ChatGptGapLines.messages.lateTopic, ChatGptGapLines.conversationEndpoint, { threadId }),
+      { ...ChatGptGapLines.base, time: firstText, seq: 2, type: "response", threadId, text: "O", complete: false },
+    ];
   }
 
   /** The unreadable-response gap lines that the reader wrote. */

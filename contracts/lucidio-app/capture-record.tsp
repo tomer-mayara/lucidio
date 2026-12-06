@@ -264,10 +264,10 @@ enum GapReason {
   /** A response does not have the expected form, for example an answer stream or the response of an upload request. */
   unreadableResponse: "unreadable-response",
 
-  /** The app stopped reading for a time. */
+  /** The app stopped reading, for example because the page crashed or the app quit. */
   captureStopped: "capture-stopped",
 
-  /** The AI product does not give the data to the browser, or the app could not ask for it. */
+  /** The AI product does not give the data to the browser, or the app could not ask for it or get it from the browser. */
   notAvailable: "not-available",
 }
 

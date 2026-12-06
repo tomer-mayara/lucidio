@@ -89,19 +89,37 @@ export interface Exchange extends ErrorLinks {
    * to the new address is a new request.
    */
   redirected(time: string): void;
+  /**
+   * The tap could not get the response body, at `time`. No data of the
+   * response comes. The end of the request comes as usual.
+   */
+  responseLost(time: string): void;
+  /**
+   * The capture stopped at `time`. The exchange gets no more events. It
+   * writes the lines that it holds (plan, rule 14).
+   */
+  captureStopped(time: string): void;
 }
 
 /** A gap line. */
 type GapRecord = Extract<CaptureRecord, { type: "gap" }>;
 
 /**
- * A gap line about a request that the reader cannot read (plan, rule 13): its
- * reason, and its message for people. The message is a fixed text. It names
- * field names and URL paths only, never a value from the traffic.
+ * A gap line about a request that the reader cannot read (plan, rules 13 and
+ * 14): its reason, and its message for people. The message is a fixed text.
+ * It names field names and URL paths only, never a value from the traffic.
  */
 export class RequestGap {
+  /**
+   * The gap lines of a body that the tap could not get (plan, rule 14): its
+   * CDP command failed or did not end in 5 seconds. The line takes the place
+   * of the lines that the reader cannot write without the body.
+   */
+  static readonly lostRequest = new RequestGap("not-available", "The browser did not give the request body in 5 seconds.");
+  static readonly lostResponse = new RequestGap("not-available", "The browser did not give the response body in 5 seconds.");
+
   constructor(
-    private readonly reason: Extract<GapRecord["reason"], "unknown-request" | "unreadable-request" | "unreadable-response">,
+    private readonly reason: Exclude<GapRecord["reason"], "capture-stopped">,
     private readonly message: string,
   ) {}
 
@@ -120,9 +138,23 @@ export class RequestGap {
 }
 
 /**
- * A request whose response body the reader does not read, for example the
- * stop request or the PUT of an upload. It gives only the links of its error
- * line.
+ * A capture-stopped gap line (plan, rule 14): the capture stopped, so the
+ * reader did not get all the events. Its message is a fixed text. The line
+ * has no thread and no endpoint.
+ */
+export class StopGap {
+  constructor(private readonly message: string) {}
+
+  /** The gap line with the fields of `stamp`, and with the file ID when the gap is about an upload. */
+  line(stamp: RecordBase, fileId?: string): GapRecord {
+    return { ...stamp, type: "gap", reason: "capture-stopped", message: this.message, ...(fileId === undefined ? {} : { fileId }) };
+  }
+}
+
+/**
+ * A request whose response the reader ignores. Examples are the stop
+ * request, the PUT of an upload, and a request whose body the reader cannot
+ * read or did not get. It gives only the links of its error line.
  */
 export class LinkedRequest implements Exchange {
   readonly threadId: string | undefined;
@@ -142,6 +174,11 @@ export class LinkedRequest implements Exchange {
   failed(): void {}
 
   redirected(): void {}
+
+  /** A request that the reader cannot read already has its gap line, so a lost response body gives no second gap line. */
+  responseLost(): void {}
+
+  captureStopped(): void {}
 }
 
 /**
@@ -171,4 +208,9 @@ export class UnknownRequest implements Exchange {
   failed(): void {}
 
   redirected(): void {}
+
+  /** The reader names no body of an unknown request, so the tap loses none. */
+  responseLost(): void {}
+
+  captureStopped(): void {}
 }

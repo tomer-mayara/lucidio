@@ -1,4 +1,4 @@
-import type { FrameReceived, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
+import type { CaptureStop, FrameReceived, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
 import { Poll } from "./poll.ts";
 
 /** The events of one request, in their order. */
@@ -7,11 +7,21 @@ export interface RecordedRequest {
   readonly events: readonly NetworkEvent[];
 }
 
-/** A reader that reads the requests and the WebSockets that it names, and keeps their events. */
+/** A stop of the capture that the reader got. */
+export interface RecordedStop {
+  readonly time: string;
+  readonly cause: CaptureStop;
+  /** The number of events that the reader got before the stop. */
+  readonly eventsBefore: number;
+}
+
+/** A reader that reads the requests and the WebSockets that it names, and keeps their events and the stops of the capture. */
 export class RecordingNetworkReader implements NetworkReader {
   private static readonly bothBodies: ReadBodies = { requestBody: true, responseBody: true };
 
   readonly events: NetworkEvent[] = [];
+  /** The stops of the capture, in their order. */
+  readonly stops: RecordedStop[] = [];
   /** The bodies that the reader reads of each request that it names, by the method and the address. */
   private readonly named: ReadonlyMap<string, ReadBodies>;
   private readonly namedSockets: ReadonlySet<string>;
@@ -53,6 +63,20 @@ export class RecordingNetworkReader implements NetworkReader {
 
   receive(event: NetworkEvent): void {
     this.events.push(event);
+  }
+
+  captureStopped(time: string, cause: CaptureStop): void {
+    this.stops.push({ time, cause, eventsBefore: this.events.length });
+  }
+
+  /** Waits until the reader has got `count` stops of the capture. Resolves with all stops. */
+  waitForStops(count: number): Promise<RecordedStop[]> {
+    return Poll.until(`${count} stops of the capture`, () => (this.stops.length >= count ? this.stops : undefined));
+  }
+
+  /** The events that the reader got after the stop with this index. */
+  eventsAfterStop(index: number): NetworkEvent[] {
+    return this.events.slice(this.stops[index]?.eventsBefore ?? this.events.length);
   }
 
   /** The requests to this path, in the order in which the page sent them. */

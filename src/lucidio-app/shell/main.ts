@@ -3,6 +3,7 @@ import { app } from "electron";
 import { LocalFileEventLog } from "../audit-log/event-log-local-file.ts";
 import { ChatGptReader } from "../capture/chatgpt/chatgpt-reader.ts";
 import { AppIcon } from "./app-icon.ts";
+import { CaptureSession } from "./capture-session.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { LaunchSettings } from "./launch-settings.ts";
 import { NetworkTap } from "./network-tap.ts";
@@ -50,17 +51,17 @@ app.on("window-all-closed", () => app.quit());
 const ownRequestPaths = ["/backend-api/flora/subagent/thread/turns"];
 
 /**
- * Starts the capture. The traffic goes from the tap to the reader, and then
- * to the event log. `VendorWindow.load()` calls this function on a blank
- * page, before the AI product loads, so that the tap sees the first
- * requests. If the capture cannot start, the page still opens. The event log
- * stays open while the app runs. It writes each line immediately.
+ * Opens the capture of the page: the event log, the reader, the tap, and the
+ * session that keeps the capture on (plan, rule 14). The traffic goes from
+ * the tap to the reader, and then to the event log. The event log writes
+ * each line immediately. It stays open until the app quits. Returns
+ * undefined when the capture cannot open. Then the page still opens.
  *
  * The reader asks for the final response of a subagent through
  * `SignedInRequests`, which listens to the same debugger. It must listen
  * before the tap attaches, so that it sees the first requests.
  */
-async function startCapture(vendorWindow: VendorWindow): Promise<void> {
+function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
   try {
     const eventLog = LocalFileEventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), LocalFileEventLog.fileName));
     const { webContents } = vendorWindow;
@@ -71,9 +72,13 @@ async function startCapture(vendorWindow: VendorWindow): Promise<void> {
     const tap = new NetworkTap(webContents.debugger, reader, (error) => {
       console.error("Lucidio could not read the network traffic.", error);
     });
-    await tap.attach();
+    return new CaptureSession(vendorWindow, tap, eventLog, (message, error) => {
+      if (error === undefined) console.error(message);
+      else console.error(message, error);
+    });
   } catch (error) {
     console.error("Lucidio could not start the capture.", error);
+    return undefined;
   }
 }
 
@@ -95,7 +100,11 @@ app
       log: settings.development ? (message) => console.error(message) : undefined,
     });
     if (settings.capture) {
-      await vendorWindow.load(() => startCapture(vendorWindow));
+      const capture = openCapture(vendorWindow);
+      // The capture stops, and the event log closes, before the app quits.
+      capture?.holdQuit(app);
+      // The capture starts on a blank page, before the AI product loads, so that the tap sees the first requests.
+      await vendorWindow.load(capture === undefined ? undefined : () => capture.start());
     } else {
       // Only in development (plan, rule 17). The page loads in the same way, with the empty page first.
       console.warn("Lucidio does not capture, because LUCIDIO_CAPTURE is off. It writes no lines to the event log.");

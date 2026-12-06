@@ -191,10 +191,25 @@ Feature: Browser capture in the Lucidio app
       | in the conversation stream            |
       | through a WebSocket, after a hand-off |
 
-  @wip
   Scenario: The capture starts again after the page crashes
-    Given the employee uses the AI product in the Lucidio app
+    Given the AI product started to answer the prompt "Write a long story"
+    And the AI product sent the first part "Once upon a time"
     When the page crashes
-    Then the event log has a gap line with the reason "capture-stopped"
+    Then the event log has a prompt line, a response line and a gap line with the reason "capture-stopped", in this order
+    And the response line has the text "Once upon a time" and is not complete
     And the app shows the AI product again
     And a prompt that the employee sends after the crash is recorded
+
+  Scenario Outline: An answer that has not ended is recorded when the employee quits
+    Given the AI product sends its answers <how>
+    And the AI product started to answer the prompt "Write a long story"
+    And the AI product sent the first part "Once upon a time"
+    When the employee quits the Lucidio app
+    Then the event log has a prompt line and a response line, in this order
+    And the response line has the text "Once upon a time" and is not complete
+    And the event log has no gap line
+
+    Examples:
+      | how                                   |
+      | in the conversation stream            |
+      | through a WebSocket, after a hand-off |

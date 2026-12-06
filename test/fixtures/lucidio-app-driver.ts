@@ -1,9 +1,21 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
+import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { EventLogFile } from "./event-log-file.ts";
+
+/** The state of the page of the AI product, as a script in the page reads it. */
+export interface PageState {
+  readonly url: string;
+  readonly title: string;
+  /** The text of the first heading. */
+  readonly heading: string;
+  /** True when the document and its resources have loaded. */
+  readonly loaded: boolean;
+}
 
 /** How the driver starts the app. A restart uses the same options. */
 export interface AppOptions {
@@ -26,17 +38,23 @@ export class LucidioAppDriver {
   private static readonly appFolder = fileURLToPath(new URL("../../../", import.meta.url));
   /** Shorter than the step timeout, so that a failed start shows the log of the app. */
   private static readonly startTimeout = 30_000;
+  /** The longest wait for a script in the page that reads its state, in ms. */
+  private static readonly scriptTimeout = 1000;
   /**
    * The variables of the person who runs the tests that the app does not get.
    * Thus the app uses the default file of the event log, and captures unless
    * the options turn the capture off.
    */
   private static readonly droppedVariables: ReadonlySet<string> = new Set(["LUCIDIO_EVENT_LOG", "LUCIDIO_CAPTURE"]);
+  /** The number of last lines of the error output of the app that the driver keeps. */
+  private static readonly outputLines = 40;
 
   /** The event log that the app writes. */
   readonly eventLog: EventLogFile;
   /** False after a quit, until a restart. */
   private running = true;
+  /** The last lines of the error output of the app, with no lines about the D-Bus of Linux. */
+  private readonly output: string[] = [];
 
   private constructor(
     private application: ElectronApplication,
@@ -45,6 +63,7 @@ export class LucidioAppDriver {
     private readonly options: AppOptions,
   ) {
     this.eventLog = new EventLogFile(LucidioAppDriver.eventLogPath(dataFolder));
+    this.keepOutput(application);
   }
 
   /** Starts the app with the AI product at `productUrl`, and a new data folder. */
@@ -71,6 +90,97 @@ export class LucidioAppDriver {
     return page;
   }
 
+  /**
+   * Makes the process of the page of the AI product crash: the main process
+   * kills it, as the system can do when it has no memory. Resolves when the
+   * process is gone. When the page has no process, rejects and kills
+   * nothing. After a crash, Playwright cannot use the page again, because it
+   * closes a page when its process crashes. Then use `runInPage()` and
+   * `pageState()`.
+   *
+   * Do not use `forcefullyCrashRenderer()`: on Linux, the process crashes
+   * itself, and it can take more than 10 seconds to end. See
+   * `CaptureSessionHarness.crashPage()`.
+   */
+  async crashPage(): Promise<void> {
+    await this.application.evaluate(async ({ webContents }) => {
+      const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
+      if (page === undefined) throw new Error("The app has no page.");
+      const pid = page.getOSProcessId();
+      // On POSIX, the process ID 0 kills the process group, thus also the app. The ID -1 kills all processes of the user.
+      if (pid <= 0) throw new Error(`The page has no process: its process ID is ${pid}.`);
+      // The events of the page after the kill, with their time in ms, for `crashReport()`.
+      const start = Date.now();
+      const events: string[] = [];
+      (globalThis as { lucidioCrashEvents?: string[] }).lucidioCrashEvents = events;
+      const note = (event: string): void => void events.push(`${Date.now() - start} ms ${event}`);
+      page.on("render-process-gone", (_event, details) => note(`render-process-gone ${details.reason}`));
+      page.on("did-start-navigation", (details) => {
+        if (details.isMainFrame) note(`did-start-navigation ${details.url}`);
+      });
+      page.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
+        if (isMainFrame) note(`did-fail-load ${url} ${code} ${description}`);
+      });
+      page.on("did-finish-load", () => note(`did-finish-load ${page.getURL()}`));
+      page.on("did-stop-loading", () => note("did-stop-loading"));
+      const gone = new Promise<void>((resolve) => page.once("render-process-gone", () => resolve()));
+      process.kill(pid, "SIGKILL");
+      await gone;
+    });
+  }
+
+  /**
+   * What the app did after `crashPage()`, for the message of a failed step:
+   * the events of the page, the state of each page, and the last lines of
+   * the error output of the app.
+   */
+  async crashReport(): Promise<string> {
+    const state = await this.application.evaluate(({ webContents }) => {
+      const events = (globalThis as { lucidioCrashEvents?: string[] }).lucidioCrashEvents ?? [];
+      const pages = webContents
+        .getAllWebContents()
+        .map((contents) =>
+          contents.isDestroyed()
+            ? "destroyed"
+            : `${contents.getURL()}: crashed ${contents.isCrashed()}, loading ${contents.isLoading()}, main frame loading ${contents.isLoadingMainFrame()}, waits for a response ${contents.isWaitingForResponse()}`,
+        );
+      return `Events after the crash: [${events.join("; ")}]. Pages: [${pages.join("; ")}].`;
+    });
+    return `${state} Error output of the app: [${this.output.join(" | ")}].`;
+  }
+
+  /**
+   * Runs a script in the page of the AI product, as if the employee started
+   * it, and resolves with its result. It goes through the main process of
+   * the app, not through Playwright. Rejects when the page has no document
+   * that can run the script, for example after a crash.
+   */
+  async runInPage(script: string): Promise<unknown> {
+    return this.application.evaluate(async ({ webContents }, code) => {
+      const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
+      if (page === undefined) throw new Error("The app has no page.");
+      return page.executeJavaScript(code, true);
+    }, script);
+  }
+
+  /**
+   * The state of the page of the AI product, through the main process: see
+   * `runInPage()`. Undefined when the page cannot run a script in 1 second,
+   * for example while it loads again after a crash.
+   */
+  async pageState(): Promise<PageState | undefined> {
+    const script = `({ url: location.href, title: document.title, heading: document.querySelector("h1")?.textContent ?? "", loaded: document.readyState === "complete" })`;
+    let state: JsonObject | undefined;
+    try {
+      state = JsonObject.from(await Promise.race([this.runInPage(script), delay(LucidioAppDriver.scriptTimeout, undefined)]));
+    } catch {
+      return undefined;
+    }
+    const [url, title, heading] = [state?.string("url"), state?.string("title"), state?.string("heading")];
+    if (url === undefined || title === undefined || heading === undefined) return undefined;
+    return { url, title, heading, loaded: state?.field("loaded") === true };
+  }
+
   /** The number of app windows that the employee can see. */
   visibleWindowCount(): Promise<number> {
     return this.application.evaluate(
@@ -88,6 +198,7 @@ export class LucidioAppDriver {
     await this.quit();
     this.application = await LucidioAppDriver.launch(this.productUrl, this.dataFolder, this.options);
     this.running = true;
+    this.keepOutput(this.application);
   }
 
   /**
@@ -127,6 +238,16 @@ export class LucidioAppDriver {
     } finally {
       await rm(this.dataFolder, { recursive: true, force: true });
     }
+  }
+
+  /** Keeps the last lines of the error output of the app, for `crashReport()`. */
+  private keepOutput(application: ElectronApplication): void {
+    application.process().stderr?.on("data", (chunk: Buffer) => {
+      for (const line of chunk.toString("utf8").split("\n")) {
+        if (line.trim() !== "" && !line.includes("dbus")) this.output.push(line.trim());
+      }
+      this.output.splice(0, Math.max(0, this.output.length - LucidioAppDriver.outputLines));
+    });
   }
 
   /** Starts the app. Quits it again if it does not use `dataFolder`. */

@@ -1,6 +1,7 @@
 import { JsonObject } from "../json-object.ts";
 import type { ReadBodies, RequestSent } from "../network-event.ts";
-import { type Exchange, LinkedRequest, type LineWriter, RequestGap, type ResponseHead } from "./chatgpt-exchange.ts";
+import type { ErrorLinks } from "../request-failure.ts";
+import { type Exchange, LinkedRequest, type LineWriter, RequestGap, type ResponseHead, StopGap } from "./chatgpt-exchange.ts";
 
 /** The name, the size and the media type of a file, from the JSON body of an upload request. */
 class UploadedFile {
@@ -34,10 +35,14 @@ class UploadedFile {
 
 /** One file that the page uploads, from the response that gives its upload address. */
 class Upload {
+  private static readonly notClaimed = new StopGap("The app stopped reading before the claim of the upload, so it does not know the file name.");
+
   /** The time of the first PUT to the upload address. */
   private sent: string | undefined;
   /** True when the upload wrote its file-upload line. */
   private written = false;
+  /** True when the claim of a reservation came, also when the reader could not read or get its body. */
+  private claimed = false;
 
   constructor(
     readonly fileId: string,
@@ -52,9 +57,25 @@ class Upload {
     this.sent ??= time;
   }
 
-  /** The claim of a reservation gives the file. An upload that has its file keeps it. */
-  claim(file: UploadedFile): void {
+  /**
+   * The claim of a reservation came. It gives the file, or no file when the
+   * reader cannot read or get its body: then the claim has its own gap line.
+   * An upload that has its file keeps it.
+   */
+  claim(file: UploadedFile | undefined): void {
+    this.claimed = true;
     this.file ??= file;
+  }
+
+  /**
+   * The capture stopped. A reservation with a PUT and no claim gives a
+   * capture-stopped gap line with its file ID, because the reader does not
+   * know the file. The line has the time of the first PUT, and takes its seq
+   * now. Only a reservation has no file before its claim.
+   */
+  captureStopped(lines: LineWriter): void {
+    if (this.sent === undefined || this.claimed || this.file !== undefined) return;
+    lines.write(Upload.notClaimed.line(lines.stamp(this.sent), this.fileId));
   }
 
   /**
@@ -78,7 +99,9 @@ class Upload {
  * A response with a status from 200 to 299 can end with no text file ID, or
  * with no `upload_url` that is an http or https address. Then the exchange
  * writes an unreadable-response gap line at the end of the response, with
- * the file ID if the body has it (plan, rule 13).
+ * the file ID if the body has it (plan, rule 13). A response body that the
+ * tap could not get gives only a not-available gap line, with no file ID
+ * (plan, rule 14).
  */
 class UploadResponse implements Exchange {
   private static readonly noAddress = new RequestGap("unreadable-response", "The response has no upload_url that is an address.");
@@ -94,6 +117,8 @@ class UploadResponse implements Exchange {
   private read = false;
   /** True when the response has a status from 200 to 299. */
   private succeeded = false;
+  /** True when the tap could not get the body. */
+  private lost = false;
 
   constructor(
     /** The field of the file ID. */
@@ -118,11 +143,11 @@ class UploadResponse implements Exchange {
   /**
    * The response is complete. When it has a status from 200 to 299 but did
    * not give the file ID and the upload address, the exchange writes its gap
-   * line. Then the exchange clears the body.
+   * line, unless the tap lost the body. Then the exchange clears the body.
    */
   finished(time: string): void {
     if (!this.read) this.readBody();
-    if (!this.read && this.succeeded) {
+    if (!this.read && !this.lost && this.succeeded) {
       const fileId = JsonObject.parse(this.body)?.text(this.idField);
       const gap = fileId === undefined ? new RequestGap("unreadable-response", `The response has no ${this.idField}.`) : UploadResponse.noAddress;
       this.lines.write(gap.line(this.lines.stamp(time), this.endpoint, { fileId }));
@@ -136,6 +161,18 @@ class UploadResponse implements Exchange {
   }
 
   redirected(): void {}
+
+  responseLost(time: string): void {
+    this.lost = true;
+    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time), this.endpoint));
+  }
+
+  /**
+   * A response that gave the upload address gave its upload to the uploads
+   * (see `ChatGptUploads.captureStopped()`). A response that did not give it
+   * gives no line.
+   */
+  captureStopped(): void {}
 
   /** Gives the file ID and the upload address, when the body so far is a JSON object that has them. */
   private readBody(): void {
@@ -182,7 +219,7 @@ type UploadRequest = { readonly kind: "reservation" | "create" | "put" } | { rea
  * A failed upload request gives an error line (plan, rule 11). The error
  * line of a PUT or a claim has the file ID. A large file can use more than
  * one PUT, and each of them can fail. Thus the uploads keep each upload
- * address until the app quits, and read each PUT to it.
+ * address until the capture stops, and read each PUT to it.
  *
  * An upload that the reader cannot read gives a gap line with no thread ID,
  * and no file-upload line (plan, rule 13). A create or claim body with no
@@ -190,7 +227,11 @@ type UploadRequest = { readonly kind: "reservation" | "create" | "put" } | { rea
  * request. The gap line of a claim has the file ID of its path. The create
  * request has no file ID: only its response gives it. A response with no
  * file ID or upload address gives an unreadable-response gap line (see
- * `UploadResponse`).
+ * `UploadResponse`). A body that the tap could not get gives a not-available
+ * gap line in the same way (plan, rule 14).
+ *
+ * At a stop of the capture, a reservation with a PUT and no claim gives a
+ * capture-stopped gap line (see `captureStopped()`).
  */
 export class ChatGptUploads {
   /** The bodies that the reader reads of each upload request. It never reads the file in the PUT. */
@@ -263,7 +304,7 @@ export class ChatGptUploads {
         const { fileId } = request;
         const file = UploadedFile.read(event.body);
         if (file instanceof RequestGap) this.lines.write(file.line(this.lines.stamp(event.time), endpoint, { fileId }));
-        else this.claim(fileId, file);
+        this.claim(fileId, file instanceof RequestGap ? undefined : file);
         return new LinkedRequest({ fileId });
       }
       case "put":
@@ -274,8 +315,38 @@ export class ChatGptUploads {
   }
 
   /**
-   * Keeps the upload until the app quits, by its upload address and by its
-   * file ID, because each later PUT to its address can fail.
+   * The tap could not get the body of the upload request `event`. Gives the
+   * links of its gap line: the file ID of a claim. A claim whose body is
+   * lost counts as the claim of its reservation. Thus a stop gives no second
+   * gap line for the file.
+   */
+  requestLost(event: RequestSent): ErrorLinks {
+    const request = this.requestOf(event.method, event.url);
+    if (request?.kind !== "claim") return {};
+    this.claim(request.fileId, undefined);
+    return { fileId: request.fileId };
+  }
+
+  /**
+   * The capture stopped. Each reservation with a PUT and no claim gives a
+   * capture-stopped gap line. Then the uploads forget each upload, and do
+   * not read a PUT to its address again.
+   */
+  captureStopped(): void {
+    for (const upload of this.uploads()) upload.captureStopped(this.lines);
+    this.byAddress.clear();
+    this.byFileId.clear();
+  }
+
+  /** Each upload that the uploads keep, one time, also when it is in both maps. */
+  private uploads(): Set<Upload> {
+    return new Set([...this.byAddress.values(), ...this.byFileId.values()]);
+  }
+
+  /**
+   * Keeps the upload until the app quits or the capture stops, by its upload
+   * address and by its file ID, because each later PUT to its address can
+   * fail.
    */
   private add(upload: Upload): void {
     if (!this.byAddress.has(upload.address)) this.byAddress.set(upload.address, upload);
@@ -290,11 +361,21 @@ export class ChatGptUploads {
     return upload;
   }
 
-  /** The claim of the reservation with this file ID gives the file. A claim of a reservation that the uploads do not have gives nothing. */
-  private claim(fileId: string, file: UploadedFile): void {
-    const upload = this.byFileId.get(fileId);
-    upload?.claim(file);
-    upload?.write(this.lines);
+  /**
+   * The claim of the reservation with this file ID came. It gives the file,
+   * or no file when the reader cannot read or get its body. Only the first
+   * reservation with the file ID gets the file. The claim also covers each
+   * other reservation with the file ID: it gets no file, and gives no
+   * capture-stopped gap line at a stop. A claim of a reservation that the
+   * uploads do not have gives nothing.
+   */
+  private claim(fileId: string, file: UploadedFile | undefined): void {
+    const first = this.byFileId.get(fileId);
+    for (const upload of this.uploads()) {
+      if (upload.fileId === fileId && upload !== first) upload.claim(undefined);
+    }
+    first?.claim(file);
+    first?.write(this.lines);
   }
 
   /** The upload request with this method and address, or undefined for another request. */

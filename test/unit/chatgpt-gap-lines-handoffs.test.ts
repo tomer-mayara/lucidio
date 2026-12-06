@@ -12,7 +12,6 @@ const {
   answer,
   answerMessage,
   appendText,
-  base,
   conversationEndpoint,
   encoding,
   followUp,
@@ -22,6 +21,8 @@ const {
   handoffFrames,
   handoffIndex,
   heartbeat,
+  lateHandOff,
+  lateHandOffLines,
   messages,
   newChat,
   newThread,
@@ -164,16 +165,9 @@ test("the gap line of a late topic waits for the thread ID, and takes its seq wh
 
 test("a late topic that comes in a form that the reader cannot read keeps the gap line of the late topic as the only gap line, and the response line keeps its seq, with the text so far, not complete", () => {
   const harness = harnesses.create();
-  // The text of the answer starts before the hand-off.
-  const handoff = data({ type: "stream_handoff", conversation_id: threadId, options: [{ type: "subscribe_ws_topic", topic_id: handoffTopic }] });
-  const [, firstText, handedOff = ""] = answer(harness, [encoding("v1"), answerMessage("O"), handoff]);
-  harness.feed.failed("r1", "net::ERR_ABORTED");
-  harness.feed.waitUntil(after(handedOff, 60_001));
+  const times = lateHandOff(harness);
 
   harness.receiveFrames([streamItem("item-encoding-v2", encoding("v2") + appendText("K")), topicDone]);
 
-  assert.deepEqual(harness.sink.records.slice(1), [
-    gap(handedOff, 3, "unreadable-response", messages.lateTopic, conversationEndpoint, { threadId }),
-    { ...base, time: firstText, seq: 2, type: "response", threadId, text: "O", complete: false },
-  ]);
+  assert.deepEqual(harness.sink.records.slice(1), lateHandOffLines(times));
 });

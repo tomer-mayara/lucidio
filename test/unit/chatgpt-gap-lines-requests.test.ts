@@ -10,6 +10,7 @@ import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 
 const {
   base,
+  causes,
   changedRequest,
   conversationEndpoint,
   createdFileId,
@@ -173,9 +174,18 @@ test("the message of a gap line is a fixed text: it never contains the prompt or
   // A claim with no file size, and a create response with no upload address.
   harness.sendClaim("c1", { changes: { file_size: undefined } });
   harness.sendUploadResponse("u1", createFlow, ChatGptFixtures.changed(createFlow.response, { upload_url: undefined }));
+  // A lost request body, a lost response body, and a reservation with a PUT and no claim. Then a stop for each cause (plan, rule 14).
+  harness.feed.request("r7", "POST", conversationPath);
+  harness.feed.lost("r7", "request");
+  harness.feed.request("r8", "POST", conversationPath, promptIn(followUp));
+  harness.feed.response("r8");
+  harness.feed.lost("r8", "response");
+  harness.sendUploadRequest("u2", reservationFlow);
+  harness.sendPut("p2", reservationFlow);
+  for (const cause of causes) harness.feed.captureStopped(cause);
 
   const gaps = harness.sink.records.flatMap((record) => (record.type === "gap" ? [record.message] : []));
-  assert.equal(gaps.length, 8);
+  assert.equal(gaps.length, 14);
   const values = [prompt, "2027", threadId, "22222222-2222-4222-8222-22222222220", reservedFileId, createdFileId, "minutes.txt", "expenses.csv", unknownPath, "oaiusercontent.com", product.hostname];
   for (const message of gaps) {
     for (const value of values) assert.ok(!message.includes(value), `"${message}" contains "${value}"`);
