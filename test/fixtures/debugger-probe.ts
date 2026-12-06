@@ -12,34 +12,56 @@ export interface CdpMessage {
 /**
  * Wraps the real debugger of a page for a test. The wrapper sends each
  * command to the real debugger, and the probe records it. The probe can hold
- * the commands of one method until the test lets them go. It also records
- * the events of the real debugger.
+ * the commands of a method until the test lets them go, or make them fail.
+ * It can also refuse an attach. It records the events and the detaches of
+ * the real debugger. Neither changes what the page sends or receives.
  */
 export class DebuggerProbe {
   /** The commands that were sent, in their order. */
   readonly commands: CdpMessage[] = [];
+  /** The reason of each detach of the real debugger, in their order. */
+  readonly detaches: string[] = [];
+  /** The time of each call of `attach()`, from `performance.now()`, also of the calls that the probe refused. */
+  readonly attaches: number[] = [];
   /** The commands that have their result or their error. */
   private readonly settled: CdpMessage[] = [];
   /** The events of the debugger, in their order. */
   private readonly events: CdpMessage[] = [];
   /** Give this to the code under test instead of the real debugger. */
   readonly debugger: Debugger;
-  private held: { method: string; release: Promise<void> } | undefined;
+  /** The release of the held commands, by method. */
+  private readonly held = new Map<string, Promise<void>>();
+  /** The number of next commands that fail, by method. */
+  private readonly failures = new Map<string, number>();
+  /** The number of next calls of `attach()` that the probe refuses. */
+  private refusedAttaches = 0;
 
   constructor(private readonly target: Debugger) {
     target.on("message", (_event, method: string, params: unknown) => this.events.push(DebuggerProbe.message(method, params)));
+    target.on("detach", (_event, reason: string) => this.detaches.push(reason));
     this.debugger = new Proxy(target, {
       get: (object, property) => {
         if (property === "sendCommand") return (method: string, params?: object) => this.send(method, params);
+        if (property === "attach") return () => this.attach();
         const value: unknown = Reflect.get(object, property);
         return typeof value === "function" ? value.bind(object) : value;
       },
     });
   }
 
-  /** Holds each command with this method until `release` resolves. */
+  /** Holds each command with this method until `release` resolves. Then sends it. */
   hold(method: string, release: Promise<void>): void {
-    this.held = { method, release };
+    this.held.set(method, release);
+  }
+
+  /** Makes the next `count` commands with this method fail, as when the browser refuses them. The probe does not send them. */
+  fail(method: string, count = Number.POSITIVE_INFINITY): void {
+    this.failures.set(method, count);
+  }
+
+  /** Makes the next `count` calls of `attach()` throw, as when another debugger is attached to the page. */
+  refuseAttach(count: number): void {
+    this.refusedAttaches = count;
   }
 
   /** Waits until the command with this method, for this request, has its result or its error. */
@@ -49,16 +71,37 @@ export class DebuggerProbe {
     );
   }
 
+  /** Waits until `count` commands with this method have their result or their error. */
+  async waitForCommands(method: string, count: number): Promise<void> {
+    await Poll.until(`${count} settled ${method} commands`, () =>
+      this.settled.filter((command) => command.method === method).length >= count ? true : undefined,
+    );
+  }
+
   /** Waits for the first event that matches. */
   waitForEvent(what: string, matches: (event: CdpMessage) => boolean): Promise<CdpMessage> {
     return Poll.until(what, () => this.events.find(matches));
   }
 
+  private attach(): void {
+    this.attaches.push(performance.now());
+    if (this.refusedAttaches > 0) {
+      this.refusedAttaches -= 1;
+      throw new Error("The test refused the attach.");
+    }
+    this.target.attach();
+  }
+
   private async send(method: string, params: object | undefined): Promise<unknown> {
     const command = DebuggerProbe.message(method, params);
     this.commands.push(command);
-    if (this.held?.method === method) await this.held.release;
     try {
+      await this.held.get(method);
+      const failures = this.failures.get(method) ?? 0;
+      if (failures > 0) {
+        this.failures.set(method, failures - 1);
+        throw new Error(`The test made ${method} fail.`);
+      }
       const result: unknown = await this.target.sendCommand(method, params);
       return result;
     } finally {

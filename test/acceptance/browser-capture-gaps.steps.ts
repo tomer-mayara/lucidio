@@ -20,6 +20,19 @@ class GapScenario {
     return (line) => line.type === "gap" && line.reason === reason;
   }
 
+  /**
+   * Waits until the event log has lines of these types, and then a gap line
+   * with this reason, in this order. Other lines can come between them.
+   * Keeps the lines for the next steps.
+   */
+  static async waitForLinesAndGap(world: BrowserCaptureWorld, types: readonly string[], reason: string): Promise<void> {
+    const wanted = [...types.map((type) => `${type} line`), `gap line with the reason ${reason}`].join(", ");
+    world.lines = await world.runningApp.eventLog.waitForLines(`${wanted}, in this order`, [
+      ...types.map((type) => (line: LogLine) => line.type === type),
+      GapScenario.isGap(reason),
+    ]);
+  }
+
   /** The message of the gap line that the last "the event log has" step found. Fails when the line has no message. */
   static messageOf(world: BrowserCaptureWorld): string {
     const { message } = world.foundLine("gap");
@@ -75,10 +88,15 @@ Then("the event log has a gap line with the reason {string} and a message", asyn
 Then(
   "the event log has a prompt line and a gap line with the reason {string}, in this order",
   async function (this: BrowserCaptureWorld, reason: string) {
-    this.lines = await this.runningApp.eventLog.waitForLines(`prompt line and gap line with the reason ${reason}, in this order`, [
-      (line) => line.type === "prompt",
-      GapScenario.isGap(reason),
-    ]);
+    await GapScenario.waitForLinesAndGap(this, ["prompt"], reason);
+  },
+);
+
+// After a crash, the app writes the lines that it holds, and then the gap line of the stop.
+Then(
+  "the event log has a prompt line, a response line and a gap line with the reason {string}, in this order",
+  async function (this: BrowserCaptureWorld, reason: string) {
+    await GapScenario.waitForLinesAndGap(this, ["prompt", "response"], reason);
   },
 );
 

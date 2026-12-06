@@ -1,9 +1,21 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
+import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { EventLogFile } from "./event-log-file.ts";
+
+/** The state of the page of the AI product, as a script in the page reads it. */
+export interface PageState {
+  readonly url: string;
+  readonly title: string;
+  /** The text of the first heading. */
+  readonly heading: string;
+  /** True when the document and its resources have loaded. */
+  readonly loaded: boolean;
+}
 
 /** How the driver starts the app. A restart uses the same options. */
 export interface AppOptions {
@@ -26,6 +38,8 @@ export class LucidioAppDriver {
   private static readonly appFolder = fileURLToPath(new URL("../../../", import.meta.url));
   /** Shorter than the step timeout, so that a failed start shows the log of the app. */
   private static readonly startTimeout = 30_000;
+  /** The longest wait for a script in the page that reads its state, in ms. */
+  private static readonly scriptTimeout = 1000;
   /**
    * The variables of the person who runs the tests that the app does not get.
    * Thus the app uses the default file of the event log, and captures unless
@@ -69,6 +83,54 @@ export class LucidioAppDriver {
     const page = await this.vendorPage();
     await page.waitForURL(this.productUrl.href, { waitUntil: "load" });
     return page;
+  }
+
+  /**
+   * Makes the process of the page of the AI product crash, as a fault of the
+   * browser can do. Resolves when the process is gone. After a crash,
+   * Playwright cannot use the page again, because it closes a page when its
+   * process crashes. Then use `runInPage()` and `pageState()`.
+   */
+  async crashPage(): Promise<void> {
+    await this.application.evaluate(async ({ webContents }) => {
+      const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
+      if (page === undefined) throw new Error("The app has no page.");
+      const gone = new Promise<void>((resolve) => page.once("render-process-gone", () => resolve()));
+      page.forcefullyCrashRenderer();
+      await gone;
+    });
+  }
+
+  /**
+   * Runs a script in the page of the AI product, as if the employee started
+   * it, and resolves with its result. It goes through the main process of
+   * the app, not through Playwright. Rejects when the page has no document
+   * that can run the script, for example after a crash.
+   */
+  async runInPage(script: string): Promise<unknown> {
+    return this.application.evaluate(async ({ webContents }, code) => {
+      const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
+      if (page === undefined) throw new Error("The app has no page.");
+      return page.executeJavaScript(code, true);
+    }, script);
+  }
+
+  /**
+   * The state of the page of the AI product, through the main process: see
+   * `runInPage()`. Undefined when the page cannot run a script in 1 second,
+   * for example while it loads again after a crash.
+   */
+  async pageState(): Promise<PageState | undefined> {
+    const script = `({ url: location.href, title: document.title, heading: document.querySelector("h1")?.textContent ?? "", loaded: document.readyState === "complete" })`;
+    let state: JsonObject | undefined;
+    try {
+      state = JsonObject.from(await Promise.race([this.runInPage(script), delay(LucidioAppDriver.scriptTimeout, undefined)]));
+    } catch {
+      return undefined;
+    }
+    const [url, title, heading] = [state?.string("url"), state?.string("title"), state?.string("heading")];
+    if (url === undefined || title === undefined || heading === undefined) return undefined;
+    return { url, title, heading, loaded: state?.field("loaded") === true };
   }
 
   /** The number of app windows that the employee can see. */

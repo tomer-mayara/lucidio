@@ -1,7 +1,6 @@
-import { setTimeout as delay } from "node:timers/promises";
 import type { Debugger } from "electron";
 import { JsonObject } from "../capture/json-object.ts";
-import type { NetworkEvent, NetworkReader } from "../capture/network-event.ts";
+import type { CaptureStop, NetworkEvent, NetworkReader } from "../capture/network-event.ts";
 import { WebAddress } from "./web-address.ts";
 
 /** A response event of the tap. */
@@ -41,15 +40,15 @@ class TappedRequest extends BrowserClock {
   constructor(
     wallTime: number,
     timestamp: number,
-    /** True while the tap reads the response body. At first, it is true when the reader reads the body. */
-    private readsBody: boolean,
+    /** True while the tap gives the response body to the reader. At first, it is true when the reader reads the body. */
+    private givesResponseBody: boolean,
   ) {
     super(wallTime, timestamp);
   }
 
-  /** True when the tap reads the response body: the reader reads it, and the tap does not ignore it. */
+  /** True while the tap gives the response body to the reader: the reader reads it, the tap does not ignore it, and the tap did not lose it. */
   get readsResponseBody(): boolean {
-    return this.readsBody;
+    return this.givesResponseBody;
   }
 
   /**
@@ -58,7 +57,12 @@ class TappedRequest extends BrowserClock {
    * the request gives no data.
    */
   ignoreResponseBody(): void {
-    this.readsBody = false;
+    this.givesResponseBody = false;
+  }
+
+  /** The tap could not get the response body. It gives no data of the body after this, also when the browser streams it later. */
+  loseResponseBody(): void {
+    this.givesResponseBody = false;
   }
 
   /** The text of the next bytes of the body. A character can start in one piece and end in the next. */
@@ -71,6 +75,17 @@ class TappedRequest extends BrowserClock {
     return this.decoder.decode();
   }
 }
+
+/** A body that the browser did not give: its command failed, did not end in time, or gave no body. */
+class LostBody {
+  constructor(
+    /** Why the tap does not have the body. */
+    readonly error: unknown,
+  ) {}
+}
+
+/** The result of a CDP command: its result, or the error when it failed or did not end in time. */
+type CommandResult = { readonly ok: true; readonly result: JsonObject | undefined } | { readonly ok: false; readonly error: unknown };
 
 /**
  * Reads the network traffic of a page through its debugger, and gives it to
@@ -101,14 +116,21 @@ class TappedRequest extends BrowserClock {
  *   such a frame can carry the page's sign-in.
  * - It gives each event the browser's time of the event, in UTC. Data that
  *   came before the stream gets the time of the response.
+ * - Each CDP command has a time limit, so that a command with no end does not
+ *   stop the tap. When the browser does not give a body that the reader
+ *   names, the tap gives a `lost` event in the place of that body, and
+ *   continues (plan, rule 14). A result that comes after the time limit is
+ *   ignored.
+ * - At a stop of the capture, it forgets each open request and WebSocket,
+ *   and then gives the stop to the reader: see `stop()`.
  *
  * The tap handles the events one at a time, in their order, after the
  * browser has sent them, so it never delays a request of the page. It
  * reports each failure to `reportError`.
  */
 export class NetworkTap {
-  /** The longest wait for `Network.enable`, in ms. */
-  static readonly enableTimeLimit = 5000;
+  /** The longest wait for a CDP command, in ms. */
+  static readonly timeLimit = 5000;
   /** The opcode of a text frame. See RFC 6455, section 5.2. */
   private static readonly textFrame = 1;
 
@@ -118,35 +140,68 @@ export class NetworkTap {
   /** The clock of each WebSocket that the reader reads, from its handshake request. */
   private readonly socketClocks = new Map<string, BrowserClock>();
   private queue: Promise<void> = Promise.resolve();
+  /** Puts each event of the debugger in the queue. */
+  private readonly listener = (_event: unknown, method: string, params: unknown): void => this.enqueue(method, params);
 
+  /**
+   * Starts to listen to the debugger of the page. It gets events only when
+   * the debugger is attached and the `Network` domain is on: see `attach()`.
+   */
   constructor(
     private readonly session: Debugger,
     private readonly reader: NetworkReader,
     private readonly reportError: (error: unknown) => void,
-    private readonly enableTimeLimit = NetworkTap.enableTimeLimit,
-  ) {}
+    /** The longest wait for a CDP command, in ms. */
+    private readonly timeLimit = NetworkTap.timeLimit,
+  ) {
+    session.on("message", this.listener);
+  }
 
   /**
-   * Attaches to the page, and enables the `Network` domain. Resolves when the
-   * domain is on. Then load the AI product, so that the tap sees its first
-   * requests.
+   * Attaches the debugger to the page, if it is not attached, and enables
+   * the `Network` domain. Then load the AI product, so that the tap sees its
+   * first requests. A second call, for example after a crash of the page,
+   * enables the domain again.
    *
    * The page must have a document first, for example `about:blank`. Without
    * one, Chromium keeps the command until a page starts to load, and the
    * first requests of that page can come before the domain is on.
    *
-   * If the command fails, or does not end in `enableTimeLimit` ms, it reports
-   * the error and resolves, so that the AI product still loads. It rejects
-   * when the debugger cannot attach, for example when another debugger is
-   * attached to the page.
+   * Resolves true when the domain is on. Resolves false when the command
+   * fails or does not end in `timeLimit` ms, and reports the error, so that
+   * the AI product still loads. Rejects when the debugger cannot attach, for
+   * example when another debugger is attached to the page.
    */
-  async attach(): Promise<void> {
-    this.session.attach();
-    this.session.on("message", (_event, method: string, params: unknown) => this.enqueue(method, params));
-    const late = Symbol("late");
-    const enabled = this.session.sendCommand("Network.enable").catch((error: unknown) => this.reportError(error));
-    const result = await Promise.race([enabled, delay(this.enableTimeLimit, late, { ref: false })]);
-    if (result === late) this.reportError(new Error(`Network.enable did not end in ${this.enableTimeLimit} ms.`));
+  async attach(): Promise<boolean> {
+    if (!this.session.isAttached()) this.session.attach();
+    const enabled = await this.command("Network.enable");
+    if (!enabled.ok) this.reportError(enabled.error);
+    return enabled.ok;
+  }
+
+  /**
+   * Stops the capture at `time`, in UTC, with milliseconds (plan, rule 14).
+   * The stop takes its place in the queue of the events. Thus the reader
+   * first gets each event that came before the stop. Then the tap forgets
+   * each open request and WebSocket, and gives the stop to the reader. The
+   * tap ignores the later events of these requests and WebSockets. It reads
+   * the new requests as usual, when the domain is on again.
+   *
+   * At "quit", the tap also stops to listen to the debugger, so it gives no
+   * more events. Resolves when the reader has the stop. Never rejects: an
+   * error of the reader goes to `reportError`.
+   */
+  stop(time: string, cause: CaptureStop): Promise<void> {
+    if (cause === "quit") this.session.removeListener("message", this.listener);
+    this.queue = this.queue
+      .then(() => {
+        this.requests.clear();
+        this.readSockets.clear();
+        this.socketClocks.clear();
+        this.reader.captureStopped(time, cause);
+      })
+      .catch((error: unknown) => this.reportError(error));
+    return this.queue;
   }
 
   private enqueue(method: string, params: unknown): void {
@@ -202,8 +257,11 @@ export class NetworkTap {
     if (bodies === undefined) return;
     const tapped = new TappedRequest(wallTime, timestamp, bodies.responseBody);
     this.requests.set(requestId, tapped);
+    const time = tapped.time(timestamp);
     const body = bodies.requestBody ? await this.requestBody(requestId, request) : undefined;
-    this.reader.receive({ kind: "request", requestId, time: tapped.time(timestamp), method, url, ...(body === undefined ? {} : { body }) });
+    const text = body instanceof LostBody ? undefined : body;
+    this.reader.receive({ kind: "request", requestId, time, method, url, ...(text === undefined ? {} : { body: text }) });
+    if (body instanceof LostBody) this.lose(requestId, time, "request", body);
   }
 
   /**
@@ -257,56 +315,89 @@ export class NetworkTap {
     this.reader.receive({ kind: "frame", requestId: socketId, time: clock.time(timestamp), data });
   }
 
-  /** Gives the response, and then the body so far, if the tap reads it. The tap ignores the body of an HTTP error. */
+  /**
+   * Gives the response event, and then the data of the response that came
+   * so far, or a `lost` event when the browser does not give the body. The
+   * tap ignores the body of an HTTP error.
+   */
   private async responseReceived(requestId: string, request: TappedRequest, time: string, params: JsonObject): Promise<void> {
     const response = params.object("response");
     const started = response === undefined ? undefined : NetworkTap.responseEvent(requestId, time, response);
     if (started === undefined) return;
     this.reader.receive(started);
     if (NetworkTap.isHttpError(started.status)) request.ignoreResponseBody();
-    if (request.readsResponseBody) this.giveData(requestId, request, time, await this.bodySoFar(requestId));
+    if (!request.readsResponseBody) return;
+    const body = await this.bodySoFar(requestId);
+    if (body instanceof LostBody) {
+      request.loseResponseBody();
+      this.lose(requestId, time, "response", body);
+    } else {
+      this.giveData(requestId, request, time, body);
+    }
   }
 
   /**
    * Asks the browser to stream the response body, and gives the data that
-   * came before. When the response is already complete, gives all of the body.
+   * came before. When the response is already complete, gives all of the
+   * body. Gives a lost body when the browser gives neither.
    */
-  private async bodySoFar(requestId: string): Promise<Uint8Array | undefined> {
-    try {
-      const result = JsonObject.from(await this.session.sendCommand("Network.streamResourceContent", { requestId }));
-      return NetworkTap.bytes(result?.string("bufferedData"), true);
-    } catch {
-      // Chromium does not stream a response that is already complete, for
-      // example a small JSON response. Then `Network.getResponseBody` gives
-      // all of the body.
-      return this.completeBody(requestId);
-    }
-  }
-
-  private async completeBody(requestId: string): Promise<Uint8Array | undefined> {
-    try {
-      const result = JsonObject.from(await this.session.sendCommand("Network.getResponseBody", { requestId }));
-      return NetworkTap.bytes(result?.string("body"), result?.field("base64Encoded") === true);
-    } catch (error) {
-      this.reportError(error);
-      return undefined;
-    }
+  private async bodySoFar(requestId: string): Promise<Uint8Array | undefined | LostBody> {
+    const stream = await this.command("Network.streamResourceContent", { requestId });
+    if (stream.ok) return NetworkTap.bytes(stream.result?.string("bufferedData"), true);
+    // Chromium does not stream a response that is already complete, for
+    // example a small JSON response. Then `Network.getResponseBody` gives all
+    // of the body.
+    return this.askForBody("Network.getResponseBody", requestId, "body");
   }
 
   /**
    * The body of a request, as text. When the event does not include the body,
-   * for example a Blob, the tap asks the browser for it.
+   * for example a Blob, the tap asks the browser for it. Gives a lost body
+   * when the browser does not give it.
    */
-  private async requestBody(requestId: string, request: JsonObject): Promise<string | undefined> {
+  private async requestBody(requestId: string, request: JsonObject): Promise<string | undefined | LostBody> {
     const body = request.string("postData");
     if (body !== undefined || request.field("hasPostData") !== true) return body;
+    const bytes = await this.askForBody("Network.getRequestPostData", requestId, "postData");
+    return bytes instanceof LostBody ? bytes : new TextDecoder().decode(bytes);
+  }
+
+  /**
+   * Asks the browser for a body with the command `method`. Gives the bytes in
+   * the field `field` of the result, or a lost body when the command fails,
+   * does not end in time, or gives no body.
+   */
+  private async askForBody(method: string, requestId: string, field: string): Promise<Uint8Array | LostBody> {
+    const asked = await this.command(method, { requestId });
+    if (!asked.ok) return new LostBody(asked.error);
+    const bytes = NetworkTap.bytes(asked.result?.string(field), asked.result?.field("base64Encoded") === true);
+    return bytes ?? new LostBody(new Error(`${method} gave no body.`));
+  }
+
+  /** Reports why the tap does not have a body, and gives the `lost` event in the place of that body. */
+  private lose(requestId: string, time: string, body: "request" | "response", lost: LostBody): void {
+    this.reportError(lost.error);
+    this.reader.receive({ kind: "lost", requestId, time, body });
+  }
+
+  /**
+   * Sends a CDP command, and waits for its result for `timeLimit` ms at most,
+   * so that a command with no end does not stop the queue. A result that
+   * comes later is ignored.
+   */
+  private async command(method: string, params?: object): Promise<CommandResult> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<CommandResult>((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, error: new Error(`${method} did not end in ${this.timeLimit} ms.`) }), this.timeLimit);
+    });
+    const sent = this.session.sendCommand(method, params).then(
+      (result: unknown): CommandResult => ({ ok: true, result: JsonObject.from(result) }),
+      (error: unknown): CommandResult => ({ ok: false, error }),
+    );
     try {
-      const result = JsonObject.from(await this.session.sendCommand("Network.getRequestPostData", { requestId }));
-      const bytes = NetworkTap.bytes(result?.string("postData"), result?.field("base64Encoded") === true);
-      return bytes === undefined ? undefined : new TextDecoder().decode(bytes);
-    } catch (error) {
-      this.reportError(error);
-      return undefined;
+      return await Promise.race([sent, late]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

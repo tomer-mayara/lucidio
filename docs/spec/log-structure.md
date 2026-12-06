@@ -112,7 +112,7 @@ The AI product answers. The time is when the first text of the answer came.
 
 The final response of a subagent is a response line in the thread of the subagent. The time is when the subagent ended. If the app did not see the end, the time is the end of the answer. The app asks the AI product for it when the answer of the turn ends. Thus its `seq` can be higher than the `seq` of later lines.
 
-When `complete` is `false`, an error line in the same conversation can say why, for example `user-stopped` or `network`. When the employee reloads or closes the page during an answer, there is no error line.
+When `complete` is `false`, an error line in the same conversation can say why, for example `user-stopped` or `network`. When the employee reloads or closes the page, or quits the app, during an answer, there is no error line. When the page crashes during an answer, a `capture-stopped` gap line comes after the response line.
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:05:14.270Z","seq":23,"product":"chatgpt","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"expenses.csv has 54 data rows. budget, final.xlsx has 12.","complete":true}
@@ -243,8 +243,8 @@ The app knows that it missed something. The page continued as usual, but the log
 | `unknown-request` | The page sent a request to an address of the AI product that the app does not know, and got a streamed answer. There is no prompt line and no response line for it. |
 | `unreadable-request` | The app knows the address, but the request does not have the expected form. For a prompt, there is no prompt line and no response line. For an upload, the body has no file name or size, and there is no file-upload line for the file. |
 | `unreadable-response` | The response does not have the expected form. For an answer, there is a prompt line, but no response line. This also occurs when ChatGPT hands the answer off to a WebSocket, and nothing that the app can read comes there in 60 seconds. If the answer comes later, the log also has its response line. When the app cannot read the start or the end of a subagent, the answer has its other lines as usual. For an upload, the response has no file ID or no upload address, and there is no file-upload line for the file. |
-| `capture-stopped` | The app stopped reading for a time, for example because the page crashed. Then it started to read again. Events in that time are not in the log. |
-| `not-available` | The AI product does not give the data to the browser, or the app could not ask for it. Example: ChatGPT does not give the task and the steps of a subagent. Each subagent has such a gap line in its thread. |
+| `capture-stopped` | The app stopped reading, for example because the page crashed or the app quit. After a crash, it loads the page again and starts to read again. Events in that time are not in the log. An answer that was open at the stop has a response line with the text so far, which is not complete. At quit, this gap line occurs only for an upload that had no claim yet: the line has the `fileId`, but the app does not know the file name. |
+| `not-available` | The AI product does not give the data to the browser, or the app could not ask for it or get it from the browser. Examples: ChatGPT does not give the task and the steps of a subagent, so each subagent has such a gap line in its thread. The browser did not give the body of a request in 5 seconds. |
 
 The first three reasons can occur after the AI product changes its site. Many such gap lines in a short time tell you that the app needs an update.
 
@@ -256,6 +256,12 @@ A claim of an upload whose body has no file name:
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:09:40.118Z","seq":35,"product":"chatgpt","user":"alex@example.com","type":"gap","reason":"unreadable-request","message":"The body has no file_name.","endpoint":"POST https://chatgpt.com/backend-api/files/upload_reservations/file-AbC123/claim_and_finish","fileId":"file-AbC123"}
+```
+
+The page crashed. The app loaded the page again, and the next lines show when it started to read again:
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:11:02.540Z","seq":48,"product":"chatgpt","user":"alex@example.com","type":"gap","reason":"capture-stopped","message":"The page crashed."}
 ```
 
 ## How to read a conversation

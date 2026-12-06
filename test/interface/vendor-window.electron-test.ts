@@ -37,6 +37,45 @@ test("the page cannot go back to the blank page that loads before the AI product
   assert.equal(harness.currentUrl(), harness.site.url.href);
 });
 
+test("loads an address of the AI product again: the blank page first, then the work before the AI product, then the address", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const otherPage = harness.site.page("/other?view=1");
+  const pagesBefore: string[] = [];
+
+  await harness.window.load(async () => {
+    pagesBefore.push(harness.currentUrl());
+  }, otherPage.href);
+
+  assert.deepEqual(pagesBefore, ["about:blank"]);
+  assert.equal(harness.currentUrl(), otherPage.href);
+  assert.equal(harness.window.webContents.navigationHistory.canGoBack(), false);
+});
+
+test("loads the start page again instead of an address that is not on the host of the AI product", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const otherPort = harness.site.page("/other");
+  otherPort.port = "1";
+  const loaded: string[] = [];
+
+  for (const address of [harness.signInPage.href, blockedPage, otherPort.href, "about:blank", "not an address"]) {
+    await harness.window.load(undefined, address);
+    loaded.push(harness.currentUrl());
+  }
+
+  assert.deepEqual(new Set(loaded), new Set([harness.site.url.href]));
+  assert.deepEqual(harness.opener.links, []);
+});
+
+test("tells when the window is closed", async (t) => {
+  const harness = await VendorWindowHarness.open(t);
+  const closed = [harness.window.isClosed];
+
+  await harness.window.close();
+
+  closed.push(harness.window.isClosed);
+  assert.deepEqual(closed, [false, true]);
+});
+
 test("refuses a permission request", async (t) => {
   const harness = await VendorWindowHarness.open(t);
 

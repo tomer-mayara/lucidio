@@ -12,9 +12,10 @@
  * request with the response with the 3xx status and `finished`. Then the
  * request to the new address starts, with the same request ID. The tap
  * gives no data of an HTTP error, a status from 400 to 599: the end of the
- * request comes after the response.
+ * request comes after the response. When the tap cannot get a body that the
+ * reader names, `lost` comes in the place of that body.
  */
-export type NetworkEvent = RequestSent | ResponseStarted | ResponseData | ResponseFinished | RequestFailed | FrameReceived;
+export type NetworkEvent = RequestSent | ResponseStarted | ResponseData | ResponseFinished | RequestFailed | BodyLost | FrameReceived;
 
 interface RequestEvent {
   /** The browser's ID of the request, or of the WebSocket for a frame. */
@@ -66,6 +67,18 @@ interface RequestFailed extends RequestEvent {
   readonly errorText: string;
 }
 
+/**
+ * The tap could not get a body that the reader names, because its CDP
+ * command failed or did not end in 5 seconds. For the request body, this
+ * event comes right after the request event, which then has no body. For the
+ * response body, it comes after the response event, and no data of the
+ * response comes. The end of the request comes as usual.
+ */
+interface BodyLost extends RequestEvent {
+  readonly kind: "lost";
+  readonly body: "request" | "response";
+}
+
 /** The page received a text frame on a WebSocket. `requestId` is the ID of the WebSocket. */
 export interface FrameReceived extends RequestEvent {
   readonly kind: "frame";
@@ -89,6 +102,12 @@ export interface ReadBodies {
    */
   readonly responseBody: boolean;
 }
+
+/**
+ * Why the capture stopped: the page crashed, the debugger detached,
+ * `Network.enable` failed or did not end in time, or the app quits.
+ */
+export type CaptureStop = "crash" | "detach" | "enable" | "quit";
 
 /** Reads the network events of the requests and the WebSockets that it names. */
 export interface NetworkReader {
@@ -114,4 +133,14 @@ export interface NetworkReader {
    * The events come in the order in which they occurred.
    */
   receive(event: NetworkEvent): void;
+
+  /**
+   * The capture stopped at `time`, in UTC, with milliseconds. No more events
+   * come for the requests and the WebSockets that are open now. The reader
+   * writes the lines that it holds, and then forgets the open requests and
+   * WebSockets. For each cause other than "quit", it then writes one
+   * `capture-stopped` gap line with this time (plan, rule 14). When the
+   * capture starts again, the events of new requests come as usual.
+   */
+  captureStopped(time: string, cause: CaptureStop): void;
 }

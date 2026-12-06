@@ -1,12 +1,16 @@
-import type { NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
+import type { CaptureStop, NetworkEvent, NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
+
+/** The body that a lost event names: the request body or the response body. */
+type LostBody = Extract<NetworkEvent, { kind: "lost" }>["body"];
 
 /**
  * Gives network events to a reader, as the network tap does, for requests to
  * one origin and for the frames of its WebSockets. `requestTo()` sends a
  * request to another origin, for example the PUT of an upload to a storage
- * host. Its clock starts at `start`, and goes forward 10 ms for each event.
- * `waitUntil()` lets time pass with no event. Each method returns the time
- * of its event.
+ * host. `captureStopped()` tells the reader that the capture stopped, as the
+ * shell does. Its clock starts at `start`, and goes forward 10 ms for each
+ * event. `waitUntil()` lets time pass with no event. Each method returns the
+ * time of its event.
  */
 export class NetworkEventFeed {
   private static readonly start = "2026-12-01T14:05:12.000Z";
@@ -67,6 +71,29 @@ export class NetworkEventFeed {
     const time = this.tick();
     this.reader.receive({ kind: "response", requestId, time, status, contentType: "" });
     this.reader.receive({ kind: "finished", requestId, time });
+    return time;
+  }
+
+  /**
+   * The tap could not get this body of the request, because its CDP command
+   * failed or did not end in 5 seconds. As from the tap, a lost request body
+   * comes right after the request event, which has no body. A lost response
+   * body comes after the response event, and no data comes.
+   */
+  lost(requestId: string, body: LostBody): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "lost", requestId, time, body });
+    return time;
+  }
+
+  /**
+   * The capture stopped for this cause, and the shell tells the reader. The
+   * shell gives the time of its own clock, because no browser event has it.
+   * Here the time comes from the clock of the feed.
+   */
+  captureStopped(cause: CaptureStop): string {
+    const time = this.tick();
+    this.reader.captureStopped(time, cause);
     return time;
   }
 

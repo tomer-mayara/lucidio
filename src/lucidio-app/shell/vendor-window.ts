@@ -67,6 +67,8 @@ export class VendorWindow {
   private readonly allowedHosts: ReadonlySet<string>;
   private readonly window: BaseWindow;
   private readonly view: WebContentsView;
+  /** The page of the view. A destroyed view has no page, so the window keeps it. */
+  private readonly contents: WebContents;
 
   constructor(private readonly options: VendorWindowOptions) {
     this.allowedHosts = new Set([options.product.host, ...options.signInHosts]);
@@ -80,6 +82,7 @@ export class VendorWindow {
       },
     });
     const contents = this.view.webContents;
+    this.contents = contents;
     contents.setWindowOpenHandler(({ url }) => {
       this.keepOut(url, "refused a new window for");
       return { action: "deny" };
@@ -109,23 +112,33 @@ export class VendorWindow {
 
   /** The page of the AI product. */
   get webContents(): WebContents {
-    return this.view.webContents;
+    return this.contents;
+  }
+
+  /** True when the window is closed. Then its page closes, or is closed. */
+  get isClosed(): boolean {
+    // Electron marks a window as destroyed before it emits "closed".
+    return this.window.isDestroyed();
   }
 
   /**
    * Loads an empty page, `about:blank`, waits for `beforeProduct`, and then
-   * loads the start page of the AI product. With the empty page, the page
-   * has a document, so `beforeProduct` can enable a debugger domain before
-   * the AI product loads. Then it clears the history, so that the page
-   * cannot go back to the empty page. Rejects when `beforeProduct` rejects,
-   * or when the start page does not load.
+   * loads the AI product. With the empty page, the page has a document, so
+   * `beforeProduct` can enable a debugger domain before the AI product
+   * loads. Then it clears the history, so that the page cannot go back to
+   * the empty page. Rejects when `beforeProduct` rejects, or when the AI
+   * product does not load.
+   *
+   * The page loads `address` if it is on the origin of the AI product, for
+   * example the address that the page had before a crash. Else, and when
+   * there is no address, it loads the start page.
    */
-  async load(beforeProduct?: () => Promise<void>): Promise<void> {
-    const contents = this.view.webContents;
+  async load(beforeProduct?: () => Promise<void>, address?: string): Promise<void> {
+    const { contents } = this;
     await contents.loadURL("about:blank");
     await beforeProduct?.();
     try {
-      await contents.loadURL(this.options.product.href);
+      await contents.loadURL(this.productAddress(address));
     } finally {
       if (!contents.isDestroyed()) contents.navigationHistory.clear();
     }
@@ -133,12 +146,18 @@ export class VendorWindow {
 
   /** Closes the window, and resolves when the page is gone. */
   async close(): Promise<void> {
-    const contents = this.view.webContents;
+    const { contents } = this;
     if (contents.isDestroyed()) return;
     const destroyed = once(contents, "destroyed");
     if (this.window.isDestroyed()) contents.close();
     else this.window.close();
     await destroyed;
+  }
+
+  /** The address if it is on the origin of the AI product, or else the start page. */
+  private productAddress(address: string | undefined): string {
+    const url = WebAddress.parse(address);
+    return url?.origin === this.options.product.origin ? url.href : this.options.product.href;
   }
 
   /** The storage of the page, which refuses all permissions except one. */

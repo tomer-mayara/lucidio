@@ -1,12 +1,12 @@
 import type { CaptureRecord, RecordBase, RecordSink, ThinkingKind } from "../../audit-log/capture-record.ts";
 import { EventStreamParser } from "../event-stream-parser.ts";
 import { JsonObject } from "../json-object.ts";
-import type { NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
+import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import type { ProductRequests } from "../product-request.ts";
 import { RequestFailure } from "../request-failure.ts";
 import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.ts";
 import { ConversationRequest } from "./chatgpt-conversation-request.ts";
-import { type Exchange, LinkedRequest, LineWriter, RequestGap, ResponseHead, UnknownRequest } from "./chatgpt-exchange.ts";
+import { type Exchange, LinkedRequest, LineWriter, RequestGap, ResponseHead, StopGap, UnknownRequest } from "./chatgpt-exchange.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
 import type { ScratchPadEntry } from "./chatgpt-scratch-pad.ts";
 import { SubagentLines, SubagentResponses } from "./chatgpt-subagents.ts";
@@ -16,11 +16,17 @@ import { ChatGptUploads } from "./chatgpt-uploads.ts";
  * `GET /backend-api/me`. The reader keeps only the email. A body with no
  * `email` field does not change the user. An empty email means that the
  * employee signed out. The reader does not read the body of an HTTP error.
+ * A body that the tap could not get gives a not-available gap line, and does
+ * not change the user (plan, rule 14).
  */
 class AccountExchange implements Exchange {
   private body = "";
 
-  constructor(private readonly lines: LineWriter) {}
+  constructor(
+    /** The method, the origin and the path of the request. */
+    private readonly endpoint: string,
+    private readonly lines: LineWriter,
+  ) {}
 
   data(_time: string, text: string): void {
     this.body += text;
@@ -36,6 +42,12 @@ class AccountExchange implements Exchange {
   failed(): void {}
 
   redirected(): void {}
+
+  responseLost(time: string): void {
+    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time), this.endpoint));
+  }
+
+  captureStopped(): void {}
 }
 
 /**
@@ -154,12 +166,15 @@ interface AnswerGap {
   readonly replacesResponse: boolean;
 }
 
+/** How an answer ended: complete, with no completion, or cut off because the capture stopped first. */
+type AnswerEnding = "complete" | "incomplete" | "cut-off";
+
 /**
  * `POST /backend-api/f/conversation`: the prompt, and its streamed answer.
  * The thread ID is the conversation ID of the request. A new conversation
  * gets its ID from the answer stream, so its prompt line waits until the ID
- * comes. If the request ends first, the thread ID is `new:` and the message
- * ID.
+ * comes. If the request ends or the capture stops first, the thread ID is
+ * `new:` and the message ID.
  *
  * When the prompt uses files, the attachment line comes right after the
  * prompt line. It has the time of the prompt line and the next seq, and it
@@ -195,18 +210,23 @@ interface AnswerGap {
  * for the thread ID. The reasons of the stream (see
  * `ChatGptAnswerStream.problem`) give the line at the time of their event.
  * The other reasons are a response that is not an event stream, an answer
- * that ends with no content (see `endAnswer()`), and a redirect. The gap
- * line takes the place of the response line, and also its seq, if the text
- * of the answer took one (see `addGap()`). Thus the reader loses no seq. A
- * topic that does not come also gives a gap line (see `topicLate()`), but
- * the answer keeps its response line.
+ * that ends with no content (see `endAnswer()`), and a redirect. A response
+ * body that the tap could not get gives a not-available gap line in the same
+ * way (see `responseLost()`). The gap line takes the place of the response
+ * line, and also its seq, if the text of the answer took one (see
+ * `addGap()`). Thus the reader loses no seq. A topic that does not come also
+ * gives a gap line (see `topicLate()`), but the answer keeps its response
+ * line.
+ *
+ * When the capture stops, an answer that has not ended is cut off, and the
+ * exchange writes the lines that wait (see `captureStopped()`).
  */
 class ConversationExchange implements Exchange {
-  /** The start of the thread ID of a new conversation whose request ended before the conversation ID came. */
+  /** The start of the thread ID of a new conversation whose conversation ID did not come. */
   private static readonly newThread = "new:";
   /** The messages of the gap lines of an answer that the reader cannot read, apart from the reasons of the stream. */
   private static readonly notEventStream = "The response is not an event stream.";
-  private static readonly noContent = "The answer stream has no answer message, no tool message and no subagent marker.";
+  private static readonly noContent = new RequestGap("unreadable-response", "The answer stream has no answer message, no tool message and no subagent marker.");
   private static readonly redirect = "The request got a redirect.";
   private static readonly lateTopic = new RequestGap(
     "unreadable-response",
@@ -222,7 +242,7 @@ class ConversationExchange implements Exchange {
   private handedOff = false;
   private answerStamp: RecordBase | undefined;
   /** How the answer ended. Undefined while the answer runs. */
-  private ending: "complete" | "incomplete" | undefined;
+  private ending: AnswerEnding | undefined;
   private responseWritten = false;
   /** True when the exchange wrote the user-stopped error line of its answer. */
   private stopWritten = false;
@@ -314,6 +334,32 @@ class ConversationExchange implements Exchange {
     this.end(time, false);
   }
 
+  /**
+   * The tap could not get the response body at `time`. The answer gets a
+   * not-available gap line with this time, in the place of the response
+   * line, if it has no gap line. Thus the end of the request gives no gap
+   * line for no content.
+   */
+  responseLost(time: string): void {
+    this.addGap(time, RequestGap.lostResponse);
+    this.writeLines();
+  }
+
+  /**
+   * The capture stopped at `time`, so no more events come for the answer.
+   * The exchange writes the lines that wait, in the thread `new:` and the
+   * message ID if the conversation ID did not come. An answer that has not
+   * ended is cut off: its response line has the text so far, and is not
+   * complete. If the answer has no text, its response line gets the time of
+   * the stop. A cut-off answer gets no gap line for no content, and the app
+   * requests no final response of a subagent.
+   */
+  captureStopped(time: string): void {
+    this.useNewThread();
+    this.close(time, "cut-off");
+    this.writeLines();
+  }
+
   /** The topic of the hand-off sent `done` at `time`. The answer ends here, if it did not end before. */
   topicDone(time: string): void {
     this.endAnswer(time, true);
@@ -342,10 +388,11 @@ class ConversationExchange implements Exchange {
    * complete, the exchange writes a user-stopped error line with this time.
    * It writes only one such line for its answer. The stop does not end the
    * answer, because the AI product can send more of the answer stream after
-   * the stop.
+   * the stop. A cut-off answer gets no such line, because the reader did not
+   * get the end of the answer.
    */
   stop(time: string): void {
-    if (this.ending === "complete" || this.stopWritten || this.thread === undefined) return;
+    if (this.ending === "complete" || this.ending === "cut-off" || this.stopWritten || this.thread === undefined) return;
     this.stopWritten = true;
     this.lines.write({ ...this.lines.stamp(time), type: "error", threadId: this.thread, category: "user-stopped", endpoint: this.request.endpoint });
   }
@@ -354,7 +401,7 @@ class ConversationExchange implements Exchange {
     const conversationId = this.stream.conversationId;
     if (this.thread === undefined && conversationId !== undefined) this.writePrompt(conversationId);
     const { problem } = this.stream;
-    if (problem !== undefined && this.ending === undefined) this.addGap(time, problem);
+    if (problem !== undefined && this.ending === undefined) this.addGap(time, new RequestGap("unreadable-response", problem));
     const topic = this.stream.handoffTopic;
     if (!this.handedOff && topic !== undefined) {
       this.handedOff = true;
@@ -375,9 +422,14 @@ class ConversationExchange implements Exchange {
    * request failed, the page aborted it, or a redirect ended it.
    */
   private end(time: string, endedNormally: boolean): void {
-    if (this.thread === undefined && this.request.messageId !== undefined) this.writePrompt(`${ConversationExchange.newThread}${this.request.messageId}`);
+    this.useNewThread();
     if (!this.handedOff) this.endAnswer(time, endedNormally);
     this.writeLines();
+  }
+
+  /** If the conversation ID did not come, the thread is `new:` and the message ID: writes the prompt line in that thread. */
+  private useNewThread(): void {
+    if (this.thread === undefined && this.request.messageId !== undefined) this.writePrompt(`${ConversationExchange.newThread}${this.request.messageId}`);
   }
 
   /**
@@ -385,36 +437,45 @@ class ConversationExchange implements Exchange {
    * complete when the stream has `message_stream_complete`. If not, the
    * answer ended with no completion. This occurs when the request ends with
    * no hand-off, when the answer gets finish_details of the type
-   * "interrupted", or when the topic of the hand-off sends `done`. If the
-   * answer has no text at that time, its response line gets the time of the
-   * end.
+   * "interrupted", or when the topic of the hand-off sends `done`.
    *
    * When the answer ended normally with no answer message, no tool message
    * and no subagent marker, it gets a gap line at the time of the end. A
    * stop, a failed request, an abort and a redirect do not give this gap
-   * line (`endedNormally` is false for the last three).
+   * line (`endedNormally` is false for the last three). Then the app
+   * requests the final response of each subagent that the stream started.
    */
   private endAnswer(time: string, endedNormally: boolean): void {
-    if (this.ending !== undefined) return;
-    this.ending = this.stream.complete ? "complete" : "incomplete";
-    this.thinking.update(time, true);
-    if (this.stream.answerText !== undefined) this.stampAnswer(time);
+    if (!this.close(time, this.stream.complete ? "complete" : "incomplete")) return;
     if (endedNormally && !this.stopWritten && !this.stream.hasContent) this.addGap(time, ConversationExchange.noContent);
     this.subagents.end(time, this.conversationId);
     this.writeLines();
   }
 
   /**
-   * The reader cannot read the answer, for the reason in `message`, from the
-   * event at `time`. The answer gets an unreadable-response gap line with
-   * the time of the event, if it has no gap line. The gap line takes the
-   * place of the response line. If the text of the answer took its seq
-   * already, the gap line takes that seq, so that no seq is lost.
+   * The answer ends at `time` in this way, if it did not end before. Each
+   * entry of the scratch pad takes its seq. If the answer has no text at
+   * that time, its response line gets the time of the end. Gives false when
+   * the answer ended before.
    */
-  private addGap(time: string, message: string): void {
+  private close(time: string, ending: AnswerEnding): boolean {
+    if (this.ending !== undefined) return false;
+    this.ending = ending;
+    this.thinking.update(time, true);
+    if (this.stream.answerText !== undefined) this.stampAnswer(time);
+    return true;
+  }
+
+  /**
+   * The reader cannot read the answer, from the event at `time`. The answer
+   * gets this gap line with the time of the event, if it has no gap line.
+   * The gap line takes the place of the response line. If the text of the
+   * answer took its seq already, the gap line takes that seq, so that no seq
+   * is lost.
+   */
+  private addGap(time: string, gap: RequestGap): void {
     if (this.gap !== undefined) return;
     const stamp = this.answerStamp === undefined ? this.lines.stamp(time) : { ...this.answerStamp, time };
-    const gap = new RequestGap("unreadable-response", message);
     this.gap = { line: (threadId) => gap.line(stamp, this.request.endpoint, { threadId }), replacesResponse: true };
   }
 
@@ -536,6 +597,18 @@ class AnswerTopics {
     }
   }
 
+  /**
+   * The capture stopped at `time`. Cuts off the answer of each topic (see
+   * `ConversationExchange.captureStopped()`), and forgets the topics. The
+   * reader checks the limit first, so that the gap line of each topic that
+   * is late comes before.
+   */
+  captureStopped(time: string): void {
+    for (const exchange of this.exchanges.values()) exchange.captureStopped(time);
+    this.exchanges.clear();
+    this.waiting.clear();
+  }
+
   /** Takes the text of a frame that the page received at `time`. Ignores a frame that is not a JSON array. */
   receive(time: string, frame: string): void {
     for (const value of JsonObject.parseArray(frame) ?? []) {
@@ -614,6 +687,10 @@ interface OpenRequest {
  * no body (see `UnknownRequest`). A redirect ends a request that the reader
  * reads, and is never an error. The request to the new address is a new
  * request.
+ *
+ * A body that the tap could not get gives a not-available gap line (plan,
+ * rule 14). When the capture stops, the reader writes the lines that it
+ * holds, and forgets the open requests (see `captureStopped()`).
  */
 export class ChatGptReader implements NetworkReader {
   /** The bodies that the reader reads of each request, apart from the upload requests. The stop request and the account request need only one body. */
@@ -622,6 +699,12 @@ export class ChatGptReader implements NetworkReader {
     stop: { requestBody: true, responseBody: false },
     account: { requestBody: false, responseBody: true },
     unknown: { requestBody: false, responseBody: false },
+  };
+  /** The capture-stopped gap line of each cause of a stop other than a quit. Its message names the cause. */
+  private static readonly stopGaps: Readonly<Record<Exclude<CaptureStop, "quit">, StopGap>> = {
+    crash: new StopGap("The page crashed."),
+    detach: new StopGap("The debugger of the page detached."),
+    enable: new StopGap("The command Network.enable failed or did not end in 5 seconds."),
   };
 
   private readonly conversationUrl: string;
@@ -634,6 +717,13 @@ export class ChatGptReader implements NetworkReader {
   private readonly lines: LineWriter;
   /** The requests that the reader reads and that have not ended, by the browser's request ID. */
   private readonly requests = new Map<string, OpenRequest>();
+  /**
+   * A request event with no body, of a request whose body the reader reads.
+   * When the tap could not get the body, the lost event comes right after
+   * the request event. Thus the request waits for the next event (see
+   * `release()`).
+   */
+  private held: RequestSent | undefined;
   private readonly topics = new AnswerTopics();
   private readonly answers = new LatestAnswers();
   private readonly uploads: ChatGptUploads;
@@ -676,10 +766,15 @@ export class ChatGptReader implements NetworkReader {
   }
 
   receive(event: NetworkEvent): void {
+    const lost = this.release(event);
     // The reader checks the time limit of the hand-off topics at each event, so the capture needs no timer.
     this.topics.checkLimit(event.time);
+    if (lost !== undefined) {
+      this.start(lost, event.time);
+      return;
+    }
     if (event.kind === "request") {
-      this.start(event);
+      this.request(event);
       return;
     }
     if (event.kind === "frame") {
@@ -702,15 +797,85 @@ export class ChatGptReader implements NetworkReader {
       case "failed":
         this.failed(event.requestId, request, event.time, RequestFailure.ofErrorText(event.errorText));
         return;
+      case "lost":
+        // A lost request body comes only right after its request event (see `release()`), so the reader ignores it here.
+        if (event.body === "response") request.exchange?.responseLost(event.time);
+        return;
     }
   }
 
-  /** Starts a request that the reader names. The tap gives no other request. */
-  private start(event: RequestSent): void {
+  /**
+   * The capture stopped at `time` (plan, rule 14). No more events come for
+   * the open requests and topics. The reader first starts the request that
+   * waits for the next event, and writes the gap line of each hand-off topic
+   * that is late. Then it cuts off each open answer, and writes the lines
+   * that it holds (see `ConversationExchange.captureStopped()` and
+   * `ChatGptUploads.captureStopped()`). It forgets the open requests, the
+   * topics and the uploads. Then, for each cause other than a quit, it
+   * writes a capture-stopped gap line with this time, with no thread. The
+   * reader keeps the user, and reads new requests as usual.
+   */
+  captureStopped(time: string, cause: CaptureStop): void {
+    this.release();
+    this.topics.checkLimit(time);
+    for (const { exchange } of this.requests.values()) exchange?.captureStopped(time);
+    this.requests.clear();
+    this.topics.captureStopped(time);
+    this.uploads.captureStopped();
+    if (cause !== "quit") this.lines.write(ChatGptReader.stopGaps[cause].line(this.lines.stamp(time)));
+  }
+
+  /**
+   * The browser sent a request. When the event has no body, but the reader
+   * reads the request body, the request waits for the next event (see
+   * `held`). Another request starts at once.
+   */
+  private request(event: RequestSent): void {
+    if (event.body === undefined && this.reads(event.method, event.url)?.requestBody === true) this.held = event;
+    else this.start(event);
+  }
+
+  /**
+   * Gives the request that waits for the next event (see `held`), if `event`
+   * is the lost event of its request body. Otherwise the request starts as
+   * usual, before `event` or before the stop. Then a conversation request
+   * gives the gap line of a request with no body, at the time of the
+   * request.
+   */
+  private release(event?: NetworkEvent): RequestSent | undefined {
+    const { held } = this;
+    this.held = undefined;
+    if (held === undefined) return undefined;
+    if (event?.kind === "lost" && event.body === "request" && event.requestId === held.requestId) return held;
+    this.start(held);
+    return undefined;
+  }
+
+  /**
+   * Starts a request that the reader names. The tap gives no other request.
+   * When the tap could not get the request body, `lost` is the time of the
+   * lost event (see `bodyLost()`).
+   */
+  private start(event: RequestSent, lost?: string): void {
     const kind = this.requestKind(event.method, event.url);
     if (kind === undefined) return;
     const endpoint = `${event.method} ${event.url}`;
-    this.requests.set(event.requestId, { endpoint, exchange: this.exchangeOf(kind, event, endpoint), errorLine: kind !== "unknown" });
+    const exchange = lost === undefined ? this.exchangeOf(kind, event, endpoint) : this.bodyLost(kind, event, endpoint, lost);
+    this.requests.set(event.requestId, { endpoint, exchange, errorLine: kind !== "unknown" });
+  }
+
+  /**
+   * The tap could not get the request body of the request `event`, at
+   * `time`. The request gives a not-available gap line with this time, its
+   * endpoint and the links that the reader knows. The gap line takes the
+   * place of the lines that need the body: for a conversation request, the
+   * prompt line and the response line. The reader reads no more of the
+   * request, but a failure of the request gives its error line.
+   */
+  private bodyLost(kind: RequestKind, event: RequestSent, endpoint: string, time: string): LinkedRequest {
+    const links = kind === "upload" ? this.uploads.requestLost(event) : {};
+    this.lines.write(RequestGap.lostRequest.line(this.lines.stamp(time), endpoint, links));
+    return new LinkedRequest(links);
   }
 
   /**
@@ -757,7 +922,7 @@ export class ChatGptReader implements NetworkReader {
       case "conversation":
         return this.conversation(event, endpoint);
       case "account":
-        return new AccountExchange(this.lines);
+        return new AccountExchange(endpoint, this.lines);
       case "stop":
         return this.stop(event);
       case "upload":
