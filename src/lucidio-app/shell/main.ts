@@ -75,7 +75,13 @@ app
       icon: appIcon.windowIcon(),
       log: settings.development ? (message) => console.error(message) : undefined,
     });
-    await vendorWindow.load(() => startCapture(vendorWindow));
+    if (settings.capture) {
+      await vendorWindow.load(() => startCapture(vendorWindow));
+    } else {
+      // Only in development (plan, rule 17). The page loads in the same way, with the empty page first.
+      console.warn("Lucidio does not capture, because LUCIDIO_CAPTURE is off. It writes no lines to the event log.");
+      await vendorWindow.load();
+    }
   })
   .catch((error: unknown) => {
     console.error("Lucidio could not open the AI product.", error);

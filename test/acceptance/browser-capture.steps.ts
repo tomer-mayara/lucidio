@@ -38,10 +38,16 @@ export class BrowserCaptureWorld extends World {
 
   /** Starts the AI product and the app. */
   async start(options?: TestSiteOptions): Promise<void> {
+    const site = await this.startSite(options);
+    this.app = await LucidioAppDriver.start(site.url);
+  }
+
+  /** Starts the AI product, with the answers and the uploads that the steps before set. */
+  async startSite(options?: TestSiteOptions): Promise<TestSite> {
     this.site = await TestSite.start(options);
     this.site.sendAnswers(this.delivery);
     this.site.uploadFiles(this.uploadFlow);
-    this.app = await LucidioAppDriver.start(this.site.url);
+    return this.site;
   }
 
   /** Sets how the AI product sends its answers, also when it has not started yet. */

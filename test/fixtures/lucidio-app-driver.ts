@@ -5,16 +5,28 @@ import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
 import { EventLogFile } from "./event-log-file.ts";
 
+/** How the driver starts the app. A restart uses the same options. */
+export interface AppOptions {
+  /** False to start the app with the capture off, with `LUCIDIO_CAPTURE=off`. The default is true. */
+  readonly capture?: boolean;
+}
+
 /**
  * Starts the built Lucidio app with Playwright and acts as the employee. Each
  * driver gets a new data folder, with the event log of the app in it. A
- * restart keeps the folder, and close() deletes it.
+ * restart and a quit keep the folder, and close() deletes it.
  */
 export class LucidioAppDriver {
   /** The folder of package.json. Electron reads the name, the version and the main file of the app there. */
   private static readonly appFolder = fileURLToPath(new URL("../../../", import.meta.url));
   /** Shorter than the step timeout, so that a failed start shows the log of the app. */
   private static readonly startTimeout = 30_000;
+  /**
+   * The variables of the person who runs the tests that the app does not get.
+   * Thus the app uses the default file of the event log, and captures unless
+   * the options turn the capture off.
+   */
+  private static readonly droppedVariables: ReadonlySet<string> = new Set(["LUCIDIO_EVENT_LOG", "LUCIDIO_CAPTURE"]);
 
   /** The event log that the app writes. */
   readonly eventLog: EventLogFile;
@@ -23,16 +35,17 @@ export class LucidioAppDriver {
     private application: ElectronApplication,
     private readonly productUrl: URL,
     private readonly dataFolder: string,
+    private readonly options: AppOptions,
   ) {
     this.eventLog = new EventLogFile(LucidioAppDriver.eventLogPath(dataFolder));
   }
 
   /** Starts the app with the AI product at `productUrl`, and a new data folder. */
-  static async start(productUrl: URL): Promise<LucidioAppDriver> {
+  static async start(productUrl: URL, options: AppOptions = {}): Promise<LucidioAppDriver> {
     const dataFolder = await mkdtemp(join(tmpdir(), "lucidio-app-test-"));
     try {
-      const application = await LucidioAppDriver.launch(productUrl, dataFolder);
-      return new LucidioAppDriver(application, productUrl, dataFolder);
+      const application = await LucidioAppDriver.launch(productUrl, dataFolder, options);
+      return new LucidioAppDriver(application, productUrl, dataFolder, options);
     } catch (error) {
       await rm(dataFolder, { recursive: true, force: true });
       throw error;
@@ -65,27 +78,33 @@ export class LucidioAppDriver {
    * does not write the cookies that are still in memory.
    */
   async restart(): Promise<void> {
-    await this.application.close();
-    this.application = await LucidioAppDriver.launch(this.productUrl, this.dataFolder);
+    await this.quit();
+    this.application = await LucidioAppDriver.launch(this.productUrl, this.dataFolder, this.options);
   }
 
-  /** Quits the app, and deletes its data folder. */
+  /** Quits the app with a clean quit, as restart() does, and keeps its data folder, so that a step can read the files of the app. */
+  async quit(): Promise<void> {
+    await this.application.close();
+  }
+
+  /** Quits the app, if it still runs, and deletes its data folder. */
   async close(): Promise<void> {
     try {
-      await this.application.close();
+      await this.quit();
     } finally {
       await rm(this.dataFolder, { recursive: true, force: true });
     }
   }
 
   /** Starts the app. Quits it again if it does not use `dataFolder`. */
-  private static async launch(productUrl: URL, dataFolder: string): Promise<ElectronApplication> {
+  private static async launch(productUrl: URL, dataFolder: string, options: AppOptions): Promise<ElectronApplication> {
     const application = await _electron.launch({
       args: [LucidioAppDriver.appFolder],
       env: {
         ...LucidioAppDriver.inheritedEnvironment(),
         LUCIDIO_PRODUCT_URL: productUrl.href,
         LUCIDIO_DATA_DIR: dataFolder,
+        ...(options.capture === false ? { LUCIDIO_CAPTURE: "off" } : {}),
       },
       timeout: LucidioAppDriver.startTimeout,
     });
@@ -111,11 +130,11 @@ export class LucidioAppDriver {
     return join(dataFolder, "event-log.jsonl");
   }
 
-  /** The environment of the test, with no LUCIDIO_EVENT_LOG, so that the app uses the default file. */
+  /** The environment of the test, with no variable of `droppedVariables`. */
   private static inheritedEnvironment(): Record<string, string> {
     const environment: Record<string, string> = {};
     for (const [name, value] of Object.entries(process.env)) {
-      if (value !== undefined && name !== "LUCIDIO_EVENT_LOG") environment[name] = value;
+      if (value !== undefined && !LucidioAppDriver.droppedVariables.has(name)) environment[name] = value;
     }
     return environment;
   }
