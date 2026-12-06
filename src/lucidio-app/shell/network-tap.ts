@@ -519,8 +519,11 @@ export class NetworkTap {
    * `Network.webSocketCreated` for a WebSocket that is already open, but the
    * browser gives its frames with the same ID. A WebSocket that closes while
    * the domain is off gives no `Network.webSocketClosed`. Its ID stays until
-   * the next crash or quit, and the browser does not use it again. At a
-   * crash, the page loses its WebSockets.
+   * a later stop for a crash, or the quit. A crash while the capture is
+   * stopped, for example after a detach, gives no second stop, so the IDs of
+   * the page that crashed also stay. Both do no harm: the browser does not
+   * use an ID again, and `Network.webSocketCreated` forgets an ID first. At
+   * a crash stop, the page loses its WebSockets.
    */
   private static keepsSockets(cause: CaptureStop): boolean {
     return cause === "detach" || cause === "enable";

@@ -806,7 +806,10 @@ export class ChatGptReader implements NetworkReader {
 
   /**
    * The capture stopped at `time` (plan, rule 14). No more events come for
-   * the open requests and topics. The reader first starts the request that
+   * the open requests. After a detach or a failed `Network.enable`, frames
+   * can come again on a WebSocket that the page kept open: the reader
+   * ignores the later messages of the topics that it forgets here, and reads
+   * the topic of each new hand-off. The reader first starts the request that
    * waits for the next event, and writes the gap line of each hand-off topic
    * that is late. Then it cuts off each open answer, and writes the lines
    * that it holds (see `ConversationExchange.captureStopped()` and

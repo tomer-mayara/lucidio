@@ -733,6 +733,8 @@ test("forgets the open requests at a stop: gives no more events of them, and rea
 
 test("keeps reading a WebSocket at a stop for a detach or a failed Network.enable, because the page keeps it open", async (t) => {
   const harness = await NetworkTapHarness.open(t);
+  // The account request of the page load ends first, so that only the frames come after the stops.
+  await harness.reader.waitForEnd(account);
   const texts = ['[{"type":"message","topic_id":"first"}]', '[{"type":"message","topic_id":"after-detach"}]', '[{"type":"message","topic_id":"after-enable"}]'];
   await harness.site.sendFramesToPage([texts[0] ?? ""]);
   await harness.reader.waitForFrames(1);
@@ -756,6 +758,8 @@ test("keeps reading a WebSocket at a stop for a detach or a failed Network.enabl
 
 test("forgets the WebSockets at a crash stop, because the page loses them", async (t) => {
   const harness = await NetworkTapHarness.open(t);
+  // The account request of the page load ends first, so that the account request after the stop is the second one.
+  await harness.reader.waitForEnd(account);
   const [first, after] = ['[{"type":"message","topic_id":"first"}]', '[{"type":"message","topic_id":"after-crash"}]'];
   await harness.site.sendFramesToPage([first]);
   await harness.reader.waitForFrames(1);
