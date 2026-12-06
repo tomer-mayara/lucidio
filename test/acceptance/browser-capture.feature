@@ -123,6 +123,7 @@ Feature: Browser capture in the Lucidio app
     Then the event log has one file-upload line with the name "expenses.csv", the size 2048 and the media type "text/csv"
     And the file-upload line has the file ID that the AI product gave to the file
     And no line has the content of the file
+    And no line has the upload address of the file or its signed query
     And the event log has no prompt line
 
     Examples:
