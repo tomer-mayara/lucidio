@@ -235,13 +235,14 @@ The app knows that it missed something. The page continued as usual, but the log
 | `message` | string | Always | What the app could not read, and why, for people. It names field names and URL paths. It never contains a prompt, an answer or another value from the traffic. |
 | `threadId` | string | When known | The conversation. |
 | `endpoint` | string | When there is a request | The method, the origin and the path of the request. It has no query string. |
+| `fileId` | string | For an upload request, when the app knows the file | The AI product's ID of the file. The attachment line of the file has the same ID. |
 | `parentThreadId` | string | Only in the thread of a subagent | The conversation of the turn that started the subagent. The `threadId` is then the thread of the subagent. |
 
 | `reason` | Meaning |
 |---|---|
 | `unknown-request` | The page sent a request to an address of the AI product that the app does not know, and got a streamed answer. There is no prompt line and no response line for it. |
-| `unreadable-request` | The app knows the address, but the request does not have the expected form. There is no prompt line and no response line for it. |
-| `unreadable-response` | The app read the prompt, but the answer does not have the expected form. There is a prompt line, but no response line. |
+| `unreadable-request` | The app knows the address, but the request does not have the expected form. For a prompt, there is no prompt line and no response line. For an upload, the body has no file name or size, and there is no file-upload line for the file. |
+| `unreadable-response` | The response does not have the expected form. For an answer, there is a prompt line, but no response line. This also occurs when ChatGPT hands the answer off to a WebSocket, and nothing comes there in 60 seconds. If the answer comes later, the log also has its response line. For an upload, the response has no file ID or no upload address, and there is no file-upload line for the file. |
 | `capture-stopped` | The app stopped reading for a time, for example because the page crashed. Then it started to read again. Events in that time are not in the log. |
 | `not-available` | The AI product does not give the data to the browser, or the app could not ask for it. Example: ChatGPT does not give the task and the steps of a subagent. Each subagent has such a gap line in its thread. |
 
@@ -249,6 +250,12 @@ The first three reasons can occur after the AI product changes its site. Many su
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:09:15.402Z","seq":33,"product":"chatgpt","user":"alex@example.com","type":"gap","reason":"unreadable-request","message":"The body has no messages[0].content.parts.","threadId":"11111111-1111-4111-8111-111111111111","endpoint":"POST https://chatgpt.com/backend-api/f/conversation"}
+```
+
+A claim of an upload whose body has no file name:
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:09:40.118Z","seq":35,"product":"chatgpt","user":"alex@example.com","type":"gap","reason":"unreadable-request","message":"The body has no file_name.","endpoint":"POST https://chatgpt.com/backend-api/files/upload_reservations/file-AbC123/claim_and_finish","fileId":"file-AbC123"}
 ```
 
 ## How to read a conversation

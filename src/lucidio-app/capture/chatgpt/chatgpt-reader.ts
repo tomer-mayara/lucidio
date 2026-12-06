@@ -5,7 +5,8 @@ import type { NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../ne
 import type { ProductRequests } from "../product-request.ts";
 import { RequestFailure } from "../request-failure.ts";
 import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.ts";
-import { type Exchange, LinkedRequest, LineWriter } from "./chatgpt-exchange.ts";
+import { ConversationRequest } from "./chatgpt-conversation-request.ts";
+import { type Exchange, LinkedRequest, LineWriter, RequestGap, ResponseHead, UnknownRequest } from "./chatgpt-exchange.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
 import type { ScratchPadEntry } from "./chatgpt-scratch-pad.ts";
 import { SubagentLines, SubagentResponses } from "./chatgpt-subagents.ts";
@@ -25,76 +26,16 @@ class AccountExchange implements Exchange {
     this.body += text;
   }
 
+  response(): void {}
+
   finished(): void {
     const email = JsonObject.parse(this.body)?.string("email");
     if (email !== undefined) this.lines.setUser(email);
   }
 
   failed(): void {}
-}
 
-/** One file of an attachment line. */
-type AttachedFile = Extract<CaptureRecord, { type: "attachment" }>["files"][number];
-
-/** The fields of the attachment line of a prompt. */
-interface Attachment {
-  /** The message ID of the prompt. */
-  readonly messageId: string;
-  readonly files: readonly [AttachedFile, ...AttachedFile[]];
-}
-
-/** The fields of a conversation request that the lines use. */
-class ConversationRequest {
-  private constructor(
-    /** The method, the origin and the path of the request. */
-    readonly endpoint: string,
-    readonly conversationId: string | undefined,
-    readonly messageId: string | undefined,
-    readonly model: string | undefined,
-    readonly text: string | undefined,
-    /** The fields of the attachment line, when the prompt has one. */
-    readonly attachment: Attachment | undefined,
-  ) {}
-
-  /**
-   * Reads the JSON body. The prompt is in `messages[0].content.parts[0]`. A
-   * new answer to the same prompt has no message. Gives undefined when the
-   * body does not have this form, or names neither a conversation nor a
-   * message.
-   */
-  static from(request: RequestSent): ConversationRequest | undefined {
-    const body = request.body === undefined ? undefined : JsonObject.parse(request.body);
-    const messages = body?.array("messages");
-    if (body === undefined || messages === undefined) return undefined;
-    const message = JsonObject.from(messages[0]);
-    const parts = message?.object("content")?.array("parts");
-    if (messages.length > 0 && parts === undefined) return undefined;
-    const conversationId = body.text("conversation_id");
-    const messageId = message?.text("id");
-    if (conversationId === undefined && messageId === undefined) return undefined;
-    const prompt = parts?.[0];
-    const text = typeof prompt === "string" ? prompt : undefined;
-    const attachment = ConversationRequest.attachmentOf(messageId, message);
-    return new ConversationRequest(`${request.method} ${request.url}`, conversationId, messageId, body.text("model"), text, attachment);
-  }
-
-  /**
-   * The attachment line of the prompt: the files in
-   * `messages[0].metadata.attachments`, in their order, each with its `name`,
-   * and with its `id` as the file ID when it is a text. A file with no name
-   * is left out. Undefined when the prompt has no message ID, or no file is
-   * left.
-   */
-  private static attachmentOf(messageId: string | undefined, message: JsonObject | undefined): Attachment | undefined {
-    const files = (message?.object("metadata")?.array("attachments") ?? []).flatMap((item) => {
-      const file = JsonObject.from(item);
-      const name = file?.text("name");
-      const fileId = file?.text("id");
-      return name === undefined ? [] : [{ name, ...(fileId === undefined ? {} : { fileId }) }];
-    });
-    const [first, ...others] = files;
-    return messageId === undefined || first === undefined ? undefined : { messageId, files: [first, ...others] };
-  }
+  redirected(): void {}
 }
 
 /**
@@ -205,6 +146,14 @@ class ThinkingLines {
   }
 }
 
+/** The gap line of an answer. */
+interface AnswerGap {
+  /** Gives the gap line in a thread. */
+  readonly line: (threadId: string) => CaptureRecord;
+  /** True when the gap line takes the place of the response line. The gap line of a late topic does not. */
+  readonly replacesResponse: boolean;
+}
+
 /**
  * `POST /backend-api/f/conversation`: the prompt, and its streamed answer.
  * The thread ID is the conversation ID of the request. A new conversation
@@ -234,10 +183,29 @@ class ThinkingLines {
  * The exchange stays the latest answer of its thread until a new answer of
  * the thread replaces it. Thus a stop request finds it, also after the
  * request ends.
+ *
+ * An answer that the reader cannot read gives an unreadable-response gap
+ * line (plan, rule 13). The answer has at most one gap line, and it waits
+ * for the thread ID. The reasons of the stream (see
+ * `ChatGptAnswerStream.problem`) give the line at the time of their event.
+ * The other reasons are a response that is not an event stream, an answer
+ * that ends with no content (see `endAnswer()`), and a redirect. The gap
+ * line takes the place of the response line, and also its seq, if the text
+ * of the answer took one (see `addGap()`). Thus the reader loses no seq. A
+ * topic that does not come also gives a gap line (see `topicLate()`), but
+ * the answer keeps its response line.
  */
 class ConversationExchange implements Exchange {
   /** The start of the thread ID of a new conversation whose request ended before the conversation ID came. */
   private static readonly newThread = "new:";
+  /** The messages of the gap lines of an answer that the reader cannot read, apart from the reasons of the stream. */
+  private static readonly notEventStream = "The response is not an event stream.";
+  private static readonly noContent = "The answer stream has no answer message, no tool message and no subagent marker.";
+  private static readonly redirect = "The request got a redirect.";
+  private static readonly lateTopic = new RequestGap(
+    "unreadable-response",
+    "No stream item and no done came on the WebSocket topic of the stream_handoff in 60 seconds.",
+  );
 
   private readonly parser = new EventStreamParser();
   private readonly stream = new ChatGptAnswerStream();
@@ -252,6 +220,9 @@ class ConversationExchange implements Exchange {
   private responseWritten = false;
   /** True when the exchange wrote the user-stopped error line of its answer. */
   private stopWritten = false;
+  /** The gap line of the answer, when it has one. */
+  private gap: AnswerGap | undefined;
+  private gapWritten = false;
   private readonly tools: ToolLines;
   private readonly thinking: ThinkingLines;
   private readonly subagents: SubagentLines;
@@ -287,8 +258,8 @@ class ConversationExchange implements Exchange {
   }
 
   data(time: string, text: string): void {
-    for (const data of this.parser.push(text)) {
-      this.stream.apply(data);
+    for (const event of this.parser.push(text)) {
+      this.stream.apply(event);
       this.update(time);
     }
   }
@@ -303,17 +274,49 @@ class ConversationExchange implements Exchange {
     this.data(time, text);
   }
 
+  /** A response with a status from 200 to 299 that is not an event stream gives the gap line at the time of the response. */
+  response(time: string, head: ResponseHead): void {
+    if (!head.succeeded || head.isEventStream) return;
+    this.stream.cannotRead(ConversationExchange.notEventStream);
+    this.update(time);
+  }
+
   finished(time: string): void {
-    this.end(time);
+    this.end(time, true);
   }
 
   failed(time: string): void {
-    this.end(time);
+    this.end(time, false);
+  }
+
+  /** A redirect ends the request with no answer. It gives the gap line at the time of the redirect. */
+  redirected(time: string): void {
+    this.stream.cannotRead(ConversationExchange.redirect);
+    this.update(time);
+    this.end(time, false);
   }
 
   /** The topic of the hand-off sent `done` at `time`. The answer ends here, if it did not end before. */
   topicDone(time: string): void {
-    this.endAnswer(time);
+    this.endAnswer(time, true);
+  }
+
+  /**
+   * No stream item and no `done` came on the topic of the hand-off at
+   * `handoff` in 60 seconds. The answer gets a gap line with the time of the
+   * hand-off, if it has no gap line and has not ended. A stop is not a gap:
+   * after a stop, the page unsubscribes from the topic, and the user-stopped
+   * error line tells why the answer is missing. The line takes its seq when
+   * it is written. It does not take the place of the response line, because
+   * the exchange still reads the topic if it comes later. If the topic then
+   * comes in a form that the reader cannot read, the answer keeps this one
+   * gap line, and its response line has the text so far.
+   */
+  topicLate(handoff: string): void {
+    if (this.gap !== undefined || this.ending !== undefined || this.stopWritten) return;
+    const line = (threadId: string) => ConversationExchange.lateTopic.line(this.lines.stamp(handoff), this.request.endpoint, { threadId });
+    this.gap = { line, replacesResponse: false };
+    this.writeLines();
   }
 
   /**
@@ -332,24 +335,30 @@ class ConversationExchange implements Exchange {
   private update(time: string): void {
     const conversationId = this.stream.conversationId;
     if (this.thread === undefined && conversationId !== undefined) this.writePrompt(conversationId);
+    const { problem } = this.stream;
+    if (problem !== undefined && this.ending === undefined) this.addGap(time, problem);
     const topic = this.stream.handoffTopic;
     if (!this.handedOff && topic !== undefined) {
       this.handedOff = true;
-      this.topics.add(topic, this);
+      this.topics.add(topic, this, time);
     }
     this.thinking.update(time, this.ending !== undefined);
     this.tools.stamp(time);
     this.subagents.stamp(time);
     const text = this.stream.answerText;
-    if (this.answerStamp === undefined && text !== undefined && text !== "") this.answerStamp = this.lines.stamp(time);
-    if (this.stream.complete || this.stream.interrupted) this.endAnswer(time);
+    if (text !== undefined && text !== "") this.stampAnswer(time);
+    if (this.stream.complete || this.stream.interrupted) this.endAnswer(time, true);
     this.writeLines();
   }
 
-  /** The request ended at `time`. After a hand-off, this does not end the answer: it continues on the topic. */
-  private end(time: string): void {
+  /**
+   * The request ended at `time`. After a hand-off, this does not end the
+   * answer: it continues on the topic. `endedNormally` is false when the
+   * request failed, the page aborted it, or a redirect ended it.
+   */
+  private end(time: string, endedNormally: boolean): void {
     if (this.thread === undefined && this.request.messageId !== undefined) this.writePrompt(`${ConversationExchange.newThread}${this.request.messageId}`);
-    if (!this.handedOff) this.endAnswer(time);
+    if (!this.handedOff) this.endAnswer(time, endedNormally);
     this.writeLines();
   }
 
@@ -361,14 +370,39 @@ class ConversationExchange implements Exchange {
    * "interrupted", or when the topic of the hand-off sends `done`. If the
    * answer has no text at that time, its response line gets the time of the
    * end.
+   *
+   * When the answer ended normally with no answer message, no tool message
+   * and no subagent marker, it gets a gap line at the time of the end. A
+   * stop, a failed request, an abort and a redirect do not give this gap
+   * line (`endedNormally` is false for the last three).
    */
-  private endAnswer(time: string): void {
+  private endAnswer(time: string, endedNormally: boolean): void {
     if (this.ending !== undefined) return;
     this.ending = this.stream.complete ? "complete" : "incomplete";
     this.thinking.update(time, true);
-    if (this.answerStamp === undefined && this.stream.answerText !== undefined) this.answerStamp = this.lines.stamp(time);
+    if (this.stream.answerText !== undefined) this.stampAnswer(time);
+    if (endedNormally && !this.stopWritten && !this.stream.hasContent) this.addGap(time, ConversationExchange.noContent);
     this.subagents.end(time, this.conversationId);
     this.writeLines();
+  }
+
+  /**
+   * The reader cannot read the answer, for the reason in `message`, from the
+   * event at `time`. The answer gets an unreadable-response gap line with
+   * the time of the event, if it has no gap line. The gap line takes the
+   * place of the response line. If the text of the answer took its seq
+   * already, the gap line takes that seq, so that no seq is lost.
+   */
+  private addGap(time: string, message: string): void {
+    if (this.gap !== undefined) return;
+    const stamp = this.answerStamp === undefined ? this.lines.stamp(time) : { ...this.answerStamp, time };
+    const gap = new RequestGap("unreadable-response", message);
+    this.gap = { line: (threadId) => gap.line(stamp, this.request.endpoint, { threadId }), replacesResponse: true };
+  }
+
+  /** The response line takes its seq at `time`, if it has none, and if no gap line takes its place. */
+  private stampAnswer(time: string): void {
+    if (this.answerStamp === undefined && this.gap?.replacesResponse !== true) this.answerStamp = this.lines.stamp(time);
   }
 
   /** Writes the prompt line and the attachment line, when the thread ID is known. From then on, the exchange is the latest answer of the thread. */
@@ -391,9 +425,10 @@ class ConversationExchange implements Exchange {
 
   /**
    * Writes the lines that are ready, when the thread ID is known: the
-   * thinking lines, the tool lines, and then the response line, once, when
-   * the answer has ended. The text of the response line has ChatGPT's
-   * markers in a readable form.
+   * thinking lines, the tool lines, the gap line, and then the response line,
+   * once, when the answer has ended. The text of the response line has
+   * ChatGPT's markers in a readable form. When the gap line takes the place
+   * of the response line, the answer has no response line.
    */
   private writeLines(): void {
     const { threadId } = this;
@@ -401,8 +436,12 @@ class ConversationExchange implements Exchange {
     this.thinking.write(threadId);
     this.tools.write(threadId, this.ending !== undefined);
     this.subagents.write(threadId);
+    if (this.gap !== undefined && !this.gapWritten) {
+      this.gapWritten = true;
+      this.lines.write(this.gap.line(threadId));
+    }
     const text = this.stream.answerText;
-    if (this.responseWritten || this.ending === undefined || text === undefined || this.answerStamp === undefined) return;
+    if (this.responseWritten || this.ending === undefined || text === undefined || this.answerStamp === undefined || this.gap?.replacesResponse === true) return;
     this.responseWritten = true;
     const complete = this.ending === "complete";
     this.lines.write({ ...this.answerStamp, type: "response", threadId, text: ChatGptMarkers.readable(text), complete });
@@ -439,13 +478,43 @@ class LatestAnswers {
  * has the messages that came before the subscription, in its `catchups`. The
  * topics ignore the other messages, for example heartbeats, presence replies
  * and the messages of other topics.
+ *
+ * A stream item or `done` must come on a topic in 60 seconds after its
+ * hand-off (plan, rule 13). The topics check this limit at each event that
+ * the reader gets (see `checkLimit()`), so the capture needs no timer.
  */
 class AnswerTopics {
-  private readonly exchanges = new Map<string, ConversationExchange>();
+  /** The time in which a stream item or `done` must come on a topic after its hand-off, in ms. */
+  private static readonly limit = 60_000;
 
-  /** The answer of the exchange continues on the topic. The topic stays until its `done` message, also after the request ends. */
-  add(topic: string, exchange: ConversationExchange): void {
+  private readonly exchanges = new Map<string, ConversationExchange>();
+  /** The time of the hand-off of each topic on which no stream item and no `done` came yet. */
+  private readonly waiting = new Map<string, string>();
+
+  /**
+   * The answer of the exchange continues on the topic, after the hand-off at
+   * `time`. The topic stays until its `done` message, also after the request
+   * ends.
+   */
+  add(topic: string, exchange: ConversationExchange, time: string): void {
     this.exchanges.set(topic, exchange);
+    this.waiting.set(topic, time);
+  }
+
+  /**
+   * An event came at `time`. When no stream item and no `done` came on a
+   * topic in more than 60 seconds after its hand-off, the exchange of the
+   * topic gets its gap line. The topic stays, so the exchange still reads it
+   * if it comes later.
+   */
+  checkLimit(time: string): void {
+    const now = Date.parse(time);
+    for (const [topic, handoff] of this.waiting) {
+      const late = now - Date.parse(handoff) > AnswerTopics.limit;
+      if (!late) continue;
+      this.waiting.delete(topic);
+      this.exchanges.get(topic)?.topicLate(handoff);
+    }
   }
 
   /** Takes the text of a frame that the page received at `time`. Ignores a frame that is not a JSON array. */
@@ -468,12 +537,14 @@ class AnswerTopics {
     if (message?.string("type") !== "message" || topic === undefined || exchange === undefined || item === undefined) return;
     switch (item.string("type")) {
       case "stream-item": {
+        this.waiting.delete(topic);
         const id = item.string("stream_item_id");
         const text = item.string("encoded_item");
         if (id !== undefined && text !== undefined) exchange.streamItem(time, id, text);
         return;
       }
       case "done":
+        this.waiting.delete(topic);
         this.exchanges.delete(topic);
         exchange.topicDone(time);
         return;
@@ -481,8 +552,15 @@ class AnswerTopics {
   }
 }
 
-/** A request of the AI product that the reader reads. */
-type RequestKind = "conversation" | "stop" | "account";
+/**
+ * A request of the AI product that the reader reads. An unknown request is
+ * another POST to the origin of the AI product: the reader names it only to
+ * find an answer at an unknown address (plan, rule 13).
+ */
+type RequestKind = "conversation" | "stop" | "account" | "upload" | "unknown";
+
+/** A response event of the network tap. */
+type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
 
 /** A request that the reader reads, from the request to its end. */
 interface OpenRequest {
@@ -490,6 +568,8 @@ interface OpenRequest {
   readonly endpoint: string;
   /** The exchange that reads the rest of the request, if any. */
   readonly exchange: Exchange | undefined;
+  /** False for an unknown request, which never gives an error line. */
+  readonly errorLine: boolean;
 }
 
 /**
@@ -505,18 +585,29 @@ interface OpenRequest {
  * gives it. A failed request gives an error line (see `RequestFailure`). The
  * reader also sends its own requests for the final responses of the
  * subagents (see `SubagentResponses`).
+ *
+ * The reader writes a gap line for a request or an answer that it cannot
+ * read (plan, rule 13). To find an answer at an address that it does not
+ * know, it also names each other POST to the origin of the AI product, with
+ * no body (see `UnknownRequest`). A redirect ends a request that the reader
+ * reads, and is never an error. The request to the new address is a new
+ * request.
  */
 export class ChatGptReader implements NetworkReader {
-  /** The bodies that the reader reads of each request. The stop request and the account request need only one body. */
-  private static readonly bodies: Readonly<Record<RequestKind, ReadBodies>> = {
+  /** The bodies that the reader reads of each request, apart from the upload requests. The stop request and the account request need only one body. */
+  private static readonly bodies: Readonly<Record<Exclude<RequestKind, "upload">, ReadBodies>> = {
     conversation: { requestBody: true, responseBody: true },
     stop: { requestBody: true, responseBody: false },
     account: { requestBody: false, responseBody: true },
+    unknown: { requestBody: false, responseBody: false },
   };
 
   private readonly conversationUrl: string;
   private readonly stopUrl: string;
   private readonly accountUrl: string;
+  /** A POST that streams, but is not a prompt. The reader does not name it as an unknown request. */
+  private readonly processUploadUrl: string;
+  private readonly productOrigin: string;
   private readonly productHost: string;
   private readonly lines: LineWriter;
   /** The requests that the reader reads and that have not ended, by the browser's request ID. */
@@ -541,6 +632,8 @@ export class ChatGptReader implements NetworkReader {
     this.conversationUrl = new URL("/backend-api/f/conversation", product.origin).href;
     this.stopUrl = new URL("/backend-api/stop_conversation", product.origin).href;
     this.accountUrl = new URL("/backend-api/me", product.origin).href;
+    this.processUploadUrl = new URL("/backend-api/files/process_upload_stream", product.origin).href;
+    this.productOrigin = product.origin;
     this.productHost = product.hostname;
     this.lines = new LineWriter(sink);
     this.uploads = new ChatGptUploads(product, this.lines);
@@ -549,7 +642,8 @@ export class ChatGptReader implements NetworkReader {
 
   reads(method: string, url: string): ReadBodies | undefined {
     const kind = this.requestKind(method, url);
-    return kind === undefined ? this.uploads.reads(method, url) : ChatGptReader.bodies[kind];
+    if (kind === "upload") return this.uploads.reads(method, url);
+    return kind === undefined ? undefined : ChatGptReader.bodies[kind];
   }
 
   /** True for a ws or wss address on the host of the AI product or on one of its subdomains, for example ws.chatgpt.com. */
@@ -560,6 +654,8 @@ export class ChatGptReader implements NetworkReader {
   }
 
   receive(event: NetworkEvent): void {
+    // The reader checks the time limit of the hand-off topics at each event, so the capture needs no timer.
+    this.topics.checkLimit(event.time);
     if (event.kind === "request") {
       this.start(event);
       return;
@@ -571,12 +667,9 @@ export class ChatGptReader implements NetworkReader {
     const request = this.requests.get(event.requestId);
     if (request === undefined) return;
     switch (event.kind) {
-      case "response": {
-        // An HTTP error ends the request when its status comes. The reader does not read the body of the error.
-        const failure = RequestFailure.ofStatus(event.status);
-        if (failure !== undefined) this.failed(event.requestId, request, event.time, failure);
+      case "response":
+        this.response(request, event);
         return;
-      }
       case "data":
         request.exchange?.data(event.time, event.data);
         return;
@@ -590,40 +683,78 @@ export class ChatGptReader implements NetworkReader {
     }
   }
 
+  /** Starts a request that the reader names. The tap gives no other request. */
   private start(event: RequestSent): void {
-    const exchange = this.exchangeOf(this.requestKind(event.method, event.url), event);
-    this.requests.set(event.requestId, { endpoint: `${event.method} ${event.url}`, exchange });
+    const kind = this.requestKind(event.method, event.url);
+    if (kind === undefined) return;
+    const endpoint = `${event.method} ${event.url}`;
+    this.requests.set(event.requestId, { endpoint, exchange: this.exchangeOf(kind, event, endpoint), errorLine: kind !== "unknown" });
+  }
+
+  /**
+   * The response of a request started. A redirect ends the request: the end
+   * of the request comes next, and the reader ignores it. An HTTP error ends
+   * the request when its status comes, and the reader does not read the body
+   * of the error. Another response goes to the exchange.
+   */
+  private response(request: OpenRequest, { requestId, time, status, contentType }: ResponseStarted): void {
+    const head = new ResponseHead(status, contentType);
+    if (head.isRedirect) {
+      this.requests.delete(requestId);
+      request.exchange?.redirected(time);
+      return;
+    }
+    const failure = RequestFailure.ofStatus(status);
+    if (failure === undefined) request.exchange?.response(time, head);
+    else this.failed(requestId, request, time, failure);
   }
 
   /**
    * The request ended at `time` with no complete response. The exchange ends
    * first, so that the lines that it writes then come before the error line.
    * Then the reader writes the error line of the failure, or nothing when the
-   * page aborted the request (`failure` is undefined).
+   * page aborted the request (`failure` is undefined) or when the request
+   * gives no error line.
    */
   private failed(requestId: string, request: OpenRequest, time: string, failure: RequestFailure | undefined): void {
     this.requests.delete(requestId);
     request.exchange?.failed(time);
-    if (failure !== undefined) this.lines.write(failure.line(this.lines.stamp(time), request.endpoint, request.exchange ?? {}));
+    if (failure !== undefined && request.errorLine) this.lines.write(failure.line(this.lines.stamp(time), request.endpoint, request.exchange ?? {}));
   }
 
   /**
    * Takes the request event of a request of this kind. Gives the exchange
    * that reads the rest of the request, if any.
    */
-  private exchangeOf(kind: RequestKind | undefined, event: RequestSent): Exchange | undefined {
+  private exchangeOf(kind: RequestKind, event: RequestSent, endpoint: string): Exchange | undefined {
     switch (kind) {
-      case "conversation": {
-        const request = ConversationRequest.from(event);
-        return request === undefined ? undefined : new ConversationExchange(request, event.time, this.lines, this.topics, this.answers, this.subagents);
-      }
+      case "conversation":
+        return this.conversation(event, endpoint);
       case "account":
         return new AccountExchange(this.lines);
       case "stop":
         return this.stop(event);
-      case undefined:
+      case "upload":
         return this.uploads.start(event);
+      case "unknown":
+        return new UnknownRequest(endpoint, this.lines);
     }
+  }
+
+  /**
+   * `POST /backend-api/f/conversation`: the prompt and its answer (see
+   * `ConversationExchange`). A request that the reader cannot read gives an
+   * unreadable-request gap line at once, in the thread of its
+   * `conversation_id`, if the body has one. Then the reader reads no more of
+   * the request, but a failure of the request gives its error line in the
+   * same thread.
+   */
+  private conversation(event: RequestSent, endpoint: string): Exchange {
+    const request = ConversationRequest.read(event);
+    if (request instanceof ConversationRequest) return new ConversationExchange(request, event.time, this.lines, this.topics, this.answers, this.subagents);
+    const { gap, threadId } = request;
+    this.lines.write(gap.line(this.lines.stamp(event.time), endpoint, { threadId }));
+    return new LinkedRequest({ threadId });
   }
 
   /**
@@ -642,6 +773,8 @@ export class ChatGptReader implements NetworkReader {
     if (method === "POST" && url === this.conversationUrl) return "conversation";
     if (method === "POST" && url === this.stopUrl) return "stop";
     if (method === "GET" && url === this.accountUrl) return "account";
+    if (this.uploads.reads(method, url) !== undefined) return "upload";
+    if (method === "POST" && url.startsWith(`${this.productOrigin}/`) && url !== this.processUploadUrl) return "unknown";
     return undefined;
   }
 }

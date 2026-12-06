@@ -144,6 +144,18 @@ export class ChatGptReaderHarness {
     return sent;
   }
 
+  /**
+   * Sends the request of an upload flow, and a response with this status and
+   * this body. As from the tap, the request has the body of its fixture only
+   * when the reader reads it. The request ends. Gives the time of its end.
+   */
+  sendUploadResponse(requestId: string, flow: UploadFlow, body: string, status = 200): string {
+    this.feed.request(requestId, "POST", flow.path, flow.request === undefined ? undefined : ChatGptFixtures.text(flow.request));
+    this.feed.response(requestId, status, "application/json");
+    this.feed.data(requestId, body);
+    return this.feed.finished(requestId);
+  }
+
   /** The `upload_url` of the response of an upload flow, with its signed query. */
   static uploadUrl(flow: UploadFlow): string {
     const address = JsonObject.parse(ChatGptFixtures.text(flow.response))?.string("upload_url");
@@ -189,11 +201,11 @@ export class ChatGptReaderHarness {
     return this.feed.request(requestId, "POST", path, ChatGptFixtures.changed("files-claim-and-finish.request.json", changes));
   }
 
-  /** Sends the request and the response of GET /backend-api/me. The body comes in two pieces. */
-  sendAccount(requestId: string, fixture: string): void {
+  /** Sends the request and the response of GET /backend-api/me, with this status. The body comes in two pieces. */
+  sendAccount(requestId: string, fixture: string, status = 200): void {
     const body = ChatGptFixtures.text(fixture);
     this.feed.request(requestId, "GET", ChatBackend.accountPath);
-    this.feed.response(requestId, 200, "application/json");
+    this.feed.response(requestId, status, "application/json");
     this.feed.data(requestId, body.slice(0, 20));
     this.feed.data(requestId, body.slice(20));
     this.feed.finished(requestId);

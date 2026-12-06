@@ -1,9 +1,12 @@
 import { JsonObject } from "../json-object.ts";
 import type { ReadBodies, RequestSent } from "../network-event.ts";
-import { type Exchange, LinkedRequest, type LineWriter } from "./chatgpt-exchange.ts";
+import { type Exchange, LinkedRequest, type LineWriter, RequestGap, type ResponseHead } from "./chatgpt-exchange.ts";
 
 /** The name, the size and the media type of a file, from the JSON body of an upload request. */
 class UploadedFile {
+  private static readonly noName = new RequestGap("unreadable-request", "The body has no file_name.");
+  private static readonly noSize = new RequestGap("unreadable-request", "The body has no file_size that is a whole number from 0.");
+
   private constructor(
     readonly name: string,
     readonly sizeBytes: number,
@@ -12,16 +15,17 @@ class UploadedFile {
 
   /**
    * The file in a JSON body with `file_name`, `file_size` and `mime_type`,
-   * as the claim and the create request have. Undefined when the name is
-   * not a text of one character or more, or when the size is not a whole
-   * number of 0 or more. The media type is absent when `mime_type` is not a
-   * text.
+   * as the claim and the create request have. Gives the gap line when the
+   * name is not a text of one character or more, or when the size is not a
+   * whole number of 0 or more. The media type is absent when `mime_type` is
+   * not a text.
    */
-  static from(body: string | undefined): UploadedFile | undefined {
+  static read(body: string | undefined): UploadedFile | RequestGap {
     const fields = body === undefined ? undefined : JsonObject.parse(body);
     const name = fields?.text("file_name");
     const size = fields?.number("file_size");
-    if (name === undefined || size === undefined || !Number.isSafeInteger(size) || size < 0) return undefined;
+    if (name === undefined) return UploadedFile.noName;
+    if (size === undefined || !Number.isSafeInteger(size) || size < 0) return UploadedFile.noSize;
     return new UploadedFile(name, size, fields?.text("mime_type"));
   }
 }
@@ -68,18 +72,34 @@ class Upload {
  * upload address. The page sends the PUT when it has the address, and the
  * PUT can come before the end of the response. Thus the exchange reads the
  * body so far at each piece of data, and at the end.
+ *
+ * A response with a status from 200 to 299 can end with no text file ID, or
+ * with no `upload_url` that is an address. Then the exchange writes an
+ * unreadable-response gap line at the end of the response, with the file ID
+ * if the body has it (plan, rule 13).
  */
 class UploadResponse implements Exchange {
+  private static readonly noAddress = new RequestGap("unreadable-response", "The response has no upload_url that is an address.");
+
   /** The body so far. It has the signed query of the upload address, so the exchange drops it when it has the address. */
   private body = "";
   private read = false;
+  /** True when the response has a status from 200 to 299. */
+  private succeeded = false;
 
   constructor(
     /** The field of the file ID. */
-    private readonly idField: string,
+    private readonly idField: "reservation_id" | "file_id",
+    /** The method, the origin and the path of the request. */
+    private readonly endpoint: string,
+    private readonly lines: LineWriter,
     /** Takes the file ID and the upload address: the origin and the path of the `upload_url`, with no query. */
     private readonly found: (fileId: string, address: string) => void,
   ) {}
+
+  response(_time: string, head: ResponseHead): void {
+    this.succeeded = head.succeeded;
+  }
 
   data(_time: string, text: string): void {
     if (this.read) return;
@@ -87,12 +107,18 @@ class UploadResponse implements Exchange {
     this.readBody();
   }
 
-  finished(): void {
+  finished(time: string): void {
     if (!this.read) this.readBody();
+    if (this.read || !this.succeeded) return;
+    const fileId = JsonObject.parse(this.body)?.text(this.idField);
+    const gap = fileId === undefined ? new RequestGap("unreadable-response", `The response has no ${this.idField}.`) : UploadResponse.noAddress;
+    this.lines.write(gap.line(this.lines.stamp(time), this.endpoint, { fileId }));
   }
 
   /** The reader writes the error line of a failed request. It has no file ID, because the response did not give it. */
   failed(): void {}
+
+  redirected(): void {}
 
   /** Gives the file ID and the upload address, when the body so far is a JSON object that has them. */
   private readBody(): void {
@@ -135,6 +161,14 @@ type UploadRequest = { readonly kind: "reservation" | "create" | "put" } | { rea
  * line of a PUT or a claim has the file ID. A large file can use more than
  * one PUT, and each of them can fail. Thus the uploads keep each upload
  * address until the app quits, and read each PUT to it.
+ *
+ * An upload that the reader cannot read gives a gap line with no thread ID,
+ * and no file-upload line (plan, rule 13). A create or claim body with no
+ * file name or size gives an unreadable-request gap line at the time of the
+ * request. The gap line of a claim has the file ID of its path. The create
+ * request has no file ID: only its response gives it. A response with no
+ * file ID or upload address gives an unreadable-response gap line (see
+ * `UploadResponse`).
  */
 export class ChatGptUploads {
   /** The bodies that the reader reads of each upload request. It never reads the file in the PUT. */
@@ -180,16 +214,25 @@ export class ChatGptUploads {
    */
   start(event: RequestSent): Exchange | undefined {
     const request = this.requestOf(event.method, event.url);
+    const endpoint = `${event.method} ${event.url}`;
     switch (request?.kind) {
       case "reservation":
-        return new UploadResponse("reservation_id", (fileId, address) => this.add(new Upload(fileId, address, undefined)));
+        return new UploadResponse("reservation_id", endpoint, this.lines, (fileId, address) => this.add(new Upload(fileId, address, undefined)));
       case "create": {
-        const file = UploadedFile.from(event.body);
-        return file === undefined ? undefined : new UploadResponse("file_id", (fileId, address) => this.add(new Upload(fileId, address, file)));
+        const file = UploadedFile.read(event.body);
+        if (file instanceof RequestGap) {
+          this.lines.write(file.line(this.lines.stamp(event.time), endpoint));
+          return new LinkedRequest({});
+        }
+        return new UploadResponse("file_id", endpoint, this.lines, (fileId, address) => this.add(new Upload(fileId, address, file)));
       }
-      case "claim":
-        this.claim(request.fileId, UploadedFile.from(event.body));
-        return new LinkedRequest({ fileId: request.fileId });
+      case "claim": {
+        const { fileId } = request;
+        const file = UploadedFile.read(event.body);
+        if (file instanceof RequestGap) this.lines.write(file.line(this.lines.stamp(event.time), endpoint, { fileId }));
+        else this.claim(fileId, file);
+        return new LinkedRequest({ fileId });
+      }
       case "put":
         return new LinkedRequest({ fileId: this.put(event.url, event.time)?.fileId });
       case undefined:
@@ -210,9 +253,9 @@ export class ChatGptUploads {
   }
 
   /** The claim of the reservation with this file ID gives the file. A claim of a reservation that the uploads do not have gives nothing. */
-  private claim(fileId: string, file: UploadedFile | undefined): void {
+  private claim(fileId: string, file: UploadedFile): void {
     const upload = [...this.uploads.values()].find((candidate) => candidate.fileId === fileId);
-    if (file !== undefined) upload?.claim(file);
+    upload?.claim(file);
     upload?.write(this.lines);
   }
 

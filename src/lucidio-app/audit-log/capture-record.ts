@@ -131,6 +131,8 @@ interface GapRecord extends RecordBase {
   readonly message: string;
   readonly threadId?: string;
   readonly endpoint?: string;
+  /** The AI product's ID of the file, for an upload request that the app cannot read, if the app knows it. */
+  readonly fileId?: string;
   /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
   readonly parentThreadId?: string;
 }

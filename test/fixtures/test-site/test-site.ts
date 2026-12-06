@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { ChatBackend, type AnswerDelivery, type AnswerOptions } from "./chat-backend.ts";
+import { ChatForm, type ChatChange } from "./chat-form.ts";
 import { ChatPage } from "./chat-page.ts";
 import { ChatSocket } from "./chat-socket.ts";
 import { LocalServer } from "./local-server.ts";
@@ -36,6 +37,10 @@ export interface TestSiteOptions {
  *
  * The site keeps each request that it receives, also each WebSocket upgrade
  * request: see `ReceivedRequests`. The storage host keeps no requests.
+ *
+ * The AI product can change the form of its chat, as ChatGPT can change its
+ * site: see `changeChat()`. The page operates as usual, but the app cannot
+ * read the changed request or answer.
  */
 export class TestSite {
   static readonly startPageTitle = "Test AI product";
@@ -44,6 +49,8 @@ export class TestSite {
   static readonly signInButton = "Sign in";
   /** The status text on the start page when the employee is signed in. */
   static readonly signedInText = "Signed in";
+  /** The path of the page that sends a redirect: see `redirectTo()`. */
+  static readonly redirectPath = "/redirect";
   private static readonly signedOutText = "Signed out";
   private static readonly otherPageTitle = "Other page of the test AI product";
   /** The sign-in cookie, as the browser sends it back. */
@@ -55,6 +62,7 @@ export class TestSite {
   private readonly socket = new ChatSocket();
   private readonly session = new PageSession();
   private readonly subagents = new SubagentBackend(this.session);
+  private readonly form = new ChatForm();
   private readonly backend: ChatBackend;
 
   private constructor(
@@ -64,7 +72,7 @@ export class TestSite {
     private readonly options: TestSiteOptions,
     private readonly uploads: UploadBackend,
   ) {
-    this.backend = new ChatBackend(options.account ?? "", this.socket, this.subagents);
+    this.backend = new ChatBackend(options.account ?? "", this.socket, this.subagents, this.form);
   }
 
   static async start(options: TestSiteOptions = {}): Promise<TestSite> {
@@ -85,6 +93,13 @@ export class TestSite {
   /** The address of a path on this site. */
   page(path: string): URL {
     return new URL(path, this.url);
+  }
+
+  /** The address of a page of this site that sends a redirect, HTTP 302, to `to`. */
+  redirectTo(to: URL): URL {
+    const url = this.page(TestSite.redirectPath);
+    url.searchParams.set("to", to.href);
+    return url;
   }
 
   /** Resolves when the site has the first account request, `GET /backend-api/me`. */
@@ -134,6 +149,15 @@ export class TestSite {
   /** Sets how the page uploads files, from its next load. The default is the reservation flow. */
   uploadFiles(flow: UploadFlow): void {
     this.uploads.flow = flow;
+  }
+
+  /**
+   * Changes the form of the chat, as ChatGPT can change its site: see
+   * `ChatForm`. The page uses the form from its next load, and the backend
+   * at once. Thus make the change before the page loads.
+   */
+  changeChat(change: ChatChange): void {
+    this.form.change(change);
   }
 
   /**
@@ -236,7 +260,7 @@ export class TestSite {
       case "/other":
         TestSite.sendPage(response, TestSite.otherPageTitle, TestSite.otherPageTitle);
         return;
-      case "/redirect":
+      case TestSite.redirectPath:
         TestSite.redirect(response, url.searchParams.get("to"));
         return;
       case "/sign-in":
@@ -271,16 +295,16 @@ export class TestSite {
   }
 
   /**
-   * Sends the start page, with the chat. The page uploads files in the flow
-   * of the upload backend, and continues the conversation of the options,
-   * when they give one.
+   * Sends the start page, with the chat in the form of the site. The page
+   * uploads files in the flow of the upload backend, and continues the
+   * conversation of the options, when they give one.
    */
   private sendStartPage(request: IncomingMessage, response: ServerResponse): void {
     const signInState = TestSite.signedIn(request)
       ? `<p role="status">${TestSite.signedInText}</p>`
       : `<p role="status">${TestSite.signedOutText}</p>` +
         `<form method="post" action="/sign-in"><button>${TestSite.signInButton}</button></form>`;
-    const chat = ChatPage.html(this.uploads.flow, this.options.conversationId);
+    const chat = ChatPage.html(this.form, this.uploads.flow, this.options.conversationId);
     TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + chat);
   }
 

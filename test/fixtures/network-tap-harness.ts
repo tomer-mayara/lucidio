@@ -20,10 +20,11 @@ export interface NetworkTapHarnessOptions {
   readonly enableTimeLimit?: number;
   /** False when the reader does not read the WebSocket of the page. The default is true. */
   readonly readsSocket?: boolean;
+  /** More requests that the reader reads, by method and path, for example "GET /redirect". */
+  readonly requests?: readonly string[];
   /**
-   * The bodies that the reader reads of the conversation request or the
-   * account request, by method and path, for example "GET /backend-api/me".
-   * The default is both bodies.
+   * The bodies that the reader reads of a request that it reads, by method
+   * and path, for example "GET /backend-api/me". The default is both bodies.
    */
   readonly bodies?: Readonly<Partial<Record<string, ReadBodies>>>;
 }
@@ -31,9 +32,9 @@ export interface NetworkTapHarnessOptions {
 /**
  * A NetworkTap on a VendorWindow that shows the test site. Runs only in
  * Electron. The tap reads the real debugger of the page through a probe. The
- * reader reads the conversation request, the account request and the
- * WebSocket of the page. It reads both bodies of each request, unless the
- * test names other bodies.
+ * reader reads the conversation request, the account request, the requests
+ * that the test names, and the WebSocket of the page. It reads both bodies of
+ * each request, unless the test names other bodies.
  */
 export class NetworkTapHarness {
   static readonly account = "alex@example.com";
@@ -58,7 +59,7 @@ export class NetworkTapHarness {
     this.probe = new DebuggerProbe(this.window.webContents.debugger);
     this.reader = new RecordingNetworkReader(
       site.url,
-      [`POST ${ChatBackend.conversationPath}`, `GET ${ChatBackend.accountPath}`],
+      [`POST ${ChatBackend.conversationPath}`, `GET ${ChatBackend.accountPath}`, ...(options.requests ?? [])],
       options.readsSocket === false ? [] : [ChatSocket.path],
       options.bodies,
     );

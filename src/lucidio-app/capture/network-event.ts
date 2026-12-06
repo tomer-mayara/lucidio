@@ -5,6 +5,12 @@
  * milliseconds: `YYYY-MM-DDTHH:mm:ss.sssZ`. The tap keeps only what a reader
  * needs. An event never has a header or a cookie, or a frame that the page
  * sent.
+ *
+ * The events of a request come in this order: the request, the response,
+ * the pieces of the response body, and then the end: `finished` or
+ * `failed`. A request can end before its response. A redirect ends a
+ * request with the response with the 3xx status and `finished`. Then the
+ * request to the new address starts, with the same request ID.
  */
 export type NetworkEvent = RequestSent | ResponseStarted | ResponseData | ResponseFinished | RequestFailed | FrameReceived;
 
@@ -15,7 +21,10 @@ interface RequestEvent {
   readonly time: string;
 }
 
-/** The browser sent the request. */
+/**
+ * The browser sent the request. After a redirect, the request to the new
+ * address is a new request, with the same request ID.
+ */
 export interface RequestSent extends RequestEvent {
   readonly kind: "request";
   readonly method: string;
@@ -25,7 +34,11 @@ export interface RequestSent extends RequestEvent {
   readonly body?: string;
 }
 
-/** The HTTP status of the response came. */
+/**
+ * The HTTP status of the response came. At a redirect, the status is 301,
+ * 302, 303, 307 or 308, the time is the time of the redirect, and the end of
+ * the request comes next, at the same time, with no data.
+ */
 interface ResponseStarted extends RequestEvent {
   readonly kind: "response";
   readonly status: number;
@@ -39,7 +52,7 @@ interface ResponseData extends RequestEvent {
   readonly data: string;
 }
 
-/** The response body is complete. */
+/** The response body is complete. A redirect also ends a request with this event. */
 interface ResponseFinished extends RequestEvent {
   readonly kind: "finished";
 }
@@ -58,7 +71,12 @@ export interface FrameReceived extends RequestEvent {
   readonly data: string;
 }
 
-/** The bodies of one request that the reader reads. */
+/**
+ * The bodies of one request that the reader reads. A reader can name a
+ * request with no body. Then it gets the request, the response and the end
+ * of the request, with no body and no data, for example to know the status
+ * and the media type of the response.
+ */
 export interface ReadBodies {
   /** True when the request event has the body of the request. */
   readonly requestBody: boolean;
@@ -72,7 +90,9 @@ export interface NetworkReader {
    * The bodies that the reader reads of the request with this method and
    * address, or undefined when the reader does not read the request. The
    * address has the origin and the path, with no query. The tap gets only
-   * these bodies.
+   * these bodies. The reader gets the events of each request that it reads,
+   * also when it names no body. After a redirect, the tap asks again, for
+   * the request to the new address.
    */
   reads(method: string, url: string): ReadBodies | undefined;
 

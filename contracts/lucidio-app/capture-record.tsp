@@ -258,10 +258,10 @@ enum GapReason {
   /** A request to an address that the app does not know got a streamed answer. */
   unknownRequest: "unknown-request",
 
-  /** A request to a known address does not have the expected form. */
+  /** A request to a known address does not have the expected form, for example a conversation request or the body of an upload request. */
   unreadableRequest: "unreadable-request",
 
-  /** The answer stream does not have the expected form. */
+  /** A response does not have the expected form, for example an answer stream or the response of an upload request. */
   unreadableResponse: "unreadable-response",
 
   /** The app stopped reading for a time. */
@@ -286,6 +286,9 @@ model Gap {
 
   /** The method, origin and path of the request, with no query string. */
   endpoint?: Text;
+
+  /** The AI product's ID of the file, for an upload request that the app cannot read, if the app knows it. The attachment line of the file has the same ID. */
+  fileId?: Text;
 
   /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
   parentThreadId?: ThreadId;

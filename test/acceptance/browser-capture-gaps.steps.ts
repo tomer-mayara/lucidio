@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { Given, Then } from "@cucumber/cucumber";
+import type { EventLogFile, LogLine } from "../fixtures/event-log-file.ts";
+import { Poll } from "../fixtures/poll.ts";
+import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
+
+/**
+ * The scenarios of gap lines. The AI product changes the form of its chat
+ * (see `ChatForm`), so that the app cannot read the request or the answer.
+ * The page still operates as usual.
+ */
+class GapScenario {
+  /** The answer of the AI product to the prompt of each scenario. */
+  static readonly answer = "Hi! How can I help you today?";
+  /** The time in ms in which the event log must not change: see `waitForQuietLog()`. */
+  private static readonly quietTime = 500;
+
+  /** A test for a gap line with this reason. */
+  static isGap(reason: string): (line: LogLine) => boolean {
+    return (line) => line.type === "gap" && line.reason === reason;
+  }
+
+  /** The message of the gap line that the last "the event log has" step found. Fails when the line has no message. */
+  static messageOf(world: BrowserCaptureWorld): string {
+    const { message } = world.foundLine("gap");
+    assert.ok(typeof message === "string", "The gap line has no message");
+    return message;
+  }
+
+  /**
+   * Waits until the event log has not changed for `quietTime` ms. The page
+   * can show the answer before the app has read the end of the answer. After
+   * this wait, a step that checks that the log has no line of a type does
+   * not pass only because the app has not written the line yet.
+   */
+  static async waitForQuietLog(eventLog: EventLogFile): Promise<void> {
+    let text: string | undefined;
+    let changed = Date.now();
+    await Poll.until(`event log with no change for ${GapScenario.quietTime} ms`, async () => {
+      const now = await eventLog.text();
+      if (now !== text) {
+        text = now;
+        changed = Date.now();
+      }
+      return Date.now() - changed >= GapScenario.quietTime ? true : undefined;
+    });
+  }
+}
+
+// The steps that change the chat come before the AI product starts, so that the page loads in the changed form.
+Given("the AI product changed the form of its conversation request", function (this: BrowserCaptureWorld) {
+  this.changeChat("request-form");
+});
+
+Given("the AI product moved its conversation request to a new address", function (this: BrowserCaptureWorld) {
+  this.changeChat("request-address");
+});
+
+Given("the AI product changed the form of its answer stream", function (this: BrowserCaptureWorld) {
+  this.changeChat("answer-form");
+});
+
+// The page shows the answer also when the app cannot read the request or the answer. Then the step waits until the app
+// has written the lines of the answer, so that a later "the event log has no … line" step is meaningful.
+Then("the AI product answers as usual", async function (this: BrowserCaptureWorld) {
+  await this.answer(GapScenario.answer);
+  await GapScenario.waitForQuietLog(this.runningApp.eventLog);
+});
+
+Then("the event log has a gap line with the reason {string} and a message", async function (this: BrowserCaptureWorld, reason: string) {
+  this.lines = await this.runningApp.eventLog.waitForLines(`gap line with the reason ${reason}`, [GapScenario.isGap(reason)]);
+  assert.notEqual(GapScenario.messageOf(this), "", "The message of the gap line is empty");
+});
+
+Then(
+  "the event log has a prompt line and a gap line with the reason {string}, in this order",
+  async function (this: BrowserCaptureWorld, reason: string) {
+    this.lines = await this.runningApp.eventLog.waitForLines(`prompt line and gap line with the reason ${reason}, in this order`, [
+      (line) => line.type === "prompt",
+      GapScenario.isGap(reason),
+    ]);
+  },
+);
+
+// The message is a fixed text for people. It never has a value from the traffic, for example the prompt.
+Then("the message does not contain {string}", function (this: BrowserCaptureWorld, text: string) {
+  assert.ok(!GapScenario.messageOf(this).includes(text), `The message of the gap line contains "${text}"`);
+});

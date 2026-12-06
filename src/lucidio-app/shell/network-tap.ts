@@ -22,7 +22,11 @@ class BrowserClock {
 
   /** The wall time of a monotonic timestamp of the same request or WebSocket, in UTC, with milliseconds. */
   time(timestamp: number): string {
-    const seconds = this.wallTime + (timestamp - this.timestamp);
+    return BrowserClock.utc(this.wallTime + (timestamp - this.timestamp));
+  }
+
+  /** A wall time in seconds, in UTC, with milliseconds. */
+  static utc(seconds: number): string {
     return new Date(Math.trunc(seconds * 1000)).toISOString();
   }
 }
@@ -68,6 +72,10 @@ class TappedRequest extends BrowserClock {
  *   complete, it uses `Network.getResponseBody`. When the reader does not
  *   read the response body, the tap gives the response and the end of the
  *   request, with no data.
+ * - At a redirect of a request that the reader reads, it gives the response
+ *   with the 3xx status, and then the end of the request. The request to the
+ *   new address has the same request ID, but it is a new request: the tap
+ *   asks the reader again whether it reads it.
  * - It gives the text frames that the page receives on the WebSockets that
  *   the reader reads. It never reads a frame that the page sends, because
  *   such a frame can carry the page's sign-in.
@@ -159,12 +167,14 @@ export class NetworkTap {
     }
   }
 
+  /** Starts a request, if the reader reads it. At a redirect, first ends the request to the old address: see `redirect()`. */
   private async requestWillBeSent(requestId: string, params: JsonObject): Promise<void> {
     const request = params.object("request");
     const method = request?.string("method");
     const url = NetworkTap.addressOf(WebAddress.parse(request?.string("url")));
     const wallTime = params.number("wallTime");
     const timestamp = params.number("timestamp");
+    this.redirect(requestId, params);
     this.requests.delete(requestId);
     if (request === undefined || method === undefined || url === undefined) return;
     if (wallTime === undefined || timestamp === undefined) return;
@@ -174,6 +184,27 @@ export class NetworkTap {
     this.requests.set(requestId, tapped);
     const body = bodies.requestBody ? await this.requestBody(requestId, request) : undefined;
     this.reader.receive({ kind: "request", requestId, time: tapped.time(timestamp), method, url, ...(body === undefined ? {} : { body }) });
+  }
+
+  /**
+   * At a redirect, the browser sends `Network.requestWillBeSent` again, with
+   * the same request ID, the new address and the redirect response. Then the
+   * tap ends the request to the old address, if the reader reads it: it
+   * gives the response with the 3xx status, and then the end of the request.
+   * Both have the time of the redirect, which is also the time of the
+   * request to the new address. A redirect gives no data. The tap reads no
+   * header of the redirect, thus not the new address in its `location`
+   * header. The request to the new address is a new request.
+   */
+  private redirect(requestId: string, params: JsonObject): void {
+    const request = this.requests.get(requestId);
+    const response = params.object("redirectResponse");
+    const wallTime = params.number("wallTime");
+    if (request === undefined || response === undefined || wallTime === undefined) return;
+    const time = BrowserClock.utc(wallTime);
+    const started = NetworkTap.responseEvent(requestId, time, response);
+    if (started !== undefined) this.reader.receive(started);
+    this.end(requestId, request, { kind: "finished", requestId, time });
   }
 
   /** Asks the reader about the address of a new WebSocket, with no query. */
@@ -208,9 +239,9 @@ export class NetworkTap {
 
   private async responseReceived(requestId: string, request: TappedRequest, time: string, params: JsonObject): Promise<void> {
     const response = params.object("response");
-    const status = response?.number("status");
-    if (response === undefined || status === undefined) return;
-    this.reader.receive({ kind: "response", requestId, time, status, contentType: response.string("mimeType") ?? "" });
+    const started = response === undefined ? undefined : NetworkTap.responseEvent(requestId, time, response);
+    if (started === undefined) return;
+    this.reader.receive(started);
     if (request.readsResponseBody) this.giveData(requestId, request, time, await this.bodySoFar(requestId));
   }
 
@@ -269,6 +300,12 @@ export class NetworkTap {
     const data = request.rest();
     if (data !== "") this.reader.receive({ kind: "data", requestId, time: end.time, data });
     this.reader.receive(end);
+  }
+
+  /** The response event of a CDP `Response`: its status and its media type, and no header. Undefined when it has no status. */
+  private static responseEvent(requestId: string, time: string, response: JsonObject): NetworkEvent | undefined {
+    const status = response.number("status");
+    return status === undefined ? undefined : { kind: "response", requestId, time, status, contentType: response.string("mimeType") ?? "" };
   }
 
   /** The origin and the path of an address, with no query. */

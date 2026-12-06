@@ -1,3 +1,4 @@
+import type { StreamEvent } from "../event-stream-parser.ts";
 import { JsonObject } from "../json-object.ts";
 import { ScratchPadMessage } from "./chatgpt-scratch-pad.ts";
 import { ChatGptSearch } from "./chatgpt-search.ts";
@@ -145,13 +146,26 @@ export class ToolMessage {
  * After a hand-off, the rest of the stream comes as the stream items of a
  * WebSocket topic. The section "The answer hand-off" of the README gives the
  * form. The items continue the same stream.
+ *
+ * The reader cannot read a stream with a delta encoding other than v1, or
+ * with a hand-off that names no WebSocket topic (plan, rule 13). Then the
+ * stream keeps the reason, and after it reads only the conversation ID. Only
+ * the event `delta_encoding` names the delta encoding. Another event whose
+ * data is a JSON text, for example a keep-alive, does not change it.
  */
 export class ChatGptAnswerStream {
   /** The paths of the text of a message: its first part, or its text, as code and its output have. */
   private static readonly textPaths = new Set(["/message/content/parts/0", "/message/content/text"]);
   private static readonly metadataPath = "/message/metadata";
   private static readonly statusPath = "/message/status";
+  /** The event that names the delta encoding of the stream, and the encoding that the stream can read. */
+  private static readonly encodingEvent = "delta_encoding";
+  private static readonly readableEncoding = "v1";
+  private static readonly otherEncoding = "The answer stream uses a delta encoding other than v1.";
+  private static readonly noTopic = "The stream_handoff has no subscribe_ws_topic option with a topic_id.";
 
+  /** The first reason why the reader cannot read the stream. */
+  private unreadable: string | undefined;
   private conversation: string | undefined;
   private topic: string | undefined;
   private last: StreamMessage | undefined;
@@ -178,7 +192,8 @@ export class ChatGptAnswerStream {
   /**
    * The WebSocket topic that carries the rest of the stream, from the first
    * `stream_handoff` event: the topic of its `subscribe_ws_topic` option.
-   * Undefined when the stream has no hand-off.
+   * Undefined when the stream has no hand-off, or when its hand-off has no
+   * such topic.
    */
   get handoffTopic(): string | undefined {
     return this.topic;
@@ -218,18 +233,44 @@ export class ChatGptAnswerStream {
     return this.answer?.interrupted ?? false;
   }
 
-  /** Takes the data of the next event. */
-  apply(data: string): void {
-    // The data "[DONE]" and the "v1" of the delta encoding are not JSON objects.
+  /**
+   * The first reason why the reader cannot read the stream, as a fixed text
+   * for people, or undefined when it can read the stream.
+   */
+  get problem(): string | undefined {
+    return this.unreadable;
+  }
+
+  /** True when the stream has an answer message, a tool message or a subagent marker. A scratch pad alone is not content. */
+  get hasContent(): boolean {
+    return this.answer !== undefined || this.tools.length > 0 || this.subagents.length > 0;
+  }
+
+  /**
+   * The reader cannot read the stream, for this reason, for example because
+   * the response is not an event stream. The stream keeps the first reason.
+   * After it, the stream reads only the conversation ID.
+   */
+  cannotRead(reason: string): void {
+    this.unreadable ??= reason;
+  }
+
+  /** Takes the next event. */
+  apply({ name, data }: StreamEvent): void {
+    if (name === ChatGptAnswerStream.encodingEvent && ChatGptAnswerStream.encodingOf(data) !== ChatGptAnswerStream.readableEncoding) {
+      this.cannotRead(ChatGptAnswerStream.otherEncoding);
+    }
+    // The data "[DONE]" and the delta encoding are not JSON objects.
     const event = JsonObject.parse(data);
     if (event === undefined) return;
     this.conversation ??= ChatGptAnswerStream.conversationOf(event);
+    if (this.unreadable !== undefined) return;
     switch (event.string("type")) {
       case "message_stream_complete":
         this.ended = true;
         return;
       case "stream_handoff":
-        this.topic ??= ChatGptAnswerStream.topicOf(event);
+        this.handoff(event);
         return;
     }
     // A delta event has a value, and no type.
@@ -280,8 +321,27 @@ export class ChatGptAnswerStream {
     if (path === ChatGptAnswerStream.metadataPath) this.last?.appendMetadata(JsonObject.from(value));
   }
 
+  /** The first `stream_handoff` gives the topic of the rest of the stream. With no topic, the reader cannot read the rest. */
+  private handoff(event: JsonObject): void {
+    this.topic ??= ChatGptAnswerStream.topicOf(event);
+    if (this.topic === undefined) this.cannotRead(ChatGptAnswerStream.noTopic);
+  }
+
   private static conversationOf(event: JsonObject): string | undefined {
     return event.text("conversation_id") ?? event.object("v")?.text("conversation_id");
+  }
+
+  /**
+   * The delta encoding that the data of a `delta_encoding` event names, for
+   * example "v1". Undefined when the data is not a JSON text.
+   */
+  private static encodingOf(data: string): string | undefined {
+    try {
+      const value: unknown = JSON.parse(data);
+      return typeof value === "string" ? value : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The topic of the `subscribe_ws_topic` option of a hand-off. */

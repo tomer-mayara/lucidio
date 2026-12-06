@@ -229,6 +229,18 @@ test("the user is unknown before GET /backend-api/me, and when the account has n
   );
 });
 
+test("a 304 Not Modified of GET /backend-api/me with a body still gives the email: 304 is not a redirect", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendAccount("m1", "me.response.json", 304);
+
+  harness.sendPrompt("r1", followUp);
+
+  assert.deepEqual(
+    harness.sink.records.map((record) => record.user),
+    ["alex@example.com"],
+  );
+});
+
 test("a GET /backend-api/me body with no email field does not change the user", () => {
   const harness = new ChatGptReaderHarness();
   harness.sendAccount("m1", "me.response.json");
@@ -367,12 +379,25 @@ test("a new conversation whose request ends before the conversation ID has the t
     const harness = new ChatGptReaderHarness();
     const sent = harness.sendPrompt("r1", newChat);
     // A failed request ends too, but it also gives an error line: see the tests of failed requests.
+    let finished: string | undefined;
     if (end === "aborted") harness.feed.failed("r1", "net::ERR_ABORTED");
     else {
       harness.feed.response("r1");
-      harness.feed.finished("r1");
+      finished = harness.feed.finished("r1");
     }
 
+    const thread = "new:22222222-2222-4222-8222-222222222201";
+    // An answer that ends with no answer message is a gap (plan, rule 13). An abort is not a gap.
+    const gap = {
+      ...base,
+      time: finished,
+      seq: 2,
+      type: "gap",
+      reason: "unreadable-response",
+      message: "The answer stream has no answer message, no tool message and no subagent marker.",
+      threadId: thread,
+      endpoint: conversationEndpoint,
+    };
     assert.deepEqual(harness.sink.records, [
       {
         formatVersion: 1,
@@ -381,11 +406,12 @@ test("a new conversation whose request ends before the conversation ID has the t
         product: "chatgpt",
         user: "unknown",
         type: "prompt",
-        threadId: "new:22222222-2222-4222-8222-222222222201",
+        threadId: thread,
         messageId: "22222222-2222-4222-8222-222222222201",
         model: "gpt-6-2",
         text: "Lucidio capture test 1. Reply with exactly: OK",
       },
+      ...(end === "finished" ? [gap] : []),
     ]);
   }
 });
@@ -655,7 +681,8 @@ test("an HTTP error of the conversation request gives an error line at the time 
 });
 
 test("a status below 400 or above 599 is not an error", () => {
-  for (const status of [200, 399, 600]) {
+  // A status from 300 to 399 that is not a redirect is a normal response. For the redirects, see test/unit/chatgpt-gap-lines.test.ts.
+  for (const status of [200, 299, 300, 304, 399, 600]) {
     const harness = new ChatGptReaderHarness();
     harness.sendPrompt("r1", followUp);
     harness.feed.response("r1", status);
@@ -735,13 +762,25 @@ test("the page's own abort of a request, with the error text net::ERR_ABORTED, i
   assert.deepEqual(harness.sink.types(), ["prompt", "response", "prompt", "response"]);
 });
 
-test("a failed conversation request with a body that the reader cannot read gives an error line with no thread ID", () => {
-  const harness = new ChatGptReaderHarness();
-  harness.feed.request("r1", "POST", conversationPath, "{}");
+test("a failed conversation request with a body that the reader cannot read gives its gap line and then its error line, with the thread ID of its conversation_id, if it has one", () => {
+  for (const { body, links } of [
+    { body: "{}", links: {} },
+    { body: JSON.stringify({ conversation_id: threadId }), links: { threadId } },
+  ]) {
+    const harness = new ChatGptReaderHarness();
+    const sent = harness.feed.request("r1", "POST", conversationPath, body);
 
-  const refused = harness.feed.response("r1", 429, "application/json");
+    const refused = harness.feed.response("r1", 429, "application/json");
 
-  assert.deepEqual(harness.sink.records, [{ ...base, time: refused, seq: 1, type: "error", category: "rate-limit", endpoint: conversationEndpoint, httpStatus: 429 }]);
+    assert.deepEqual(
+      harness.sink.records,
+      [
+        { ...base, time: sent, seq: 1, type: "gap", reason: "unreadable-request", message: "The body has no messages.", ...links, endpoint: conversationEndpoint },
+        { ...base, time: refused, seq: 2, type: "error", ...links, category: "rate-limit", endpoint: conversationEndpoint, httpStatus: 429 },
+      ],
+      body,
+    );
+  }
 });
 
 test("a failed stop request gives an error line with the thread ID of its conversation_id, after the user-stopped error line of the answer", () => {
@@ -1154,11 +1193,12 @@ test("reads only the response of a reservation, only the request of a claim and 
     ["POST", `https://other.example${reservationFlow.path}`],
     ["POST", `https://other.example${claimPath}`],
     ["POST", `https://other.example${createFlow.path}`],
-    ["POST", at(`${reservationFlow.path}//claim_and_finish`)],
-    ["POST", at(`${reservationFlow.path}/${ChatGptReaderHarness.reservedFileId}/more/claim_and_finish`)],
     // The reader has no upload address yet.
     ["PUT", created],
   ]);
+  // These are not claims. As each other POST to the origin of the AI product, the reader names them with no body (plan, rule 13).
+  assert.deepEqual(reader.reads("POST", at(`${reservationFlow.path}//claim_and_finish`)), noBody);
+  assert.deepEqual(reader.reads("POST", at(`${reservationFlow.path}/${ChatGptReaderHarness.reservedFileId}/more/claim_and_finish`)), noBody);
 
   // The create flow writes the line at the PUT.
   harness.sendUploadRequest("u1", createFlow);
@@ -1289,17 +1329,36 @@ test("a claim of a reservation that the reader does not know, and a reservation 
   assert.deepEqual(harness.sink.records, []);
 });
 
-test("a file with no name, or with a size that is not a whole number of 0 or more, gives no line, and a file with no media type gives a line with no media type", () => {
-  const unreadable = [{ file_name: undefined }, { file_name: "" }, { file_name: 7 }, { file_size: undefined }, { file_size: -1 }, { file_size: 1.5 }, { file_size: "2048" }];
-  for (const changes of unreadable) {
+test("a file with no name, or with a size that is not a whole number of 0 or more, gives an unreadable-request gap line at the time of its claim or create request and no file-upload line, and a file with no media type gives a line with no media type", () => {
+  const noName = "The body has no file_name.";
+  const noSize = "The body has no file_size that is a whole number from 0.";
+  const unreadable = [
+    { changes: { file_name: undefined }, message: noName },
+    { changes: { file_name: "" }, message: noName },
+    { changes: { file_name: 7 }, message: noName },
+    { changes: { file_size: undefined }, message: noSize },
+    { changes: { file_size: -1 }, message: noSize },
+    { changes: { file_size: 1.5 }, message: noSize },
+    { changes: { file_size: "2048" }, message: noSize },
+  ];
+  for (const { changes, message } of unreadable) {
     const harness = new ChatGptReaderHarness();
     harness.sendUploadRequest("u1", reservationFlow);
     harness.sendPut("p1", reservationFlow);
-    harness.sendClaim("c1", { changes });
-    harness.sendUploadRequest("u2", createFlow, changes);
+    const claimed = harness.sendClaim("c1", { changes });
+    const created = harness.sendUploadRequest("u2", createFlow, changes);
     harness.sendPut("p2", createFlow);
 
-    assert.deepEqual(harness.sink.records, [], JSON.stringify(changes));
+    // The gap line of the claim has the file ID of its path. The create request has no file ID: only its response gives it.
+    const gap = { ...base, type: "gap", reason: "unreadable-request", message };
+    assert.deepEqual(
+      harness.sink.records,
+      [
+        { ...gap, time: claimed, seq: 1, endpoint: claimEndpoint(reservedFile.fileId), fileId: reservedFile.fileId },
+        { ...gap, time: created, seq: 2, endpoint: `POST ${product.origin}${createFlow.path}` },
+      ],
+      JSON.stringify(changes),
+    );
   }
 
   const harness = new ChatGptReaderHarness();

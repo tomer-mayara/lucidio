@@ -1,5 +1,6 @@
 import { ChatGptFixtures } from "../chatgpt/chatgpt-fixtures.ts";
 import { ChatBackend } from "./chat-backend.ts";
+import type { ChatForm } from "./chat-form.ts";
 import { ChatSocket } from "./chat-socket.ts";
 import { PageSession } from "./page-session.ts";
 import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
@@ -49,6 +50,10 @@ import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
  *   hand-off, the page unsubscribes after the stream item that interrupts
  *   the answer. The button also sends the stop request after the end of an
  *   answer, as when the employee clicks it at the end of the answer.
+ * - The site gives the page the form of the chat when the page loads: see
+ *   `ChatForm`. The page sends each prompt to the address of the form, with
+ *   the prompt in the field of the form. It shows the text of the answer
+ *   message on the channel of the form.
  */
 export class ChatPage {
   /** The label of the model selector. */
@@ -71,11 +76,12 @@ export class ChatPage {
   static readonly answerId = "answer";
 
   /**
-   * The HTML of the chat, with its script. The page uploads files in
-   * `uploadFlow`. With `conversationId`, the page continues that
-   * conversation. Without it, the first prompt starts a new conversation.
+   * The HTML of the chat, with its script. The chat has the form `form`, and
+   * the page uploads files in `uploadFlow`. With `conversationId`, the page
+   * continues that conversation. Without it, the first prompt starts a new
+   * conversation.
    */
-  static html(uploadFlow: UploadFlow, conversationId?: string): string {
+  static html(form: ChatForm, uploadFlow: UploadFlow, conversationId?: string): string {
     const options = ChatPage.models.map((model) => `<option>${model}</option>`).join("");
     return (
       `<p id="account"></p>` +
@@ -88,16 +94,18 @@ export class ChatPage {
       `</form>` +
       `<button type="button" id="stop">${ChatPage.stopButton}</button>` +
       `<p id="${ChatPage.answerId}"></p>` +
-      `<script>${ChatPage.script(uploadFlow, conversationId)}</script>`
+      `<script>${ChatPage.script(form, uploadFlow, conversationId)}</script>`
     );
   }
 
-  private static script(uploadFlow: UploadFlow, conversationId: string | undefined): string {
+  private static script(form: ChatForm, uploadFlow: UploadFlow, conversationId: string | undefined): string {
     const fixture = (name: string): unknown => JSON.parse(ChatGptFixtures.text(name));
     const settings = {
       sessionPath: PageSession.path,
       accountPath: ChatBackend.accountPath,
-      conversationPath: ChatBackend.conversationPath,
+      conversationPath: form.conversationPath,
+      promptInText: form.promptInText,
+      answerChannel: form.answerChannel,
       stopPath: ChatBackend.stopPath,
       socketPath: ChatSocket.path,
       socketToken: ChatPage.socketToken,
@@ -120,7 +128,7 @@ export class ChatPage {
     return `"use strict";
 const settings = ${JSON.stringify(settings)};
 // stream: the AbortController of the last answer stream. interrupted: true when the answer on the topic is interrupted.
-// showsAnswer: true when the message that the stream added last is the answer, the message on the final channel.
+// showsAnswer: true when the message that the stream added last is the answer, the message on the answer channel of the form.
 // attachments: for each file that the employee attached since the last prompt, the promise of its attachment, in the order of attaching.
 const chat = { conversationId: settings.conversationId, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set(), stream: undefined, interrupted: false, showsAnswer: false, attachments: [] };
 const answer = document.getElementById(settings.answerId);
@@ -166,6 +174,7 @@ async function send(model, text, search) {
   // As ChatGPT does: the prompt waits for the uploads of its files. Then the page clears them.
   const attachments = await Promise.all(chat.attachments.splice(0));
   const hints = search ? { system_hints: ["search"] } : {};
+  const prompt = search ? "@Web search " + text : text;
   const body = {
     turn_attribution: { turn_trigger: "composer" },
     action: "next",
@@ -187,7 +196,7 @@ async function send(model, text, search) {
       id: crypto.randomUUID(),
       author: { role: "user", name: null, metadata: {} },
       channel: null,
-      content: { content_type: "text", parts: [search ? "@Web search " + text : text] },
+      content: settings.promptInText ? { content_type: "text", text: prompt } : { content_type: "text", parts: [prompt] },
       create_time: Date.now() / 1000,
       end_turn: null,
       metadata: attachments.length === 0 ? hints : { ...hints, attachments },
@@ -388,7 +397,7 @@ function read(event) {
   delta.o = event.o ?? delta.o;
   const message = event.v?.message;
   if (message?.author?.role === "assistant") chat.parentMessageId = message.id;
-  if (message !== undefined) chat.showsAnswer = message.channel === "final";
+  if (message !== undefined) chat.showsAnswer = message.channel === settings.answerChannel;
   const changes = Array.isArray(event.v) && delta.o === "patch" ? event.v : [{ p: delta.p, o: delta.o, v: event.v }];
   for (const change of changes) {
     if (chat.showsAnswer && change.o === "append" && change.p === "/message/content/parts/0") answer.textContent += change.v;
