@@ -214,7 +214,7 @@ Do one scenario at a time. The manager reviews the change after each item. `bun 
 | 8 | Add the development setting `LUCIDIO_CAPTURE=off`, which turns the capture off (rule 17). The test site keeps the requests that it receives, so that a scenario can compare them. The four constraints are below. | The capture does not change what the AI product receives | Done. See the result below. |
 | 9 | Write gap lines for requests and answers that the app cannot read, also for a hand-off whose topic never comes on a WebSocket. Give the reader the response event of each POST to the AI product. A redirect can send a request that the reader reads to an address that it does not read. Then end the request, so that the reader writes the prompt line that it holds. Write a gap line for an upload that the reader cannot read: a response with no file ID or upload address, or a file with no name or size. Rule 13 gives the exact cases. The owner decisions of 5 December 2026, the four constraints and the result are below. | A request that the app cannot read is recorded as a gap. An answer that the app cannot read is recorded as a gap. | Done. See the result below. |
 | 10 | Stop and start the capture again after a crash, a detach or a failed `Network.enable`, with a `capture-stopped` gap line (rule 14). Give each CDP command a time limit of 5 seconds, and write a `not-available` gap line for a body that is lost. At a stop and at quit, write the lines that the reader holds. The owner decisions of 5 December 2026 and the four constraints are below. | The capture starts again after the page crashes; An answer that has not ended is recorded when the employee quits; The capture starts again after the debugger detaches, and reads the answers on the open WebSocket | Done. See the result below. |
-| 11 | Do the live run, by hand. See below. | None | |
+| 11 | Do the live run, by hand. See below. | None | Done on 6 December 2026, except step 5: the account had no company workspace. See the result below. |
 
 ### Item 10: the four constraints
 
@@ -594,6 +594,26 @@ The owner does these steps on macOS. Start the app with `bun run app` and a new 
 5. Find out how the requests show a personal or a company workspace. If a header shows it, the line format needs a new field.
 6. Write the result in this plan.
 
+### Item 11: the live run result
+
+On 6 December 2026, as the owner asked, Claude did the steps on the owner's Mac, with main at 50c7af5. The owner signed in. Claude used the window as an employee does, with clicks and keys, and the macOS file dialog for the files. It used no Playwright, no page script and no hook. The data folder was new. A script in the scratch folder read the event log and checked step 3. The log stays on the owner's Mac, outside the repository.
+
+- **The lines:** 8 prompts in 8 conversations, in two app runs: 52 lines in the first run and 3 in the second. Each of the 55 lines matched the JSON Schema. In each run, `seq` went from 1 up by one, with no gap. Each line had the account email. The account is a personal account. The prompts used `gpt-6-2-thinking` with medium effort, and one used `gpt-6-pro`.
+- **Prompts and answers:** each prompt had a prompt line and a response line with the same thread ID. Claude copied one answer with the Copy button (591 characters). The response line had the same text, with the same Markdown.
+- **Web search:** one tool-call line and two tool-response lines of `web.run`, with the queries and the list of results.
+- **Subagents:** with medium effort, the model started no subagent. It wrote that it had no access to subagents, and wrote the stories itself. With `gpt-6-pro`, the same prompt started three subagents: `/root/mystery`, `/root/comedy` and `/root/family`. Each had a tool-call line, a `not-available` gap line in its thread, a tool-response line, and a complete response line with `parentThreadId`. Claude opened `/root/comedy` in the page. Its final response had the same text as its response line.
+- **Files:** a text file (434 bytes) and a CSV file (21,500,002 bytes) in one prompt. Each file had one file-upload line, with its name, size and media type. The attachment line of the prompt listed both files, with the file IDs of the file-upload lines.
+- **The image:** Claude attached a PNG file of 199,350 bytes. The page changed it to WebP before the upload, so the file-upload line has `live-run-picture.webp`, 22,474 bytes and `image/webp`. The prompt line had the text that Claude typed, and the attachment line listed the image. Thus `conversation-with-image.request.json` and the reader need no change (item 6b).
+- **The stopped answer:** Claude stopped an essay with the Stop button. Sorted by `seq`, the log had a response line with the text so far (1,615 characters) and `complete: false`, and then a `user-stopped` error line. In the file, the error line came first, as in the live check of item 4.
+- **The quit while an answer streams:** Claude quit the app with Cmd+Q while a long story streamed. The response line had the text so far (1,340 characters) and `complete: false`. There was no gap line and no error line. The app started again with the same data folder, and was still signed in.
+- **Markup:** the two long answers started with ChatGPT's markup `:::writing{variant="document" …}`, which the page showed as a document card. Rule 9 keeps this markup as ChatGPT sent it.
+- **Gap and error lines:** the only gap lines were the three `not-available` gap lines of the subagents. The only error line was the `user-stopped` line. Each answer got its response line, so the run showed no sign of a request in a worker, or of `resume_sse_endpoint`.
+- **Clean log:** no `eyJ`, `Bearer`, `authorization`, `oai-` header name, `chatgpt-account-id`, `cookie`, `conversationId=` or signed query (`sig=`, `se=`, `sp=`). No address of the storage host, because no `PUT` failed.
+- **The page (step 4):** sign-in, prompts, uploads, answers, the subagent panel and Copy operated as in Chrome. No bot check came. The app quit in 0.98 seconds after the stopped answer, and in 0.62 seconds while an answer streamed. The app wrote no error to its console in any run.
+- **A kill after the sign-in:** the first app process got a SIGTERM soon after the sign-in, before the first prompt. Chromium had written the cookies, and the next start was signed in.
+- **The workspace (step 5): not done.** The account has only one workspace, "Personal account". Thus the run cannot show how the requests of a company workspace differ. The item 5b sample showed a `chatgpt-account-id` header on the page's requests to `/backend-api/`. Do step 5 with an account that has a company workspace, to find out if this header, or another, tells the workspace.
+- **How the run was done:** a click through the accessibility interface did not open the file dialog. Chromium opens it only after a real click. For the files, and for the steps while the window was on another desktop, Claude used full-screen control, with the owner's approval.
+
 ## Risks
 
 | Risk | Action |
@@ -612,7 +632,7 @@ The owner does these steps on macOS. Start the app with `bun run app` and a new 
 | ChatGPT's bot checks refuse the app. | Only the `Network` domain, and no page scripts. The live run checks this, because Playwright changes what the page sees in CI. |
 | The page gets only the start and the end of a subagent. The app's own request for the final response can fail, change, or look unusual to ChatGPT. | The owner allowed the request (rule 1). Item 5b keeps it to one request for each subagent, in the form of the page's request, and writes an error line when it fails. In the live check of item 5b, ChatGPT answered each of the three requests. The live run checks again. |
 | The app's own request needs the page's sign-in. A mistake could write the token to the log or to a file, or send it to another host. | See the security review of item 5b. |
-| A personal account and a company account with the same email look the same in the log. | The live run finds how the requests show the workspace. |
+| A personal account and a company account with the same email look the same in the log. | The live run finds how the requests show the workspace. The live run of 6 December 2026 had only a personal workspace: do step 5 again with a company account. |
 | Vendor terms | Phase 0 task 10. |
 
 In the spike, the lines contain prompts, answers, tool outputs and the employee's email. They are in a local file on the owner's laptop, and hold only prompts written for the tests. Open decision 10 decides what lines contain later. The legal check in the brief covers the lines about each employee.
