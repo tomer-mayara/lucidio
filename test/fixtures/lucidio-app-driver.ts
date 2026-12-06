@@ -15,6 +15,11 @@ export interface AppOptions {
  * Starts the built Lucidio app with Playwright and acts as the employee. Each
  * driver gets a new data folder, with the event log of the app in it. A
  * restart and a quit keep the folder, and close() deletes it.
+ *
+ * By default, the driver opens the app window in the background with
+ * `LUCIDIO_WINDOW=background`, so acceptance tests do not take focus or
+ * disturb the desktop. Set `LUCIDIO_WINDOW=normal` to show the window when
+ * debugging.
  */
 export class LucidioAppDriver {
   /** The folder of package.json. Electron reads the name, the version and the main file of the app there. */
@@ -104,6 +109,7 @@ export class LucidioAppDriver {
         ...LucidioAppDriver.inheritedEnvironment(),
         LUCIDIO_PRODUCT_URL: productUrl.href,
         LUCIDIO_DATA_DIR: dataFolder,
+        LUCIDIO_WINDOW: process.env.LUCIDIO_WINDOW || "background",
         ...(options.capture === false ? { LUCIDIO_CAPTURE: "off" } : {}),
       },
       timeout: LucidioAppDriver.startTimeout,

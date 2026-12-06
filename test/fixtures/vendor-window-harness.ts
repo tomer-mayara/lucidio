@@ -2,9 +2,16 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { TestContext } from "node:test";
 import type { NativeImage } from "electron";
-import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
+import { VendorWindow, type WindowPresentation } from "../../src/lucidio-app/shell/vendor-window.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
 import { TestSite } from "./test-site/test-site.ts";
+
+export interface VendorWindowHarnessOptions {
+  /** The app icon for the window on Linux and Windows. */
+  readonly icon?: NativeImage;
+  /** How the window appears on screen. The default is `"hidden"`. */
+  readonly presentation?: WindowPresentation;
+}
 
 /**
  * A VendorWindow that shows the test site, with a fake default browser. Runs
@@ -21,7 +28,7 @@ export class VendorWindowHarness {
 
   private constructor(
     readonly site: TestSite,
-    icon?: NativeImage,
+    options: VendorWindowHarnessOptions,
   ) {
     this.signInPage = site.page("/other");
     this.signInPage.hostname = "localhost";
@@ -30,14 +37,15 @@ export class VendorWindowHarness {
       signInHosts: [this.signInPage.host],
       partition: `vendor-window-test-${randomUUID()}`,
       externalLinks: this.opener,
-      icon,
+      icon: options.icon,
+      presentation: options.presentation ?? "hidden",
       log: (message) => this.messages.push(message),
     });
   }
 
   /** Opens the window on the start page. The window closes when the test ends. */
-  static async open(t: TestContext, icon?: NativeImage): Promise<VendorWindowHarness> {
-    const harness = new VendorWindowHarness(await TestSite.start(), icon);
+  static async open(t: TestContext, options: VendorWindowHarnessOptions = {}): Promise<VendorWindowHarness> {
+    const harness = new VendorWindowHarness(await TestSite.start(), options);
     t.after(() => harness.close());
     await harness.window.load();
     return harness;

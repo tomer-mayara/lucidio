@@ -14,8 +14,12 @@ type Environment = Readonly<Record<string, string | undefined>>;
  *   `event-log.jsonl` in the data folder.
  * - `LUCIDIO_CAPTURE`: `off` turns the capture off, and `on` keeps it on. The
  *   default is on. Another value stops the start of the app.
+ * - `LUCIDIO_WINDOW`: `background` opens the app window in the background, and
+ *   `normal` opens it as usual. The default is normal. Another value stops the
+ *   start of the app.
  *
- * An empty variable gives the default. A packaged app always captures.
+ * An empty variable gives the default. A packaged app always captures and uses
+ * a normal window.
  */
 export class LaunchSettings {
   private static readonly chatGpt = "https://chatgpt.com/";
@@ -29,18 +33,21 @@ export class LaunchSettings {
     readonly eventLogFile: string | undefined,
     /** False when the app does not capture: no debugger, no own request and no event log (plan, rule 17). */
     readonly capture: boolean,
+    /** True when the app opens its window in the background in development. */
+    readonly backgroundWindow: boolean,
     /** True when the app is not packaged. */
     readonly development: boolean,
   ) {}
 
   static read(isPackaged: boolean, environment: Environment): LaunchSettings {
-    if (isPackaged) return new LaunchSettings(new URL(LaunchSettings.chatGpt), undefined, undefined, true, false);
+    if (isPackaged) return new LaunchSettings(new URL(LaunchSettings.chatGpt), undefined, undefined, true, false, false);
     const productUrl = LaunchSettings.value(environment, "LUCIDIO_PRODUCT_URL");
     return new LaunchSettings(
       LaunchSettings.productUrlFrom(productUrl ?? LaunchSettings.chatGpt),
       LaunchSettings.path(environment, "LUCIDIO_DATA_DIR"),
       LaunchSettings.path(environment, "LUCIDIO_EVENT_LOG"),
       LaunchSettings.captureFrom(LaunchSettings.value(environment, "LUCIDIO_CAPTURE")),
+      LaunchSettings.backgroundWindowFrom(LaunchSettings.value(environment, "LUCIDIO_WINDOW")),
       true,
     );
   }
@@ -67,5 +74,12 @@ export class LaunchSettings {
     if (value === undefined || value === "on") return true;
     if (value === "off") return false;
     throw new Error("LUCIDIO_CAPTURE must be on or off.");
+  }
+
+  /** True when the window opens in the background. Only `background` turns it on. */
+  private static backgroundWindowFrom(value: string | undefined): boolean {
+    if (value === undefined || value === "normal") return false;
+    if (value === "background") return true;
+    throw new Error("LUCIDIO_WINDOW must be normal or background.");
   }
 }

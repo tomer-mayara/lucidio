@@ -55,6 +55,7 @@ export class NetworkTapHarness {
       signInHosts: [],
       partition: `network-tap-test-${randomUUID()}`,
       externalLinks: new FakeExternalLinkOpener(),
+      presentation: "hidden",
     });
     this.probe = new DebuggerProbe(this.window.webContents.debugger);
     this.reader = new RecordingNetworkReader(
