@@ -241,7 +241,7 @@ On 6 December 2026, the team reviewed the change of item 6 (pull request 18) aga
 **The result of 6 December 2026.**
 
 - **Tests.** Each new unit test failed before its fix. The new step failed when a test version of the log had the origin, the path, `sig=` or the signature, and passed on the real log in both flows. An existing gap test expected no text for a prompt with an image: it now expects the text.
-- **Details that the work decided:** a `blob:` address also gives the gap line, because its origin can be `https`. The retro review of item 7 added the same map by file ID first. The rebase on it kept its rule: the uploads keep the first upload for a file ID, and a unit test checks this. ChatGPT makes the upload path from the file ID, so two uploads never have the same file ID.
+- **Details that the work decided:** a `blob:` address also gives the gap line, because its origin can be `https`. The retro review of item 7 added the same map by file ID first. The rebase on it kept its rule: the uploads keep the first upload for a file ID. The map by address now also keeps the first upload, so that the PUT and the claim of a reservation that comes again find the same upload. Two unit tests check this. ChatGPT makes the upload path from the file ID, so two uploads never have the same file ID.
 - **Not checked.** The form of a prompt with an image on chatgpt.com (item 11). The body is cleared at the end of a response, but no test can see the body.
 
 ### Item 9: the four constraints

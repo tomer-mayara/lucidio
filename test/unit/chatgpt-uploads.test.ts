@@ -22,6 +22,12 @@ const putEndpoint = (flow: typeof createFlow) => {
 };
 /** The endpoint of the claim of the reservation with this file ID. */
 const claimEndpoint = (fileId: string) => `POST ${product.origin}${reservationFlow.path}/${fileId}/claim_and_finish`;
+/** Sends the PUT to the upload address of the reservation flow, and then the claim of its file ID. Gives the time of the PUT. */
+function putAndClaim(harness: ChatGptReaderHarness): string {
+  const put = harness.sendPut("p1", reservationFlow);
+  harness.sendClaim("c1");
+  return put;
+}
 /** The type, the seq and the thread ID of each line, in the order of the log: by time, and then by seq. */
 const inLogOrder = (harness: ChatGptReaderHarness): unknown[][] =>
   harness.sink.inLogOrder().map((record) => [record.type, record.seq, "threadId" in record ? record.threadId : undefined]);
@@ -259,11 +265,22 @@ test("when two reservations have the same file ID, the claim gives the file to t
   harness.sendUploadResponse("u2", reservationFlow, ChatGptFixtures.changed(reservationFlow.response, { upload_url: otherAddress }));
   // The PUT of the second reservation comes first.
   harness.feed.requestTo("p2", "PUT", otherAddress);
-  const put = harness.sendPut("p1", reservationFlow);
 
-  harness.sendClaim("c1");
+  const put = putAndClaim(harness);
 
   assert.deepEqual(harness.sink.records, [{ ...reservedFile, time: put, seq: 1 }]);
+});
+
+test("when a reservation comes again with the same file ID and upload address, its PUT and its claim give one file-upload line", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendUploadRequest("u1", reservationFlow);
+  harness.feed.finished("u1");
+  harness.sendUploadRequest("u2", reservationFlow);
+  harness.feed.finished("u2");
+
+  const put = putAndClaim(harness);
+
+  assert.deepEqual(harness.sink.records, [{ ...reservedFile, time: put, seq: 1 }], "The PUT and the claim found different uploads");
 });
 
 test("a file with no name, or with a size that is not a whole number of 0 or more, gives an unreadable-request gap line at the time of its claim or create request and no file-upload line, and a file with no media type gives a line with no media type", () => {

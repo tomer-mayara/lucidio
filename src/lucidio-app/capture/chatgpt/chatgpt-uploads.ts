@@ -209,11 +209,14 @@ export class ChatGptUploads {
   /**
    * The uploads, by their upload address: its origin and its path. The tap
    * gives the address of a PUT with no query, so a PUT can match only these.
+   * When two uploads have the same address, it has the first.
    */
   private readonly byAddress = new Map<string, Upload>();
   /**
    * The same uploads, by their file ID. A claim names only the file ID. When
-   * two uploads have the same file ID, it has the first.
+   * two uploads have the same file ID, it has the first. Both maps keep the
+   * first, so that the PUT and the claim of a reservation that comes again
+   * find the same upload.
    */
   private readonly byFileId = new Map<string, Upload>();
 
@@ -275,7 +278,7 @@ export class ChatGptUploads {
    * file ID, because each later PUT to its address can fail.
    */
   private add(upload: Upload): void {
-    this.byAddress.set(upload.address, upload);
+    if (!this.byAddress.has(upload.address)) this.byAddress.set(upload.address, upload);
     if (!this.byFileId.has(upload.fileId)) this.byFileId.set(upload.fileId, upload);
   }
 
