@@ -43,6 +43,13 @@ test("an error text that is empty or has only white space gives a network failur
   }
 });
 
+test("a failed connection of the app's own request is a network failure, also with net::ERR_ABORTED, and a text with only white space gives no detail", () => {
+  const network = { ...stamp, type: "error", category: "network", endpoint };
+
+  assert.deepEqual(lineOf(RequestFailure.ofFailedConnection("net::ERR_ABORTED")), { ...network, detail: "net::ERR_ABORTED" });
+  for (const errorText of ["", " \t\n"]) assert.deepEqual(lineOf(RequestFailure.ofFailedConnection(errorText)), network, JSON.stringify(errorText));
+});
+
 test("the error line has the fields of the stamp, the endpoint, and each link only when the reader knows it", () => {
   const failure = RequestFailure.ofStatus(503);
   const links = { threadId: "44444444-4444-4444-8444-000000000133", parentThreadId: "11111111-1111-4111-8111-111111111111", fileId: "file-AbC123" };
