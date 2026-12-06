@@ -98,7 +98,7 @@ test("reads the start and the end markers of a subagent after a hand-off, in the
 
   const subagent = { agentPath: "/root/story_review", agentThreadId: "44444444-4444-4444-8444-000000000133" };
   assert.deepEqual(
-    answer.subagentMarkers.map(({ kind, agentPath, agentThreadId }) => ({ kind, agentPath, agentThreadId })),
+    answer.subagentMarkers.map(({ kind, subagent: named }) => ({ kind, ...named })),
     [
       { kind: "started", ...subagent },
       { kind: "completed", ...subagent },
@@ -106,26 +106,57 @@ test("reads the start and the end markers of a subagent after a hand-off, in the
   );
 });
 
-test("a wait marker, a marker with no agentPath or agentThreadId, a kind that is not the kind of the recipient, and a marker that is not from the assistant are not subagent markers", () => {
+/** The event that adds this message to a stream. */
+const addMessage = (message: object) => delta({ p: "", o: "add", v: { message } });
+
+test("the other thread items, for example CollabAgentToolCallThreadItem.started, .completed and .wait, and a message that is not from the assistant are not subagent markers, and a marker whose codex_sub_agent_activity the app cannot read names no subagent", () => {
   const { message } = ChatGptSubagentMarkers;
   const started = message("started", "/root/opening", "thread-1");
   const activity = { agentPath: "/root/opening", agentThreadId: "thread-1", kind: "started" };
   const withActivity = (fields: object) => ({ ...started, metadata: { codex_sub_agent_activity: { ...activity, ...fields } } });
   const others = [
     { ...started, recipient: "CollabAgentToolCallThreadItem.wait", metadata: { codex_collab_agent_tool_call: { tool: "wait", status: "completed", prompt: null } } },
+    { ...started, recipient: "CollabAgentToolCallThreadItem.wait" },
+    // These have the metadata of a marker that the app can read, but another type of thread item.
+    { ...started, recipient: "CollabAgentToolCallThreadItem.started" },
+    { ...message("completed", "/root/opening", "thread-1"), recipient: "CollabAgentToolCallThreadItem.completed" },
+    { ...started, author: { role: "tool", name: "subagent" } },
+    { ...started, author: { role: "user" } },
+  ];
+  // Seven start markers and one end marker that the app cannot read.
+  const unreadable = [
     withActivity({ agentPath: undefined }),
     withActivity({ agentThreadId: "" }),
+    withActivity({ agentThreadId: 7 }),
     withActivity({ kind: "completed" }),
     withActivity({ kind: "wait" }),
-    { ...started, author: { role: "tool", name: "subagent" } },
     { ...started, metadata: {} },
+    { ...started, metadata: { codex_sub_agent_activity: "started" } },
+    { ...message("completed", "/root/opening", "thread-1"), metadata: { codex_sub_agent_activity: activity } },
   ];
 
-  const answer = read([...others, started].map((fields) => delta({ p: "", o: "add", v: { message: fields } })).join(""));
+  const answer = read([...others, ...unreadable, started].map(addMessage).join(""));
 
   assert.deepEqual(
-    answer.subagentMarkers.map(({ kind, agentPath, agentThreadId }) => [kind, agentPath, agentThreadId]),
-    [["started", "/root/opening", "thread-1"]],
+    answer.subagentMarkers.map(({ kind, subagent }) => ({ kind, ...subagent })),
+    [...Array.from({ length: 7 }, () => ({ kind: "started" })), { kind: "completed" }, { kind: "started", agentPath: "/root/opening", agentThreadId: "thread-1" }],
+  );
+});
+
+test("the stream reads a subagent marker only in the message that the event adds: a later append to the metadata of the message does not change the marker", () => {
+  const { message } = ChatGptSubagentMarkers;
+  const appendActivity = (kind: string) => delta({ p: "/message/metadata", o: "append", v: { codex_sub_agent_activity: { agentPath: "/root/other", agentThreadId: "thread-2", kind } } });
+
+  const answer = read(
+    addMessage({ ...message("started", "/root/opening", "thread-1"), metadata: {} }) +
+      appendActivity("started") +
+      addMessage(message("completed", "/root/opening", "thread-1")) +
+      appendActivity("completed"),
+  );
+
+  assert.deepEqual(
+    answer.subagentMarkers.map(({ kind, subagent }) => ({ kind, ...subagent })),
+    [{ kind: "started" }, { kind: "completed", agentPath: "/root/opening", agentThreadId: "thread-1" }],
   );
 });
 
@@ -190,14 +221,18 @@ test("the stream keeps the first reason why the reader cannot read it", () => {
   assert.equal(answer.problem, "The response is not an event stream.");
 });
 
-test("the stream has content when it has an answer message, a tool message or a subagent marker, and not when it has only a scratch pad", () => {
-  const add = (message: object) => delta({ p: "", o: "add", v: { message } });
-  const note = add({ author: { role: "assistant" }, recipient: "all", channel: "commentary", content: { content_type: "text", parts: ["I'll check."] } });
-  const call = add({ author: { role: "assistant" }, recipient: "web.run", content: { content_type: "text", parts: ["weather Paris"] } });
+test("the stream has content when it has an answer message, a tool message or a subagent marker, also one that the app cannot read, and not when it has only a scratch pad or another thread item", () => {
+  const note = addMessage({ author: { role: "assistant" }, recipient: "all", channel: "commentary", content: { content_type: "text", parts: ["I'll check."] } });
+  const call = addMessage({ author: { role: "assistant" }, recipient: "web.run", content: { content_type: "text", parts: ["weather Paris"] } });
   const marker = ChatGptSubagentMarkers.event("started", "/root/review", "thread-1");
+  const started = ChatGptSubagentMarkers.message("started", "/root/review", "thread-1");
+  // A marker that gives a gap line is content. The other thread items give no line.
+  const unreadableMarker = addMessage({ ...started, metadata: {} });
+  const wait = addMessage({ ...started, recipient: "CollabAgentToolCallThreadItem.wait" });
+  const otherItem = addMessage({ ...started, recipient: "CollabAgentToolCallThreadItem.started", metadata: {} });
 
   assert.deepEqual(
-    ["", note, addAnswer, call, marker].map((stream) => read(stream).hasContent),
-    [false, false, true, true, true],
+    ["", note, addAnswer, call, marker, unreadableMarker, wait, otherItem].map((stream) => read(stream).hasContent),
+    [false, false, true, true, true, true, false, false],
   );
 });

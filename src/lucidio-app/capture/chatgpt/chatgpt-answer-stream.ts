@@ -94,13 +94,11 @@ class StreamMessage {
  * `all`. A tool response is a message whose author has the role `tool`: the
  * author's `name` is the name of the tool.
  *
- * The messages to a recipient that ends in `ThreadItem.started`,
- * `ThreadItem.completed` or `ThreadItem.wait` mark the start and the end of a
- * subagent, and the wait for it. They are not tool calls.
+ * A thread item of ChatGPT, for example the start of a subagent or the wait
+ * for it, is not a tool call. `SubagentMarker.isThreadItem()` gives the
+ * recipients of the thread items.
  */
 export class ToolMessage {
-  private static readonly subagentMarkers = ["ThreadItem.started", "ThreadItem.completed", "ThreadItem.wait"];
-
   private constructor(
     /** The type of the line of the message. */
     readonly type: "tool-call" | "tool-response",
@@ -116,8 +114,7 @@ export class ToolMessage {
     const name = author?.text("name");
     if (role === "tool") return name === undefined ? undefined : new ToolMessage("tool-response", name, message);
     const recipient = fields.text("recipient");
-    if (role !== "assistant" || recipient === undefined || recipient === "all") return undefined;
-    if (ToolMessage.subagentMarkers.some((marker) => recipient.endsWith(marker))) return undefined;
+    if (role !== "assistant" || recipient === undefined || recipient === "all" || SubagentMarker.isThreadItem(recipient)) return undefined;
     return new ToolMessage("tool-call", recipient, message);
   }
 
@@ -209,7 +206,12 @@ export class ChatGptAnswerStream {
     return this.tools;
   }
 
-  /** The markers of the start and the end of each subagent of the stream, in their order. */
+  /**
+   * The markers of the start and the end of each subagent of the stream, in
+   * their order. These include the markers that the app cannot read (see
+   * `SubagentMarker`). The other thread items, for example a wait for a
+   * subagent, are not markers.
+   */
   get subagentMarkers(): readonly SubagentMarker[] {
     return this.subagents;
   }
@@ -241,7 +243,12 @@ export class ChatGptAnswerStream {
     return this.unreadable;
   }
 
-  /** True when the stream has an answer message, a tool message or a subagent marker. A scratch pad alone is not content. */
+  /**
+   * True when the stream has an answer message, a tool message or a
+   * subagent marker. A marker that the app cannot read is content too,
+   * because it gives a gap line. A scratch pad alone is not content. The
+   * other thread items, for example a wait for a subagent, are not content.
+   */
   get hasContent(): boolean {
     return this.answer !== undefined || this.tools.length > 0 || this.subagents.length > 0;
   }

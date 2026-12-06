@@ -13,8 +13,12 @@ const base = { formatVersion: 1, product: "chatgpt", user: "alex@example.com" } 
 const threadId = "11111111-1111-4111-8111-111111111111";
 const messageId = "22222222-2222-4222-8222-222222222203";
 const endpoint = "POST https://chatgpt.com/backend-api/f/conversation";
+/** The thread of a subagent that the turn in `threadId` started. The app got its final response. */
+const subagentThreadId = "66666666-6666-4666-8666-666666666601";
+/** The thread of a second subagent of the turn. The AI product refused the app's request for its final response. */
+const refusedSubagentThreadId = "66666666-6666-4666-8666-666666666602";
 
-/** One line of each type, with all of its fields. */
+/** One line of each type, and the lines of two subagents. Together they have each field of the contract. */
 const records: readonly CaptureRecord[] = [
   { ...base, time: "2026-12-01T14:05:12.031Z", seq: 1, type: "prompt", threadId, messageId, model: "gpt-6-2", text: "Compare these files" },
   {
@@ -53,6 +57,30 @@ const records: readonly CaptureRecord[] = [
     message: "The body has no file_name.",
     endpoint: "POST https://chatgpt.com/backend-api/files/upload_reservations/file-AbC123/claim_and_finish",
     fileId: "file-AbC123",
+  },
+  { ...base, time: "2026-12-01T14:10:05.118Z", seq: 13, type: "tool-call", threadId, tool: "subagent", subagent: "/root/story_review", subagentThreadId },
+  {
+    ...base,
+    time: "2026-12-01T14:10:05.118Z",
+    seq: 14,
+    type: "gap",
+    reason: "not-available",
+    message: "ChatGPT does not give the task and the steps of a subagent to the browser.",
+    threadId: subagentThreadId,
+    parentThreadId: threadId,
+  },
+  { ...base, time: "2026-12-01T14:10:31.904Z", seq: 15, type: "tool-response", threadId, tool: "subagent", subagent: "/root/story_review", subagentThreadId },
+  { ...base, time: "2026-12-01T14:10:31.904Z", seq: 16, type: "response", threadId: subagentThreadId, parentThreadId: threadId, text: "The story is clear and complete.", complete: true },
+  {
+    ...base,
+    time: "2026-12-01T14:10:34.617Z",
+    seq: 17,
+    type: "error",
+    threadId: refusedSubagentThreadId,
+    parentThreadId: threadId,
+    category: "auth",
+    endpoint: "GET https://chatgpt.com/backend-api/flora/subagent/thread/turns",
+    httpStatus: 401,
   },
 ];
 
@@ -118,6 +146,27 @@ test("the JSON Schema refuses a thinking line with an empty text or with another
 
   assert.notEqual(schema.errors({ ...thinking, text: "" }), undefined);
   assert.notEqual(schema.errors({ ...thinking, kind: "reasoning" }), undefined);
+});
+
+test("the JSON Schema refuses a line of a subagent with an empty subagent, subagentThreadId or parentThreadId", () => {
+  const startAndEnd = records.filter((record) => "subagentThreadId" in record);
+  const inSubagentThread = records.filter((record) => "parentThreadId" in record);
+  assert.deepEqual(
+    startAndEnd.map((record) => record.type),
+    ["tool-call", "tool-response"],
+  );
+  assert.deepEqual(
+    inSubagentThread.map((record) => record.type),
+    ["gap", "response", "error"],
+  );
+
+  for (const line of startAndEnd) {
+    assert.notEqual(schema.errors({ ...line, subagent: "" }), undefined, `A ${line.type} line with an empty subagent`);
+    assert.notEqual(schema.errors({ ...line, subagentThreadId: "" }), undefined, `A ${line.type} line with an empty subagentThreadId`);
+  }
+  for (const line of inSubagentThread) {
+    assert.notEqual(schema.errors({ ...line, parentThreadId: "" }), undefined, `A ${line.type} line with an empty parentThreadId`);
+  }
 });
 
 test("each JSON example of the log structure matches the JSON Schema", () => {

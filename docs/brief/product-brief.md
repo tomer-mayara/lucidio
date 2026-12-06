@@ -846,6 +846,8 @@ A team review of version 13, after it was merged, found the problems below.
 | The coverage matrix gives the results of the spike for the Lucidio app, for sign-in and for the model. It also asks OpenAI about the app's own request for a subagent. A fact in the summary now says that the browser sees the model in ChatGPT's request. | The matrix did not include what the spike found. |
 | Two risks are new: partial tool records from the browser, and access to the file store. The sign-in risk gives the result of the spike. | An admin can expect more from a `browser` record than it has. A key on a laptop is not safe from a rogue agent. |
 
+The fixes of the item 5b review in the spike changed how often the app sends its own request for a subagent. Question 4 for OpenAI in the coverage matrix now says so.
+
 ## Related documents
 
 - [Coverage matrix](coverage-matrix.md): what each vendor documents for each requirement, with evidence labels, vendor questions and sources.

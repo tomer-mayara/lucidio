@@ -7,6 +7,7 @@ import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests
 import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
 import { DebuggerProbe } from "./debugger-probe.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
+import { Poll } from "./poll.ts";
 import { LocalServer } from "./test-site/local-server.ts";
 
 /** A request that a test server received. */
@@ -19,7 +20,7 @@ interface ReceivedRequest {
 }
 
 /** How a test server answers a request. */
-type Answer = (response: ServerResponse) => void;
+type Answer = (response: ServerResponse, request: ReceivedRequest) => void;
 
 /** The answers that a test server can give. */
 export class ServerAnswer {
@@ -36,9 +37,51 @@ export class ServerAnswer {
     return (response) => response.writeHead(status, { "content-type": "application/json" }).end(body);
   }
 
-  /** Redirects to this address. */
-  static redirect(to: URL): Answer {
-    return (response) => response.writeHead(302, { location: to.href }).end();
+  /** Redirects to this address, with this status. */
+  static redirect(to: URL, status = 302): Answer {
+    return (response) => response.writeHead(status, { location: to.href }).end();
+  }
+
+  /**
+   * Answers with HTTP 200. The body is the number of the path and query of
+   * the request in `targets`, from 1, or 0. Thus each request gets its own
+   * body, and the body has no value of the query.
+   */
+  static numberIn(targets: readonly string[]): Answer {
+    return (response, request) => ServerAnswer.json(200, String(targets.indexOf(request.path) + 1))(response, request);
+  }
+}
+
+/**
+ * Holds each request that it gets until the test lets it go. Thus the
+ * requests that it holds are the open requests. It records the most
+ * requests that it held at the same time.
+ */
+export class HeldAnswers {
+  private readonly held: { readonly response: ServerResponse; readonly request: ReceivedRequest }[] = [];
+  private mostHeld = 0;
+
+  /** Holds the request. Give this answer to the server. */
+  readonly answer: Answer = (response, request) => {
+    this.held.push({ response, request });
+    this.mostHeld = Math.max(this.mostHeld, this.held.length);
+  };
+
+  /** The most requests that it held at the same time. */
+  get most(): number {
+    return this.mostHeld;
+  }
+
+  /** Waits until it holds this number of requests, or more. */
+  async waitFor(count: number): Promise<void> {
+    await Poll.until(`${count} held requests`, () => (this.held.length >= count ? true : undefined));
+  }
+
+  /** Answers the first request that it holds. */
+  release(answer: Answer): void {
+    const first = this.held.shift();
+    if (first === undefined) throw new Error("No request is held.");
+    answer(first.response, first.request);
   }
 }
 
@@ -92,14 +135,14 @@ class RecordingServer {
   }
 
   private receive(request: IncomingMessage, response: ServerResponse): void {
-    const path = request.url ?? "/";
-    this.received.push({ method: request.method ?? "", path, headers: request.headers });
+    const received: ReceivedRequest = { method: request.method ?? "", path: request.url ?? "/", headers: request.headers };
+    this.received.push(received);
     response.setHeader("access-control-allow-origin", "*");
     if (request.method === "OPTIONS") {
       response.writeHead(204, { "access-control-allow-headers": request.headers["access-control-request-headers"] ?? "" }).end();
       return;
     }
-    (this.answers.get(RecordingServer.pathOf(path)) ?? ServerAnswer.json(200, "{}"))(response);
+    (this.answers.get(RecordingServer.pathOf(received.path)) ?? ServerAnswer.json(200, "{}"))(response, received);
   }
 
   /** The path of a request target, with no query. */
@@ -117,6 +160,15 @@ export class FakeSignIn {
   /** The sign-in headers of a request of the page. The names are not in lower case, so that the test checks this case. */
   headers(): Record<string, string> {
     return { Authorization: `Bearer ${this.token}`, "OAI-Device-Id": this.deviceId, "ChatGPT-Account-Id": this.accountId };
+  }
+
+  /** Whether the headers that a server received have this sign-in: its token, its device ID and its account ID. */
+  isIn(headers: IncomingHttpHeaders): boolean {
+    return (
+      headers.authorization === `Bearer ${this.token}` &&
+      headers["oai-device-id"] === this.deviceId &&
+      headers["chatgpt-account-id"] === this.accountId
+    );
   }
 
   private static jwt(): string {
@@ -206,9 +258,32 @@ export class SignedInRequestsHarness {
     const script = `fetch(${JSON.stringify(url.href)}, { headers: ${JSON.stringify(headers)} }).then((response) => response.text())`;
     await this.window.webContents.executeJavaScript(script, true);
     await this.probe.waitForEvent(
-      `the page's request to ${url.href}`,
+      `the page's request to ${url.origin}${url.pathname}`,
       ({ method, params }) => method === "Network.requestWillBeSent" && SignedInRequestsHarness.isGet(params, url),
     );
+  }
+
+  /**
+   * Gives the listeners of the debugger of the page a
+   * `Network.requestWillBeSent` event of a `GET` from the page to the
+   * address, with these headers. Use it for a header value that the page
+   * cannot send, because the browser changes it. For example, the browser
+   * removes the white space at the end of a value.
+   */
+  emitRequestEvent(address: URL, headers: Readonly<Record<string, string>>): void {
+    const params = { requestId: randomUUID(), request: { url: address.href, method: "GET", headers } };
+    this.window.webContents.debugger.emit("message", {}, "Network.requestWillBeSent", params);
+  }
+
+  /**
+   * The name of the sign-in of each request that the app sent to the turns,
+   * in their order: the name in `signIns` of the sign-in that the request
+   * has, or `none`. Thus a failed check shows names, and no header value.
+   */
+  signInsOfRequests(signIns: Readonly<Record<string, FakeSignIn>>): string[] {
+    return this.product
+      .receivedAt(SignedInRequestsHarness.turnsPath)
+      .map(({ headers }) => Object.entries(signIns).find(([, signIn]) => signIn.isIn(headers))?.[0] ?? "none");
   }
 
   /** An address of the turns of a subagent, with a new query in the form of the page's request. */

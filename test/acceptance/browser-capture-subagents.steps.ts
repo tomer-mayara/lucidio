@@ -53,9 +53,9 @@ class SubagentThread {
   }
 }
 
-Given("the AI product refuses each request for the work of a subagent", async function (this: SubagentWorld) {
-  await this.start();
-  this.runningSite.refuseSubagentRequests();
+// A step before or after this one can start the AI product.
+Given("the AI product refuses each request for the work of a subagent", function (this: SubagentWorld) {
+  this.refuseSubagentRequests();
 });
 
 // The AI product sends the markers of the subagent and the answer in one answer stream, in the step that answers.
@@ -101,9 +101,11 @@ Then("the thread of the subagent has a gap line with the reason {string}", async
 });
 
 // The app requests the final response when the answer of the turn ends, so the line comes after the end of the answer.
+// The turn of the subagent has the status "completed", so the final response is complete.
 Then("the thread of the subagent has a response line with the text {string}", async function (this: SubagentWorld, text: string) {
   const response = await SubagentThread.of(this).waitForLine("response");
   assert.equal(response.text, text);
+  assert.equal(response.complete, true, "The final response of the subagent is not complete");
 });
 
 // All lines in the thread of the subagent, so that another line in the thread fails the step.
@@ -132,14 +134,20 @@ Then("no line has the sign-in token of the page", async function (this: Subagent
   assert.doesNotMatch(log, /bearer/i, "The event log has a Bearer token");
 });
 
+// The endpoint is the method, the origin and the path of the app's own request. It has no query, because the query has the IDs of the threads.
 Then(
   "the thread of the subagent has an error line with the category {string}, linked to the thread of the turn",
   async function (this: SubagentWorld, category: string) {
     const thread = SubagentThread.of(this);
-    const { category: found, httpStatus, parentThreadId } = await thread.waitForLine("error");
+    const { category: found, httpStatus, parentThreadId, endpoint } = await thread.waitForLine("error");
     assert.deepEqual(
-      { category: found, httpStatus, parentThreadId },
-      { category, httpStatus: SubagentBackend.refusedStatus, parentThreadId: thread.turnThreadId },
+      { category: found, httpStatus, parentThreadId, endpoint },
+      {
+        category,
+        httpStatus: SubagentBackend.refusedStatus,
+        parentThreadId: thread.turnThreadId,
+        endpoint: `GET ${this.runningSite.page(SubagentBackend.path).href}`,
+      },
     );
   },
 );

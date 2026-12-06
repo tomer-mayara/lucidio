@@ -217,7 +217,7 @@ All rows in this table: *read once*.
 1. Can one verified domain have its own single sign-on connection?
 2. Does the approval rule for a "model-access intermediary" apply to a tool that only one customer's employees use?
 3. What does the scan of uploaded skills check? Does it also run for skills made in ChatGPT or installed from a plugin?
-4. For each subagent, the app sends one request for its final response. The request has the same form as the page's request when the employee opens the subagent. It uses the sign-in headers of the page. Do you permit this?
+4. For each subagent in an answer, the app sends one request for its final response. A later answer that starts the same subagent again gets its own request. At most two of these requests are open at the same time. The request has the same form as the page's request when the employee opens the subagent. It uses the sign-in headers of the page. Do you permit this?
 
 **Ask WRITER**
 

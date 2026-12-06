@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { LineWriter } from "../../src/lucidio-app/capture/chatgpt/chatgpt-exchange.ts";
+import { SubagentLines, SubagentMarker, SubagentResponses } from "../../src/lucidio-app/capture/chatgpt/chatgpt-subagents.ts";
+import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import type { ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
 import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
-import { ChatGptSubagentMarkers } from "../fixtures/chatgpt/chatgpt-subagent-markers.ts";
+import { ChatGptSubagentMarkers, type SubagentMarkerKind } from "../fixtures/chatgpt/chatgpt-subagent-markers.ts";
 import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
+import { FakeProductRequests } from "../fixtures/fake-product-requests.ts";
+import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
 const threadId = "11111111-1111-4111-8111-111111111111";
 const followUp = "conversation-follow-up.request.json";
@@ -40,7 +45,11 @@ const eventWith = (events: readonly string[], text: string) => events.findIndex(
 const [startEvent, endEvent] = [eventWith(subagentEvents, "ThreadItem.started"), eventWith(subagentEvents, "ThreadItem.completed")];
 /** The events of conversation-subagent.response.sse with these events in the place of its two markers. */
 const withMarkers = (...markers: readonly string[]) => [...subagentEvents.slice(0, startEvent), ...markers, ...subagentEvents.slice(endEvent + 1)];
-const { event: markerEvent } = ChatGptSubagentMarkers;
+const { event: markerEvent, message: markerMessage } = ChatGptSubagentMarkers;
+/** The event that adds this message to the stream of the thread `threadId`, as the events of the markers do. */
+const added = (message: object) => ChatGptStreamEvents.delta({ v: { message, conversation_id: threadId } });
+/** The message of the gap line of a marker that the app cannot read. */
+const unreadableMarker = "A message of the answer marks the start or the end of a subagent, but its metadata.codex_sub_agent_activity has no agentPath, no agentThreadId or another kind.";
 
 /** Sends the prompt of conversation-follow-up.request.json, and an answer stream with these events. Gives the time of each event. */
 function sendAnswer(harness: ChatGptReaderHarness, requestId: string, events: readonly string[]): string[] {
@@ -171,14 +180,19 @@ test("a failed connection of the app's request gives a network error line with t
   }
 });
 
-test("a response with no data[0], or with no agentMessage that has a text, or with a status that is not from 200 to 299 or from 400 to 599, gives an unreadable-response gap line", async () => {
-  const unreadable = {
-    ...inSubagentThread,
-    type: "gap",
-    reason: "unreadable-response",
-    message: "The response of GET /backend-api/flora/subagent/thread/turns has no agentMessage in data[0].items.",
-    endpoint: turnsEndpoint,
-  };
+test("the page cannot abort the app's own request: net::ERR_ABORTED also gives a network error line, and an empty error text gives one with no detail", async () => {
+  const aborted = await endRequest({ kind: "failed", time: requestEnded, errorText: "net::ERR_ABORTED" });
+  const noText = await endRequest({ kind: "failed", time: requestEnded, errorText: "" });
+
+  const networkError = { ...inSubagentThread, type: "error", category: "network", endpoint: turnsEndpoint };
+  assert.deepEqual([aborted.lines, noText.lines], [[{ ...networkError, detail: "net::ERR_ABORTED" }], [networkError]]);
+});
+
+/** The unreadable-response gap line of the result of the app's request, in the thread of the subagent of conversation-subagent.response.sse, with this message. */
+const unreadableGap = (message: string) => ({ ...inSubagentThread, type: "gap", reason: "unreadable-response", message, endpoint: turnsEndpoint });
+
+test("a response with a status from 200 to 299 that has no data[0], or no agentMessage that has a text, gives an unreadable-response gap line", async () => {
+  const unreadable = unreadableGap("The response of GET /backend-api/flora/subagent/thread/turns has no agentMessage in data[0].items.");
   const items = (...values: unknown[]) => JSON.stringify({ data: [{ status: "completed", items: values }] });
   const results = [
     answered("not JSON"),
@@ -188,13 +202,20 @@ test("a response with no data[0], or with no agentMessage that has a text, or wi
     answered(JSON.stringify({ data: [{ status: "completed" }] })),
     answered(items("text", { type: "userMessage", text: "Review the story" }, { type: "agentMessage" }, { type: "agentMessage", text: 7 })),
     answered("", 204),
-    answered(turnsBody, 101),
-    answered(turnsBody, 302),
   ];
   for (const result of results) {
     const { lines } = await endRequest(result);
 
     assert.deepEqual(lines, [unreadable], JSON.stringify(result));
+  }
+});
+
+test("a response with a status that is not from 200 to 299 or from 400 to 599 gives an unreadable-response gap line with its own message, which has no status", async () => {
+  const otherStatus = unreadableGap("The response of GET /backend-api/flora/subagent/thread/turns has an HTTP status that is not a success or an error.");
+  for (const status of [101, 199, 300, 302, 304, 600]) {
+    const { lines } = await endRequest(answered("", status));
+
+    assert.deepEqual(lines, [otherStatus], `HTTP ${status}`);
   }
 });
 
@@ -297,18 +318,172 @@ test("the subagent of an answer after a hand-off that the employee stopped: the 
   assert.deepEqual(harness.sink.records.at(-1), { ...base, time: completed, seq: 21, type: "response", threadId: subagent, parentThreadId: conversation, text: finalResponse, complete: true });
 });
 
-test("the app requests the final response of a subagent once while it runs, also when the stream or a later stream names the subagent again, and the final response has the time of its last end", async () => {
+test("the app requests the final response of a subagent once for each answer, also when the stream names the subagent again, and the final response has the time of its last end", async () => {
   const [start, end] = [markerEvent("started", storyReview.subagent, subagentThread, threadId), markerEvent("completed", storyReview.subagent, subagentThread, threadId)];
   const harness = new ChatGptReaderHarness();
   const times = sendAnswer(harness, "r1", withMarkers(start, end, start, end));
-  sendAnswer(harness, "r2", subagentEvents);
 
   await harness.requests.end(0, answered(turnsBody));
 
   assert.deepEqual(harness.requests.addresses, [turnsAddress(subagentThread)]);
   const subagentLines = ["tool-call", "gap", "tool-response"];
-  assert.deepEqual(harness.sink.types(), ["prompt", ...subagentLines, ...subagentLines, "response", "prompt", ...subagentLines, "response", "response"]);
+  assert.deepEqual(harness.sink.types(), ["prompt", ...subagentLines, ...subagentLines, "response", "response"]);
   assert.equal(harness.sink.records.at(-1)?.time, times[startEvent + 3]);
+});
+
+test("a later answer that names the same subagent sends its own request, and each answer gets a response line in the thread of the subagent, with the time of its own end marker", async () => {
+  const harness = new ChatGptReaderHarness();
+  const first = harness.sendAnswer("r1", followUp, subagentAnswer);
+  const second = harness.sendAnswer("r2", followUp, subagentAnswer);
+
+  await harness.requests.end(0, answered(turnsBody));
+  await harness.requests.end(1, answered(turnsBody));
+
+  assert.deepEqual(harness.requests.addresses, [turnsAddress(subagentThread), turnsAddress(subagentThread)]);
+  // Each answer has a prompt line, the three lines of the markers and a response line: seq 1 to 10.
+  assert.deepEqual(
+    harness.sink.records.flatMap((record) => (record.type === "response" && record.threadId === subagentThread ? [[record.seq, record.time, record.parentThreadId]] : [])),
+    [
+      [11, first[endEvent], threadId],
+      [12, second[endEvent], threadId],
+    ],
+  );
+});
+
+test("a subagent with only an end marker gets a request too, in the order of the first marker of each subagent, and its final response has the time of its end marker", async () => {
+  const [review, edit] = ["77777777-7777-4777-8777-777777777703", "77777777-7777-4777-8777-777777777704"];
+  const harness = new ChatGptReaderHarness();
+  const times = sendAnswer(
+    harness,
+    "r1",
+    withMarkers(markerEvent("completed", "/root/review", review, threadId), markerEvent("started", "/root/edit", edit, threadId), markerEvent("completed", "/root/edit", edit, threadId)),
+  );
+  assert.deepEqual(harness.requests.addresses, [turnsAddress(review), turnsAddress(edit)]);
+
+  await harness.requests.end(0, answered(turnsBody));
+
+  assert.deepEqual(harness.sink.types(), ["prompt", "tool-response", "tool-call", "gap", "tool-response", "response", "response"]);
+  assert.deepEqual(harness.sink.records.at(-1), { ...base, time: times[startEvent], seq: 7, type: "response", threadId: review, parentThreadId: threadId, text: finalResponse, complete: true });
+});
+
+/** The marker of the start or the end of the subagent of conversation-subagent.response.sse, with these fields of its codex_sub_agent_activity. A field with the value undefined is removed. */
+const markerWithActivity = (kind: SubagentMarkerKind, activity: object) => ({
+  ...markerMessage(kind, storyReview.subagent, subagentThread),
+  metadata: { codex_sub_agent_activity: { agentPath: storyReview.subagent, agentThreadId: subagentThread, kind, ...activity } },
+});
+
+test("a marker whose codex_sub_agent_activity the app cannot read gives only an unreadable-response gap line in the thread of the turn, at the time of its event, and no request, and the answer keeps its response line", () => {
+  const unreadable = [
+    { ...markerMessage("started", storyReview.subagent, subagentThread), metadata: { is_visually_hidden_from_conversation: true } },
+    { ...markerMessage("completed", storyReview.subagent, subagentThread), metadata: { codex_sub_agent_activity: "completed" } },
+    markerWithActivity("started", { agentPath: undefined }),
+    markerWithActivity("started", { agentPath: "" }),
+    markerWithActivity("completed", { agentThreadId: undefined }),
+    markerWithActivity("completed", { agentThreadId: 7 }),
+    markerWithActivity("started", { kind: "completed" }),
+    markerWithActivity("completed", { kind: "started" }),
+    markerWithActivity("started", { kind: "wait" }),
+    markerWithActivity("completed", { kind: undefined }),
+  ];
+  for (const marker of unreadable) {
+    const harness = new ChatGptReaderHarness();
+    const events = withMarkers(added(marker));
+
+    const times = sendAnswer(harness, "r1", events);
+    harness.feed.finished("r1");
+
+    assert.deepEqual(
+      harness.sink.records.slice(1),
+      [
+        { ...base, time: times[startEvent], seq: 2, type: "gap", reason: "unreadable-response", message: unreadableMarker, threadId },
+        { ...base, time: times[eventWith(events, "Here is your story.")], seq: 3, type: "response", threadId, text: "Here is your story.", complete: true },
+      ],
+      JSON.stringify(marker),
+    );
+    assert.deepEqual(harness.requests.addresses, [], JSON.stringify(marker));
+  }
+});
+
+test("the gap line of a marker that the app cannot read waits for the thread of the turn, with the seq and the time of its event", () => {
+  const harness = new ChatGptReaderHarness();
+  const sent = harness.sendPrompt("r1", "conversation-new-chat.request.json");
+  harness.feed.response("r1");
+  // The first event of the fixture, the delta encoding, has no conversation ID, and this marker has none.
+  const marker = ChatGptStreamEvents.delta({ v: { message: markerWithActivity("started", { agentThreadId: undefined }) } });
+  const [, marked] = harness.stream("r1", [...subagentEvents.slice(0, 1), marker]);
+  assert.deepEqual(harness.sink.types(), []);
+
+  const rest = [...subagentEvents.slice(1, startEvent), ...subagentEvents.slice(endEvent + 1)];
+  const times = harness.stream("r1", rest);
+
+  assert.deepEqual(
+    harness.sink.records.map((record) => [record.type, record.seq, record.time, "threadId" in record && record.threadId]),
+    [
+      ["prompt", 1, sent, threadId],
+      ["gap", 2, marked, threadId],
+      ["response", 3, times[eventWith(rest, "Here is your story.")], threadId],
+    ],
+  );
+});
+
+test("a marker that the app cannot read is content: an answer with only such a marker gets the gap line of the marker, and no gap line for an answer with no content", () => {
+  const harness = new ChatGptReaderHarness();
+
+  const [marked] = sendAnswer(harness, "r1", [added(markerWithActivity("started", { agentPath: undefined })), ChatGptStreamEvents.data({ type: "message_stream_complete", conversation_id: threadId })]);
+  harness.feed.finished("r1");
+
+  assert.deepEqual(harness.sink.records.slice(1), [{ ...base, time: marked, seq: 2, type: "gap", reason: "unreadable-response", message: unreadableMarker, threadId }]);
+});
+
+test("the other thread items of ChatGPT, for example CollabAgentToolCallThreadItem.started, .completed and .wait, give no line and send no request, whatever their metadata has", () => {
+  /** A message about the subagent of conversation-subagent.response.sse to this recipient, with this metadata. */
+  const threadItem = (recipient: string, metadata: object) => ({ ...markerMessage("started", storyReview.subagent, subagentThread), recipient, metadata });
+  /** The metadata of a wait, in the form of the fixtures README, with this status. */
+  const toolCall = (status: string) => ({ codex_collab_agent_tool_call: { tool: "wait", status, prompt: null } });
+  const activity = (kind: string) => ({ codex_sub_agent_activity: { agentPath: storyReview.subagent, agentThreadId: subagentThread, kind } });
+  const items = [
+    threadItem("CollabAgentToolCallThreadItem.wait", toolCall("completed")),
+    threadItem("CollabAgentToolCallThreadItem.wait", {}),
+    threadItem("CollabAgentToolCallThreadItem.wait", activity("wait")),
+    threadItem("CollabAgentToolCallThreadItem.started", toolCall("inProgress")),
+    threadItem("CollabAgentToolCallThreadItem.completed", {}),
+    // Only the recipient makes a marker, not the metadata.
+    threadItem("CollabAgentToolCallThreadItem.started", activity("started")),
+    threadItem("CollabAgentToolCallThreadItem.completed", activity("completed")),
+  ];
+  const harness = new ChatGptReaderHarness();
+
+  sendAnswer(harness, "r1", withMarkers(...items.map(added)));
+
+  assert.deepEqual(harness.sink.types(), ["prompt", "response"]);
+  assert.deepEqual(harness.requests.addresses, []);
+});
+
+/** The marker of a message of an answer stream. */
+function markerOf(message: object): SubagentMarker {
+  const fields = JsonObject.from(message);
+  const marker = fields === undefined ? undefined : SubagentMarker.of(fields);
+  if (marker === undefined) throw new Error("The message is not a subagent marker.");
+  return marker;
+}
+
+test("the lines of one answer request the final response of each subagent once, also when the end of the answer comes again", () => {
+  const markers = (["started", "completed"] as const).map((kind) => markerOf(markerMessage(kind, storyReview.subagent, subagentThread)));
+  for (const conversationId of [threadId, undefined]) {
+    const sink = new RecordingRecordSink();
+    const lines = new LineWriter(sink);
+    const requests = new FakeProductRequests();
+    const answer = new SubagentLines({ subagentMarkers: markers }, lines, new SubagentResponses(ChatGptReaderHarness.product, requests, lines, () => {}));
+    answer.stamp(requestEnded);
+
+    answer.end(requestEnded, conversationId);
+    answer.end(requestEnded, conversationId);
+    answer.write(threadId);
+
+    // With no conversation ID, the app sends no request, and a gap line in the thread of the subagent says why.
+    const [addresses, types] = conversationId === undefined ? [[], ["tool-call", "gap", "tool-response", "gap"]] : [[turnsAddress(subagentThread)], ["tool-call", "gap", "tool-response"]];
+    assert.deepEqual([requests.addresses, sink.types()], [addresses, types], String(conversationId));
+  }
 });
 
 test("the IDs go only into the query of the request, and the request has the origin of the AI product and the path of the page's request", () => {
