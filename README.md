@@ -24,7 +24,7 @@ When the app is not packaged, for example with `bun run app`, four environment v
 - `LUCIDIO_PRODUCT_URL` sets another address for the AI product.
 - `LUCIDIO_DATA_DIR` sets another data folder.
 - `LUCIDIO_EVENT_LOG` sets another file for the event log.
-- `LUCIDIO_CAPTURE=off` turns the capture off. The app then writes no event log. The value `on` keeps the capture on.
+- `LUCIDIO_CAPTURE=off` turns the capture off. The app then writes no event log. The value `on` keeps the capture on. The capture is on by default. Another value, for example `true` or `false`, stops the start of the app.
 
 ## Run the checks
 
