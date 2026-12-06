@@ -57,10 +57,24 @@ export class RecordingNetworkReader implements NetworkReader {
 
   /** The requests to this path, in the order in which the page sent them. */
   private requestsTo(path: string): RecordedRequest[] {
-    return this.sentTo(path).map(({ requestId }) => ({
-      requestId,
-      events: this.events.filter((event) => event.requestId === requestId),
-    }));
+    return this.sentTo(path).map(({ requestId }) => ({ requestId, events: this.eventsOf(requestId) }));
+  }
+
+  /**
+   * The events with this request ID, in their order. A redirect ends a
+   * request, and the request to the new address has the same ID. Thus the
+   * events can be the events of more than one request.
+   */
+  eventsOf(requestId: string): NetworkEvent[] {
+    return this.events.filter((event) => event.requestId === requestId);
+  }
+
+  /** Waits until the requests with this ID have ended `count` times. Resolves with their events. */
+  waitForEnds(requestId: string, count: number): Promise<NetworkEvent[]> {
+    return Poll.until(`${count} ends of request ${requestId}`, () => {
+      const events = this.eventsOf(requestId);
+      return events.filter((event) => RecordingNetworkReader.isEnd(event)).length >= count ? events : undefined;
+    });
   }
 
   /** Waits until the page has sent `count` requests to this path. Resolves with their request events. */
@@ -74,7 +88,7 @@ export class RecordingNetworkReader implements NetworkReader {
   /** Waits until the first request to this path has ended. Resolves with its events. */
   waitForEnd(path: string): Promise<RecordedRequest> {
     return Poll.until(`end of a request to ${path}`, () =>
-      this.requestsTo(path).find(({ events }) => events.some((event) => event.kind === "finished" || event.kind === "failed")),
+      this.requestsTo(path).find(({ events }) => events.some((event) => RecordingNetworkReader.isEnd(event))),
     );
   }
 
@@ -99,5 +113,10 @@ export class RecordingNetworkReader implements NetworkReader {
   /** The response body of the request: the data of its data events, joined. */
   static body(request: RecordedRequest): string {
     return request.events.map((event) => (event.kind === "data" ? event.data : "")).join("");
+  }
+
+  /** True for the end of a request: its response body is complete, or the request failed. */
+  private static isEnd(event: NetworkEvent): boolean {
+    return event.kind === "finished" || event.kind === "failed";
   }
 }

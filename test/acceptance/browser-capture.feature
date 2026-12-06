@@ -156,7 +156,6 @@ Feature: Browser capture in the Lucidio app
     Then the AI product received the same requests both times, apart from IDs and times
     And the app wrote no event log with the capture off
 
-  @wip
   Scenario Outline: A request that the app cannot read is recorded as a gap
     Given the AI product <change>
     When the employee sends the prompt "Hello"
@@ -164,19 +163,27 @@ Feature: Browser capture in the Lucidio app
     And the event log has a gap line with the reason "<reason>" and a message
     And the message does not contain "Hello"
     And the event log has no prompt line
+    And the event log has no response line
 
     Examples:
       | change                                          | reason             |
       | changed the form of its conversation request    | unreadable-request |
       | moved its conversation request to a new address | unknown-request    |
 
-  @wip
-  Scenario: An answer that the app cannot read is recorded as a gap
-    Given the AI product changed the form of its answer stream
+  Scenario Outline: An answer that the app cannot read is recorded as a gap
+    Given the AI product sends its answers <how>
+    And the AI product changed the form of its answer stream
     When the employee sends the prompt "Hello"
     Then the AI product answers as usual
     And the event log has a prompt line and a gap line with the reason "unreadable-response", in this order
+    And both lines have the same thread ID
+    And the message does not contain "Hello"
     And the event log has no response line
+
+    Examples:
+      | how                                   |
+      | in the conversation stream            |
+      | through a WebSocket, after a hand-off |
 
   @wip
   Scenario: The capture starts again after the page crashes

@@ -26,11 +26,46 @@ export class LineWriter {
   }
 }
 
+/** The HTTP status and the media type of a response. */
+export class ResponseHead {
+  private static readonly eventStreamType = "text/event-stream";
+  /** The statuses of a redirect. The browser follows only these. */
+  private static readonly redirects: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+
+  constructor(
+    private readonly status: number,
+    /** The media type, for example "text/event-stream". */
+    private readonly contentType: string,
+  ) {}
+
+  /**
+   * True for a redirect: the status 301, 302, 303, 307 or 308. Another
+   * status from 300 to 399, for example 304 Not Modified, is a normal
+   * response.
+   */
+  get isRedirect(): boolean {
+    return ResponseHead.redirects.has(this.status);
+  }
+
+  /** True for a status from 200 to 299. */
+  get succeeded(): boolean {
+    return this.status >= 200 && this.status <= 299;
+  }
+
+  /** True when the media type is text/event-stream. Its parameters, for example the charset, do not count. */
+  get isEventStream(): boolean {
+    const [mediaType = ""] = this.contentType.split(";");
+    return mediaType.trim().toLowerCase() === ResponseHead.eventStreamType;
+  }
+}
+
 /**
  * One request that the reader reads, from the request to its end. The links
  * that it knows go on the error line of the request, if the request fails.
  */
 export interface Exchange extends ErrorLinks {
+  /** The response started at `time`. Its status is not an HTTP error and not a redirect: the reader ends the request for these. */
+  response(time: string, head: ResponseHead): void;
   /** Takes the next piece of the response body. */
   data(time: string, text: string): void;
   /** The response body is complete at `time`. */
@@ -41,6 +76,40 @@ export interface Exchange extends ErrorLinks {
    * failed, the reader writes the error line after this call.
    */
   failed(time: string): void;
+  /**
+   * The request got a redirect at `time`. This ends the request, and the
+   * exchange gets no more events. A redirect is never an error. The request
+   * to the new address is a new request.
+   */
+  redirected(time: string): void;
+}
+
+/** A gap line. */
+type GapRecord = Extract<CaptureRecord, { type: "gap" }>;
+
+/**
+ * A gap line about a request that the reader cannot read (plan, rule 13): its
+ * reason, and its message for people. The message is a fixed text. It names
+ * field names and URL paths only, never a value from the traffic.
+ */
+export class RequestGap {
+  constructor(
+    private readonly reason: Extract<GapRecord["reason"], "unknown-request" | "unreadable-request" | "unreadable-response">,
+    private readonly message: string,
+  ) {}
+
+  /** The gap line about the request `endpoint`, with the fields of `stamp`, and with the thread ID and the file ID when the reader knows them. */
+  line(stamp: RecordBase, endpoint: string, { threadId, fileId }: Pick<ErrorLinks, "threadId" | "fileId"> = {}): GapRecord {
+    return {
+      ...stamp,
+      type: "gap",
+      reason: this.reason,
+      message: this.message,
+      ...(threadId === undefined ? {} : { threadId }),
+      endpoint,
+      ...(fileId === undefined ? {} : { fileId }),
+    };
+  }
 }
 
 /**
@@ -57,9 +126,42 @@ export class LinkedRequest implements Exchange {
     this.fileId = fileId;
   }
 
+  response(): void {}
+
   data(): void {}
 
   finished(): void {}
 
   failed(): void {}
+
+  redirected(): void {}
+}
+
+/**
+ * A POST to an address on the origin of the AI product that the reader does
+ * not know. The reader names it with no body, only to find an answer at an
+ * unknown address (plan, rule 13). A response with a status from 200 to 299
+ * that is an event stream gives an unknown-request gap line, at the time of
+ * the response, with no thread ID. Such a request never gives an error line.
+ */
+export class UnknownRequest implements Exchange {
+  private static readonly gap = new RequestGap("unknown-request", "The response is an event stream, but the app does not read this address.");
+
+  constructor(
+    /** The method, the origin and the path of the request. */
+    private readonly endpoint: string,
+    private readonly lines: LineWriter,
+  ) {}
+
+  response(time: string, head: ResponseHead): void {
+    if (head.succeeded && head.isEventStream) this.lines.write(UnknownRequest.gap.line(this.lines.stamp(time), this.endpoint));
+  }
+
+  data(): void {}
+
+  finished(): void {}
+
+  failed(): void {}
+
+  redirected(): void {}
 }

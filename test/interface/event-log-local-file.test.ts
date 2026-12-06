@@ -44,6 +44,16 @@ const records: readonly CaptureRecord[] = [
     fileId: "file-AbC123",
   },
   { ...base, time: "2026-12-01T14:09:15.402Z", seq: 11, type: "gap", reason: "unreadable-request", message: "The body has no messages[0].content.parts.", threadId, endpoint },
+  {
+    ...base,
+    time: "2026-12-01T14:09:40.118Z",
+    seq: 12,
+    type: "gap",
+    reason: "unreadable-request",
+    message: "The body has no file_name.",
+    endpoint: "POST https://chatgpt.com/backend-api/files/upload_reservations/file-AbC123/claim_and_finish",
+    fileId: "file-AbC123",
+  },
 ];
 
 test("writes each record as one line of JSON that matches the JSON Schema of the contract", (t) => {

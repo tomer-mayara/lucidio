@@ -4,6 +4,7 @@ import type { Page } from "playwright";
 import type { LogLine } from "../fixtures/event-log-file.ts";
 import { LucidioAppDriver } from "../fixtures/lucidio-app-driver.ts";
 import type { AnswerDelivery, AnswerOptions } from "../fixtures/test-site/chat-backend.ts";
+import type { ChatChange } from "../fixtures/test-site/chat-form.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.ts";
 import type { UploadFlow } from "../fixtures/test-site/upload-backend.ts";
@@ -23,6 +24,8 @@ export class BrowserCaptureWorld extends World {
   private delivery: AnswerDelivery = "conversation-stream";
   /** How the AI product uploads files. A step can set it before the AI product starts. */
   private uploadFlow: UploadFlow = "reservation";
+  /** The changes of the form of the chat of the AI product. A step can make them before the AI product starts. */
+  private readonly chatChanges: ChatChange[] = [];
 
   /** The app, which a step before must start. */
   get runningApp(): LucidioAppDriver {
@@ -42,11 +45,12 @@ export class BrowserCaptureWorld extends World {
     this.app = await LucidioAppDriver.start(site.url);
   }
 
-  /** Starts the AI product, with the answers and the uploads that the steps before set. */
+  /** Starts the AI product, with the answers, the uploads and the form of the chat that the steps before set. */
   async startSite(options?: TestSiteOptions): Promise<TestSite> {
     this.site = await TestSite.start(options);
     this.site.sendAnswers(this.delivery);
     this.site.uploadFiles(this.uploadFlow);
+    for (const change of this.chatChanges) this.site.changeChat(change);
     return this.site;
   }
 
@@ -60,6 +64,12 @@ export class BrowserCaptureWorld extends World {
   uploadFiles(flow: UploadFlow): void {
     this.uploadFlow = flow;
     this.site?.uploadFiles(flow);
+  }
+
+  /** Changes the form of the chat of the AI product, also when it has not started yet. The page uses the form from its next load. */
+  changeChat(change: ChatChange): void {
+    this.chatChanges.push(change);
+    this.site?.changeChat(change);
   }
 
   /** The start page of the AI product. If no step before started the AI product and the app, starts them first. */

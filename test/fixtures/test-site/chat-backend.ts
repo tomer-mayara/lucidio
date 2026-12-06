@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ChatGptStreamEvents } from "../chatgpt/chatgpt-stream-events.ts";
 import { ChatGptSubagentMarkers, type SubagentMarkerKind } from "../chatgpt/chatgpt-subagent-markers.ts";
 import { Poll } from "../poll.ts";
+import type { ChatForm } from "./chat-form.ts";
 import { TurnTopic, type ChatSocket, type SocketMessage } from "./chat-socket.ts";
 import type { StartedSubagent, SubagentBackend } from "./subagent-backend.ts";
 
@@ -107,6 +108,11 @@ interface AnswerEvents {
  * - After `refusePrompts()` or `dropPrompts()`, the backend fails each next
  *   prompt. No sample shows the body of an HTTP error of ChatGPT, so the
  *   backend sends a short JSON body. The capture never reads it.
+ * - The AI product can change the form of its chat: see `ChatForm`. Then the
+ *   backend takes the conversation request at the address of the form, and
+ *   sends the answer message on the channel of the form. It reads only the
+ *   `conversation_id` and `messages[0]` of the request, so it answers each
+ *   form of the request.
  */
 export class ChatBackend {
   static readonly accountPath = "/backend-api/me";
@@ -136,6 +142,8 @@ export class ChatBackend {
     private readonly socket: ChatSocket,
     /** The subagents that the next answer starts. */
     private readonly subagents: SubagentBackend,
+    /** The form of the chat: the address of the conversation request, and the channel of the answer message. */
+    private readonly form: ChatForm,
   ) {}
 
   /** Handles a request to a backend path. Returns false for another path. */
@@ -145,7 +153,7 @@ export class ChatBackend {
       this.sendAccount(response, signedIn);
       return true;
     }
-    if (request.method === "POST" && path === ChatBackend.conversationPath) {
+    if (request.method === "POST" && path === this.form.conversationPath) {
       this.receivePrompt(request, response).catch(() => response.destroy());
       return true;
     }
@@ -219,7 +227,7 @@ export class ChatBackend {
   private async sendAnswer(text: AnswerText, rest: Promise<void>, options: AnswerOptions = {}): Promise<string> {
     const prompt = await Poll.until("prompt that the AI product received", () => this.waiting.shift());
     const subagents = this.subagents.startInTurn(prompt.conversationId);
-    const answer = ChatBackend.answerEvents(prompt, text, options, subagents);
+    const answer = this.answerEvents(prompt, text, options, subagents);
     const stop = Promise.withResolvers<void>();
     this.stops.set(prompt.conversationId, stop);
     const stopped = Promise.race([stop.promise.then(() => true), rest.then(() => false)]);
@@ -378,9 +386,10 @@ export class ChatBackend {
    * sends a longer answer: in a patch list, in an append that names its
    * path, and in the short form `{"v": "text"}`, which repeats the path and
    * the op of the event before it. With a tool use, a scratch pad or
-   * subagents, their messages come before the answer message.
+   * subagents, their messages come before the answer message. The answer
+   * message is on the channel of the form of the chat.
    */
-  private static answerEvents(
+  private answerEvents(
     prompt: WaitingPrompt,
     [first, second, third]: AnswerText,
     { tool, scratchPad }: AnswerOptions,
@@ -393,7 +402,7 @@ export class ChatBackend {
       ...(tool === undefined ? [] : ChatBackend.toolMessages(tool)),
       ...(scratchPad === undefined ? [] : ChatBackend.scratchPadMessages(scratchPad)),
       ...ChatBackend.subagentMessages(subagents),
-      { message: ChatBackend.message(answerId, "assistant", "final", "in_progress") },
+      { message: ChatBackend.message(answerId, "assistant", this.form.answerChannel, "in_progress") },
     ];
     // The first event that adds a message names the path and the op, and so does an event that adds a message after a change.
     // The other events that add a message repeat them.

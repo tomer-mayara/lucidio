@@ -10,6 +10,7 @@ import { TestSite } from "../fixtures/test-site/test-site.ts";
 
 const conversation = ChatBackend.conversationPath;
 const account = ChatBackend.accountPath;
+const redirect = TestSite.redirectPath;
 /** The backend splits the first character of more than one byte between two pieces of the stream. */
 const answer = "Expenses rose by 4 % — Zwölf €. 😀";
 
@@ -219,6 +220,79 @@ test("gives no response body that the reader does not read, and does not ask the
   assert.match(prompt?.body ?? "", /Summarize the expense report/);
   assert.deepEqual(
     harness.probe.commands.filter(({ method }) => method === "Network.streamResourceContent" || method === "Network.getResponseBody"),
+    [],
+  );
+  assert.deepEqual(harness.errors, []);
+});
+
+test("gives the request, the response and the end of a request that the reader names with no body, and asks the browser for no body", async (t) => {
+  const harness = await NetworkTapHarness.open(t, { bodies: { [`POST ${conversation}`]: { requestBody: false, responseBody: false } } });
+  await harness.sendPrompt("Summarize the expense report");
+  await harness.site.answer(answer);
+
+  // The answer streams, and the page aborts it after [DONE].
+  const request = await harness.reader.waitForEnd(conversation);
+
+  assert.deepEqual(
+    request.events.map((event) => event.kind),
+    ["request", "response", "failed"],
+  );
+  const [sent, response] = request.events;
+  assert.deepEqual(Object.keys(sent ?? {}).toSorted(), ["kind", "method", "requestId", "time", "url"]);
+  assert.deepEqual(response?.kind === "response" && [response.status, response.contentType], [200, "text/event-stream"]);
+  assert.deepEqual(
+    harness.probe.commands.filter(({ requestId }) => requestId === request.requestId),
+    [],
+  );
+  assert.deepEqual(harness.errors, []);
+});
+
+test("ends a request at a redirect with the 3xx response, and gives the request to the new address with the same request ID", async (t) => {
+  const harness = await NetworkTapHarness.open(t, { requests: [`GET ${redirect}`] });
+  // The location header of the redirect has the new address with its query. No event may have the query.
+  const query = "?marker=redirect-4d1c9e";
+
+  await harness.runInPage(`fetch(${JSON.stringify(harness.site.redirectTo(harness.site.page(account + query)).href)}).then((response) => response.text())`);
+
+  const [sent] = await harness.reader.waitForRequests(redirect, 1);
+  assert.ok(sent !== undefined, "The page sent no request to the redirect page");
+  const events = await harness.reader.waitForEnds(sent.requestId, 2);
+  assert.deepEqual(
+    events.map((event) => event.kind),
+    ["request", "response", "finished", "request", "response", "data", "finished"],
+  );
+  const [, redirected, end, next, response] = events;
+  assert.deepEqual([sent.method, sent.url], ["GET", harness.site.page(redirect).href]);
+  assert.deepEqual(redirected?.kind === "response" && [redirected.status, redirected.contentType], [302, ""]);
+  assert.deepEqual(next?.kind === "request" && [next.method, next.url], ["GET", harness.site.page(account).href]);
+  assert.deepEqual(response?.kind === "response" && [response.status, response.contentType], [200, "application/json"]);
+  // The redirect ends the first request at the time of the redirect, which is the time of the request to the new address.
+  assert.deepEqual([redirected?.time, end?.time], [next?.time, next?.time]);
+  assert.match(RecordingNetworkReader.body({ requestId: sent.requestId, events }), /^\{"object":"","id":"ua-TEST\w+"/);
+  for (const event of events) {
+    for (const field of Object.keys(event)) assert.ok(fieldsOf[event.kind].includes(field), `A ${event.kind} event has ${field}`);
+  }
+  assert.doesNotMatch(JSON.stringify(events), /marker/);
+  assert.deepEqual(harness.errors, []);
+});
+
+test("ends a request at a redirect to an address that the reader does not read, and gives no event of the request to that address", async (t) => {
+  const harness = await NetworkTapHarness.open(t, { requests: [`GET ${redirect}`] });
+
+  await harness.runInPage(`fetch(${JSON.stringify(harness.site.redirectTo(harness.site.page("/other")).href)}).then((response) => response.text())`);
+  // The tap gives the events in their order. The page sends this request after it has the response of the new address.
+  await harness.runInPage(`fetch("${account}").then((response) => response.text())`);
+  await harness.reader.waitForRequests(account, 2);
+
+  const [sent] = await harness.reader.waitForRequests(redirect, 1);
+  assert.ok(sent !== undefined, "The page sent no request to the redirect page");
+  assert.deepEqual(
+    harness.reader.eventsOf(sent.requestId).map((event) => event.kind),
+    ["request", "response", "finished"],
+  );
+  // The tap asks for no body of the request to the new address.
+  assert.deepEqual(
+    harness.probe.commands.filter(({ requestId }) => requestId === sent.requestId),
     [],
   );
   assert.deepEqual(harness.errors, []);

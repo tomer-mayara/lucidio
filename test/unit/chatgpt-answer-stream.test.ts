@@ -6,14 +6,14 @@ import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
 import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
 import { ChatGptSubagentMarkers } from "../fixtures/chatgpt/chatgpt-subagent-markers.ts";
 
-const { delta } = ChatGptStreamEvents;
+const { data, delta } = ChatGptStreamEvents;
 /** The topic of the hand-off in conversation-handoff-stopped.response.sse. */
 const stoppedTopic = "conversation-turn-33333333-3333-4333-8333-333333333302";
 
 /** Gives the events of a stream to a new answer stream. */
 function read(stream: string): ChatGptAnswerStream {
   const answer = new ChatGptAnswerStream();
-  for (const data of new EventStreamParser().push(stream)) answer.apply(data);
+  for (const event of new EventStreamParser().push(stream)) answer.apply(event);
   return answer;
 }
 
@@ -139,4 +139,65 @@ test("finish_details of the type stop, or on a message that is not the answer, d
   assert.equal(complete.interrupted, false);
   assert.equal(complete.complete, true);
   assert.equal(otherMessage.interrupted, false);
+});
+
+test("a delta encoding other than v1 makes the stream unreadable: after it, the stream reads only the conversation ID", () => {
+  const conversationId = "11111111-1111-4111-8111-111111111111";
+  const rest = data({ type: "resume_conversation_token", conversation_id: conversationId }) + addAnswer + data({ type: "message_stream_complete" });
+
+  // The data of the event delta_encoding must be the JSON text "v1".
+  for (const encoding of ['"v2"', '""', "v1", '{"v":1}']) {
+    const answer = read(`event: delta_encoding\ndata: ${encoding}\n\n${rest}`);
+    assert.equal(answer.problem, "The answer stream uses a delta encoding other than v1.", encoding);
+    assert.deepEqual([answer.conversationId, answer.answerText, answer.complete, answer.hasContent], [conversationId, undefined, false, false], encoding);
+  }
+  for (const readable of [`event: delta_encoding\ndata: "v1"\n\n${rest}`, rest]) {
+    const other = read(readable);
+    assert.deepEqual([other.problem, other.answerText, other.complete, other.hasContent], [undefined, "", true, true]);
+  }
+});
+
+test("only the event delta_encoding names the delta encoding: another event whose data is a JSON text, for example a keep-alive, does not stop the reading of the answer", () => {
+  const appendText = delta({ p: "/message/content/parts/0", o: "append", v: "OK" });
+
+  for (const event of ['event: ping\ndata: "ping"\n\n', 'data: "v2"\n\n', 'event: delta\ndata: "v2"\n\n']) {
+    const answer = read(addAnswer + event + appendText + data({ type: "message_stream_complete" }));
+    assert.deepEqual([answer.problem, answer.answerText, answer.complete], [undefined, "OK", true], event);
+  }
+});
+
+test("a first stream_handoff with no subscribe_ws_topic option that has a topic_id makes the stream unreadable", () => {
+  const topic = "conversation-turn-33333333-3333-4333-8333-333333333301";
+  const handoff = (options: readonly object[] | undefined) => data({ type: "stream_handoff", ...(options === undefined ? {} : { options }) });
+  const subscribe = { type: "subscribe_ws_topic", topic_id: topic };
+  const unreadable = [handoff(undefined), handoff([{ type: "resume_sse_endpoint", topic_id: topic }]), handoff([{ type: "subscribe_ws_topic" }]), handoff([{ type: "subscribe_ws_topic", topic_id: "" }])];
+
+  for (const event of unreadable) {
+    const answer = read(event + handoff([subscribe]) + addAnswer);
+    assert.deepEqual([answer.problem, answer.handoffTopic, answer.answerText], ["The stream_handoff has no subscribe_ws_topic option with a topic_id.", undefined, undefined], event);
+  }
+  const readable = read(handoff([subscribe]) + handoff(undefined) + addAnswer);
+  assert.deepEqual([readable.problem, readable.handoffTopic, readable.answerText], [undefined, topic, ""]);
+});
+
+test("the stream keeps the first reason why the reader cannot read it", () => {
+  const answer = new ChatGptAnswerStream();
+
+  answer.cannotRead("The response is not an event stream.");
+  answer.apply({ name: "delta_encoding", data: '"v2"' });
+  answer.cannotRead("The request got a redirect.");
+
+  assert.equal(answer.problem, "The response is not an event stream.");
+});
+
+test("the stream has content when it has an answer message, a tool message or a subagent marker, and not when it has only a scratch pad", () => {
+  const add = (message: object) => delta({ p: "", o: "add", v: { message } });
+  const note = add({ author: { role: "assistant" }, recipient: "all", channel: "commentary", content: { content_type: "text", parts: ["I'll check."] } });
+  const call = add({ author: { role: "assistant" }, recipient: "web.run", content: { content_type: "text", parts: ["weather Paris"] } });
+  const marker = ChatGptSubagentMarkers.event("started", "/root/review", "thread-1");
+
+  assert.deepEqual(
+    ["", note, addAnswer, call, marker].map((stream) => read(stream).hasContent),
+    [false, false, true, true, true],
+  );
 });
