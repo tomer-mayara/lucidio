@@ -2,7 +2,7 @@
 
 **Scope.** The nine customer requirements in the [product brief](product-brief.md), for the web apps of ChatGPT Enterprise and WRITER.
 
-**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace.
+**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The facts about the app's own browser come from the [browser capture spike](../tracks/browser-capture/lucidio-app-browser-capture.md), with a personal ChatGPT account.
 
 ## Table of contents
 
@@ -47,7 +47,7 @@ Each cell gives the **coverage**, then who does the control or makes the record.
 |---|---|
 | Vendor setting | A control in the vendor's admin pages. The vendor enforces it. |
 | Vendor logs | Logs that the vendor makes available. |
-| Lucidio app | The app on the employee's device. It has its own browser, which shows the vendor's real site. It does the checks. Not built and not tested. |
+| Lucidio app | The app on the employee's device. It has its own browser, which shows the vendor's real site. It does the checks. The browser capture spike built the browser and the records of ChatGPT traffic, and tested them with a personal account. The checks are not built. Not tested with ChatGPT Enterprise or WRITER. |
 | MCP proxy | Part of the Lucidio app on each laptop. The AI product reaches it through Lucidio's relay. Each tool server is a custom connector. Not built and not tested. |
 | Sandbox | An isolated environment that runs an MCP server or a skill before approval. Later. Not built and not tested. |
 | Customer side | The customer's identity provider or network. |
@@ -84,10 +84,10 @@ These are not customer requirements. The plan depends on them.
 | A block of personal accounts on the real site | The customer's network | **Prevent** · customer side, with a header that the vendor documents | **Not checked** |
 | A hook for the customer's own checks | An alternative to the checks in the Lucidio app | **None** | **None** · fixed providers only |
 | The vendor's answer about an app that has its own browser | The Lucidio app | No answer yet | No answer yet |
-| Sign-in works in an app that has its own browser | The Lucidio app | **Not checked** | **Not checked** |
+| Sign-in works in an app that has its own browser | The Lucidio app | **Not checked** for company single sign-on. A personal account with Google sign-in worked in the browser capture spike | **Not checked** |
 | Group sync from the identity provider | The response across vendors | **Yes** · the identity provider syncs users and groups. Roles attach to synced groups | **Yes** · the identity provider syncs users. Each group maps to a WRITER group and a role |
 | A setting that makes the product ask before an action | The approval check | **Yes** · a permission for each app: always ask, permit read actions, or permit low-risk actions | **Partial** · approval steps for playbook steps. Not checked for the agent chat |
-| The site shows the model and the approval question | The model check and the approval check | **Not checked** | **Not checked** |
+| The site shows the model and the approval question | The model check and the approval check | **Partial** · the request of a prompt names the model, with a personal account (browser capture spike). Not checked: the approval question, and ChatGPT Enterprise | **Not checked** |
 | A custom MCP server as a connector, with a sign-in for each employee | The MCP proxy | **Yes** · an admin or an owner publishes it for the workspace | **Yes** · an admin adds it by URL. The sign-in is for each user or for the organization |
 | The admin can turn off built-in connectors | The MCP proxy | **Yes** · off by default. An admin turns each one on for a role | **Yes** · an admin gives each connector to all users or to selected groups |
 | A tool call names the person, the conversation and the model | The join of the MCP proxy with the browser | **Partial** · an anonymous user ID. We found no conversation and no model | **Not checked** |
@@ -200,7 +200,7 @@ All rows in this table: *read once*.
 - **Custom MCP server.** In ChatGPT, an admin or an owner publishes a custom MCP server for the workspace. The approved tool list stays fixed until an admin publishes an update. *Read once.* In WRITER, an admin adds a custom connector from an MCP server URL. The sign-in options are: none, an API key, or OAuth for each user or for the organization. *Read once.* ChatGPT also has a tunnel to an MCP server in a private network. *From search summaries only.*
 - **Data in a tool call.** ChatGPT sends an anonymous user ID with a tool call. We found no conversation ID and no model. *From search summaries only.* Thus the MCP proxy gets the person from the connector token that Lucidio issues.
 - **Write mark.** An MCP server can mark a tool as read-only or as destructive. OpenAI says that the marks change only how ChatGPT shows the call to the person. The server must enforce its own rules. *From search summaries only.*
-- **Sign-in in an embedded browser.** Google blocks its sign-in in embedded webviews. We did not check if this applies to an app with a full browser. *From search summaries only.*
+- **Sign-in in an embedded browser.** Google blocks its sign-in in embedded webviews. *From search summaries only.* On 1 December 2026, the browser capture spike signed in to chatgpt.com with Google and its 2-Step Verification. The app uses Electron, with its default user agent. Google did not refuse it. This was a personal account. We did not test company single sign-on, passkeys or WRITER.
 - **Alias accounts.** The plan does not use them. ChatGPT's documents warn that an alias email can go to the wrong account or make a second account. One WRITER sign-on connection is for all claimed domains. *Read twice.*
 
 ## Questions and tests
@@ -217,6 +217,7 @@ All rows in this table: *read once*.
 1. Can one verified domain have its own single sign-on connection?
 2. Does the approval rule for a "model-access intermediary" apply to a tool that only one customer's employees use?
 3. What does the scan of uploaded skills check? Does it also run for skills made in ChatGPT or installed from a plugin?
+4. For each subagent, the app sends one request for its final response. The request has the same form as the page's request when the employee opens the subagent. It uses the sign-in headers of the page. Do you permit this?
 
 **Ask WRITER**
 
@@ -235,8 +236,8 @@ All rows in this table: *read once*.
 5. Phase 0. In each product, select a model and cause an approval question. Record what the site sends and shows.
 6. Phase 0. Add a test MCP server as a custom connector in each product. Record what a tool call contains. Record if the product asks before a write tool.
 7. Phase 0. Open each product in a test app that has its own browser. Sign in with the customer's sign-in method.
-8. Phase 0. In each web app, run a built-in connector and a custom MCP server. Run one read that runs with no question, and one write that asks for approval. Read all the browser traffic for the tool name, the full inputs, the raw results and background calls. This is Phase 0 task 14.
-9. Phase 0. In each web app, open the list of skills. Install, upload, import, edit and remove a skill. Use a skill by hand, and let the agent select one. Record what the browser traffic shows for the list, the changes, the use and the files of a skill. This is Phase 0 task 15.
+8. Phase 0. In each web app, run a built-in connector and a custom MCP server. Run one read that runs with no question, and one write that asks for approval. Read all the browser traffic for the tool name, the full inputs, the raw results and background calls. This is Phase 0 task 14. Use the data rules of task 14 in the product brief.
+9. Phase 0. In each web app, open the list of skills. Install, upload, import, edit and remove a skill. Use a skill by hand, and let the agent select one. Record what the browser traffic shows for the list, the changes, the use and the files of a skill, and the IDs that name a skill. This is Phase 0 task 15, with the same data rules.
 
 ## Sources
 
