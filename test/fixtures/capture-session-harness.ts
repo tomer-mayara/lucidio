@@ -85,6 +85,8 @@ export class CaptureSessionHarness extends TappedPageHarness {
   readonly consoleErrors: string[] = [];
   /** The addresses of the main frame of the page, at each navigation, in their order. */
   private readonly navigations: string[] = [];
+  /** What the page did, in its order, to tell why a test failed: each navigation, failed load and end of the process, and each console error with its error. */
+  private readonly history: string[] = [];
 
   private constructor(site: TestSite, options: CaptureSessionHarnessOptions) {
     super(site, options);
@@ -93,9 +95,25 @@ export class CaptureSessionHarness extends TappedPageHarness {
     this.requests = new SignedInRequests(contents.debugger, contents.session, { product: site.url, paths: [SubagentBackend.path] });
     const tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), options.timeLimit);
     this.log = new FakeEventLog(this.reader);
-    this.session = new CaptureSession(this.window, tap, this.log, (message) => this.consoleErrors.push(message), options.waits);
+    this.session = new CaptureSession(
+      this.window,
+      tap,
+      this.log,
+      (message, error) => {
+        this.consoleErrors.push(message);
+        this.history.push(error === undefined ? `console error: ${message}` : `console error: ${message} ${String(error)}`);
+      },
+      options.waits,
+    );
     this.session.holdQuit(this.app);
-    contents.on("did-navigate", (_event, url) => this.navigations.push(url));
+    contents.on("did-navigate", (_event, url) => {
+      this.navigations.push(url);
+      this.history.push(`did-navigate ${url}`);
+    });
+    contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
+      if (isMainFrame) this.history.push(`did-fail-load ${url} ${code} ${description}`);
+    });
+    contents.on("render-process-gone", (_event, details) => this.history.push(`render-process-gone ${details.reason} ${details.exitCode}`));
   }
 
   /** Opens the start page. `VendorWindow.load()` starts the session on a blank page, as in the app. */
@@ -117,17 +135,27 @@ export class CaptureSessionHarness extends TappedPageHarness {
 
   /**
    * Makes the process of the page crash. Resolves with the address that the
-   * page loads after the empty page, when it has loaded.
+   * page loads after the empty page, when it has loaded. When no page loads,
+   * rejects with what the page did after the crash.
    */
   async crashPage(): Promise<string> {
     const start = this.navigations.length;
-    this.window.webContents.forcefullyCrashRenderer();
-    return Poll.until("page after the crash", () => {
-      const after = this.navigations.slice(start);
-      const blank = after.indexOf("about:blank");
-      const page = blank === -1 ? undefined : after[blank + 1];
-      return page !== undefined && !this.window.webContents.isLoading() ? page : undefined;
-    });
+    const historyStart = this.history.length;
+    const contents = this.window.webContents;
+    contents.forcefullyCrashRenderer();
+    try {
+      return await Poll.until("page after the crash", () => {
+        const after = this.navigations.slice(start);
+        const blank = after.indexOf("about:blank");
+        const page = blank === -1 ? undefined : after[blank + 1];
+        return page !== undefined && !contents.isLoading() ? page : undefined;
+      });
+    } catch (error) {
+      const state = `crashed ${contents.isCrashed()}, loading ${contents.isLoading()}, address ${contents.getURL()}`;
+      const stops = this.reader.stops.map(({ cause }) => cause).join(", ");
+      const events = this.history.slice(historyStart).join("; ");
+      throw new Error(`${String(error)} Page: ${state}. Stops: [${stops}]. After the crash: [${events}]. Errors: [${this.errors.map(String).join("; ")}].`);
+    }
   }
 
   /** Detaches the debugger of the page, as another tool can do. */
