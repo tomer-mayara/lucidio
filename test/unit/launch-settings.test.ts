@@ -26,6 +26,10 @@ test("a packaged app ignores the development settings, and always captures", () 
   assert.equal(settings.development, false);
 });
 
+test("a packaged app does not stop on wrong development settings: it uses ChatGPT, captures and uses a normal window", () => {
+  assertDefaultSettings(LaunchSettings.read(true, { LUCIDIO_CAPTURE: "banana", LUCIDIO_PRODUCT_URL: "not an address", LUCIDIO_WINDOW: "banana" }));
+});
+
 test("in development, the environment sets the AI product, the data folder, the event log, the capture and the window mode", () => {
   const settings = LaunchSettings.read(false, developmentEnvironment);
 

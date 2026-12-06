@@ -35,6 +35,8 @@ export class LucidioAppDriver {
 
   /** The event log that the app writes. */
   readonly eventLog: EventLogFile;
+  /** False after a quit, until a restart. */
+  private running = true;
 
   private constructor(
     private application: ElectronApplication,
@@ -85,11 +87,37 @@ export class LucidioAppDriver {
   async restart(): Promise<void> {
     await this.quit();
     this.application = await LucidioAppDriver.launch(this.productUrl, this.dataFolder, this.options);
+    this.running = true;
   }
 
-  /** Quits the app with a clean quit, as restart() does, and keeps its data folder, so that a step can read the files of the app. */
+  /**
+   * Quits the app with a clean quit, as restart() does, and keeps its data
+   * folder, so that a step can read the files of the app. Does nothing when
+   * the app has quit.
+   */
   async quit(): Promise<void> {
+    if (!this.running) return;
     await this.application.close();
+    this.running = false;
+  }
+
+  /**
+   * True when a debugger is attached to the page of the AI product, as the
+   * capture attaches one (plan, rule 17). The `webContents.debugger` of the
+   * page tells this. Playwright does not use that debugger.
+   */
+  async debuggerAttached(): Promise<boolean> {
+    const attached = await this.application.evaluate(
+      ({ webContents }, origin) =>
+        webContents
+          .getAllWebContents()
+          .filter((contents) => URL.canParse(contents.getURL()) && new URL(contents.getURL()).origin === origin)
+          .map((contents) => contents.debugger.isAttached()),
+      this.productUrl.origin,
+    );
+    const [page, ...others] = attached;
+    if (page === undefined || others.length > 0) throw new Error(`The app has ${attached.length} pages of the AI product, not one.`);
+    return page;
   }
 
   /** Quits the app, if it still runs, and deletes its data folder. */

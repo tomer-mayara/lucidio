@@ -15,6 +15,13 @@ export interface TestSiteOptions {
   readonly account?: string;
   /** The conversation that the start page continues. The default is a new conversation. */
   readonly conversationId?: string;
+  /**
+   * True when the site keeps what it receives, so that a scenario can compare
+   * it: each request, also each WebSocket upgrade request, and each frame
+   * that the page sends on its WebSocket. See `takeReceivedRequests()` and
+   * `takeFramesFromPage()`. The default is false: the site keeps nothing.
+   */
+  readonly keepReceived?: boolean;
 }
 
 /**
@@ -35,8 +42,11 @@ export interface TestSiteOptions {
  * expiry, as the sign-in of ChatGPT does. The browser keeps such a cookie
  * after a restart, but not a cookie with no expiry.
  *
- * The site keeps each request that it receives, also each WebSocket upgrade
- * request: see `ReceivedRequests`. The storage host keeps no requests.
+ * With the option `keepReceived`, the site keeps each request that it
+ * receives, also each WebSocket upgrade request, and each frame that the page
+ * sends: see `ReceivedRequests`. The handlers and the list of requests read
+ * each body with `RequestBody`, so each body has one reader. The storage host
+ * keeps no requests.
  *
  * The AI product can change the form of its chat, as ChatGPT can change its
  * site: see `changeChat()`. The page operates as usual, but the app cannot
@@ -58,7 +68,7 @@ export class TestSite {
   /** The sign-in cookie expires after 30 days. */
   private static readonly signInSeconds = 30 * 24 * 60 * 60;
 
-  private readonly received = new ReceivedRequests();
+  private readonly received: ReceivedRequests;
   private readonly socket = new ChatSocket();
   private readonly session = new PageSession();
   private readonly subagents = new SubagentBackend(this.session);
@@ -73,6 +83,7 @@ export class TestSite {
     private readonly uploads: UploadBackend,
   ) {
     this.backend = new ChatBackend(options.account ?? "", this.socket, this.subagents, this.form);
+    this.received = new ReceivedRequests(options.keepReceived === true);
   }
 
   static async start(options: TestSiteOptions = {}): Promise<TestSite> {
@@ -202,10 +213,20 @@ export class TestSite {
   /**
    * Resolves with the requests that the site received since the last call, in
    * their order, also the WebSocket upgrade requests, when their bodies have
-   * ended. Then the site starts a new list.
+   * ended. Then the site starts a new list. The list is empty when the site
+   * keeps nothing: see the option `keepReceived`.
    */
   takeReceivedRequests(): Promise<readonly ReceivedRequest[]> {
     return this.received.take();
+  }
+
+  /**
+   * The text of each frame that the page sent on its WebSocket since the last
+   * call, in their order. Empty when the site keeps nothing: see the option
+   * `keepReceived`. `framesFromPage` gives all frames in each case.
+   */
+  takeFramesFromPage(): readonly string[] {
+    return this.options.keepReceived === true ? this.socket.takeFramesFromPage() : [];
   }
 
   /** The text of each frame that the page sent on its WebSocket, in their order. */
@@ -247,7 +268,7 @@ export class TestSite {
 
   /** Answers a request: a request to a backend in that backend, and else a page. */
   private respond(request: IncomingMessage, response: ServerResponse): void {
-    // Before a handler reads the body, so that the site gets a copy of each piece.
+    // The list and the handler read the body with RequestBody, so each one gets the whole body.
     this.received.keep(request);
     const url = TestSite.urlOf(request);
     if (this.session.handle(request, response, url) || this.subagents.handle(request, response, url)) return;
