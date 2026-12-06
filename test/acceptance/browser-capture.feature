@@ -200,6 +200,15 @@ Feature: Browser capture in the Lucidio app
     And the app shows the AI product again
     And a prompt that the employee sends after the crash is recorded
 
+  Scenario: The capture starts again after the debugger detaches, and reads the answers on the open WebSocket
+    Given the AI product sends its answers through a WebSocket, after a hand-off
+    And the page of the AI product opened its WebSocket
+    When the debugger of the page detaches
+    Then the event log has a gap line with the reason "capture-stopped" and a message
+    And the capture starts again
+    And a prompt that the employee sends after the detach is recorded
+    And the AI product sent that answer on the WebSocket that the page opened before the detach
+
   Scenario Outline: An answer that has not ended is recorded when the employee quits
     Given the AI product sends its answers <how>
     And the AI product started to answer the prompt "Write a long story"

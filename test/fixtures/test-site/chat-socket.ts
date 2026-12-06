@@ -50,6 +50,18 @@ export class ChatSocket {
     if (connection !== undefined) this.connections.push(connection);
   }
 
+  /** The number of WebSockets that the page opened, also the WebSockets that closed. */
+  get opened(): number {
+    return this.connections.length;
+  }
+
+  /** Waits until the page has a WebSocket open, and has sent its `connect` command on it. */
+  async waitForConnect(): Promise<void> {
+    await Poll.until("connect command of the page", () =>
+      this.commands.some(({ connection, type }) => type === "connect" && connection.open) ? true : undefined,
+    );
+  }
+
   /** Waits until the page sends a command of this type for the topic. */
   waitForCommand(type: string, topic: string): Promise<Command> {
     return Poll.until(`${type} command for ${topic}`, () =>

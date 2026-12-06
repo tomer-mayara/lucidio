@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { EventLogFile } from "./event-log-file.ts";
+import { Poll } from "./poll.ts";
 
 /** The state of the page of the AI product, as a script in the page reads it. */
 export interface PageState {
@@ -46,6 +47,8 @@ export class LucidioAppDriver {
    * the options turn the capture off.
    */
   private static readonly droppedVariables: ReadonlySet<string> = new Set(["LUCIDIO_EVENT_LOG", "LUCIDIO_CAPTURE"]);
+  /** The longest wait for the capture to read the page again after a stop, in ms. */
+  private static readonly captureTimeout = 10_000;
   /** The number of last lines of the error output of the app that the driver keeps. */
   private static readonly outputLines = 40;
 
@@ -229,6 +232,54 @@ export class LucidioAppDriver {
     const [page, ...others] = attached;
     if (page === undefined || others.length > 0) throw new Error(`The app has ${attached.length} pages of the AI product, not one.`);
     return page;
+  }
+
+  /**
+   * Detaches the debugger of the page of the AI product, as another tool can
+   * do. It goes through the main process of the app. Then the capture of the
+   * app stops, and attaches the debugger again: see `waitForCapture()`.
+   */
+  async detachDebugger(): Promise<void> {
+    await this.application.evaluate(({ webContents }) => {
+      const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
+      if (page === undefined) throw new Error("The app has no page.");
+      page.debugger.detach();
+    });
+  }
+
+  /**
+   * Waits until the capture reads the page again after a stop: the debugger
+   * of the page is attached, and the `Network` domain is on. To know that
+   * the domain is on, the page requests `path`, a page that the app does not
+   * read, until the debugger gives the `Network.requestWillBeSent` event of
+   * that request. The script only listens to the debugger. It sends no
+   * command, so it does not change the capture.
+   */
+  async waitForCapture(path: string): Promise<void> {
+    await Poll.until("attached debugger of the page", async () => ((await this.debuggerAttached()) ? true : undefined));
+    const probe = `${path}?capture-check=${Date.now()}`;
+    await this.application.evaluate(
+      async ({ webContents }, { probe, timeout }) => {
+        const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
+        if (page === undefined) throw new Error("The app has no page.");
+        let seen = false;
+        const listener = (_event: unknown, method: string, params: { request?: { url?: string } }): void => {
+          if (method === "Network.requestWillBeSent" && params.request?.url?.endsWith(probe) === true) seen = true;
+        };
+        page.debugger.on("message", listener);
+        try {
+          const deadline = Date.now() + timeout;
+          while (!seen) {
+            if (Date.now() > deadline) throw new Error(`The debugger gave no Network event in ${timeout} ms.`);
+            await page.executeJavaScript(`fetch(${JSON.stringify(probe)}).then((response) => response.text())`, true);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        } finally {
+          page.debugger.removeListener("message", listener);
+        }
+      },
+      { probe, timeout: LucidioAppDriver.captureTimeout },
+    );
   }
 
   /** Quits the app, if it still runs, and deletes its data folder. */
