@@ -56,14 +56,13 @@ test("a conversation request that the reader cannot read gives an unreadable-req
   }
 });
 
-test("another action, a second message and a first part that is not a text are not gaps", () => {
+test("another action, a second message and a part that is not a text are not gaps", () => {
   const image = { content_type: "image_asset_pointer", asset_pointer: "file-service://file_00000000000040008000000000000003" };
   const second = { id: "22222222-2222-4222-8222-222222222299", author: { role: "user" }, content: { content_type: "text", parts: ["A second message"] } };
-  const { text: _text, ...promptWithNoText } = followUpPrompt;
   const cases = [
     { body: changedRequest(followUp, { fields: { action: "variant" } }), prompt: followUpPrompt },
     { body: changedRequest(followUp, { more: [second] }), prompt: followUpPrompt },
-    { body: changedRequest(followUp, { message: { content: { content_type: "multimodal_text", parts: [image, "Describe it"] } } }), prompt: promptWithNoText },
+    { body: changedRequest(followUp, { message: { content: { content_type: "multimodal_text", parts: [image, "Describe it"] } } }), prompt: { ...followUpPrompt, text: "Describe it" } },
   ];
   for (const [index, { body, prompt }] of cases.entries()) {
     const { harness, sent } = harnesses.sendBody(body);

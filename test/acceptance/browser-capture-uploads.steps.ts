@@ -102,6 +102,26 @@ Then("no line has the content of the file", async function (this: UploadWorld) {
   }
 });
 
+// The page sent the PUT of the file to its upload address, with the signed query. Thus the address was in the traffic of the page.
+// The test site is also on 127.0.0.1, on a different port. The step looks for the origin of the storage host, with its port.
+Then("no line has the upload address of the file or its signed query", async function (this: UploadWorld) {
+  const files = this.attachedFiles ?? [];
+  assert.ok(files.length > 0, "The employee attached no file");
+  const log = await this.runningApp.eventLog.text();
+  assert.doesNotMatch(log, /sig=/u, "The event log has a signed query (sig=)");
+  for (const file of files) {
+    const fileId = await this.runningSite.uploaded(file.name);
+    // The storage host keeps only the bytes of a PUT with the signature of the upload address.
+    assert.ok(this.runningSite.receivedFile(fileId) !== undefined, `The storage host got no PUT of ${file.name} with the signed query`);
+    const { origin, pathname, searchParams } = this.runningSite.uploadUrl(fileId);
+    const signature = searchParams.get("sig");
+    assert.ok(signature !== null && signature !== "", `The upload address of ${file.name} has no signature`);
+    assert.ok(!log.includes(origin), `The event log has the origin of the storage host, ${origin}`);
+    assert.ok(!log.includes(pathname), `The event log has the path of the upload address of ${file.name}, ${pathname}`);
+    assert.ok(!log.includes(signature), `The event log has the signature of the upload address of ${file.name}`);
+  }
+});
+
 Then("the two lines have the same thread ID and message ID", function (this: UploadWorld) {
   this.checkSameThread(2);
   const [first, second] = this.foundPair();

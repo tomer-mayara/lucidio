@@ -81,6 +81,11 @@ export class UploadBackend {
     return Poll.until(`whole upload of ${name}`, () => this.wholeUploads.find((file) => file.name === name)?.fileId);
   }
 
+  /** The upload address of the file with this ID, on the storage host, with its signed query. */
+  uploadUrl(fileId: string): URL {
+    return this.storage.uploadUrl(fileId);
+  }
+
   /** The bytes that the storage host received for the file with this ID, or undefined when it received none. */
   receivedFile(fileId: string): Buffer | undefined {
     return this.storage.receivedFile(fileId);

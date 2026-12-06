@@ -21,6 +21,8 @@ afterEach(() => harnesses.checkSeqs());
 test("a reservation or create response with a status from 200 to 299 and no file ID or no upload address gives an unreadable-response gap line at its end, with the file ID if it has one, and no file-upload line", () => {
   const reservation = (fields: object) => ChatGptFixtures.changed(reservationFlow.response, fields);
   const created = (fields: object) => ChatGptFixtures.changed(createFlow.response, fields);
+  // Only an http or https address is an upload address. A blob address has the origin of its page, so only its protocol shows that it is not an upload address.
+  const otherAddresses = ["data:text/plain,abc", "file:///tmp/x", "ftp://host/x", "blob:https://chatgpt.com/00000000-0000-4000-8000-000000000002"];
   const cases = [
     { flow: reservationFlow, body: reservation({ reservation_id: undefined }), message: messages.noReservationId },
     { flow: reservationFlow, body: reservation({ reservation_id: "" }), message: messages.noReservationId },
@@ -29,6 +31,10 @@ test("a reservation or create response with a status from 200 to 299 and no file
     { flow: reservationFlow, body: reservation({ upload_url: "not an address" }), message: messages.noUploadUrl, links: { fileId: reservedFileId } },
     { flow: createFlow, body: created({ file_id: 7 }), message: messages.noFileId },
     { flow: createFlow, body: created({ upload_url: [ChatGptReaderHarness.uploadUrl(createFlow)] }), message: messages.noUploadUrl, links: { fileId: createdFileId } },
+    ...otherAddresses.flatMap((address) => [
+      { flow: reservationFlow, body: reservation({ upload_url: address }), message: messages.noUploadUrl, links: { fileId: reservedFileId } },
+      { flow: createFlow, body: created({ upload_url: address }), message: messages.noUploadUrl, links: { fileId: createdFileId } },
+    ]),
   ];
   for (const [index, { flow, body, message, links = {} }] of cases.entries()) {
     const harness = harnesses.create();

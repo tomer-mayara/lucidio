@@ -180,6 +180,11 @@ export class TestSite {
     return this.uploads.uploaded(name);
   }
 
+  /** The upload address of the file with this ID, on the storage host, with its signed query. The site gives this address to the page. */
+  uploadUrl(fileId: string): URL {
+    return this.uploads.uploadUrl(fileId);
+  }
+
   /** The bytes that the site received in the PUTs of the file with this ID, or undefined when it received none. */
   receivedFile(fileId: string): Buffer | undefined {
     return this.uploads.receivedFile(fileId);

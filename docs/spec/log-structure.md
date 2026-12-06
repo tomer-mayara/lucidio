@@ -72,7 +72,7 @@ The employee sends text to the AI product. The time is when the browser sent the
 | `threadId` | string | Always | The conversation. |
 | `messageId` | string | When the request has a message | The AI product's ID of the prompt's message. |
 | `model` | string | When the request names it | The model that the request names, for example `"gpt-6-2"`. |
-| `text` | string | When the request has text | The text that the employee sent. It can be empty. It is absent when the employee asks for a new answer to the same prompt. When the employee turns on web search, the text starts with `@Web search `. |
+| `text` | string | When the request has text | The text that the employee sent. It can be empty. When the prompt also has images, the text is only the text that the employee typed. It is absent when the employee asks for a new answer to the same prompt, and when no part of the message is a text, for example a prompt with only an image. If the page sends an empty text part with an image, the text is empty. The live run (item 11) checks this form. When the employee turns on web search, the text starts with `@Web search `. |
 
 ```json
 {"formatVersion":1,"time":"2026-12-01T14:05:12.031Z","seq":21,"product":"chatgpt","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","model":"gpt-6-2","text":"Compare these files"}
