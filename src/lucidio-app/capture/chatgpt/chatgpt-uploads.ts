@@ -333,9 +333,14 @@ export class ChatGptUploads {
    * not read a PUT to its address again.
    */
   captureStopped(): void {
-    for (const upload of new Set([...this.byAddress.values(), ...this.byFileId.values()])) upload.captureStopped(this.lines);
+    for (const upload of this.uploads()) upload.captureStopped(this.lines);
     this.byAddress.clear();
     this.byFileId.clear();
+  }
+
+  /** Each upload that the uploads keep, one time, also when it is in both maps. */
+  private uploads(): Set<Upload> {
+    return new Set([...this.byAddress.values(), ...this.byFileId.values()]);
   }
 
   /**
@@ -358,13 +363,19 @@ export class ChatGptUploads {
 
   /**
    * The claim of the reservation with this file ID came. It gives the file,
-   * or no file when the reader cannot read or get its body. A claim of a
-   * reservation that the uploads do not have gives nothing.
+   * or no file when the reader cannot read or get its body. Only the first
+   * reservation with the file ID gets the file. The claim also covers each
+   * other reservation with the file ID: it gets no file, and gives no
+   * capture-stopped gap line at a stop. A claim of a reservation that the
+   * uploads do not have gives nothing.
    */
   private claim(fileId: string, file: UploadedFile | undefined): void {
-    const upload = this.byFileId.get(fileId);
-    upload?.claim(file);
-    upload?.write(this.lines);
+    const first = this.byFileId.get(fileId);
+    for (const upload of this.uploads()) {
+      if (upload.fileId === fileId && upload !== first) upload.claim(undefined);
+    }
+    first?.claim(file);
+    first?.write(this.lines);
   }
 
   /** The upload request with this method and address, or undefined for another request. */

@@ -257,16 +257,33 @@ test("a claim of a reservation that the reader does not know, and a reservation 
   assert.deepEqual(harness.sink.records, []);
 });
 
-test("when two reservations have the same file ID, the claim gives the file to the first reservation", () => {
+/**
+ * Sends two reservations with the same file ID and different upload
+ * addresses. The PUT of the second reservation comes first.
+ */
+function twoReservationsWithOneFileId(): ChatGptReaderHarness {
   const harness = new ChatGptReaderHarness();
   harness.sendUploadRequest("u1", reservationFlow);
   harness.feed.finished("u1");
   const otherAddress = "https://sdmntprcentralus.oaiusercontent.com/files/00000000-0000-4000-8000-000000000003/raw";
   harness.sendUploadResponse("u2", reservationFlow, ChatGptFixtures.changed(reservationFlow.response, { upload_url: otherAddress }));
-  // The PUT of the second reservation comes first.
   harness.feed.requestTo("p2", "PUT", otherAddress);
+  return harness;
+}
+
+test("when two reservations have the same file ID, the claim gives the file to the first reservation", () => {
+  const harness = twoReservationsWithOneFileId();
 
   const put = putAndClaim(harness);
+
+  assert.deepEqual(harness.sink.records, [{ ...reservedFile, time: put, seq: 1 }]);
+});
+
+test("when two reservations have the same file ID, the claim covers both, so a stop gives no capture-stopped gap line for the second reservation", () => {
+  const harness = twoReservationsWithOneFileId();
+  const put = putAndClaim(harness);
+
+  harness.feed.captureStopped("quit");
 
   assert.deepEqual(harness.sink.records, [{ ...reservedFile, time: put, seq: 1 }]);
 });
