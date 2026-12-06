@@ -88,9 +88,10 @@ export class LucidioAppDriver {
   /**
    * Makes the process of the page of the AI product crash: the main process
    * kills it, as the system can do when it has no memory. Resolves when the
-   * process is gone. After a crash, Playwright cannot use the page again,
-   * because it closes a page when its process crashes. Then use
-   * `runInPage()` and `pageState()`.
+   * process is gone. When the page has no process, rejects and kills
+   * nothing. After a crash, Playwright cannot use the page again, because it
+   * closes a page when its process crashes. Then use `runInPage()` and
+   * `pageState()`.
    *
    * Do not use `forcefullyCrashRenderer()`: on Linux, the process crashes
    * itself, and it can take more than 10 seconds to end. See
@@ -100,8 +101,11 @@ export class LucidioAppDriver {
     await this.application.evaluate(async ({ webContents }) => {
       const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
       if (page === undefined) throw new Error("The app has no page.");
+      const pid = page.getOSProcessId();
+      // On POSIX, the process ID 0 kills the process group, thus also the app. The ID -1 kills all processes of the user.
+      if (pid <= 0) throw new Error(`The page has no process: its process ID is ${pid}.`);
       const gone = new Promise<void>((resolve) => page.once("render-process-gone", () => resolve()));
-      process.kill(page.getOSProcessId(), "SIGKILL");
+      process.kill(pid, "SIGKILL");
       await gone;
     });
   }

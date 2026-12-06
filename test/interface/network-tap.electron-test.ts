@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
-import type { NetworkEvent, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
+import type { CaptureStop, NetworkEvent, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
+import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
 import type { DebuggerProbe } from "../fixtures/debugger-probe.ts";
 import { NetworkTapHarness } from "../fixtures/network-tap-harness.ts";
 import { Poll } from "../fixtures/poll.ts";
@@ -68,9 +69,10 @@ async function postBlob(harness: NetworkTapHarness, text: string): Promise<strin
 }
 
 /**
- * Opens the start page with a short time limit for the commands, and waits
- * until the first account request of the page has ended. Then a problem that
- * the test makes has an effect only on the requests that the test sends.
+ * Opens the start page, with a short time limit for the commands if the test
+ * gives no other, and waits until the first account request of the page has
+ * ended. Then a problem that the test makes has an effect only on the
+ * requests that the test sends.
  */
 async function openIdle(t: TestContext, options: TappedPageOptions = {}): Promise<NetworkTapHarness> {
   const harness = await NetworkTapHarness.open(t, { timeLimit, ...options });
@@ -109,6 +111,77 @@ async function secondAccountRequest(harness: NetworkTapHarness): Promise<Network
   const [, second] = await harness.reader.waitForRequests(account, 2);
   assert.ok(second !== undefined, "The page sent no second account request");
   return harness.reader.waitForEnds(second.requestId, 1);
+}
+
+/**
+ * After the first stop, lets the AI product send the rest of the answer, and
+ * then sends an account request. Checks that the reader gets no event of the
+ * prompt request after the stop, and that it reads the account request
+ * after the stop.
+ */
+async function checkReadsAfterStop(harness: NetworkTapHarness, { prompt, sendRest, sent }: StartedAnswer): Promise<void> {
+  sendRest();
+  await sent;
+  await harness.waitForAnswer(answer);
+  // The tap gives the events in their order. The page sends this request after the end of the answer.
+  await harness.requestAccount();
+  const request = await Poll.until("account request after the stop", () =>
+    harness.reader.eventsAfterStop(0).find((event) => event.kind === "request" && new URL(event.url).pathname === account),
+  );
+  assert.deepEqual(kinds(await harness.reader.waitForEnds(request.requestId, 1)), ["request", "response", "data", "finished"]);
+  assert.deepEqual(
+    harness.reader.eventsAfterStop(0).filter((event) => event.requestId === prompt.requestId),
+    [],
+  );
+}
+
+/**
+ * Sends an account request with this query from the page, and waits until
+ * the browser has ended it. The query marks the request. Resolves with the
+ * ID of the request.
+ */
+async function endedAccountRequest(harness: NetworkTapHarness, query: string): Promise<string> {
+  await harness.runInPage(`fetch("${account}?${query}").then((response) => response.text())`);
+  const sent = await harness.probe.waitForEvent(
+    `account request with the query ${query}`,
+    ({ method, params }) => method === "Network.requestWillBeSent" && JsonObject.from(params)?.object("request")?.string("url")?.endsWith(`?${query}`) === true,
+  );
+  await harness.probe.waitForEvent(`end of the account request with the query ${query}`, ({ method, requestId }) => method === "Network.loadingFinished" && requestId === sent.requestId);
+  return sent.requestId ?? "";
+}
+
+/** A POST with a Blob body, whose body command the browser holds. */
+interface HeldBlobPost {
+  readonly requestId: string;
+  /** The text of the response that the page got. */
+  readonly response: string;
+}
+
+/**
+ * Holds `Network.getRequestPostData` until `release` resolves, and sends a
+ * POST with a Blob body to /other from the page. Resolves when the browser
+ * has ended the request. The tap handles the events in order, so the held
+ * command also holds the events of the request after it.
+ */
+async function postHeldBlob(harness: NetworkTapHarness, release: Promise<void>): Promise<HeldBlobPost> {
+  harness.probe.hold("Network.getRequestPostData", release);
+  const response = await postBlob(harness, "Zwölf €");
+  const asked = await Poll.until("command for the Blob body", () => harness.probe.commands.find(({ method }) => method === "Network.getRequestPostData"));
+  const requestId = asked.requestId ?? "";
+  await harness.probe.waitForEvent("end of the Blob request", (event) => event.method === "Network.loadingFinished" && event.requestId === requestId);
+  return { requestId, response };
+}
+
+/** Stops the capture with the time of the clock. Resolves with the time in ms until the reader had the stop. */
+async function stopNow(harness: NetworkTapHarness, cause: CaptureStop): Promise<number> {
+  const start = performance.now();
+  await harness.stop(new Date().toISOString(), cause);
+  return performance.now() - start;
+}
+
+/** The methods of the commands that the tap sent for this request, in their order. */
+function commandsFor(harness: NetworkTapHarness, requestId: string): string[] {
+  return harness.probe.commands.filter((command) => command.requestId === requestId).map(({ method }) => method);
 }
 
 test("gives the request, response, data and finished events of the first GET /backend-api/me", async (t) => {
@@ -558,48 +631,103 @@ test("gives no data of a response whose body is lost, also when the stream start
   assert.deepEqual(harness.errors.map(String), ["Error: The test made Network.getResponseBody fail."]);
 });
 
-test("gives the stop to the reader after the events that came before it, with the time and the cause of the stop", async (t) => {
+test("waits for a body command at a quit, and sends the body commands of the requests in the queue, and then gives the stop to the reader after the events that came before it, with the time and the cause of the stop", async (t) => {
   const harness = await NetworkTapHarness.open(t, { requests: [`POST ${otherPage}`] });
-  // The tap handles the events in order, so a held command also holds the events after it.
   const giveBody = Promise.withResolvers<void>();
-  harness.probe.hold("Network.getRequestPostData", giveBody.promise);
-  const response = await postBlob(harness, "Zwölf €");
-  const asked = await Poll.until("command for the Blob body", () => harness.probe.commands.find(({ method }) => method === "Network.getRequestPostData"));
-  const requestId = asked.requestId ?? "";
-  await harness.probe.waitForEvent("end of the Blob request", (event) => event.method === "Network.loadingFinished" && event.requestId === requestId);
+  const { requestId, response } = await postHeldBlob(harness, giveBody.promise);
+  // The events of this request wait in the queue, after the command for the Blob body.
+  const queued = await endedAccountRequest(harness, "queued");
 
   const time = new Date().toISOString();
-  const stopped = harness.stop(time, "crash");
+  const stopped = harness.stop(time, "quit");
+  // At a quit, the stop waits for the body, so that the reader gets the data that the page has.
+  await delay(100);
+  assert.equal(harness.reader.stops.length, 0, "The tap gave the stop before the body");
   giveBody.resolve();
   await stopped;
 
   const events = harness.reader.eventsOf(requestId);
   assert.deepEqual(kinds(events), ["request", "response", "data", "finished"]);
   assert.equal(RecordingNetworkReader.body({ requestId, events }), response);
+  // The tap stops to listen at a quit, so it gave these events before the stop.
+  assert.deepEqual(kinds(harness.reader.eventsOf(queued)), ["request", "response", "data", "finished"]);
   const [stop, ...others] = harness.reader.stops;
-  assert.deepEqual([stop?.time, stop?.cause, others], [time, "crash", []]);
+  assert.deepEqual([stop?.time, stop?.cause, others], [time, "quit", []]);
   const end = harness.reader.events.findIndex((event) => event.requestId === requestId && event.kind === "finished");
   assert.ok(end !== -1 && end < (stop?.eventsBefore ?? 0), "The reader got the end of the request after the stop");
 });
 
-test("forgets the open requests at a stop: gives no more events of them, and reads the requests after the stop", async (t) => {
-  const harness = await NetworkTapHarness.open(t);
-  const { prompt, sendRest, sent } = await startAnswer(harness, "data");
+test("does not wait for a request body at a crash: gives no event of its request, no lost event and no error", async (t) => {
+  // The default time limit, so that a wait for the body shows.
+  const harness = await openIdle(t, { requests: [`POST ${otherPage}`], timeLimit: NetworkTap.timeLimit });
+  const { requestId } = await postHeldBlob(harness, never);
 
-  await harness.stop(new Date().toISOString(), "detach");
-  sendRest();
-  await sent;
-  await harness.waitForAnswer(answer);
-  // The tap gives the events in their order. The page sends this request after the end of the answer.
-  const events = await secondAccountRequest(harness);
+  const waited = await stopNow(harness, "crash");
 
-  assert.deepEqual(kinds(events), ["request", "response", "data", "finished"]);
-  const afterStop = harness.reader.eventsAfterStop(0);
+  assert.deepEqual(harness.reader.eventsOf(requestId), []);
   assert.deepEqual(
-    afterStop.filter((event) => event.requestId === prompt.requestId),
+    harness.reader.stops.map(({ cause }) => cause),
+    ["crash"],
+  );
+  // The tap asks for no other body of the request.
+  assert.deepEqual(commandsFor(harness, requestId), ["Network.getRequestPostData"]);
+  assert.deepEqual(harness.errors, []);
+  assert.ok(waited < NetworkTap.timeLimit / 2, `The stop waited ${Math.round(waited)} ms for the body`);
+});
+
+test("does not wait for a response body at a detach: gives only the request and the response, no lost event and no error, and reads the requests after the stop", async (t) => {
+  // The default time limit, so that a wait for the body shows.
+  const harness = await openIdle(t, { timeLimit: NetworkTap.timeLimit });
+  harness.probe.hold("Network.streamResourceContent", never);
+  const started = await startAnswer(harness, "response");
+
+  const waited = await stopNow(harness, "detach");
+  // The commands that the tap sends after the stop get their result.
+  harness.probe.hold("Network.streamResourceContent", Promise.resolve());
+  await checkReadsAfterStop(harness, started);
+
+  assert.deepEqual(
+    harness.reader.stops.map(({ cause }) => cause),
+    ["detach"],
+  );
+  assert.deepEqual(kinds(harness.reader.eventsOf(started.prompt.requestId)), ["request", "response"]);
+  // The tap does not ask for the complete body.
+  assert.deepEqual(commandsFor(harness, started.prompt.requestId), ["Network.streamResourceContent"]);
+  assert.deepEqual(harness.errors, []);
+  assert.ok(waited < NetworkTap.timeLimit / 2, `The stop waited ${Math.round(waited)} ms for the body`);
+});
+
+test("sends no body command from a crash until the stop has its turn in the queue: gives only the request and the response of a request in the queue, no lost event and no error", async (t) => {
+  // The default time limit, so that a wait for a body shows.
+  const harness = await openIdle(t, { timeLimit: NetworkTap.timeLimit });
+  harness.probe.hold("Network.streamResourceContent", never);
+  const started = await startAnswer(harness, "response");
+  // The events of this request wait in the queue, after the command for the answer.
+  const queued = await endedAccountRequest(harness, "queued");
+
+  const waited = await stopNow(harness, "crash");
+  // The commands that the tap sends after the stop get their result.
+  harness.probe.hold("Network.streamResourceContent", Promise.resolve());
+  await checkReadsAfterStop(harness, started);
+
+  assert.deepEqual(commandsFor(harness, queued), []);
+  assert.deepEqual(kinds(harness.reader.eventsOf(queued)), ["request", "response"]);
+  assert.deepEqual(
+    harness.reader.eventsAfterStop(0).filter((event) => event.requestId === queued),
     [],
   );
-  assert.ok(afterStop.some((event) => event === events[0]), "The reader did not get the request after the stop");
+  assert.ok(!harness.reader.events.some((event) => event.kind === "lost"), "The reader got a lost event");
+  assert.deepEqual(harness.errors, []);
+  assert.ok(waited < NetworkTap.timeLimit / 2, `The stop waited ${Math.round(waited)} ms for a body`);
+});
+
+test("forgets the open requests at a stop: gives no more events of them, and reads the requests after the stop", async (t) => {
+  const harness = await NetworkTapHarness.open(t);
+  const started = await startAnswer(harness, "data");
+
+  await harness.stop(new Date().toISOString(), "detach");
+
+  await checkReadsAfterStop(harness, started);
   assert.deepEqual(harness.errors, []);
 });
 
@@ -610,13 +738,8 @@ test("gives no more events after the stop at quit, and stops to listen to the de
   const before = harness.reader.events.length;
 
   await harness.stop(new Date().toISOString(), "quit");
-  // The query marks the request. The browser still sends its events to the debugger.
-  await harness.runInPage(`fetch("${account}?after=quit").then((response) => response.text())`);
-  const sent = await harness.probe.waitForEvent(
-    "request after the quit",
-    ({ method, params }) => method === "Network.requestWillBeSent" && JsonObject.from(params)?.object("request")?.string("url")?.endsWith("?after=quit") === true,
-  );
-  await harness.probe.waitForEvent("end of the request after the quit", ({ method, requestId }) => method === "Network.loadingFinished" && requestId === sent.requestId);
+  // The browser still sends the events of this request to the debugger.
+  await endedAccountRequest(harness, "after=quit");
 
   assert.equal(harness.probe.debugger.listenerCount("message"), listeners - 1);
   assert.equal(harness.reader.events.length, before);

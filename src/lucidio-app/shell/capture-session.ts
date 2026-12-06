@@ -15,19 +15,25 @@ export interface AppQuit {
  * 5 December 2026): a try at once, a try after the first wait, and a try
  * after the second wait. After the last failure, the tries wait for the next
  * load of the page. While they wait, no timer runs.
+ *
+ * Only the series that runs can change the state: `endTry` gets only the
+ * results of its tries. A try of an earlier series changes nothing when it
+ * ends: no state, no stop and no new try.
  */
 class CaptureTries {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** True after the last failure of a series of tries, until the next load of the page. */
   private waitsForLoad = false;
-  /** The number of the series of tries that runs. A try of an earlier series does not continue. */
+  /** The number of the series of tries that runs. A try of an earlier series changes nothing when it ends. */
   private series = 0;
 
   constructor(
     /** The waits before the second try and before each try after it, in ms. */
     private readonly waits: readonly number[],
-    /** Tries once. Resolves true when no more tries are necessary. Never rejects. */
-    private readonly tryOnce: () => Promise<boolean>,
+    /** Tries once, and changes no state. Resolves with the cause of the stop when the try fails. Never rejects. */
+    private readonly tryOnce: () => Promise<CaptureStop | undefined>,
+    /** Ends a try of the series that runs, and changes the state. Returns true when no more tries are necessary. */
+    private readonly endTry: (failure: CaptureStop | undefined) => boolean,
     /** Tells that the last try of a series failed. */
     private readonly failed: () => void,
   ) {}
@@ -48,7 +54,10 @@ class CaptureTries {
     if (this.waitsForLoad) void this.start();
   }
 
-  /** Stops the series that runs. Then no try comes, and the tries do not wait for a load. */
+  /**
+   * Stops the series that runs. Then no new try comes, and the tries do not
+   * wait for a load. A try that waits changes nothing when it ends.
+   */
   stop(): void {
     this.series += 1;
     clearTimeout(this.timer);
@@ -57,8 +66,9 @@ class CaptureTries {
   }
 
   private async next(series: number, failures: number): Promise<void> {
-    const done = await this.tryOnce();
-    if (done || series !== this.series) return;
+    const failure = await this.tryOnce();
+    // A new series can start while the try waits, for example after a crash. Then this try changes nothing.
+    if (series !== this.series || this.endTry(failure)) return;
     const wait = this.waits[failures];
     if (wait === undefined) {
       this.waitsForLoad = true;
@@ -86,7 +96,9 @@ class CaptureTries {
  * - **The tries.** It tries to start the capture at once, after 1 second and
  *   after 5 seconds. After three failures, it writes a console error, and
  *   tries again only when the page loads again. A failed try does not stop
- *   the capture again: each period with no capture has one stop.
+ *   the capture again: each period with no capture has one stop. A crash
+ *   starts a new series of tries, also while a try waits. A try of an
+ *   earlier series changes nothing when it ends.
  * - **The quit.** It stops the capture with the cause `quit`, once, and then
  *   closes the event log. A detach because the page closes is part of the
  *   quit. Hold the quit with `holdQuit()`.
@@ -128,6 +140,7 @@ export class CaptureSession {
     this.tries = new CaptureTries(
       waits,
       () => this.tryToRead(),
+      (failure) => this.endTry(failure),
       () => this.reportError(`Lucidio could not start the capture again after ${this.tries.count} tries. It tries again when the page loads again.`),
     );
     const page = window.webContents;
@@ -190,13 +203,30 @@ export class CaptureSession {
 
   /**
    * One try: attaches the tap, if the debugger is not attached, and enables
-   * the `Network` domain. When this fails, it stops the capture. Resolves
+   * the `Network` domain. Resolves with the cause of the stop when this
+   * fails. It changes no state: `endTry()` does that, only for the series of
+   * tries that runs.
+   */
+  private async tryToRead(): Promise<CaptureStop | undefined> {
+    // Nothing attaches when the session is over. Then `endTry()` ends the tries.
+    if (this.isOver()) return undefined;
+    try {
+      // The tap reports a failure of `Network.enable`.
+      return (await this.tap.attach()) ? undefined : "enable";
+    } catch (error) {
+      // The attach fails at once. Thus the series of this try still runs.
+      this.reportError("Lucidio could not attach to the page.", error);
+      return "detach";
+    }
+  }
+
+  /**
+   * Ends a try of the series of tries that runs. When the try did not fail,
+   * the tap reads. Else, the capture stops with the cause `failure`. Returns
    * true when no more tries are necessary.
    */
-  private async tryToRead(): Promise<boolean> {
-    if (this.isOver()) return true;
-    const failure = await this.attach();
-    // The app can quit during the try.
+  private endTry(failure: CaptureStop | undefined): boolean {
+    // The app can quit, or the window can close, before or during the try.
     if (this.isOver()) return true;
     if (failure === undefined) {
       this.state = "reading";
@@ -204,17 +234,6 @@ export class CaptureSession {
     }
     this.stop(failure);
     return false;
-  }
-
-  /** Attaches the tap. Resolves with the cause of the stop when it fails. */
-  private async attach(): Promise<CaptureStop | undefined> {
-    try {
-      // The tap reports a failure of `Network.enable`.
-      return (await this.tap.attach()) ? undefined : "enable";
-    } catch (error) {
-      this.reportError("Lucidio could not attach to the page.", error);
-      return "detach";
-    }
   }
 
   /**

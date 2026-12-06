@@ -13,7 +13,9 @@
  * request to the new address starts, with the same request ID. The tap
  * gives no data of an HTTP error, a status from 400 to 599: the end of the
  * request comes after the response. When the tap cannot get a body that the
- * reader names, `lost` comes in the place of that body.
+ * reader names, `lost` comes in the place of that body. When the capture
+ * stops for a cause other than "quit" before the tap has a body, no `lost`
+ * comes: see `NetworkReader.captureStopped()`.
  */
 export type NetworkEvent = RequestSent | ResponseStarted | ResponseData | ResponseFinished | RequestFailed | BodyLost | FrameReceived;
 
@@ -72,7 +74,9 @@ interface RequestFailed extends RequestEvent {
  * command failed or did not end in 5 seconds. For the request body, this
  * event comes right after the request event, which then has no body. For the
  * response body, it comes after the response event, and no data of the
- * response comes. The end of the request comes as usual.
+ * response comes. The end of the request comes as usual. When the capture
+ * stops for a cause other than "quit" before the tap has the body, this
+ * event does not come: see `NetworkReader.captureStopped()`.
  */
 interface BodyLost extends RequestEvent {
   readonly kind: "lost";
@@ -141,6 +145,14 @@ export interface NetworkReader {
    * WebSockets. For each cause other than "quit", it then writes one
    * `capture-stopped` gap line with this time (plan, rule 14). When the
    * capture starts again, the events of new requests come as usual.
+   *
+   * When the capture stops for a cause other than "quit", the tap stops to
+   * wait for each body command that waits for its result. From then until
+   * this call, it also sends no new body command. Then no `lost` event comes
+   * for these bodies, and the gap line tells that the body is missing. For a
+   * request body, no event of the request comes. At "quit", the tap first
+   * waits for each body command, up to its time limit. Thus the reader gets
+   * the data that the page has.
    */
   captureStopped(time: string, cause: CaptureStop): void;
 }

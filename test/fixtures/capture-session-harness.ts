@@ -138,7 +138,8 @@ export class CaptureSessionHarness extends TappedPageHarness {
    * Makes the process of the page crash: the main process kills it, as the
    * system can do when it has no memory. Resolves with the address that the
    * page loads after the empty page, when it has loaded. When no page loads,
-   * rejects with what the page did after the crash.
+   * rejects with what the page did after the crash. When the page has no
+   * process, rejects and kills nothing.
    *
    * Do not use `forcefullyCrashRenderer()`. On Linux, it makes the process
    * crash itself, and on the Linux runners of CI that process did not end in
@@ -148,7 +149,10 @@ export class CaptureSessionHarness extends TappedPageHarness {
     const start = this.navigations.length;
     const historyStart = this.history.length;
     const contents = this.window.webContents;
-    process.kill(contents.getOSProcessId(), "SIGKILL");
+    const pid = contents.getOSProcessId();
+    // On POSIX, the process ID 0 kills the process group, thus also the test runner. The ID -1 kills all processes of the user.
+    if (pid <= 0) throw new Error(`The page has no process: its process ID is ${pid}.`);
+    process.kill(pid, "SIGKILL");
     try {
       return await Poll.until("page after the crash", () => {
         const after = this.navigations.slice(start);
@@ -180,6 +184,16 @@ export class CaptureSessionHarness extends TappedPageHarness {
   /** Waits until the page has sent `Network.enable` `count` times, and each has its result or its error. */
   async waitForEnables(count: number): Promise<void> {
     await this.probe.waitForCommands("Network.enable", count);
+  }
+
+  /** The number of `Network.enable` commands that the page sent, also the commands that the probe holds. */
+  get sentEnables(): number {
+    return this.probe.commands.filter(({ method }) => method === "Network.enable").length;
+  }
+
+  /** Waits until the page has sent `Network.enable` `count` times, also when the probe holds some of these commands. */
+  async waitForSentEnables(count: number): Promise<void> {
+    await Poll.until(`${count} sent Network.enable commands`, () => (this.sentEnables >= count ? true : undefined));
   }
 
   /** Closes the window, as the employee does. Resolves when the page is gone. */

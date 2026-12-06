@@ -31,6 +31,8 @@ export class DebuggerProbe {
   readonly debugger: Debugger;
   /** The release of the held commands, by method. */
   private readonly held = new Map<string, Promise<void>>();
+  /** The releases of the next held commands, by method, in their order. See `holdNext()`. */
+  private readonly nextHeld = new Map<string, Promise<void>[]>();
   /** The number of next commands that fail, by method. */
   private readonly failures = new Map<string, number>();
   /** The number of next calls of `attach()` that the probe refuses. */
@@ -52,6 +54,17 @@ export class DebuggerProbe {
   /** Holds each command with this method until `release` resolves. Then sends it. */
   hold(method: string, release: Promise<void>): void {
     this.held.set(method, release);
+  }
+
+  /**
+   * Holds only the next command with this method until `release` resolves.
+   * Then sends it. Each call holds one more command, with its own release, in
+   * the order of the calls. Such a command does not wait for the release of
+   * `hold()`. When `release` rejects, the probe does not send the command,
+   * and the command fails with that error.
+   */
+  holdNext(method: string, release: Promise<void>): void {
+    this.nextHeld.set(method, [...(this.nextHeld.get(method) ?? []), release]);
   }
 
   /** Makes the next `count` commands with this method fail, as when the browser refuses them. The probe does not send them. */
@@ -96,7 +109,7 @@ export class DebuggerProbe {
     const command = DebuggerProbe.message(method, params);
     this.commands.push(command);
     try {
-      await this.held.get(method);
+      await (this.nextHeld.get(method)?.shift() ?? this.held.get(method));
       const failures = this.failures.get(method) ?? 0;
       if (failures > 0) {
         this.failures.set(method, failures - 1);

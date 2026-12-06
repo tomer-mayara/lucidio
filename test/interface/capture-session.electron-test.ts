@@ -16,22 +16,35 @@ const waits = [100, 300] as const;
 const timerTolerance = 2;
 const attachError = "Lucidio could not attach to the page.";
 const triesError = "Lucidio could not start the capture again after 3 tries. It tries again when the page loads again.";
+const crashError = /^The page crashed \(\w[\w-]*, exit code -?\d+\)\. Lucidio loads it again\.$/;
+/**
+ * The time limit of each CDP command in one test, in ms. In that test, the
+ * command of an earlier try does not end. The tries after the crash must
+ * start the capture before the time limit ends that command. This limit
+ * gives them enough time, also on a slow computer.
+ */
+const timeLimit = 2000;
+/** A command that the browser never ends. */
+const never = new Promise<void>(() => {});
 
 /** The cause of each stop. */
 function causes(stops: readonly RecordedStop[]): string[] {
   return stops.map(({ cause }) => cause);
 }
 
-/** Sends an account request from the page, and waits until the reader has `count` account requests. */
+/** Sends an account request from the page. Waits until the reader has `count` account requests, and the last of them has ended. */
 async function readAccountRequest(harness: CaptureSessionHarness, count: number): Promise<void> {
   await harness.requestAccount();
-  await harness.reader.waitForRequests(account, count);
+  const request = (await harness.reader.waitForRequests(account, count))[count - 1];
+  assert.ok(request !== undefined, `The reader has no account request ${count}`);
+  // After the end, the tap sends no command for the request. Thus a detach after this step does not lose its body.
+  await harness.reader.waitForEnds(request.requestId, 1);
 }
 
-/** True when the reader got the request event of the account request with this index after the first stop. */
-function readAfterStop(harness: CaptureSessionHarness, index: number): boolean {
+/** True when the reader got the request event of the account request with this index after the stop with the index `stop`. */
+function readAfterStop(harness: CaptureSessionHarness, index: number, stop = 0): boolean {
   const request = harness.reader.events.filter((event) => event.kind === "request" && new URL(event.url).pathname === account)[index];
-  return request !== undefined && harness.reader.eventsAfterStop(0).includes(request);
+  return request !== undefined && harness.reader.eventsAfterStop(stop).includes(request);
 }
 
 test("after a crash, gives a crash stop with the time of the app, loads the address of the page again, and reads its requests", async (t) => {
@@ -58,7 +71,7 @@ test("after a crash, gives a crash stop with the time of the app, loads the addr
   assert.deepEqual(harness.probe.detaches, []);
   assert.deepEqual(harness.errors, []);
   assert.equal(harness.consoleErrors.length, 1);
-  assert.match(harness.consoleErrors[0] ?? "", /^The page crashed \(\w[\w-]*, exit code -?\d+\)\. Lucidio loads it again\.$/);
+  assert.match(harness.consoleErrors[0] ?? "", crashError);
 });
 
 test("after a crash on a page of a sign-in host, loads the start page of the AI product", async (t) => {
@@ -157,6 +170,72 @@ test("when Network.enable fails at the start, gives one enable stop, loads the s
   assert.equal(harness.probe.attaches.length, 1);
   assert.deepEqual(harness.errors.map(String), ["Error: The test made Network.enable fail.", "Error: The test made Network.enable fail."]);
   assert.deepEqual(harness.consoleErrors, []);
+});
+
+test("a try from before a crash changes nothing when its Network.enable ends with the time limit after the capture started again", async (t) => {
+  const harness = await CaptureSessionHarness.open(t, { waits, timeLimit });
+  await harness.reader.waitForEnd(account);
+  harness.probe.holdNext("Network.enable", never);
+
+  // The try after the detach waits for its Network.enable, as a command that waits at a crash.
+  harness.detachDebugger();
+  await harness.waitForSentEnables(2);
+  // The crash starts a new series of tries. The capture is already stopped. Thus no crash stop comes.
+  await harness.crashPage();
+  await harness.waitForEnables(2);
+  // Then the Network.enable of the earlier try ends with the time limit.
+  const late = `Error: Network.enable did not end in ${timeLimit} ms.`;
+  await Poll.until("end of the held Network.enable", () => (harness.errors.map(String).includes(late) ? true : undefined));
+  await readAccountRequest(harness, 3);
+
+  assert.deepEqual(causes(harness.reader.stops), ["detach"]);
+  assert.ok(readAfterStop(harness, 2), "The reader did not get the request after the stop");
+  // The capture did not stop for good: a detach stops it, and the session starts it again.
+  harness.detachDebugger();
+  await harness.reader.waitForStops(2);
+  await harness.waitForEnables(3);
+  await readAccountRequest(harness, 4);
+
+  assert.deepEqual(causes(harness.reader.stops), ["detach", "detach"]);
+  assert.ok(readAfterStop(harness, 3, 1), "The reader did not get the request after the second stop");
+  assert.equal(harness.probe.attaches.length, 3);
+  assert.equal(harness.sentEnables, 4);
+  assert.deepEqual(harness.errors.map(String), [late]);
+  assert.equal(harness.consoleErrors.length, 1);
+  assert.match(harness.consoleErrors[0] ?? "", crashError);
+});
+
+test("a try from before a crash changes nothing when its Network.enable succeeds while the tries after the crash fail", async (t) => {
+  const harness = await CaptureSessionHarness.open(t, { waits });
+  await harness.reader.waitForEnd(account);
+  // The test ends each of the next three Network.enable commands. These are the commands of the try after the detach, and of the first two tries after the crash.
+  const [earlier, first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  for (const { promise } of [earlier, first, second]) harness.probe.holdNext("Network.enable", promise);
+  const refused = new Error("The test refused Network.enable.");
+
+  harness.detachDebugger();
+  await harness.waitForSentEnables(2);
+  // The crash starts a new series of tries. Its first try fails, and then the page loads again.
+  const crashed = harness.crashPage();
+  await harness.waitForSentEnables(3);
+  first.reject(refused);
+  await crashed;
+  // While the second try of the new series waits, the Network.enable of the earlier try succeeds.
+  await harness.waitForSentEnables(4);
+  earlier.resolve();
+  await harness.waitForEnables(3);
+  // The second try of the new series fails, and its third try starts the capture.
+  second.reject(refused);
+  await harness.waitForEnables(5);
+  await readAccountRequest(harness, 2);
+
+  assert.deepEqual(causes(harness.reader.stops), ["detach"]);
+  assert.ok(readAfterStop(harness, 1), "The reader did not get the request after the stop");
+  assert.equal(harness.probe.attaches.length, 2);
+  assert.equal(harness.sentEnables, 5);
+  assert.deepEqual(harness.errors.map(String), [String(refused), String(refused)]);
+  assert.equal(harness.consoleErrors.length, 1);
+  assert.match(harness.consoleErrors[0] ?? "", crashError);
 });
 
 test("holds the quit of the app until the reader has the quit stop and the event log is closed, also when the employee quits twice", async (t) => {
