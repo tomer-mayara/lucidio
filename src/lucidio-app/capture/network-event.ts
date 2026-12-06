@@ -140,11 +140,17 @@ export interface NetworkReader {
 
   /**
    * The capture stopped at `time`, in UTC, with milliseconds. No more events
-   * come for the requests and the WebSockets that are open now. The reader
-   * writes the lines that it holds, and then forgets the open requests and
-   * WebSockets. For each cause other than "quit", it then writes one
-   * `capture-stopped` gap line with this time (plan, rule 14). When the
+   * come for the requests that are open now. The reader writes the lines
+   * that it holds, and then forgets the open requests and what it read so
+   * far on the WebSockets. For each cause other than "quit", it then writes
+   * one `capture-stopped` gap line with this time (plan, rule 14). When the
    * capture starts again, the events of new requests come as usual.
+   *
+   * At "crash" and "quit", no more frames come for the WebSockets that are
+   * open now. At "detach" and "enable", the page keeps its WebSockets open.
+   * When the capture starts again, their frames come again, with the same
+   * IDs. The frames that the page received while the capture was stopped do
+   * not come.
    *
    * When the capture stops for a cause other than "quit", the tap stops to
    * wait for each body command that waits for its result. From then until

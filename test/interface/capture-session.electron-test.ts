@@ -10,6 +10,7 @@ import { SubagentBackend } from "../fixtures/test-site/subagent-backend.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
 
 const account = ChatBackend.accountPath;
+const handoffAnswer = "The expenses rose by 4 %.";
 /** Short waits between the tries, in ms, so that the tests are fast. */
 const waits = [100, 300] as const;
 /** A timer can end up to 1 ms before its time, by the clock of `performance.now()`. */
@@ -101,6 +102,41 @@ test("after a detach, gives a detach stop, attaches again at once, and reads the
   assert.equal(harness.probe.attaches.length, 2);
   await readAccountRequest(harness, 2);
   assert.ok(readAfterStop(harness, 1), "The reader did not get the request after the stop");
+  assert.deepEqual(causes(harness.reader.stops), ["detach"]);
+  assert.deepEqual(harness.errors, []);
+  assert.deepEqual(harness.consoleErrors, []);
+});
+
+test("after a detach, reads the answer of a hand-off on the WebSocket that the page kept open, at the time of each frame", async (t) => {
+  const harness = await CaptureSessionHarness.open(t);
+  await harness.reader.waitForEnd(account);
+  // The page opens its WebSocket when it loads, and keeps it open. A frame before the detach gives the ID of that WebSocket.
+  await harness.site.sendFramesToPage(['[{"type":"message","topic_id":"conversations"}]']);
+  const [first] = await harness.reader.waitForFrames(1);
+
+  harness.detachDebugger();
+  await harness.reader.waitForStops(1);
+  await harness.waitForEnables(2);
+  // As ChatGPT does: the answer after the hand-off comes on the WebSocket that is open. The page opens no new WebSocket.
+  const start = Date.now();
+  harness.site.sendAnswers("handoff");
+  await harness.sendPrompt("Summarize the expense report");
+  await harness.site.answer(handoffAnswer);
+
+  const frames = await Poll.until("done of the topic after the stop", () => {
+    const after = harness.reader.eventsAfterStop(0).flatMap((event) => (event.kind === "frame" ? [event] : []));
+    return after.some(({ data }) => data.includes('"type":"done"')) ? after : undefined;
+  });
+  const end = Date.now();
+  assert.ok(
+    frames.some(({ data }) => data.includes('"stream-item"')),
+    "No frame after the stop has the stream items of the answer",
+  );
+  for (const frame of frames) {
+    assert.equal(frame.requestId, first?.requestId);
+    const time = Date.parse(frame.time);
+    assert.ok(time >= start && time <= end, `${frame.time} is not in the time of the answer`);
+  }
   assert.deepEqual(causes(harness.reader.stops), ["detach"]);
   assert.deepEqual(harness.errors, []);
   assert.deepEqual(harness.consoleErrors, []);
