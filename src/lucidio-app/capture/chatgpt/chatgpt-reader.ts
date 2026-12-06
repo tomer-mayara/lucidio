@@ -178,7 +178,7 @@ interface AnswerGap {
  * `ThinkingLines`). The start and the end of each subagent give tool lines
  * and a gap line (see `SubagentLines`). As the prompt line, these lines wait
  * for the thread ID. When the answer ends, the app requests the final
- * response of each subagent that the stream started.
+ * response of each subagent that the stream names.
  *
  * The exchange stays the latest answer of its thread until a new answer of
  * the thread replaces it. Thus a stop request finds it, also after the

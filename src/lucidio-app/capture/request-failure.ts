@@ -20,7 +20,7 @@ export interface ErrorLinks {
  * Why a request failed (plan, rule 11): a request that a reader reads, or a
  * request that the app sends itself. The AI product answered with an HTTP
  * status from 400 to 599, or the connection failed. The page's own abort of
- * a request is not a failure.
+ * a request that a reader reads is not a failure (see `ofErrorText()`).
  */
 export class RequestFailure {
   /** The browser's error text when the page aborts a request, for example after the end of an answer, or at a reload. */
@@ -39,13 +39,22 @@ export class RequestFailure {
   }
 
   /**
-   * The failure of a request that ended with this error text of the browser:
-   * the connection failed. Undefined when the page aborted the request. An
-   * empty text gives no detail.
+   * The failure of a request whose connection failed, with this error text
+   * of the browser. The category is network. An empty text gives no detail.
+   * The page cannot abort the app's own request. Thus each failed connection
+   * of that request gives this failure, also with the text net::ERR_ABORTED.
+   */
+  static ofFailedConnection(errorText: string): RequestFailure {
+    return new RequestFailure("network", errorText === "" ? undefined : { detail: errorText });
+  }
+
+  /**
+   * The failure of a request that a reader reads, when the request ended
+   * with this error text of the browser: the connection failed (see
+   * `ofFailedConnection()`). Undefined when the page aborted the request.
    */
   static ofErrorText(errorText: string): RequestFailure | undefined {
-    if (errorText === RequestFailure.aborted) return undefined;
-    return new RequestFailure("network", errorText === "" ? undefined : { detail: errorText });
+    return errorText === RequestFailure.aborted ? undefined : RequestFailure.ofFailedConnection(errorText);
   }
 
   /** The error line of the failure of the request `endpoint`, with the fields of `stamp`, and with the links that the reader knows. */

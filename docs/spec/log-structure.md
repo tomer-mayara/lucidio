@@ -105,12 +105,12 @@ The AI product answers. The time is when the first text of the answer came.
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
-| `threadId` | string | Always | The conversation. |
+| `threadId` | string | Always | The conversation, or the thread of a subagent when the line has a `parentThreadId`. |
 | `text` | string | Always | The text of the answer that the app received. ChatGPT marks a citation with characters that most programs do not show. The app writes such a marker in a readable form, for example `[cite: turn0search1]`. Other markup, for example `:::writing{…}` around a story, stays as ChatGPT sent it. |
 | `complete` | boolean | Always | `true` when the AI product finished the answer. `false` when the answer did not reach its end. |
 | `parentThreadId` | string | Only for the final response of a subagent | The conversation of the turn that started the subagent. The `threadId` is then the thread of the subagent. |
 
-The final response of a subagent is a response line in the thread of the subagent. The time is when the subagent ended. The app asks the AI product for it when the answer of the turn ends. Thus its `seq` can be higher than the `seq` of later lines.
+The final response of a subagent is a response line in the thread of the subagent. The time is when the subagent ended. If the app did not see the end, the time is the end of the answer. The app asks the AI product for it when the answer of the turn ends. Thus its `seq` can be higher than the `seq` of later lines.
 
 When `complete` is `false`, an error line in the same conversation can say why, for example `user-stopped` or `network`. When the employee reloads or closes the page during an answer, there is no error line.
 
@@ -197,7 +197,7 @@ When an upload request fails, the error line has no thread ID. If the request se
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
-| `threadId` | string | When known | The conversation of the request. |
+| `threadId` | string | When known | The conversation of the request, or the thread of a subagent when the line has a `parentThreadId`. |
 | `category` | string | Always | The kind of error. See the table below. |
 | `endpoint` | string | Always | The method, the origin and the path of the request. It has no query string. |
 | `httpStatus` | number | When the AI product answered with an error | The HTTP status, from 400 to 599. |
@@ -233,7 +233,7 @@ The app knows that it missed something. The page continued as usual, but the log
 |---|---|---|---|
 | `reason` | string | Always | Why the app missed it. See the table below. |
 | `message` | string | Always | What the app could not read, and why, for people. It names field names and URL paths. It never contains a prompt, an answer or another value from the traffic. |
-| `threadId` | string | When known | The conversation. |
+| `threadId` | string | When known | The conversation, or the thread of a subagent when the line has a `parentThreadId`. |
 | `endpoint` | string | When there is a request | The method, the origin and the path of the request. It has no query string. |
 | `fileId` | string | For an upload request, when the app knows the file | The AI product's ID of the file. The attachment line of the file has the same ID. |
 | `parentThreadId` | string | Only in the thread of a subagent | The conversation of the turn that started the subagent. The `threadId` is then the thread of the subagent. |
@@ -242,7 +242,7 @@ The app knows that it missed something. The page continued as usual, but the log
 |---|---|
 | `unknown-request` | The page sent a request to an address of the AI product that the app does not know, and got a streamed answer. There is no prompt line and no response line for it. |
 | `unreadable-request` | The app knows the address, but the request does not have the expected form. For a prompt, there is no prompt line and no response line. For an upload, the body has no file name or size, and there is no file-upload line for the file. |
-| `unreadable-response` | The response does not have the expected form. For an answer, there is a prompt line, but no response line. This also occurs when ChatGPT hands the answer off to a WebSocket, and nothing that the app can read comes there in 60 seconds. If the answer comes later, the log also has its response line. For an upload, the response has no file ID or no upload address, and there is no file-upload line for the file. |
+| `unreadable-response` | The response does not have the expected form. For an answer, there is a prompt line, but no response line. This also occurs when ChatGPT hands the answer off to a WebSocket, and nothing that the app can read comes there in 60 seconds. If the answer comes later, the log also has its response line. When the app cannot read the start or the end of a subagent, the answer has its other lines as usual. For an upload, the response has no file ID or no upload address, and there is no file-upload line for the file. |
 | `capture-stopped` | The app stopped reading for a time, for example because the page crashed. Then it started to read again. Events in that time are not in the log. |
 | `not-available` | The AI product does not give the data to the browser, or the app could not ask for it. Example: ChatGPT does not give the task and the steps of a subagent. Each subagent has such a gap line in its thread. |
 
@@ -289,6 +289,17 @@ A prompt that made the AI agent start a subagent. The subagent's lines have its 
 {"formatVersion":1,"time":"2026-12-01T14:10:31.904Z","seq":45,"product":"chatgpt","user":"alex@example.com","type":"response","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111","text":"The story is clear and complete.","complete":true}
 {"formatVersion":1,"time":"2026-12-01T14:10:33.020Z","seq":44,"product":"chatgpt","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"Here is your story.","complete":true}
 ```
+
+If the app's request for the final response of a subagent fails, its thread always has an error line, not a response line. The time is when the request failed. Here, ChatGPT refused the request with HTTP 401:
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:10:34.617Z","seq":45,"product":"chatgpt","user":"alex@example.com","type":"error","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111","category":"auth","endpoint":"GET https://chatgpt.com/backend-api/flora/subagent/thread/turns","httpStatus":401}
+```
+
+More rules for the lines of a subagent:
+
+- When an answer ends, the app asks for the final response of each subagent that the answer started or ended. A later answer can start the same subagent again. Then the thread of the subagent can have more than one gap line and more than one response line. Each of them has the conversation as its `parentThreadId`.
+- If the app cannot read the start or the end of a subagent, the conversation has an `unreadable-response` gap line at that time. The app writes no other line for that start or end. The answer has its other lines as usual.
 
 To find which prompt used a file, find the `fileId` of its file-upload line in the `files` of the attachment lines. The prompt line with the same `messageId` is the prompt.
 

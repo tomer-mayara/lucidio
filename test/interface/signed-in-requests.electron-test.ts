@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { inspect } from "node:util";
 import type { ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
-import { FakeSignIn, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
+import { FakeSignIn, HeldAnswers, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
+
+// A failed check must show no token, header value, cookie or query, so the checks compare names and numbers.
 
 const { turnsPath, accountPath } = SignedInRequestsHarness;
 /** The fields of each kind of result. A result has no other field, thus no header and no address. */
@@ -17,6 +20,8 @@ const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const noSignIn = { kind: "not-sent", reason: "no-sign-in" };
 const notAllowed = { kind: "not-sent", reason: "not-allowed" };
 const failed = (errorText: string) => ({ kind: "failed", errorText });
+const turns = ServerAnswer.json(200, SignedInRequestsHarness.turns);
+const refusal = ServerAnswer.json(401, '{"detail":"Unauthorized"}');
 
 /** The result with no time, after a check of the format of the time. */
 function withoutTime(result: ProductResponse): object {
@@ -39,19 +44,16 @@ test("sends GET with the sign-in and the cookie of the page, and gives the statu
   const time = Date.parse(result.time);
   assert.ok(time >= before && time <= Date.now(), `${result.time} is not the end of the request`);
   const sent = harness.product.receivedAt(turnsPath);
-  assert.deepEqual(
-    sent.map(({ method, path }) => [method, path]),
-    [["GET", `${address.pathname}${address.search}`]],
-  );
-  const headers = sent[0]?.headers;
-  assert.equal(headers?.authorization, `Bearer ${signIn.token}`);
-  assert.equal(headers["oai-device-id"], signIn.deviceId);
-  assert.equal(headers["chatgpt-account-id"], signIn.accountId);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.method, "GET");
+  assert.ok(sent[0]?.path === `${address.pathname}${address.search}`, "The request does not have the path and the query of the address");
+  assert.deepEqual(harness.signInsOfRequests({ signIn }), ["signIn"]);
+  const headers = sent[0]?.headers ?? {};
   assert.equal(headers["x-openai-target-path"], undefined);
-  assert.equal(headers.cookie, harness.cookie);
+  assert.ok(headers.cookie === harness.cookie, "The request does not have the cookie of the page");
   const [page] = harness.product.receivedAt(accountPath);
   assert.ok(page !== undefined, "The page sent no request");
-  assert.equal(headers["user-agent"], page.headers["user-agent"]);
+  assert.ok(headers["user-agent"] === page.headers["user-agent"], "The request does not have the user agent of the page");
 });
 
 test("sends nothing before the page sends a request with a Bearer token", async (t) => {
@@ -66,10 +68,10 @@ test("sends nothing before the page sends a request with a Bearer token", async 
   results.push(await harness.requests.get(address));
 
   assert.deepEqual(results.map(withoutTime), [noSignIn, noSignIn]);
-  assert.deepEqual(harness.product.receivedAt(turnsPath), []);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 0);
 });
 
-test("refuses an address of another origin or another path, or with a user name, a password or a fragment, and sends nothing", async (t) => {
+test("refuses an address of another origin or another path, also a path with .., or with a user name, a password or a fragment, and sends nothing", async (t) => {
   const harness = await SignedInRequestsHarness.open(t);
   await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());
   const allowed = harness.turnsAddress();
@@ -80,12 +82,16 @@ test("refuses an address of another origin or another path, or with a user name,
     harness.otherHost.page(`${turnsPath}${allowed.search}`).href,
     harness.product.page(`/backend-api/conversations${allowed.search}`).href,
     harness.product.page(`${turnsPath}/${allowed.search}`).href,
+    // The path of these two addresses is /backend-api/flora/subagent/thread/me.
+    `${allowed.origin}${turnsPath}/../me${allowed.search}`,
+    `${allowed.origin}${turnsPath}/%2e%2e/me${allowed.search}`,
     withUser.href,
     `${allowed.href}#turn`,
     `${allowed.href}#`,
     // An address with no origin.
     `${turnsPath}${allowed.search}`,
   ];
+  const received = harness.product.received.length;
 
   const results: ProductResponse[] = [];
   for (const address of addresses) results.push(await harness.requests.get(address));
@@ -94,10 +100,8 @@ test("refuses an address of another origin or another path, or with a user name,
     results.map(withoutTime),
     addresses.map(() => notAllowed),
   );
-  assert.deepEqual(harness.product.receivedAt(turnsPath), []);
-  assert.deepEqual(harness.product.receivedAt(`${turnsPath}/`), []);
-  assert.deepEqual(harness.product.receivedAt("/backend-api/conversations"), []);
-  assert.deepEqual(harness.otherHost.received, []);
+  assert.equal(harness.product.received.length, received);
+  assert.equal(harness.otherHost.received.length, 0);
   // The app has the sign-in, so it sends the allowed address.
   assert.equal((await harness.requests.get(allowed.href)).kind, "response");
 });
@@ -112,13 +116,27 @@ test("refuses a redirect, so that the sign-in does not go to another host", asyn
 
   assert.deepEqual(withoutTime(result), failed("net::ERR_FAILED"));
   assert.equal(harness.product.receivedAt(turnsPath).length, 1);
-  assert.deepEqual(harness.otherHost.received, []);
+  assert.equal(harness.otherHost.received.length, 0);
+});
+
+test("refuses a redirect to another path of the AI product, so that the sign-in does not go to that path", async (t) => {
+  const harness = await SignedInRequestsHarness.open(t);
+  await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());
+  const otherPath = "/backend-api/conversations";
+  // A 307 redirect keeps the method. A redirect to the same origin keeps the authorization header.
+  harness.product.answer(turnsPath, ServerAnswer.redirect(harness.product.page(otherPath), 307));
+
+  const result = await harness.requests.get(harness.turnsAddress().href);
+
+  assert.deepEqual(withoutTime(result), failed("net::ERR_FAILED"));
+  assert.equal(harness.product.receivedAt(turnsPath).length, 1);
+  assert.equal(harness.product.receivedAt(otherPath).length, 0);
 });
 
 test("gives the status of an HTTP error with an empty body", async (t) => {
   const harness = await SignedInRequestsHarness.open(t);
   await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());
-  harness.product.answer(turnsPath, ServerAnswer.json(401, '{"detail":"Unauthorized"}'));
+  harness.product.answer(turnsPath, refusal);
 
   const result = await harness.requests.get(harness.turnsAddress().href);
 
@@ -139,6 +157,22 @@ test("ends a request with net::ERR_TIMED_OUT when the answer or its body does no
   assert.equal(harness.product.receivedAt(turnsPath).length, 2);
 });
 
+test("the time limit does not keep the event loop open", async (t) => {
+  const harness = await SignedInRequestsHarness.open(t, { timeLimit: 300 });
+  await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());
+  harness.product.answer(turnsPath, ServerAnswer.none);
+  // Node lists a timer here only when the timer keeps the event loop open.
+  const timers = (): number => process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length;
+  const before = timers();
+
+  // No other request is open, so the request goes, and its time limit starts, before get() returns.
+  const result = harness.requests.get(harness.turnsAddress().href);
+  const during = timers();
+
+  assert.equal(during, before);
+  assert.deepEqual(withoutTime(await result), failed("net::ERR_TIMED_OUT"));
+});
+
 test("the latest request of the page with a Bearer token replaces all of the kept sign-in", async (t) => {
   const harness = await SignedInRequestsHarness.open(t);
   const [first, second] = [new FakeSignIn(), new FakeSignIn()];
@@ -148,11 +182,25 @@ test("the latest request of the page with a Bearer token replaces all of the kep
 
   await harness.requests.get(harness.turnsAddress().href);
 
-  const headers = harness.product.receivedAt(turnsPath)[0]?.headers;
-  assert.equal(headers?.authorization, `Bearer ${second.token}`);
-  assert.equal(headers["oai-device-id"], second.deviceId);
-  assert.equal(headers["chatgpt-account-id"], second.accountId);
-  assert.equal(headers["oai-language"], undefined);
+  assert.deepEqual(harness.signInsOfRequests({ first, second }), ["second"]);
+  assert.equal(harness.product.receivedAt(turnsPath)[0]?.headers["oai-language"], undefined);
+});
+
+test("keeps the sign-in when a later request of the page has a Bearer value with no token, or with white space in the token", async (t) => {
+  const harness = await SignedInRequestsHarness.open(t);
+  const kept = new FakeSignIn();
+  const account = harness.product.page(accountPath);
+  await harness.sendFromPage(account, kept.headers());
+  const other = new FakeSignIn().headers();
+  // The browser removes the space at the end of the value, so the page sends "Bearer".
+  await harness.sendFromPage(account, { ...other, Authorization: "Bearer " });
+  await harness.sendFromPage(account, { ...other, Authorization: "Bearer token with spaces" });
+  // CDP can give a value that the page cannot send.
+  harness.emitRequestEvent(account, { ...other, Authorization: "Bearer " });
+
+  await harness.requests.get(harness.turnsAddress().href);
+
+  assert.deepEqual(harness.signInsOfRequests({ kept }), ["kept"]);
 });
 
 test("keeps no sign-in of a request to another origin, or to a path outside /backend-api/", async (t) => {
@@ -169,10 +217,135 @@ test("keeps no sign-in of a request to another origin, or to a path outside /bac
 
   await harness.requests.get(harness.turnsAddress().href);
 
-  const headers = harness.product.receivedAt(turnsPath)[0]?.headers;
-  assert.equal(headers?.authorization, `Bearer ${kept.token}`);
-  assert.equal(headers["oai-device-id"], kept.deviceId);
-  assert.equal(headers["chatgpt-account-id"], kept.accountId);
+  assert.deepEqual(harness.signInsOfRequests({ kept }), ["kept"]);
+});
+
+test("forgets a sign-in that the AI product refuses with HTTP 401 or 403, until the page sends a token again", async (t) => {
+  const harness = await SignedInRequestsHarness.open(t);
+  const account = harness.product.page(accountPath);
+  const [first, second, third] = [new FakeSignIn(), new FakeSignIn(), new FakeSignIn()];
+  // The AI product refuses the first sign-in with HTTP 401, and the second sign-in with HTTP 403.
+  for (const [signIn, status] of [
+    [first, 401],
+    [second, 403],
+  ] as const) {
+    await harness.sendFromPage(account, signIn.headers());
+    harness.product.answer(turnsPath, ServerAnswer.json(status, '{"detail":"Refused"}'));
+
+    const results = [await harness.requests.get(harness.turnsAddress().href), await harness.requests.get(harness.turnsAddress().href)];
+
+    assert.deepEqual(results.map(withoutTime), [{ kind: "response", status, body: "" }, noSignIn]);
+  }
+  await harness.sendFromPage(account, third.headers());
+  harness.product.answer(turnsPath, turns);
+
+  const result = await harness.requests.get(harness.turnsAddress().href);
+
+  assert.deepEqual(withoutTime(result), { kind: "response", status: 200, body: SignedInRequestsHarness.turns });
+  // The calls with no sign-in sent no request.
+  assert.deepEqual(harness.signInsOfRequests({ first, second, third }), ["first", "second", "third"]);
+});
+
+test("keeps a newer sign-in of the page when the AI product refuses the sign-in of an open request", async (t) => {
+  const harness = await SignedInRequestsHarness.open(t);
+  const account = harness.product.page(accountPath);
+  const [refused, newer] = [new FakeSignIn(), new FakeSignIn()];
+  await harness.sendFromPage(account, refused.headers());
+  const held = new HeldAnswers();
+  harness.product.answer(turnsPath, held.answer);
+  const open = harness.requests.get(harness.turnsAddress().href);
+  await held.waitFor(1);
+  await harness.sendFromPage(account, newer.headers());
+
+  held.release(refusal);
+  const results = [await open];
+  harness.product.answer(turnsPath, turns);
+  results.push(await harness.requests.get(harness.turnsAddress().href));
+
+  assert.deepEqual(results.map(withoutTime), [
+    { kind: "response", status: 401, body: "" },
+    { kind: "response", status: 200, body: SignedInRequestsHarness.turns },
+  ]);
+  assert.deepEqual(harness.signInsOfRequests({ refused, newer }), ["refused", "newer"]);
+});
+
+test("sends at most two requests at the same time, and the other requests wait in the order of their calls", async (t) => {
+  const harness = await SignedInRequestsHarness.open(t);
+  await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());
+  const held = new HeldAnswers();
+  harness.product.answer(turnsPath, held.answer);
+  const addresses = Array.from({ length: 4 }, () => harness.turnsAddress());
+  const targets = addresses.map(({ pathname, search }) => `${pathname}${search}`);
+  // The body of each answer is the number of the call, from 1.
+  const numbered = ServerAnswer.numberIn(targets);
+
+  const results = Promise.all(addresses.map((address) => harness.requests.get(address.href)));
+  await held.waitFor(2);
+  // In this time, a third request would come.
+  await delay(200);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 2);
+  // An address that the app may not request does not wait.
+  assert.deepEqual(withoutTime(await harness.requests.get(harness.otherHost.page(turnsPath).href)), notAllowed);
+  // When a request ends, the next request goes: first the third, then the fourth.
+  held.release(numbered);
+  await held.waitFor(2);
+  held.release(numbered);
+  await held.waitFor(2);
+  held.release(numbered);
+  held.release(numbered);
+
+  assert.deepEqual(
+    (await results).map(withoutTime),
+    ["1", "2", "3", "4"].map((body) => ({ kind: "response", status: 200, body })),
+  );
+  assert.equal(held.most, 2);
+  const calls = harness.product.receivedAt(turnsPath).map(({ path }) => targets.indexOf(path) + 1);
+  // The first two requests go at the same time, so they can come in either order.
+  assert.deepEqual([...calls.slice(0, 2).toSorted((a, b) => a - b), ...calls.slice(2)], [1, 2, 3, 4]);
+  assert.equal(harness.otherHost.received.length, 0);
+});
+
+test("a waiting request goes with the sign-in that the app has when the request goes", async (t) => {
+  const harness = await SignedInRequestsHarness.open(t);
+  const account = harness.product.page(accountPath);
+  const [first, newer] = [new FakeSignIn(), new FakeSignIn()];
+  await harness.sendFromPage(account, first.headers());
+  const held = new HeldAnswers();
+  harness.product.answer(turnsPath, held.answer);
+
+  const results = Promise.all([1, 2, 3].map(() => harness.requests.get(harness.turnsAddress().href)));
+  await held.waitFor(2);
+  // The third request waits. The page sends a newer sign-in.
+  await harness.sendFromPage(account, newer.headers());
+  held.release(turns);
+  await held.waitFor(2);
+  held.release(turns);
+  held.release(turns);
+
+  assert.deepEqual(
+    (await results).map(({ kind }) => kind),
+    ["response", "response", "response"],
+  );
+  assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["first", "first", "newer"]);
+});
+
+test("the time limit of a waiting request starts when the request goes", async (t) => {
+  const timeLimit = 400;
+  const harness = await SignedInRequestsHarness.open(t, { timeLimit });
+  await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());
+  harness.product.answer(turnsPath, ServerAnswer.none);
+  const start = Date.now();
+
+  // The first two requests end at their time limit. Then the third request goes.
+  const results = await Promise.all([1, 2, 3].map(() => harness.requests.get(harness.turnsAddress().href)));
+
+  assert.deepEqual(
+    results.map(withoutTime),
+    [1, 2, 3].map(() => failed("net::ERR_TIMED_OUT")),
+  );
+  const third = Date.parse(results[2]?.time ?? "") - start;
+  assert.ok(third >= 1.5 * timeLimit, `The third request ended after ${third} ms, before the end of its own time limit`);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 3);
 });
 
 test("gives no token, no header value, no cookie, no address and no query in a result", async (t) => {
@@ -183,34 +356,35 @@ test("gives no token, no header value, no cookie, no address and no query in a r
   const results = [await harness.requests.get(address.href)];
   await harness.sendFromPage(harness.product.page(accountPath), signIn.headers());
   results.push(await harness.requests.get(address.href), await harness.requests.get(elsewhere.href));
-  for (const answer of [ServerAnswer.json(401, '{"detail":"Unauthorized"}'), ServerAnswer.redirect(elsewhere), ServerAnswer.none]) {
+  // The refusal is the last answer, because the app then forgets the sign-in.
+  for (const answer of [ServerAnswer.redirect(elsewhere), ServerAnswer.none, refusal]) {
     harness.product.answer(turnsPath, answer);
     results.push(await harness.requests.get(address.href));
   }
 
+  const secrets = {
+    token: signIn.token,
+    "device ID": signIn.deviceId,
+    "account ID": signIn.accountId,
+    "word Bearer": "Bearer",
+    cookie: harness.cookie,
+    "conversation ID": address.searchParams.get("conversationId") ?? "",
+    "thread ID": address.searchParams.get("threadId") ?? "",
+    host: address.host,
+  };
+  for (const result of results) {
+    const text = JSON.stringify(result);
+    for (const [name, secret] of Object.entries(secrets)) assert.ok(!text.includes(secret), `A ${result.kind} result has the ${name}`);
+    assert.deepEqual(Object.keys(result).toSorted(), fieldsOf[result.kind]);
+  }
   assert.deepEqual(results.map(withoutTime), [
     noSignIn,
     { kind: "response", status: 200, body: SignedInRequestsHarness.turns },
     notAllowed,
-    { kind: "response", status: 401, body: "" },
     failed("net::ERR_FAILED"),
     failed("net::ERR_TIMED_OUT"),
+    { kind: "response", status: 401, body: "" },
   ]);
-  const secrets = [
-    signIn.token,
-    signIn.deviceId,
-    signIn.accountId,
-    "Bearer",
-    harness.cookie,
-    address.searchParams.get("conversationId") ?? "",
-    address.searchParams.get("threadId") ?? "",
-    address.host,
-  ];
-  for (const result of results) {
-    assert.deepEqual(Object.keys(result).toSorted(), fieldsOf[result.kind]);
-    const text = JSON.stringify(result);
-    for (const secret of secrets) assert.ok(!text.includes(secret), `A ${result.kind} result has ${secret}`);
-  }
 });
 
 test("keeps the sign-in out of each property, so that a log of the requests has no token", async (t) => {
@@ -220,7 +394,8 @@ test("keeps the sign-in out of each property, so that a log of the requests has 
 
   const log = inspect(harness.requests, { showHidden: true, depth: Infinity });
 
-  for (const secret of [signIn.token, signIn.deviceId, signIn.accountId]) assert.ok(!log.includes(secret), `The log has ${secret}`);
+  const secrets = { token: signIn.token, "device ID": signIn.deviceId, "account ID": signIn.accountId };
+  for (const [name, secret] of Object.entries(secrets)) assert.ok(!log.includes(secret), `The log has the ${name}`);
   // The requests have the sign-in.
   assert.equal((await harness.requests.get(harness.turnsAddress().href)).kind, "response");
 });
@@ -245,6 +420,6 @@ test("gives net::ERR_FAILED for an error with no browser error text, and never n
 
   const results = [await harness.requests.get(address), await harness.requests.get(address)];
 
-  assert.deepEqual(results.map(withoutTime), [failed("net::ERR_FAILED"), failed("net::ERR_FAILED")]);
   assert.ok(!JSON.stringify(results).includes(signIn.token), "A result has the token");
+  assert.deepEqual(results.map(withoutTime), [failed("net::ERR_FAILED"), failed("net::ERR_FAILED")]);
 });

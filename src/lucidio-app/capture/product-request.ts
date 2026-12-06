@@ -6,8 +6,10 @@
  */
 export interface ProductRequests {
   /**
-   * Sends `GET` to the address: the origin, the path and the query. Resolves
-   * with the result when the request ends. Never rejects.
+   * Sends `GET` to the address: the origin, the path and the query. The
+   * request can wait before it goes, for example while other requests are
+   * open. Resolves with the result when the request ends. Never rejects, also
+   * when the request waits.
    */
   get(address: string): Promise<ProductResponse>;
 }
@@ -38,6 +40,10 @@ interface ProductRequestFailed extends ProductResult {
 /** The app sent no request. */
 interface ProductRequestNotSent extends ProductResult {
   readonly kind: "not-sent";
-  /** `no-sign-in`: the page sent no request with a sign-in yet. `not-allowed`: the address is not one that the app may request. */
+  /**
+   * `no-sign-in`: the app has no sign-in of the page. The page sent none
+   * yet, or the AI product refused the sign-in and the page sent no new one.
+   * `not-allowed`: the address is not one that the app may request.
+   */
   readonly reason: "no-sign-in" | "not-allowed";
 }

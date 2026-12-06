@@ -26,6 +26,8 @@ export class BrowserCaptureWorld extends World {
   private uploadFlow: UploadFlow = "reservation";
   /** The changes of the form of the chat of the AI product. A step can make them before the AI product starts. */
   private readonly chatChanges: ChatChange[] = [];
+  /** True when the AI product refuses each request for the work of a subagent. A step can set it before the AI product starts. */
+  private refusingSubagentRequests = false;
 
   /** The app, which a step before must start. */
   get runningApp(): LucidioAppDriver {
@@ -45,12 +47,17 @@ export class BrowserCaptureWorld extends World {
     this.app = await LucidioAppDriver.start(site.url);
   }
 
-  /** Starts the AI product, with the answers, the uploads and the form of the chat that the steps before set. */
+  /**
+   * Starts the AI product, with the answers, the uploads, the form of the
+   * chat and the refusal of the requests for the work of a subagent that the
+   * steps before set.
+   */
   async startSite(options?: TestSiteOptions): Promise<TestSite> {
     this.site = await TestSite.start(options);
     this.site.sendAnswers(this.delivery);
     this.site.uploadFiles(this.uploadFlow);
     for (const change of this.chatChanges) this.site.changeChat(change);
+    if (this.refusingSubagentRequests) this.site.refuseSubagentRequests();
     return this.site;
   }
 
@@ -70,6 +77,12 @@ export class BrowserCaptureWorld extends World {
   changeChat(change: ChatChange): void {
     this.chatChanges.push(change);
     this.site?.changeChat(change);
+  }
+
+  /** The AI product refuses each next request for the work of a subagent, also when it has not started yet. */
+  refuseSubagentRequests(): void {
+    this.refusingSubagentRequests = true;
+    this.site?.refuseSubagentRequests();
   }
 
   /** The start page of the AI product. If no step before started the AI product and the app, starts them first. */

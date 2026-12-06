@@ -1,4 +1,5 @@
 import type { Debugger, Session } from "electron";
+import { clearTimeout, setTimeout } from "node:timers";
 import { JsonObject } from "../capture/json-object.ts";
 import type { ProductRequests, ProductResponse } from "../capture/product-request.ts";
 import { WebAddress } from "./web-address.ts";
@@ -9,7 +10,7 @@ interface SignedInRequestsOptions {
   readonly product: URL;
   /** The paths that the app may request, for example `/backend-api/flora/subagent/thread/turns`. */
   readonly paths: readonly string[];
-  /** The longest time of one request, in ms. The default is 30 000. */
+  /** The longest time of one request, in ms, from when the request goes. The default is 30 000. */
   readonly timeLimit?: number;
 }
 
@@ -20,11 +21,40 @@ type SignIn = Readonly<Record<string, string>>;
 type NotSentReason = Extract<ProductResponse, { kind: "not-sent" }>["reason"];
 
 /**
+ * Lets only a set number of requests be open at the same time. The other
+ * requests wait in a queue. When a request ends, the first request in the
+ * queue goes.
+ */
+class RequestQueue {
+  /** The number of open requests. A request that leaves the queue is open at once. */
+  private open = 0;
+  /** The requests that wait, first in, first out. A call of a function lets its request go. */
+  private readonly waiting: (() => void)[] = [];
+
+  /** `most` is the number of requests that can be open at the same time. */
+  constructor(private readonly most: number) {}
+
+  /** Sends the request when fewer than `most` requests are open. Resolves with its result, or rejects with its error. */
+  async send<T>(request: () => Promise<T>): Promise<T> {
+    if (this.open < this.most) this.open += 1;
+    else await new Promise<void>((go) => this.waiting.push(go));
+    try {
+      return await request();
+    } finally {
+      // The first request in the queue takes the place of this request. Then the number of open requests stays the same.
+      const next = this.waiting.shift();
+      if (next === undefined) this.open -= 1;
+      else next();
+    }
+  }
+}
+
+/**
  * Sends the app's own requests to the AI product, with the sign-in of the
- * page (plan, rules 1 and 18, and the security review of item 5b). It wraps
- * `fetch` of the session of the page, and the CDP event
- * `Network.requestWillBeSent`. It is the only code that reads a request
- * header:
+ * page (plan, rules 1 and 18, the security review of item 5b, and the review
+ * of 6 December 2026). It wraps `fetch` of the session of the page, and the
+ * CDP event `Network.requestWillBeSent`. It is the only code that reads a
+ * request header:
  *
  * - It listens to the debugger of the page, but does not attach it.
  *   `NetworkTap` attaches it. The page sends its sign-in on its requests to
@@ -34,28 +64,50 @@ type NotSentReason = Extract<ProductResponse, { kind: "not-sent" }>["reason"];
  *   `chatgpt-account-id` and `oai-*` headers, and no other header. Each such
  *   request replaces all of the kept headers. It never reads a response, a
  *   cookie or another CDP event.
+ * - A Bearer token is `Bearer `, and then a token with no white space. A
+ *   request with another `authorization` value does not replace the kept
+ *   headers. An example is `Bearer ` with no token.
+ * - It forgets the kept headers that an own request used, when the AI
+ *   product answers that request with HTTP 401 or 403. Headers from a newer
+ *   request of the page stay. Until the page sends a Bearer token again, the
+ *   result of each request is `no-sign-in`.
  * - It keeps the headers in memory only, in an ECMAScript private field.
  *   Only the members with a `#` name touch them. It gives them only to its
  *   own `fetch`. No result, error, log, event or file gets them.
  * - It sends only `GET`, and only to the paths that it gets, on the origin of
  *   the AI product. It sends nothing to another address. It refuses each
- *   redirect, so that a redirect cannot take the sign-in to another host.
- *   Each request has a time limit.
+ *   redirect, so that a redirect cannot take the sign-in to another host or
+ *   another path.
+ * - At most two own requests are open at the same time. The other requests
+ *   wait in a queue, first in, first out. An address that the app may not
+ *   request gets its result immediately. A waiting request reads the kept
+ *   headers only when it goes.
+ * - Each request has a time limit, which starts when the request goes. The
+ *   timer of the time limit does not keep the event loop of Node.js open.
  * - The request has the cookies and the user agent of the session of the
  *   page, as the page's own request does.
  * - A result has only the status and the body, the browser's error text, or
  *   the reason why the app sent nothing.
  */
 export class SignedInRequests implements ProductRequests {
-  /** The longest time of one request, in ms. */
+  /** The longest time of one request, in ms, from when the request goes. */
   static readonly timeLimit = 30_000;
+  /**
+   * The most own requests that are open at the same time. One answer can
+   * start many subagents, and each subagent gets a request. The limit stops
+   * a burst of requests with the token.
+   */
+  private static readonly openLimit = 2;
   /** The paths of the API of the AI product start with this text. The page sends its sign-in on these requests. */
   private static readonly apiPath = "/backend-api/";
   /** The headers of the sign-in, other than the `oai-*` headers. */
   private static readonly signInHeaders: readonly string[] = ["authorization", "chatgpt-account-id"];
   /** The start of the name of each header of the AI product that the sign-in has. */
   private static readonly productHeaders = "oai-";
-  private static readonly bearer = "Bearer ";
+  /** An `authorization` value with a Bearer token: `Bearer `, and then a token with no white space. */
+  private static readonly bearerToken = /^Bearer \S+$/;
+  /** The HTTP statuses with which the AI product refuses a sign-in. */
+  private static readonly refusals: readonly number[] = [401, 403];
   /** A code of a network error of Chromium, for example `net::ERR_CONNECTION_RESET`. */
   private static readonly errorCode = /net::ERR_[A-Z0-9_]+/;
   /** The error text of the page's own abort. The reader ignores a request that ends with it (plan, rule 11). */
@@ -63,8 +115,9 @@ export class SignedInRequests implements ProductRequests {
   private static readonly failed = "net::ERR_FAILED";
   private static readonly timedOut = "net::ERR_TIMED_OUT";
 
-  /** The sign-in of the latest request of the page, or undefined before the first one. */
+  /** The sign-in of the latest request of the page. Undefined before the first one, and after the AI product refused it. */
   #signIn: SignIn | undefined;
+  private readonly queue = new RequestQueue(SignedInRequests.openLimit);
   private readonly origin: string;
   private readonly paths: ReadonlySet<string>;
   private readonly timeLimit: number;
@@ -88,13 +141,16 @@ export class SignedInRequests implements ProductRequests {
 
   /**
    * Sends `GET` to the address with the sign-in of the page, and resolves
-   * with the result when the request ends. Sends nothing when the app may
-   * not request the address, or when the page has sent no sign-in yet.
-   * Never rejects.
+   * with the result when the request ends. While two own requests are open,
+   * the request waits until one of them ends. Sends nothing when the app may
+   * not request the address, and then resolves immediately. Sends nothing
+   * when the app has no sign-in at the time when the request goes. Never
+   * rejects, also when the request waits.
    */
   async get(address: string): Promise<ProductResponse> {
     const url = this.allowedAddress(address);
-    return url === undefined ? SignedInRequests.notSent("not-allowed") : this.#send(url);
+    if (url === undefined) return SignedInRequests.notSent("not-allowed");
+    return this.queue.send(() => this.#send(url));
   }
 
   /** Keeps the sign-in of a request that the page sends to the API of the AI product. */
@@ -109,24 +165,27 @@ export class SignedInRequests implements ProductRequests {
 
   /**
    * Sends the request with the kept sign-in, and reads the body of a
-   * success. The time limit includes the body. Sends nothing when the app
-   * has no sign-in.
+   * success. The time limit starts now, and includes the body. Sends nothing
+   * when the app has no sign-in. Forgets the sign-in when the AI product
+   * refuses it.
    */
   async #send(url: URL): Promise<ProductResponse> {
     const signIn = this.#signIn;
     if (signIn === undefined) return SignedInRequests.notSent("no-sign-in");
     const timeLimit = new AbortController();
-    const timer = setTimeout(() => timeLimit.abort(), this.timeLimit);
+    // As in NetworkTap, the timer does not keep the event loop of Node.js open.
+    const timer = setTimeout(() => timeLimit.abort(), this.timeLimit).unref();
     try {
       const response = await this.session.fetch(url.href, {
         method: "GET",
         headers: signIn,
         // The page's cookies, as the page's own request has them.
         credentials: "include",
-        // A redirect could take the sign-in to another host.
+        // A redirect could take the sign-in to another host, or to another path.
         redirect: "error",
         signal: timeLimit.signal,
       });
+      if (SignedInRequests.refusals.includes(response.status)) this.#forget(signIn);
       const body = await SignedInRequests.body(response);
       return { kind: "response", time: SignedInRequests.now(), status: response.status, body };
     } catch (error) {
@@ -135,6 +194,11 @@ export class SignedInRequests implements ProductRequests {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** Forgets the sign-in that the AI product refused, if the app still keeps it. A newer sign-in of the page stays. */
+  #forget(refused: SignIn): void {
+    if (this.#signIn === refused) this.#signIn = undefined;
   }
 
   /**
@@ -150,7 +214,7 @@ export class SignedInRequests implements ProductRequests {
       const lowerName = name.toLowerCase();
       if (typeof value === "string" && SignedInRequests.isSignInHeader(lowerName)) signIn.set(lowerName, value);
     }
-    return signIn.get("authorization")?.startsWith(SignedInRequests.bearer) ? Object.fromEntries(signIn) : undefined;
+    return SignedInRequests.bearerToken.test(signIn.get("authorization") ?? "") ? Object.fromEntries(signIn) : undefined;
   }
 
   private static isSignInHeader(name: string): boolean {
@@ -160,7 +224,9 @@ export class SignedInRequests implements ProductRequests {
   /**
    * The address as a URL, when the app may request it: on the origin of the
    * AI product, with a path that the app may request, and with no user name,
-   * password or fragment. Else undefined.
+   * password or fragment. Else undefined. The URL parser removes each `..`
+   * from the path before the check, so the request goes to the path that the
+   * check sees.
    */
   private allowedAddress(address: string): URL | undefined {
     const url = WebAddress.parse(address);

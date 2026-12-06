@@ -115,6 +115,7 @@ Feature: Browser capture in the Lucidio app
     And the AI product answers "Here is your story."
     Then the thread of the subagent has an error line with the category "auth", linked to the thread of the turn
     And the thread of the subagent has no response line
+    And no line has the sign-in token of the page
 
   Scenario Outline: An attached file is recorded when it is uploaded
     Given the AI product uploads files <flow>
