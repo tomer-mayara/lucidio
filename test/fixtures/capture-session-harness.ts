@@ -68,6 +68,8 @@ class FakeEventLog {
 export interface CaptureSessionHarnessOptions extends TappedPageOptions {
   /** The waits before the second and the third try, in ms. The default is the default of the app. */
   readonly waits?: readonly number[];
+  /** True when the test site keeps each request that it receives: see `TestSite.takeReceivedRequests()`. The default is false. */
+  readonly keepReceived?: boolean;
 }
 
 /**
@@ -119,7 +121,7 @@ export class CaptureSessionHarness extends TappedPageHarness {
 
   /** Opens the start page. `VendorWindow.load()` starts the session on a blank page, as in the app. */
   static async open(t: TestContext, options: CaptureSessionHarnessOptions = {}): Promise<CaptureSessionHarness> {
-    const harness = new CaptureSessionHarness(await TappedPageHarness.startSite(), options);
+    const harness = new CaptureSessionHarness(await TappedPageHarness.startSite(options.keepReceived), options);
     await harness.loadStartPage(t, options);
     return harness;
   }

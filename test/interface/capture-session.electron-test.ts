@@ -107,7 +107,7 @@ test("after a detach, gives a detach stop, attaches again at once, and reads the
 });
 
 test("SignedInRequests keeps the sign-in of the page's requests after the session attaches again", async (t) => {
-  const harness = await CaptureSessionHarness.open(t);
+  const harness = await CaptureSessionHarness.open(t, { keepReceived: true });
   await harness.reader.waitForEnd(account);
   harness.detachDebugger();
   await harness.waitForEnables(2);

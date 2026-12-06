@@ -73,9 +73,12 @@ export abstract class TappedPageHarness {
     );
   }
 
-  /** Starts a test site for a harness. */
-  protected static startSite(): Promise<TestSite> {
-    return TestSite.start({ account: TappedPageHarness.account });
+  /**
+   * Starts a test site for a harness. With `keepReceived`, the site keeps
+   * each request that it receives: see `TestSite.takeReceivedRequests()`.
+   */
+  protected static startSite(keepReceived = false): Promise<TestSite> {
+    return TestSite.start({ account: TappedPageHarness.account, keepReceived });
   }
 
   /**
