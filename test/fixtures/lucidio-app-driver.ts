@@ -86,17 +86,22 @@ export class LucidioAppDriver {
   }
 
   /**
-   * Makes the process of the page of the AI product crash, as a fault of the
-   * browser can do. Resolves when the process is gone. After a crash,
-   * Playwright cannot use the page again, because it closes a page when its
-   * process crashes. Then use `runInPage()` and `pageState()`.
+   * Makes the process of the page of the AI product crash: the main process
+   * kills it, as the system can do when it has no memory. Resolves when the
+   * process is gone. After a crash, Playwright cannot use the page again,
+   * because it closes a page when its process crashes. Then use
+   * `runInPage()` and `pageState()`.
+   *
+   * Do not use `forcefullyCrashRenderer()`: on Linux, the process crashes
+   * itself, and it can take more than 10 seconds to end. See
+   * `CaptureSessionHarness.crashPage()`.
    */
   async crashPage(): Promise<void> {
     await this.application.evaluate(async ({ webContents }) => {
       const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
       if (page === undefined) throw new Error("The app has no page.");
       const gone = new Promise<void>((resolve) => page.once("render-process-gone", () => resolve()));
-      page.forcefullyCrashRenderer();
+      process.kill(page.getOSProcessId(), "SIGKILL");
       await gone;
     });
   }

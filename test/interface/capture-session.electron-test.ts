@@ -133,8 +133,10 @@ test("tries to attach again after each wait, gives one stop and one console erro
   await delay(2 * waits[1]);
   assert.equal(harness.probe.attaches.length, 4);
 
-  await harness.runInPage("location.reload()");
-  await harness.reader.waitForRequests(account, 2);
+  // The try starts when the load starts, so the first requests of the page can come before the domain is on.
+  await harness.reload();
+  await harness.waitForEnables(2);
+  await readAccountRequest(harness, 2);
 
   assert.equal(harness.probe.attaches.length, 5);
   assert.ok(readAfterStop(harness, 1), "The reader did not get the request after the stop");

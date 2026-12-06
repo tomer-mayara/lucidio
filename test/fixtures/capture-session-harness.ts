@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import type { TestContext } from "node:test";
 import { type AppQuit, CaptureSession } from "../../src/lucidio-app/shell/capture-session.ts";
 import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
@@ -134,15 +135,20 @@ export class CaptureSessionHarness extends TappedPageHarness {
   }
 
   /**
-   * Makes the process of the page crash. Resolves with the address that the
+   * Makes the process of the page crash: the main process kills it, as the
+   * system can do when it has no memory. Resolves with the address that the
    * page loads after the empty page, when it has loaded. When no page loads,
    * rejects with what the page did after the crash.
+   *
+   * Do not use `forcefullyCrashRenderer()`. On Linux, it makes the process
+   * crash itself, and on the Linux runners of CI that process did not end in
+   * 10 seconds (6 December 2026). A killed process ends at once on each system.
    */
   async crashPage(): Promise<string> {
     const start = this.navigations.length;
     const historyStart = this.history.length;
     const contents = this.window.webContents;
-    contents.forcefullyCrashRenderer();
+    process.kill(contents.getOSProcessId(), "SIGKILL");
     try {
       return await Poll.until("page after the crash", () => {
         const after = this.navigations.slice(start);
@@ -154,8 +160,16 @@ export class CaptureSessionHarness extends TappedPageHarness {
       const state = `crashed ${contents.isCrashed()}, loading ${contents.isLoading()}, address ${contents.getURL()}`;
       const stops = this.reader.stops.map(({ cause }) => cause).join(", ");
       const events = this.history.slice(historyStart).join("; ");
-      throw new Error(`${String(error)} Page: ${state}. Stops: [${stops}]. After the crash: [${events}]. Errors: [${this.errors.map(String).join("; ")}].`);
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`${message} Page: ${state}. Stops: [${stops}]. After the crash: [${events}]. Errors: [${this.errors.map(String).join("; ")}].`);
     }
+  }
+
+  /** Loads the page again, as the employee does, and waits until it has loaded. */
+  async reload(): Promise<void> {
+    const loaded = once(this.window.webContents, "did-finish-load");
+    await this.runInPage("location.reload()");
+    await loaded;
   }
 
   /** Detaches the debugger of the page, as another tool can do. */
