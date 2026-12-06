@@ -64,6 +64,12 @@ export class ResponseHead {
  * that it knows go on the error line of the request, if the request fails.
  */
 export interface Exchange extends ErrorLinks {
+  /**
+   * True when a later failure of the request loses no data, so the failure
+   * gives no error line. For example, the answer is complete, or it
+   * continues on another connection. Absent means false.
+   */
+  readonly failureLosesNoData?: boolean;
   /** The response started at `time`. Its status is not an HTTP error and not a redirect: the reader ends the request for these. */
   response(time: string, head: ResponseHead): void;
   /** Takes the next piece of the response body. */
@@ -73,7 +79,8 @@ export interface Exchange extends ErrorLinks {
   /**
    * The request ended at `time` with no complete response: it failed, or the
    * page aborted it. The exchange gets no more events. When the request
-   * failed, the reader writes the error line after this call.
+   * failed, the reader writes the error line after this call, unless the
+   * failure loses no data (see `failureLosesNoData`).
    */
   failed(time: string): void;
   /**

@@ -191,7 +191,7 @@ A file-upload line does not tell you that the upload was successful. When an upl
 
 A request did not end normally: the connection failed, the AI product refused the request or its service failed, or the employee stopped the answer. Text that the model writes, for example a refusal, is a response line, not an error line. When the page itself cancels a request, for example when the employee reloads the page, there is no error line. The time is when the request failed, or when the employee stopped the answer. A request fails when an HTTP status from 400 to 599 comes, or when the connection fails.
 
-When the request of a prompt fails, its error line comes after the prompt line. If the answer started, the response line of the answer so far comes between them, with `complete: false`.
+When the request of a prompt fails, its error line comes after the prompt line. If the answer started, the response line of the answer so far comes between them, with `complete: false`. The connection can fail after the answer is complete, or after the AI product moved the answer to another connection. Then there is no error line, because the log has all of the answer that the page got.
 
 When an upload request fails, the error line has no thread ID. If the request sends the file or ends the upload, the line has the `fileId` of the file. The request that sends the file goes to the storage host of the AI product. Thus its `endpoint` has the address of that host, with no query string. A large file can use more than one such request, and each request that fails gives an error line. The file-upload line can come before the error line, because the app can write the file-upload line when the browser starts to send the file.
 

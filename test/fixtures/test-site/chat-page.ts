@@ -50,6 +50,12 @@ import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
  *   hand-off, the page unsubscribes after the stream item that interrupts
  *   the answer. The button also sends the stop request after the end of an
  *   answer, as when the employee clicks it at the end of the answer.
+ * - When the conversation request fails, the page shows an error message in
+ *   the answer element, as ChatGPT shows an error in the chat: see
+ *   `errorMessage`. The page does not read the body of an HTTP error, a
+ *   status that is not from 200 to 299. A failed connection gives the same
+ *   message. When the Stop button aborts the answer stream, the page does
+ *   not show the message.
  * - The site gives the page the form of the chat when the page loads: see
  *   `ChatForm`. The page sends each prompt to the address of the form, with
  *   the prompt in the field of the form. It shows the text of the answer
@@ -74,6 +80,8 @@ export class ChatPage {
   static readonly socketToken = "FAKE.SOCKET.TOKEN";
   /** The ID of the element that shows the answer. */
   static readonly answerId = "answer";
+  /** The message that the page shows in the answer element when the conversation request fails. */
+  private static readonly errorMessage = "Something went wrong. Try again.";
 
   /**
    * The HTML of the chat, with its script. The chat has the form `form`, and
@@ -110,6 +118,7 @@ export class ChatPage {
       socketPath: ChatSocket.path,
       socketToken: ChatPage.socketToken,
       answerId: ChatPage.answerId,
+      errorMessage: ChatPage.errorMessage,
       conversationId,
       uploads: {
         flow: uploadFlow,
@@ -215,11 +224,16 @@ async function send(model, text, search) {
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+    // An HTTP error: the page does not read the body.
+    if (!response.ok) {
+      answer.textContent = settings.errorMessage;
+      return;
+    }
     answer.textContent = "";
     await readStream(response, controller);
   } catch (error) {
-    // The Stop button aborts the answer stream.
-    if (error.name !== "AbortError") throw error;
+    // When the Stop button aborts the answer stream, the page does not show the error message.
+    if (error.name !== "AbortError") answer.textContent = settings.errorMessage;
   }
 }
 

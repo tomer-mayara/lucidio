@@ -168,6 +168,12 @@ interface AnswerGap {
  * After a hand-off in the answer stream, the stream continues with the
  * stream items of a WebSocket topic, also after the request ends.
  *
+ * A failed request gives an error line after the lines of the answer so far
+ * (plan, rule 11). But a failed connection after the answer is complete, or
+ * after the hand-off, gives no error line: the answer is complete, or it
+ * continues on the topic, so the failure loses no part of it (see
+ * `failureLosesNoData`).
+ *
  * The response line has the time of the first text of the answer. The
  * reader writes it when the answer ends: complete, or with no completion
  * (see `endAnswer()`). Then the line has the text so far. If no answer
@@ -250,6 +256,18 @@ class ConversationExchange implements Exchange {
   /** The thread of the answer, when it is known. */
   get threadId(): string | undefined {
     return this.thread;
+  }
+
+  /**
+   * True when a later failure of the request loses no part of the answer:
+   * the answer is complete, or it continues on the topic of its hand-off.
+   * Then the failure gives no error line, as a stop after the end of the
+   * answer gives none (see `stop()`). The failure of an answer that is not
+   * complete and has no hand-off gives the error line, also when the answer
+   * ended with no completion.
+   */
+  get failureLosesNoData(): boolean {
+    return this.ending === "complete" || this.handedOff;
   }
 
   /** The AI product's ID of the conversation, when the exchange knows it. A `new:` thread is not such an ID. */
@@ -585,9 +603,10 @@ interface OpenRequest {
  * gives, with no body, and the frames of the WebSockets to the host of the
  * AI product and its subdomains, for the answers after a hand-off. Each line
  * names the email of the account, or "unknown" until the account request
- * gives it. A failed request gives an error line (see `RequestFailure`). The
- * reader also sends its own requests for the final responses of the
- * subagents (see `SubagentResponses`).
+ * gives it. A failed request gives an error line (see `RequestFailure`),
+ * unless the failure loses no data (see `failed()`). The reader also sends
+ * its own requests for the final responses of the subagents (see
+ * `SubagentResponses`).
  *
  * The reader writes a gap line for a request or an answer that it cannot
  * read (plan, rule 13). To find an answer at an address that it does not
@@ -715,14 +734,18 @@ export class ChatGptReader implements NetworkReader {
   /**
    * The request ended at `time` with no complete response. The exchange ends
    * first, so that the lines that it writes then come before the error line.
-   * Then the reader writes the error line of the failure, or nothing when the
-   * page aborted the request (`failure` is undefined) or when the request
-   * gives no error line.
+   * Then the reader writes the error line of the failure. It writes nothing
+   * when the page aborted the request (`failure` is undefined), when the
+   * request gives no error line, or when the failure loses no data (see
+   * `Exchange.failureLosesNoData`). The reader reads that property before the
+   * exchange ends.
    */
   private failed(requestId: string, request: OpenRequest, time: string, failure: RequestFailure | undefined): void {
     this.requests.delete(requestId);
-    request.exchange?.failed(time);
-    if (failure !== undefined && request.errorLine) this.lines.write(failure.line(this.lines.stamp(time), request.endpoint, request.exchange ?? {}));
+    const { exchange } = request;
+    const losesNoData = exchange?.failureLosesNoData === true;
+    exchange?.failed(time);
+    if (failure !== undefined && request.errorLine && !losesNoData) this.lines.write(failure.line(this.lines.stamp(time), request.endpoint, exchange ?? {}));
   }
 
   /**

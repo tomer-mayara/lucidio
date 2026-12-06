@@ -51,6 +51,8 @@ const stoppedHandoffLinesInLogOrder = stoppedHandoffLines.map((type, index) => [
 const conversationEndpoint = `POST ${product.origin}${conversationPath}`;
 const stopEndpoint = `POST ${product.origin}${stopPath}`;
 const accountEndpoint = `GET ${product.origin}${accountPath}`;
+/** The browser's error texts of a connection that fails after the answer stream started: a reset, and a response body that the connection cut. */
+const lateFailures = ["net::ERR_CONNECTION_RESET", "net::ERR_INCOMPLETE_CHUNKED_ENCODING"];
 /** The user-stopped error line of a stop at `time`, with no seq. */
 const userStopped = (time: string | undefined, thread: string) => ({
   ...base,
@@ -92,8 +94,19 @@ function withAttachments(attachments: readonly unknown[], fields: object = {}): 
   return JSON.stringify({ ...attachingRequest, messages: [{ ...message, ...fields, metadata: { ...message.metadata, attachments } }] });
 }
 
+/** The type, the seq, the time and the thread ID of each line, in the order in which the reader wrote the lines. */
+function inWriteOrder(harness: ChatGptReaderHarness): unknown[][] {
+  return harness.sink.records.map((record) => [record.type, record.seq, record.time, "threadId" in record ? record.threadId : undefined]);
+}
+
 /** The event that adds this message to a stream of the thread `threadId`. */
 const add = (message: object) => delta({ p: "", o: "add", v: { message, conversation_id: threadId } });
+/** The event that adds this message to a stream, with no conversation ID. */
+const addWithNoThread = (message: object) => delta({ p: "", o: "add", v: { message } });
+/** A finished note of the scratch pad: an assistant message on the commentary channel to all. */
+const searchNote = { author: { role: "assistant" }, recipient: "all", channel: "commentary", status: "finished_successfully", content: { content_type: "text", parts: ["I'll search the web."] } };
+/** A finished tool call to web.run, with no text. */
+const searchCall = { author: { role: "assistant" }, recipient: "web.run", status: "finished_successfully", content: { content_type: "text", parts: [""] } };
 /** The answer message: an assistant message on the final channel, with no text yet. */
 const answerMessage = { author: { role: "assistant" }, recipient: "all", channel: "final", status: "in_progress", content: { content_type: "text", parts: [""] } };
 /** The event that appends text to the last message. */
@@ -762,6 +775,79 @@ test("the page's own abort of a request, with the error text net::ERR_ABORTED, i
   assert.deepEqual(harness.sink.types(), ["prompt", "response", "prompt", "response"]);
 });
 
+test("a failed connection after message_stream_complete gives no error line, because the answer is complete", () => {
+  for (const errorText of lateFailures) {
+    const harness = new ChatGptReaderHarness();
+    // ChatGPT keeps the stream open after [DONE]. Here the connection fails before the page aborts the stream.
+    harness.sendAnswer("r1", followUp, "conversation-complete.response.sse");
+
+    harness.feed.failed("r1", errorText);
+
+    assert.deepEqual(harness.sink.types(), ["prompt", "response"], errorText);
+    const response = harness.sink.records[1];
+    assert.equal(response?.type === "response" && response.complete, true, errorText);
+  }
+});
+
+test("a failed connection after a hand-off gives no error line, because the answer continues on the WebSocket topic", () => {
+  for (const errorText of lateFailures) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendAnswer("r1", newChat, "conversation-handoff.response.sse");
+    harness.feed.failed("r1", errorText);
+
+    const times = harness.receiveFrames(handoffFrames);
+
+    assert.deepEqual(
+      harness.sink.records.slice(1),
+      [
+        { ...handoffRecap, time: times[recapFrame], seq: 2 },
+        { ...handoffAnswer, time: times[firstTextFrame], seq: 3 },
+      ],
+      errorText,
+    );
+  }
+});
+
+test("a failed connection after finish_details of the type interrupted, with no message_stream_complete and no hand-off, gives an error line", () => {
+  const harness = new ChatGptReaderHarness();
+  const interrupted = { finish_details: { type: "interrupted", reason: "client_stopped" }, is_complete: true };
+  harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+  harness.stream("r1", [add(answerMessage), appendText("Once"), delta({ p: "", o: "patch", v: [{ p: "/message/metadata", o: "append", v: interrupted }] })]);
+
+  harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+
+  assert.deepEqual(
+    harness.sink.records.map((record) => [record.type, record.type === "response" ? record.complete : record.type === "error" && record.category]),
+    [
+      ["prompt", false],
+      ["response", false],
+      ["error", "network"],
+    ],
+  );
+});
+
+test("a failed connection of a new conversation writes the lines that wait for the conversation ID in the order of seq, with the thread new: and the message ID, and then the error line in the same thread", () => {
+  const harness = new ChatGptReaderHarness();
+  const sent = harness.feed.request("r1", "POST", conversationPath, ChatGptFixtures.changed(twoAttachments, { conversation_id: undefined }));
+  harness.feed.response("r1");
+  const [noteAdded, callAdded, , firstText] = harness.stream("r1", [addWithNoThread(searchNote), addWithNoThread(searchCall), addWithNoThread(answerMessage), appendText("Paris")]);
+  assert.deepEqual(harness.sink.types(), []);
+
+  const failed = harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+
+  const thread = `new:${attachingMessage}`;
+  assert.deepEqual(inWriteOrder(harness), [
+    ["prompt", 1, sent, thread],
+    ["attachment", 2, sent, thread],
+    ["thinking", 3, noteAdded, thread],
+    ["tool-call", 4, callAdded, thread],
+    ["response", 5, firstText, thread],
+    ["error", 6, failed, thread],
+  ]);
+  assert.deepEqual(harness.sink.records[5], { ...base, time: failed, seq: 6, type: "error", threadId: thread, category: "network", endpoint: conversationEndpoint, detail: "net::ERR_CONNECTION_RESET" });
+});
+
 test("a failed conversation request with a body that the reader cannot read gives its gap line and then its error line, with the thread ID of its conversation_id, if it has one", () => {
   for (const { body, links } of [
     { body: "{}", links: {} },
@@ -924,9 +1010,7 @@ test("the tool line of a new conversation waits for the conversation ID, or gets
     const harness = new ChatGptReaderHarness();
     const sent = harness.sendPrompt("r1", newChat);
     harness.feed.response("r1");
-    const call = { author: { role: "assistant" }, recipient: "web.run", status: "finished_successfully", content: { content_type: "text", parts: [""] } };
-    // This event has no conversation ID.
-    const [, added] = harness.stream("r1", ['event: delta_encoding\ndata: "v1"\n\n', delta({ p: "", o: "add", v: { message: call } })]);
+    const [, added] = harness.stream("r1", ['event: delta_encoding\ndata: "v1"\n\n', addWithNoThread(searchCall)]);
     assert.deepEqual(harness.sink.types(), []);
 
     if (end === "conversation ID") harness.stream("r1", [data({ type: "title_generation", title: "Weather", conversation_id: threadId })]);
@@ -934,7 +1018,7 @@ test("the tool line of a new conversation waits for the conversation ID, or gets
 
     const thread = end === "conversation ID" ? threadId : "new:22222222-2222-4222-8222-222222222201";
     assert.deepEqual(
-      harness.sink.records.map((record) => [record.type, record.seq, record.time, "threadId" in record && record.threadId]),
+      inWriteOrder(harness),
       [
         ["prompt", 1, sent, thread],
         ["tool-call", 2, added, thread],
@@ -1086,14 +1170,13 @@ test("a hidden commentary message or a subagent marker gives no note, and a thou
 });
 
 test("the thinking line of a new conversation waits for the conversation ID, or gets the thread new: and the message ID when the request ends first", () => {
-  const note = { author: { role: "assistant" }, recipient: "all", channel: "commentary", status: "finished_successfully", content: { content_type: "text", parts: ["I'll search the web."] } };
   const threads = { "conversation ID": threadId, "aborted request": "new:22222222-2222-4222-8222-222222222201" };
   for (const [end, thread] of Object.entries(threads)) {
     const harness = new ChatGptReaderHarness();
     harness.sendPrompt("r1", newChat);
     harness.feed.response("r1");
-    // These events have no conversation ID. The thoughts message with no thoughts ends the note, and gives no line.
-    const [added] = harness.stream("r1", [delta({ p: "", o: "add", v: { message: note } }), delta({ v: { message: thoughtsMessage() } })]);
+    // The thoughts message with no thoughts ends the note, and gives no line.
+    const [added] = harness.stream("r1", [addWithNoThread(searchNote), delta({ v: { message: thoughtsMessage() } })]);
     assert.deepEqual(harness.sink.records, [], end);
 
     if (end === "conversation ID") harness.stream("r1", [data({ type: "title_generation", title: "Search", conversation_id: threadId })]);
@@ -1327,6 +1410,21 @@ test("a claim of a reservation that the reader does not know, and a reservation 
   harness.sendClaim("c2", { fileId: "file_00000000000040008000000000000009" });
 
   assert.deepEqual(harness.sink.records, []);
+});
+
+test("when two reservations have the same file ID, the claim gives the file to the first reservation", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendUploadRequest("u1", reservationFlow);
+  harness.feed.finished("u1");
+  const otherAddress = "https://sdmntprcentralus.oaiusercontent.com/files/00000000-0000-4000-8000-000000000003/raw";
+  harness.sendUploadResponse("u2", reservationFlow, ChatGptFixtures.changed(reservationFlow.response, { upload_url: otherAddress }));
+  // The PUT of the second reservation comes first.
+  harness.feed.requestTo("p2", "PUT", otherAddress);
+  const put = harness.sendPut("p1", reservationFlow);
+
+  harness.sendClaim("c1");
+
+  assert.deepEqual(harness.sink.records, [{ ...reservedFile, time: put, seq: 1 }]);
 });
 
 test("a file with no name, or with a size that is not a whole number of 0 or more, gives an unreadable-request gap line at the time of its claim or create request and no file-upload line, and a file with no media type gives a line with no media type", () => {

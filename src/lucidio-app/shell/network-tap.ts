@@ -4,6 +4,9 @@ import { JsonObject } from "../capture/json-object.ts";
 import type { NetworkEvent, NetworkReader } from "../capture/network-event.ts";
 import { WebAddress } from "./web-address.ts";
 
+/** A response event of the tap. */
+type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
+
 /**
  * The two clocks of the browser at the first event of a request or a
  * WebSocket. Each later event gives only a monotonic time.
@@ -38,10 +41,24 @@ class TappedRequest extends BrowserClock {
   constructor(
     wallTime: number,
     timestamp: number,
-    /** True when the reader reads the response body. */
-    readonly readsResponseBody: boolean,
+    /** True while the tap reads the response body. At first, it is true when the reader reads the body. */
+    private readsBody: boolean,
   ) {
     super(wallTime, timestamp);
+  }
+
+  /** True when the tap reads the response body: the reader reads it, and the tap does not ignore it. */
+  get readsResponseBody(): boolean {
+    return this.readsBody;
+  }
+
+  /**
+   * Ignores the response body, for example when the response is an HTTP
+   * error. The tap calls this at the response, before it reads data. Thus
+   * the request gives no data.
+   */
+  ignoreResponseBody(): void {
+    this.readsBody = false;
   }
 
   /** The text of the next bytes of the body. A character can start in one piece and end in the next. */
@@ -72,6 +89,9 @@ class TappedRequest extends BrowserClock {
  *   complete, it uses `Network.getResponseBody`. When the reader does not
  *   read the response body, the tap gives the response and the end of the
  *   request, with no data.
+ * - It never asks the browser for the body of an HTTP error, a status from
+ *   400 to 599. It gives the response and the end of the request, with no
+ *   data, also when the reader reads the response body.
  * - At a redirect of a request that the reader reads, it gives the response
  *   with the 3xx status, and then the end of the request. The request to the
  *   new address has the same request ID, but it is a new request: the tap
@@ -237,11 +257,13 @@ export class NetworkTap {
     this.reader.receive({ kind: "frame", requestId: socketId, time: clock.time(timestamp), data });
   }
 
+  /** Gives the response, and then the body so far, if the tap reads it. The tap ignores the body of an HTTP error. */
   private async responseReceived(requestId: string, request: TappedRequest, time: string, params: JsonObject): Promise<void> {
     const response = params.object("response");
     const started = response === undefined ? undefined : NetworkTap.responseEvent(requestId, time, response);
     if (started === undefined) return;
     this.reader.receive(started);
+    if (NetworkTap.isHttpError(started.status)) request.ignoreResponseBody();
     if (request.readsResponseBody) this.giveData(requestId, request, time, await this.bodySoFar(requestId));
   }
 
@@ -288,7 +310,11 @@ export class NetworkTap {
     }
   }
 
-  /** Gives the next piece of the response body. The tap gives no data of a response body that the reader does not read. */
+  /**
+   * Gives the next piece of the response body. The tap gives no data of a
+   * response body that it does not read: the reader does not read it, or it
+   * is the body of an HTTP error.
+   */
   private giveData(requestId: string, request: TappedRequest, time: string, bytes: Uint8Array | undefined): void {
     if (!request.readsResponseBody || bytes === undefined) return;
     const data = request.text(bytes);
@@ -303,9 +329,14 @@ export class NetworkTap {
   }
 
   /** The response event of a CDP `Response`: its status and its media type, and no header. Undefined when it has no status. */
-  private static responseEvent(requestId: string, time: string, response: JsonObject): NetworkEvent | undefined {
+  private static responseEvent(requestId: string, time: string, response: JsonObject): ResponseStarted | undefined {
     const status = response.number("status");
     return status === undefined ? undefined : { kind: "response", requestId, time, status, contentType: response.string("mimeType") ?? "" };
+  }
+
+  /** True for an HTTP error: a status from 400 to 599. The tap never asks for the body of an HTTP error. */
+  private static isHttpError(status: number): boolean {
+    return status >= 400 && status <= 599;
   }
 
   /** The origin and the path of an address, with no query. */
