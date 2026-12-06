@@ -19,9 +19,26 @@ import { VendorWindow } from "./vendor-window.ts";
  */
 const chatGptSignInHosts = ["auth.openai.com", "accounts.google.com", "accounts.youtube.com"];
 
+/**
+ * The settings of this start. A wrong development setting stops the start of
+ * the app (plan, rule 17): the app writes the error to the console, and exits
+ * with code 1. Before "ready", `app.exit()` ends the process at once. Thus no
+ * code after it runs, and Electron shows no error dialog.
+ */
+function readSettings(): LaunchSettings {
+  try {
+    return LaunchSettings.read(app.isPackaged, process.env);
+  } catch (error) {
+    console.error(`Lucidio did not start. ${error instanceof Error ? error.message : String(error)}`);
+    app.exit(1);
+    // The process ends in app.exit(). This line only tells the type check that the function gives no settings.
+    throw error;
+  }
+}
+
 // The product name gives the name of the data folder.
 app.setName("Lucidio");
-const settings = LaunchSettings.read(app.isPackaged, process.env);
+const settings = readSettings();
 app.setPath("userData", settings.dataFolder ?? join(app.getPath("appData"), app.getName()));
 if (settings.backgroundWindow) app.dock?.hide();
 app.on("window-all-closed", () => app.quit());

@@ -24,8 +24,8 @@ When the app is not packaged, for example with `bun run app`, five environment v
 - `LUCIDIO_PRODUCT_URL` sets another address for the AI product.
 - `LUCIDIO_DATA_DIR` sets another data folder.
 - `LUCIDIO_EVENT_LOG` sets another file for the event log.
-- `LUCIDIO_CAPTURE=off` turns the capture off. The app then writes no event log. The value `on` keeps the capture on. The capture is on by default. Another value, for example `true` or `false`, stops the start of the app.
-- `LUCIDIO_WINDOW=background` opens the window in the background without taking focus or showing a macOS Dock icon. The acceptance tests use this by default. The value `normal` opens the window as usual. It is the default for `bun run app`, and you can set `LUCIDIO_WINDOW=normal` to debug a scenario visually. Another value stops the start of the app.
+- `LUCIDIO_CAPTURE=off` turns the capture off. The app then writes no event log. The value `on` keeps the capture on. The capture is on by default, also when the value is empty. Another value, for example `true` or `false`, stops the start of the app with exit code 1.
+- `LUCIDIO_WINDOW=background` opens the window in the background without taking focus or showing a macOS Dock icon. The acceptance tests use this by default. The value `normal` opens the window as usual. It is the default for `bun run app`, and you can set `LUCIDIO_WINDOW=normal` to debug a scenario visually. Another value stops the start of the app with exit code 1.
 
 ## Run the checks
 

@@ -6,6 +6,7 @@ import { ChatGptSubagentMarkers, type SubagentMarkerKind } from "../chatgpt/chat
 import { Poll } from "../poll.ts";
 import type { ChatForm } from "./chat-form.ts";
 import { TurnTopic, type ChatSocket, type SocketMessage } from "./chat-socket.ts";
+import { RequestBody } from "./request-body.ts";
 import type { StartedSubagent, SubagentBackend } from "./subagent-backend.ts";
 
 /** A prompt that the AI product received, and that waits for its answer. */
@@ -323,11 +324,10 @@ export class ChatBackend {
     this.firstStopRequest.resolve();
   }
 
-  /** The fields of a JSON body. Rejects when the body is not JSON. */
+  /** The fields of a JSON body. Rejects when the body is not JSON, or stops before its end. */
   static async readBody(request: IncomingMessage): Promise<Readonly<Record<string, unknown>>> {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    // The list of requests of the site can read the same body: see RequestBody.
+    const body: unknown = JSON.parse((await RequestBody.of(request)).toString("utf8"));
     return ChatBackend.isObject(body) ? body : {};
   }
 

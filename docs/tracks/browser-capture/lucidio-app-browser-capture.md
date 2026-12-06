@@ -1,6 +1,6 @@
 # Browser capture spike for the Lucidio app
 
-Plan · 5 December 2026 · Version 12 · Items 0 to 9 done, item 5b included.
+Plan · 6 December 2026 · Version 13 · Items 0 to 9 done, item 5b included, with the fixes of the item 8 review.
 
 ## Goal
 
@@ -140,7 +140,7 @@ Pin exact versions. Add no other package.
 14. **Never break the page.** The tap does its work after each event, so it never delays a request. If the debugger detaches, a CDP command fails or does not end in time, or the page crashes, the page continues. The app writes a `capture-stopped` gap line, and then attaches again. After a crash, it also loads the page again. When the app quits, the reader writes the prompt lines that it holds, with a `new:` thread ID.
 15. **Window defaults.** Turn off DevTools in the view of the AI product, because DevTools ends the debugger session. Refuse all permission requests, except `clipboard-sanitized-write` from the AI product's origin, which the Copy button needs. Refuse new windows, and open their links in the default browser. Top-level navigations stay in the app only for the AI product and the sign-in hosts in `main.ts`. Use Electron's default user agent, which names Lucidio and its version. Do not hide that the app is Electron.
 16. **The log file.** The product name of the app is "Lucidio". Thus the log file is `~/Library/Application Support/Lucidio/event-log.jsonl`. Create it with mode `0600`, so that only the employee's account can read it.
-17. **Development settings.** Only when the app is not packaged, environment variables can set the AI product's address, the data folder and the event log file. `LUCIDIO_CAPTURE=off` turns the capture off (item 8). Then the app attaches no debugger, sends no request of its own, and does not open the event log. The page loads as it does with the capture on. `LUCIDIO_WINDOW=background` opens the window in the background without taking focus or showing a macOS Dock icon, while a packaged app always uses a normal window. A packaged app always captures. Tests use a new data folder for each scenario.
+17. **Development settings.** Only when the app is not packaged, environment variables can set the AI product's address, the data folder and the event log file. `LUCIDIO_CAPTURE=off` turns the capture off (item 8). Then the app attaches no debugger, sends no request of its own, and does not open the event log. The page loads as it does with the capture on. `LUCIDIO_WINDOW=background` opens the window in the background without taking focus or showing a macOS Dock icon, while a packaged app always uses a normal window. A packaged app always captures. A wrong value of a development setting stops the start of the app: the app writes the error to the console, and exits with code 1. Tests use a new data folder for each scenario.
 
 ### Subagents
 
@@ -177,6 +177,7 @@ Pin exact versions. Add no other package.
 | Interface | `LocalFileEventLog` | In Node and Bun, with a temporary file |
 | Unit | `ChatGptReader` | In Node and Bun, with the fixtures in `test/fixtures/chatgpt/` |
 | Unit | `EventLog` and `LaunchSettings` | In Node and Bun |
+| Unit | The test code that keeps and compares the requests of the test site (item 8) | In Node and Bun. The test of the list of requests uses a local HTTP server. |
 
 Node and Bun cannot run tests that use Electron. These tests are `*.electron-test.ts`. `bun run test:electron` runs them with `node:test` in Electron's main process.
 
@@ -238,10 +239,10 @@ The setting is for development and for the scenario of item 8. The scenario show
 
 | Constraint | Decision | Check |
 |---|---|---|
-| Behavior | The scenario "The capture does not change what the AI product receives" has no `@wip` tag. The employee sends "Hello" two times to one test site: first with the capture on, then with the capture off. Each time is a new start of the app, with a new data folder. The test site keeps each request that it receives, also a WebSocket upgrade. Of each request, it keeps the method, the path and the query, the headers in their order, and the body. The step replaces the IDs and the times that the page makes with placeholders, and then compares the two lists. It ignores no header. A new step checks that the app writes no event log with the capture off. Unit tests check the values of the setting. | `bun run test:acceptance`, `bun run test:node` and `bun run test:bun` |
-| Observability | No new signal and no service objective. With the capture off, the app writes no line. In development, it writes one console message that says that the capture is off, so that a developer does not look for missing lines. | The new step of the scenario |
+| Behavior | The scenario "The capture does not change what the AI product receives" has no `@wip` tag. The employee sends "Hello" two times to one test site: first with the capture on, then with the capture off. Each time is a new start of the app, with a new data folder. The test site keeps each request that it receives, also a WebSocket upgrade. Of each request, it keeps the method, the path and the query, the headers in their order, and the body. The step replaces the IDs and the times that the page makes with placeholders, and then compares the two lists. It ignores no header. A new step checks that the app writes no event log with the capture off. Another step checks that the app attaches no debugger with the capture off. Unit tests check the values of the setting, and the test code that keeps and compares the requests. The review of 6 December 2026 (below) changed some of these parts. | `bun run test:acceptance`, `bun run test:node` and `bun run test:bun` |
+| Observability | No new signal and no service objective. With the capture off, the app writes no line. In development, it writes one console message that says that the capture is off, so that a developer does not look for missing lines. | None. The message is for a developer. It was checked by hand on 5 December 2026. |
 | Architecture | No new dependency rule. `LaunchSettings` in `shell/` reads the setting. When the capture is off, `main.ts` does not start the capture: no debugger, no `NetworkTap`, no `SignedInRequests`, no reader and no event log. `VendorWindow.load()` still loads the empty page first, so the page loads in the same way both times. | `bun run boundaries` |
-| Interface | The line contract does not change. The new development setting `LUCIDIO_CAPTURE` (rule 17): `off` turns the capture off. `on`, an empty value or no variable keeps it on. Another value stops the start of the app with an error that names the variable, as a wrong `LUCIDIO_PRODUCT_URL` does. A packaged app ignores the variable and always captures. The test driver of the app does not pass a `LUCIDIO_CAPTURE` of the person who runs the tests. | The unit tests of `LaunchSettings` |
+| Interface | The line contract does not change. The new development setting `LUCIDIO_CAPTURE` (rule 17): `off` turns the capture off. `on`, an empty value or no variable keeps it on. Another value stops the start of the app, as a wrong `LUCIDIO_PRODUCT_URL` does: the app writes an error that names the variable to the console, and exits with code 1, with no error dialog. A packaged app ignores the variable and always captures. The test driver of the app does not pass a `LUCIDIO_CAPTURE` of the person who runs the tests. | The unit tests of `LaunchSettings`, also for a packaged app with wrong values |
 
 **The app's own request.** The prompt of the scenario starts no subagent. With a subagent, the AI product gets one more request when the capture is on: the request of rule 18. This is the only difference that the owner allowed (rule 1).
 
@@ -258,6 +259,20 @@ The setting is for development and for the scenario of item 8. The scenario show
 - **The event log.** The step looks for the file of the event log after the app quits, and before the driver deletes the data folder.
 - **The step fails when it must.** With an extra header or an extra request, the comparison failed and showed the difference. When the app started the capture with `LUCIDIO_CAPTURE=off`, the step of the event log failed.
 - **Limits.** The step does not see a request that the app sends after it quits, or the frames that the page sends on the WebSocket. The storage host keeps no requests, because the prompt has no file.
+
+**The review of 6 December 2026.** The team reviewed PR 22 after the merge. These are the decisions:
+
+- **One reader for each body.** The test site kept each body with a `data` listener, while the handlers read the same body with `for await`. This operated only because each handler started to read at once. Now one helper, `RequestBody`, reads each body once, in one mode, and keeps it. The handlers and the list of requests use that helper. A body that stops before its end now gives an error, not the bytes so far. The site keeps requests and frames only with the option `keepReceived`, so the other scenarios keep nothing.
+- **No race at the quit.** The page sends `GET /backend-api/me` and opens the WebSocket while it loads, and the load does not wait for them. Before each quit, the run now waits until the site has the five requests of the result above. The comparison step checks that both lists have them, so that two empty lists cannot pass.
+- **The debugger.** A new step checks that the app attaches no debugger with the capture off. The run with the capture on checks that the debugger is attached, so that the check cannot pass by mistake.
+- **The console message.** No test checks it. The check column of Observability now says this.
+- **Narrow placeholders.** The step replaces a time only in a `create_time` field of compact JSON, and only when the number is in seconds. It does not replace each number of 10 digits. It replaces the `Sec-WebSocket-Key` only when the value has the form of RFC 6455.
+- **Unit tests of the test code.** The code that makes the text of the requests moves to `test/fixtures/`. Unit tests check it and the list of requests.
+- **A clean quit in the driver.** `LucidioAppDriver.quit()` does nothing when the app has quit. The run clears the app of the world after it closes the app.
+- **A wrong setting.** A wrong development setting now writes the error to the console and exits with code 1, with no error dialog of Electron. A unit test checks that a packaged app ignores wrong values.
+- **The WebSocket frames.** The page sends a `connect` frame each time that its WebSocket opens. The comparison step now also compares the frames that the page sends, with the same placeholders. Before each quit, the run waits for the `connect` frame too.
+- **Not done.** A separate check that no own subagent request goes out with the capture off. With no debugger, the app has no sign-in and no reader, so it cannot send the request. The debugger step checks this. The exit with code 1 has no automated test: it was checked by hand on 6 December 2026. With `LUCIDIO_CAPTURE=banana`, the app wrote "Lucidio did not start. LUCIDIO_CAPTURE must be on or off." and ended in less than 1 second. Before the fix, it did not end in 8 seconds.
+- **The checks fail when they must.** A debugger with the capture off, a missing request, two empty lists and a different frame each made the scenario fail. A handler that reads its body after an `await` got none of the body with the old `data` listener, and the whole body with `RequestBody`.
 
 ### Item 5b: the subagent sample
 

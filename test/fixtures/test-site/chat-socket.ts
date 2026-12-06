@@ -28,7 +28,8 @@ interface Command {
  *   replies to `subscribe`, and sends the messages of the topic.
  *
  * The socket keeps the text of each frame that the page sent, and of each
- * text frame that the site sent.
+ * text frame that the site sent. A scenario can also take the frames from the
+ * page since its last take: see `takeFramesFromPage()`.
  */
 export class ChatSocket {
   /** The path of the socket. ChatGPT's path ends with the ID of the user. */
@@ -40,6 +41,8 @@ export class ChatSocket {
   readonly framesToPage: string[] = [];
   private readonly connections: WebSocketConnection[] = [];
   private readonly commands: Command[] = [];
+  /** The number of frames from the page that `takeFramesFromPage()` gave. */
+  private framesTaken = 0;
 
   /** Accepts a WebSocket of the page. */
   upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -69,6 +72,13 @@ export class ChatSocket {
       if (typeof frame === "string") this.sendText(connection, frame);
       else connection.sendBinary(frame);
     }
+  }
+
+  /** The text of each frame that the page sent since the last call, in their order. `framesFromPage` keeps all frames. */
+  takeFramesFromPage(): string[] {
+    const frames = this.framesFromPage.slice(this.framesTaken);
+    this.framesTaken = this.framesFromPage.length;
+    return frames;
   }
 
   /** Closes each WebSocket at once. */

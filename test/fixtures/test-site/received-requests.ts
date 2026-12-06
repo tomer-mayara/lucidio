@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { finished } from "node:stream/promises";
+import { RequestBody } from "./request-body.ts";
 
 /** A header of a request: its name, as the client wrote it, and its value. */
 type Header = readonly [name: string, value: string];
@@ -11,47 +11,55 @@ export interface ReceivedRequest {
   readonly target: string;
   /** The headers, in the order of the request. */
   readonly headers: readonly Header[];
-  /** The body, as UTF-8 text. It is empty when the request has no body, and for a WebSocket upgrade. */
-  readonly body: string;
+  /** The bytes of the body. Empty when the request has no body, and for a WebSocket upgrade. */
+  readonly body: Buffer;
 }
 
-/** A request that the site keeps. The body comes later. */
+/** A request that the list keeps. The body comes later. */
 interface KeptRequest extends Omit<ReceivedRequest, "body"> {
-  readonly body: Promise<string>;
+  readonly body: Promise<Buffer>;
 }
 
 /**
  * The requests that the test site received, in their order, also each
- * WebSocket upgrade request. Of each request, the site keeps the method, the
- * path and the query, the headers in their order, and the body as text. A
- * scenario can compare them.
+ * WebSocket upgrade request. Of each request, the list keeps the method, the
+ * path and the query, the headers in their order, and the bytes of the body.
+ * A scenario can compare them.
  *
- * The site does not change how a handler reads a body. Each handler of the
- * site starts to read the body at once, and a listener of the `data` event
- * gets a copy of each piece that the handler reads. When no handler reads the
- * body, the listener reads it.
+ * The list reads each body with `RequestBody`, as the handlers of the site
+ * do. Thus the list and the handler get the same bytes, also when the
+ * handler starts to read late.
+ *
+ * A site that does not compare its requests makes a list that keeps nothing.
+ * Then the list reads no body.
  */
 export class ReceivedRequests {
   private kept: KeptRequest[] = [];
 
-  /** Keeps a request. Call this before the handler of the request starts to read the body. */
+  constructor(
+    /** False when the list keeps nothing. Then `take()` always gives an empty list. */
+    private readonly keeps: boolean,
+  ) {}
+
+  /** Keeps a request, and starts to read its body. */
   keep(request: IncomingMessage): void {
-    this.kept.push({ ...ReceivedRequests.head(request), body: ReceivedRequests.copyOfBody(request) });
+    if (this.keeps) this.kept.push({ ...ReceivedRequests.head(request), body: RequestBody.of(request) });
   }
 
   /** Keeps a WebSocket upgrade request. It has no body: the data after its headers are frames. */
   keepUpgrade(request: IncomingMessage): void {
-    this.kept.push({ ...ReceivedRequests.head(request), body: Promise.resolve("") });
+    if (this.keeps) this.kept.push({ ...ReceivedRequests.head(request), body: Promise.resolve(Buffer.alloc(0)) });
   }
 
   /**
    * Resolves with the requests that the site received since the last call, in
-   * their order, when their bodies have ended. Then the site starts a new list.
+   * their order, when their bodies have ended. Then the list starts again.
+   * Rejects when the body of a request stopped before its end.
    */
   async take(): Promise<ReceivedRequest[]> {
     const taken = this.kept;
     this.kept = [];
-    return Promise.all(taken.map(async ({ body, ...head }) => ({ ...head, body: await body })));
+    return Promise.all(taken.map(async ({ body, ...head }) => ({ ...head, body: await ReceivedRequests.whole(head, body) })));
   }
 
   /** The method, the path and the query, and the headers of a request. */
@@ -63,11 +71,12 @@ export class ReceivedRequests {
     return { method: request.method ?? "", target: request.url ?? "", headers };
   }
 
-  /** The text of the body, when the body has ended. A body that stops before its end gives the text so far. */
-  private static async copyOfBody(request: IncomingMessage): Promise<string> {
-    const pieces: Buffer[] = [];
-    request.on("data", (piece: Buffer) => pieces.push(Buffer.from(piece)));
-    await finished(request).catch(() => undefined);
-    return Buffer.concat(pieces).toString("utf8");
+  /** The bytes of the body. Rejects with an error that names the request when the body stopped before its end. */
+  private static async whole({ method, target }: Omit<ReceivedRequest, "body">, body: Promise<Buffer>): Promise<Buffer> {
+    try {
+      return await body;
+    } catch (error) {
+      throw new Error(`The body of ${method} ${target} stopped before its end.`, { cause: error });
+    }
   }
 }
