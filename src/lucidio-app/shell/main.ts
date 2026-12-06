@@ -23,6 +23,7 @@ const chatGptSignInHosts = ["auth.openai.com", "accounts.google.com", "accounts.
 app.setName("Lucidio");
 const settings = LaunchSettings.read(app.isPackaged, process.env);
 app.setPath("userData", settings.dataFolder ?? join(app.getPath("appData"), app.getName()));
+if (settings.backgroundWindow) app.dock?.hide();
 app.on("window-all-closed", () => app.quit());
 
 /**
@@ -64,7 +65,7 @@ app
   .whenReady()
   .then(async () => {
     const appIcon = AppIcon.fromFolder(app.getAppPath(), (message) => console.error(message));
-    appIcon.applyDockIcon(app.dock, app.isPackaged);
+    if (!settings.backgroundWindow) appIcon.applyDockIcon(app.dock, app.isPackaged);
     const vendorWindow = new VendorWindow({
       product: settings.productUrl,
       signInHosts: chatGptSignInHosts,
@@ -73,6 +74,7 @@ app
       partition: "persist:chatgpt",
       externalLinks: new DefaultBrowser(),
       icon: appIcon.windowIcon(),
+      presentation: settings.backgroundWindow ? "background" : "normal",
       log: settings.development ? (message) => console.error(message) : undefined,
     });
     if (settings.capture) {

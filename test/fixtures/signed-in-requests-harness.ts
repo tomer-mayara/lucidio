@@ -174,6 +174,7 @@ export class SignedInRequestsHarness {
       signInHosts: [],
       partition: `signed-in-requests-test-${randomUUID()}`,
       externalLinks: new FakeExternalLinkOpener(),
+      presentation: "hidden",
     });
     const contents = this.window.webContents;
     this.requests = new SignedInRequests(contents.debugger, options.session ?? contents.session, {

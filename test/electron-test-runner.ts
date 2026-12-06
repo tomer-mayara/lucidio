@@ -54,6 +54,8 @@ class ElectronTestRunner {
   }
 }
 
+// Hide the macOS Dock icon so Electron does not bounce or take focus during tests.
+app.dock?.hide();
 // The tests close their windows. The runner ends the app, not the last window.
 app.on("window-all-closed", () => {});
 app

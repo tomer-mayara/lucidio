@@ -8,36 +8,47 @@ const developmentEnvironment = {
   LUCIDIO_DATA_DIR: "/tmp/lucidio-data",
   LUCIDIO_EVENT_LOG: "/tmp/lucidio-logs/event-log.jsonl",
   LUCIDIO_CAPTURE: "off",
+  LUCIDIO_WINDOW: "background",
 };
 
-test("a packaged app ignores the development settings, and always captures", () => {
-  const settings = LaunchSettings.read(true, developmentEnvironment);
-
+function assertDefaultSettings(settings: LaunchSettings): void {
   assert.equal(settings.productUrl.href, "https://chatgpt.com/");
   assert.equal(settings.dataFolder, undefined);
   assert.equal(settings.eventLogFile, undefined);
   assert.equal(settings.capture, true);
+  assert.equal(settings.backgroundWindow, false);
+}
+
+test("a packaged app ignores the development settings, and always captures", () => {
+  const settings = LaunchSettings.read(true, developmentEnvironment);
+
+  assertDefaultSettings(settings);
   assert.equal(settings.development, false);
 });
 
-test("in development, the environment sets the AI product, the data folder, the event log and the capture", () => {
+test("in development, the environment sets the AI product, the data folder, the event log, the capture and the window mode", () => {
   const settings = LaunchSettings.read(false, developmentEnvironment);
 
   assert.equal(settings.productUrl.href, "http://127.0.0.1:8080/");
   assert.equal(settings.dataFolder, "/tmp/lucidio-data");
   assert.equal(settings.eventLogFile, "/tmp/lucidio-logs/event-log.jsonl");
   assert.equal(settings.capture, false);
+  assert.equal(settings.backgroundWindow, true);
   assert.equal(settings.development, true);
 });
 
 test("in development, an empty or missing setting gives the default", () => {
-  for (const environment of [{}, { LUCIDIO_PRODUCT_URL: "", LUCIDIO_DATA_DIR: "", LUCIDIO_EVENT_LOG: "", LUCIDIO_CAPTURE: "" }]) {
-    const settings = LaunchSettings.read(false, environment);
-
-    assert.equal(settings.productUrl.href, "https://chatgpt.com/");
-    assert.equal(settings.dataFolder, undefined);
-    assert.equal(settings.eventLogFile, undefined);
-    assert.equal(settings.capture, true);
+  for (const environment of [
+    {},
+    {
+      LUCIDIO_PRODUCT_URL: "",
+      LUCIDIO_DATA_DIR: "",
+      LUCIDIO_EVENT_LOG: "",
+      LUCIDIO_CAPTURE: "",
+      LUCIDIO_WINDOW: "",
+    },
+  ]) {
+    assertDefaultSettings(LaunchSettings.read(false, environment));
   }
 });
 
@@ -48,6 +59,16 @@ test("in development, LUCIDIO_CAPTURE=on keeps the capture on", () => {
 test("the capture setting must be on or off", () => {
   for (const value of ["OFF", "On", " off", "false", "0", "no"]) {
     assert.throws(() => LaunchSettings.read(false, { LUCIDIO_CAPTURE: value }), /LUCIDIO_CAPTURE/, `The value "${value}" did not stop the start`);
+  }
+});
+
+test("in development, LUCIDIO_WINDOW=normal keeps the window normal", () => {
+  assert.equal(LaunchSettings.read(false, { LUCIDIO_WINDOW: "normal" }).backgroundWindow, false);
+});
+
+test("the window setting must be normal or background", () => {
+  for (const value of ["BACKGROUND", "Normal", "hidden", "true", "1", " background"]) {
+    assert.throws(() => LaunchSettings.read(false, { LUCIDIO_WINDOW: value }), /LUCIDIO_WINDOW/, `The value "${value}" did not stop the start`);
   }
 });
 

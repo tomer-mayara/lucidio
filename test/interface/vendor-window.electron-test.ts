@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { BaseWindow } from "electron";
 import { AppIcon } from "../../src/lucidio-app/shell/app-icon.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
@@ -20,7 +21,7 @@ test("opens the window with the Lucidio app icon", async (t) => {
   const icon = AppIcon.fromFolder(RepositoryFolder.path()).windowIcon();
   assert.ok(icon);
 
-  const harness = await VendorWindowHarness.open(t, icon);
+  const harness = await VendorWindowHarness.open(t, { icon });
 
   assert.equal(harness.currentUrl(), harness.site.url.href);
   assert.equal(harness.window.webContents.getTitle(), TestSite.startPageTitle);
@@ -116,4 +117,30 @@ test("keeps DevTools closed", async (t) => {
 
   assert.equal(await Promise.race([opened, delay(1_000, false)]), false);
   assert.equal(contents.isDevToolsOpened(), false);
+});
+
+test("keeps a hidden window off screen and unfocused", async (t) => {
+  await VendorWindowHarness.open(t, { presentation: "hidden" });
+
+  const windows = BaseWindow.getAllWindows();
+  assert.equal(windows.length, 1);
+  const [window] = windows;
+  assert.ok(window);
+  assert.equal(window.isVisible(), false);
+  assert.equal(window.isFocused(), false);
+});
+
+test("shows a background window without taking focus", async (t) => {
+  await VendorWindowHarness.open(t, { presentation: "background" });
+
+  const windows = BaseWindow.getAllWindows();
+  assert.equal(windows.length, 1);
+  const [window] = windows;
+  assert.ok(window);
+  assert.equal(window.isVisible(), true);
+  assert.equal(window.isFocused(), false);
+  if (process.platform === "darwin") {
+    assert.equal(window.getOpacity(), 0);
+    assert.equal(window.hasShadow(), false);
+  }
 });

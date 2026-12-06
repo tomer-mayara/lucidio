@@ -1,11 +1,27 @@
 import { once } from "node:events";
-import { BaseWindow, session, WebContentsView, type NativeImage, type Session, type WebContents } from "electron";
+import {
+  BaseWindow,
+  session,
+  WebContentsView,
+  type BaseWindowConstructorOptions,
+  type NativeImage,
+  type Session,
+  type WebContents,
+} from "electron";
 import { WebAddress } from "./web-address.ts";
 
 /** Opens a link outside the app, in the employee's default browser. */
 export interface ExternalLinkOpener {
   open(url: string): void;
 }
+
+/**
+ * How the window appears on screen:
+ * - `normal`: visible and focused, for the employee.
+ * - `background`: visible, transparent, without focus or mouse events, for automated browser tests.
+ * - `hidden`: never shown, for headless tests.
+ */
+export type WindowPresentation = "normal" | "background" | "hidden";
 
 export interface VendorWindowOptions {
   /** The start page of the AI product. Its origin is the origin of the AI product. */
@@ -18,6 +34,8 @@ export interface VendorWindowOptions {
   readonly externalLinks: ExternalLinkOpener;
   /** The app icon for the window on Linux and Windows. */
   readonly icon?: NativeImage;
+  /** How the window appears on screen. The default is `"normal"`. */
+  readonly presentation?: WindowPresentation;
   /** In development, receives a message for each link that the window keeps out of the app. */
   readonly log?: (message: string) => void;
 }
@@ -69,17 +87,24 @@ export class VendorWindow {
     contents.on("will-navigate", (navigation) => this.checkNavigation(navigation));
     contents.on("will-redirect", (navigation) => this.checkNavigation(navigation));
 
+    const presentation = options.presentation ?? "normal";
     this.window = new BaseWindow({
       width: 1280,
       height: 860,
       title: "Lucidio",
       ...(options.icon === undefined ? {} : { icon: options.icon }),
+      ...VendorWindow.presentationOptions(presentation),
     });
     this.window.contentView.addChildView(this.view);
     this.fitViewToWindow();
     this.window.on("resize", () => this.fitViewToWindow());
     // A BaseWindow does not close the page of its view.
     this.window.on("closed", () => contents.close());
+    if (presentation === "background") {
+      // Keep focusable at its default so Linux Xvfb without a window manager has no X11 input quirks.
+      this.window.setIgnoreMouseEvents(true);
+      this.window.showInactive();
+    }
   }
 
   /** The page of the AI product. */
@@ -160,5 +185,16 @@ export class VendorWindow {
   private fitViewToWindow(): void {
     const { width, height } = this.window.getContentBounds();
     this.view.setBounds({ x: 0, y: 0, width, height });
+  }
+
+  private static presentationOptions(presentation: WindowPresentation): BaseWindowConstructorOptions {
+    switch (presentation) {
+      case "normal":
+        return {};
+      case "hidden":
+        return { show: false };
+      case "background":
+        return { show: false, opacity: 0, hasShadow: false, skipTaskbar: true };
+    }
   }
 }
