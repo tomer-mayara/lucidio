@@ -186,6 +186,8 @@ export class ChatGptUploads {
   private readonly createUrl: string;
   /** The uploads, by their upload address. */
   private readonly uploads = new Map<string, Upload>();
+  /** The same uploads, by their file ID. When two uploads have the same file ID, it has the first. */
+  private readonly uploadsByFileId = new Map<string, Upload>();
 
   /** `product` is the address of the AI product. */
   constructor(
@@ -240,8 +242,10 @@ export class ChatGptUploads {
     }
   }
 
+  /** Keeps the upload until the app quits, because each later PUT to its address can fail. */
   private add(upload: Upload): void {
     this.uploads.set(upload.address, upload);
+    if (!this.uploadsByFileId.has(upload.fileId)) this.uploadsByFileId.set(upload.fileId, upload);
   }
 
   /** The page sent a PUT to the upload address at `time`. Gives the upload of the address. */
@@ -254,7 +258,7 @@ export class ChatGptUploads {
 
   /** The claim of the reservation with this file ID gives the file. A claim of a reservation that the uploads do not have gives nothing. */
   private claim(fileId: string, file: UploadedFile): void {
-    const upload = [...this.uploads.values()].find((candidate) => candidate.fileId === fileId);
+    const upload = this.uploadsByFileId.get(fileId);
     upload?.claim(file);
     upload?.write(this.lines);
   }

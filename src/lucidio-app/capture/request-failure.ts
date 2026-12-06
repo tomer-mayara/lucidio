@@ -40,12 +40,14 @@ export class RequestFailure {
 
   /**
    * The failure of a request whose connection failed, with this error text
-   * of the browser. The category is network. An empty text gives no detail.
-   * The page cannot abort the app's own request. Thus each failed connection
-   * of that request gives this failure, also with the text net::ERR_ABORTED.
+   * of the browser. The category is network. A text that is empty or has
+   * only white space gives no detail. Another text is the detail, with no
+   * change. The page cannot abort the app's own request. Thus each failed
+   * connection of that request gives this failure, also with the text
+   * net::ERR_ABORTED.
    */
   static ofFailedConnection(errorText: string): RequestFailure {
-    return new RequestFailure("network", errorText === "" ? undefined : { detail: errorText });
+    return new RequestFailure("network", errorText.trim() === "" ? undefined : { detail: errorText });
   }
 
   /**

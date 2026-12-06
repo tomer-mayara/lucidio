@@ -10,7 +10,9 @@
  * the pieces of the response body, and then the end: `finished` or
  * `failed`. A request can end before its response. A redirect ends a
  * request with the response with the 3xx status and `finished`. Then the
- * request to the new address starts, with the same request ID.
+ * request to the new address starts, with the same request ID. The tap
+ * gives no data of an HTTP error, a status from 400 to 599: the end of the
+ * request comes after the response.
  */
 export type NetworkEvent = RequestSent | ResponseStarted | ResponseData | ResponseFinished | RequestFailed | FrameReceived;
 
@@ -80,7 +82,11 @@ export interface FrameReceived extends RequestEvent {
 export interface ReadBodies {
   /** True when the request event has the body of the request. */
   readonly requestBody: boolean;
-  /** True when the tap gives the response body in data events. */
+  /**
+   * True when the tap gives the response body in data events. The tap never
+   * gives the body of an HTTP error, a status from 400 to 599: the reader
+   * gets the response and the end of the request, with no data.
+   */
   readonly responseBody: boolean;
 }
 

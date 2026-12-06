@@ -144,12 +144,15 @@ Feature: Browser capture in the Lucidio app
     When the employee sends the prompt "Hello"
     Then the event log has a prompt line and an error line, in this order
     And the error line has the category "<category>"
-    And both lines have the same thread ID
+    And the error line has <cause>
+    And the error line names the request of the prompt
+    And both lines have the thread ID of the conversation
+    And the event log has no response line
 
     Examples:
-      | failure                                             | category |
-      | refuses the request because the sign-in has expired | auth     |
-      | drops the connection                                | network  |
+      | failure                                             | category | cause                    |
+      | refuses the request because the sign-in has expired | auth     | the HTTP status 401      |
+      | drops the connection                                | network  | the browser's error text |
 
   Scenario: The capture does not change what the AI product receives
     When the employee sends the prompt "Hello" with the capture on

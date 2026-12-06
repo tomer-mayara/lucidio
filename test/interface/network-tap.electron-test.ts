@@ -247,6 +247,27 @@ test("gives the request, the response and the end of a request that the reader n
   assert.deepEqual(harness.errors, []);
 });
 
+test("gives no body of an HTTP error, and does not ask the browser for it, but gives the response and the end", async (t) => {
+  // The reader reads both bodies of the prompt. The backend refuses the prompt with HTTP 500 and a short JSON body.
+  const harness = await NetworkTapHarness.open(t);
+  harness.site.refusePrompts(500);
+
+  await harness.sendPrompt("Summarize the expense report");
+
+  const request = await harness.reader.waitForEnd(conversation);
+  // The test does not depend on whether the page reads the body of the error. Thus it takes "finished" or "failed" as the end.
+  assert.match(request.events.map((event) => event.kind).join(), /^request,response,(finished|failed)$/);
+  const [, response] = request.events;
+  assert.deepEqual(response?.kind === "response" && [response.status, response.contentType], [500, "application/json"]);
+  assert.deepEqual(
+    harness.probe.commands.filter(
+      ({ method, requestId }) => requestId === request.requestId && (method === "Network.streamResourceContent" || method === "Network.getResponseBody"),
+    ),
+    [],
+  );
+  assert.deepEqual(harness.errors, []);
+});
+
 test("ends a request at a redirect with the 3xx response, and gives the request to the new address with the same request ID", async (t) => {
   const harness = await NetworkTapHarness.open(t, { requests: [`GET ${redirect}`] });
   // The location header of the redirect has the new address with its query. No event may have the query.

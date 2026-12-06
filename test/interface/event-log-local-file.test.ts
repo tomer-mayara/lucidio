@@ -169,6 +169,14 @@ test("the JSON Schema refuses a line of a subagent with an empty subagent, subag
   }
 });
 
+test("the JSON Schema refuses an error line with an empty fileId, or with an httpStatus that is not a whole number from 400 to 599", () => {
+  const error = records.find((record) => record.type === "error" && record.fileId !== undefined && record.httpStatus !== undefined);
+  assert.ok(error, "The test has no error line with a fileId and an httpStatus");
+
+  assert.notEqual(schema.errors({ ...error, fileId: "" }), undefined);
+  for (const httpStatus of [399, 600, 401.5]) assert.notEqual(schema.errors({ ...error, httpStatus }), undefined, `httpStatus ${httpStatus}`);
+});
+
 test("each JSON example of the log structure matches the JSON Schema", () => {
   const document = readFileSync(RepositoryFolder.path("docs", "spec", "log-structure.md"), "utf8");
   const blocks = [...document.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((match) => match[1] ?? "");
