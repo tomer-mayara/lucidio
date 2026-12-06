@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
-import {
+import { ChatGptGapLines, GapLineHarnesses } from "../fixtures/chatgpt-gap-lines.ts";
+import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
+
+// The unreadable-response gap lines of the reader for answers after a hand-off (plan, rule 13): a stream item that it
+// cannot read, a hand-off with no topic, and a topic that does not come in 60 seconds.
+
+const {
   after,
   answer,
   answerMessage,
   appendText,
   base,
-  checkSeqs,
   conversationEndpoint,
   encoding,
   followUp,
@@ -19,26 +24,22 @@ import {
   heartbeat,
   messages,
   newChat,
-  newHarness,
   newThread,
   streamItem,
   threadId,
   topicDone,
   unknownPath,
   unreadableResponses,
-} from "../fixtures/chatgpt-gap-lines.ts";
-import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
-
-// The unreadable-response gap lines of the reader for answers after a hand-off (plan, rule 13): a stream item that it
-// cannot read, a hand-off with no topic, and a topic that does not come in 60 seconds.
-
+} = ChatGptGapLines;
 const { handoffTopic } = ChatGptReaderHarness;
 const { data } = ChatGptStreamEvents;
 
-afterEach(checkSeqs);
+const harnesses = new GapLineHarnesses();
+
+afterEach(() => harnesses.checkSeqs());
 
 test("a stream item with a delta encoding other than v1 after a hand-off gives the gap line at the time of its frame, and no other line of the answer", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   handOff(harness);
   const changed = streamItem("item-encoding-v2", encoding("v2"));
 
@@ -49,7 +50,7 @@ test("a stream item with a delta encoding other than v1 after a hand-off gives t
 });
 
 test("a stream item of the topic with another event whose data is a JSON text, for example a keep-alive, is not a gap: the reader still reads the answer", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   handOff(harness);
   const [subscribeReply = "", ...others] = handoffFrames;
   const items = [streamItem("item-ping", 'event: ping\ndata: "ping"\n\n'), streamItem("item-text", 'data: "v2"\n\n')];
@@ -68,7 +69,7 @@ test("a stream_handoff with no subscribe_ws_topic option, or with no topic_id in
     { type: "stream_handoff", conversation_id: threadId },
   ];
   for (const handoff of handoffs) {
-    const harness = newHarness();
+    const harness = harnesses.create();
     const handedOff = handOff(harness, handoffEvents.with(handoffIndex, data(handoff)));
 
     // The page can get the answer on the topic, but the reader does not know the topic.
@@ -80,7 +81,7 @@ test("a stream_handoff with no subscribe_ws_topic option, or with no topic_id in
 });
 
 test("with no stream item and no done on the topic of a hand-off in 60 seconds, the first event after that gives an unreadable-response gap line with the time of the hand-off and the next seq, and the reader still reads the topic when it comes", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   const handedOff = handOff(harness);
   // A heartbeat is not a stream item, and an event at the limit is not after it. A next prompt takes seq 2.
   harness.feed.waitUntil(after(handedOff, 30_000));
@@ -102,7 +103,7 @@ test("with no stream item and no done on the topic of a hand-off in 60 seconds, 
 });
 
 test("a stream item in 60 seconds after the hand-off gives no gap line, also when the rest of the topic comes later", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   const handedOff = handOff(harness);
   const [subscribeReply = "", ...others] = handoffFrames;
   harness.feed.waitUntil(after(handedOff, 59_990));
@@ -114,8 +115,27 @@ test("a stream item in 60 seconds after the hand-off gives no gap line, also whe
   assert.deepEqual(harness.sink.types(), ["prompt", "thinking", "response"]);
 });
 
+test("a stream item with no stream_item_id or no encoded_item does not stop the limit: with no stream item that the reader can read in 60 seconds, the first event after that gives the gap line", () => {
+  const items = [
+    { type: "stream-item", encoded_item: answerMessage("OK") },
+    { type: "stream-item", stream_item_id: "item-no-text" },
+    { type: "stream-item", stream_item_id: "item-text-not-a-string", encoded_item: 7 },
+  ];
+  for (const item of items) {
+    const harness = harnesses.create();
+    const handedOff = handOff(harness);
+    harness.feed.waitUntil(after(handedOff, 10_000));
+    harness.receiveFrames([ChatGptReaderHarness.topicFrame(handoffTopic, item)]);
+
+    harness.feed.waitUntil(after(handedOff, 60_001));
+    harness.receiveFrames([heartbeat]);
+
+    assert.deepEqual(harness.sink.records.slice(1), [gap(handedOff, 2, "unreadable-response", messages.lateTopic, conversationEndpoint, { threadId })], JSON.stringify(item));
+  }
+});
+
 test("done on the topic in 60 seconds with no answer gives only the gap line of an answer with no content, at the time of the done", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   const handedOff = handOff(harness);
   harness.feed.waitUntil(after(handedOff, 10_000));
 
@@ -127,7 +147,7 @@ test("done on the topic in 60 seconds with no answer gives only the gap line of 
 });
 
 test("the gap line of a late topic waits for the thread ID, and takes its seq when the reader writes it", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   // A new conversation whose hand-off has no conversation ID. The request does not end.
   const handoff = data({ type: "stream_handoff", options: [{ type: "subscribe_ws_topic", topic_id: handoffTopic }] });
   const [, handedOff = ""] = answer(harness, [encoding("v1"), handoff], newChat);
@@ -143,7 +163,7 @@ test("the gap line of a late topic waits for the thread ID, and takes its seq wh
 });
 
 test("a late topic that comes in a form that the reader cannot read keeps the gap line of the late topic as the only gap line, and the response line keeps its seq, with the text so far, not complete", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   // The text of the answer starts before the hand-off.
   const handoff = data({ type: "stream_handoff", conversation_id: threadId, options: [{ type: "subscribe_ws_topic", topic_id: handoffTopic }] });
   const [, firstText, handedOff = ""] = answer(harness, [encoding("v1"), answerMessage("O"), handoff]);

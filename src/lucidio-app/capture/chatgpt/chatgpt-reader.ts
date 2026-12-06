@@ -204,7 +204,7 @@ class ConversationExchange implements Exchange {
   private static readonly redirect = "The request got a redirect.";
   private static readonly lateTopic = new RequestGap(
     "unreadable-response",
-    "No stream item and no done came on the WebSocket topic of the stream_handoff in 60 seconds.",
+    "No stream item that the app can read and no done came on the WebSocket topic of the stream_handoff in 60 seconds.",
   );
 
   private readonly parser = new EventStreamParser();
@@ -302,8 +302,8 @@ class ConversationExchange implements Exchange {
   }
 
   /**
-   * No stream item and no `done` came on the topic of the hand-off at
-   * `handoff` in 60 seconds. The answer gets a gap line with the time of the
+   * No stream item that the reader can read and no `done` came on the topic
+   * of the hand-off at `handoff` in 60 seconds. The answer gets a gap line with the time of the
    * hand-off, if it has no gap line and has not ended. A stop is not a gap:
    * after a stop, the page unsubscribes from the topic, and the user-stopped
    * error line tells why the answer is missing. The line takes its seq when
@@ -479,16 +479,17 @@ class LatestAnswers {
  * topics ignore the other messages, for example heartbeats, presence replies
  * and the messages of other topics.
  *
- * A stream item or `done` must come on a topic in 60 seconds after its
- * hand-off (plan, rule 13). The topics check this limit at each event that
+ * A stream item that the reader can read, or `done`, must come on a topic in
+ * 60 seconds after its hand-off (plan, rule 13). The reader can read a stream
+ * item that has a `stream_item_id` and an `encoded_item`. The topics check this limit at each event that
  * the reader gets (see `checkLimit()`), so the capture needs no timer.
  */
 class AnswerTopics {
-  /** The time in which a stream item or `done` must come on a topic after its hand-off, in ms. */
+  /** The time in which a stream item that the reader can read, or `done`, must come on a topic after its hand-off, in ms. */
   private static readonly limit = 60_000;
 
   private readonly exchanges = new Map<string, ConversationExchange>();
-  /** The time of the hand-off of each topic on which no stream item and no `done` came yet. */
+  /** The time of the hand-off of each topic on which no stream item that the reader can read and no `done` came yet. */
   private readonly waiting = new Map<string, string>();
 
   /**
@@ -502,10 +503,10 @@ class AnswerTopics {
   }
 
   /**
-   * An event came at `time`. When no stream item and no `done` came on a
-   * topic in more than 60 seconds after its hand-off, the exchange of the
-   * topic gets its gap line. The topic stays, so the exchange still reads it
-   * if it comes later.
+   * An event came at `time`. When no stream item that the reader can read
+   * and no `done` came on a topic in more than 60 seconds after its
+   * hand-off, the exchange of the topic gets its gap line. The topic stays,
+   * so the exchange still reads it if it comes later.
    */
   checkLimit(time: string): void {
     const now = Date.parse(time);
@@ -537,10 +538,12 @@ class AnswerTopics {
     if (message?.string("type") !== "message" || topic === undefined || exchange === undefined || item === undefined) return;
     switch (item.string("type")) {
       case "stream-item": {
-        this.waiting.delete(topic);
         const id = item.string("stream_item_id");
         const text = item.string("encoded_item");
-        if (id !== undefined && text !== undefined) exchange.streamItem(time, id, text);
+        // A stream item with no ID or no text does not stop the limit.
+        if (id === undefined || text === undefined) return;
+        this.waiting.delete(topic);
+        exchange.streamItem(time, id, text);
         return;
       }
       case "done":

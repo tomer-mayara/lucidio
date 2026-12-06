@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
-import {
-  checkSeqs,
+import { ChatGptGapLines, GapLineHarnesses } from "../fixtures/chatgpt-gap-lines.ts";
+import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
+import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
+
+// The redirects that the reader gets (plan, rules 3 and 13): a redirect of the conversation request gives an
+// unreadable-response gap line, and a redirect of another request gives no line.
+
+const {
   conversationEndpoint,
   followUp,
   followUpPrompt,
@@ -10,26 +16,21 @@ import {
   messages,
   newChat,
   newChatPrompt,
-  newHarness,
   newThread,
   threadId,
   unknownEndpoint,
   unknownPath,
-} from "../fixtures/chatgpt-gap-lines.ts";
-import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
-import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
-
-// The redirects that the reader gets (plan, rules 3 and 13): a redirect of the conversation request gives an
-// unreadable-response gap line, and a redirect of another request gives no line.
-
+} = ChatGptGapLines;
 const { reservationFlow, createFlow } = ChatGptReaderHarness;
 const { stopPath, accountPath } = ChatBackend;
 
-afterEach(checkSeqs);
+const harnesses = new GapLineHarnesses();
+
+afterEach(() => harnesses.checkSeqs());
 
 test("a redirect of the conversation request ends it with no error line: the reader writes the prompt line that it holds, and an unreadable-response gap line at the time of the redirect", () => {
   for (const status of [301, 302, 303, 307, 308]) {
-    const harness = newHarness();
+    const harness = harnesses.create();
     const sent = harness.sendPrompt("r1", newChat);
 
     const redirected = harness.feed.redirect("r1", status);
@@ -41,14 +42,14 @@ test("a redirect of the conversation request ends it with no error line: the rea
     );
   }
 
-  const harness = newHarness();
+  const harness = harnesses.create();
   const sent = harness.sendPrompt("r1", followUp);
   const redirected = harness.feed.redirect("r1");
   assert.deepEqual(harness.sink.records, [{ ...followUpPrompt, time: sent, seq: 1 }, gap(redirected, 2, "unreadable-response", messages.redirect, conversationEndpoint, { threadId })]);
 });
 
 test("after a redirect, the request to the new address is a new request with the same request ID", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   harness.sendPrompt("r1", followUp);
   harness.feed.redirect("r1", 307);
 
@@ -76,7 +77,7 @@ test("a redirect of another request that the reader reads gives no line", () => 
     },
   ];
   for (const [index, start] of starts.entries()) {
-    const harness = newHarness();
+    const harness = harnesses.create();
     start(harness);
     const lines = harness.sink.records.length;
 

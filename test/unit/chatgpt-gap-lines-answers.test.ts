@@ -2,14 +2,20 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
 import { ChatGptSubagentMarkers } from "../fixtures/chatgpt/chatgpt-subagent-markers.ts";
-import {
+import { ChatGptGapLines, GapLineHarnesses } from "../fixtures/chatgpt-gap-lines.ts";
+import type { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
+
+// The unreadable-response gap lines of the reader for answers (plan, rule 13): answers that are not an event stream,
+// have another delta encoding or have no content, what is not a gap, and the seq of the gap line. For the answers after
+// a hand-off, see chatgpt-gap-lines-handoffs.test.ts.
+
+const {
   add,
   after,
   answer,
   answerMessage,
   appendText,
   base,
-  checkSeqs,
   completeAnswer,
   conversationEndpoint,
   encoding,
@@ -21,7 +27,6 @@ import {
   messages,
   newChat,
   newChatPrompt,
-  newHarness,
   newThread,
   streamComplete,
   streamItem,
@@ -29,16 +34,12 @@ import {
   threadId,
   topicDone,
   unreadableResponses,
-} from "../fixtures/chatgpt-gap-lines.ts";
-import type { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
-
-// The unreadable-response gap lines of the reader for answers (plan, rule 13): answers that are not an event stream,
-// have another delta encoding or have no content, what is not a gap, and the seq of the gap line. For the answers after
-// a hand-off, see chatgpt-gap-lines-handoffs.test.ts.
-
+} = ChatGptGapLines;
 const { data, delta } = ChatGptStreamEvents;
 
-afterEach(checkSeqs);
+const harnesses = new GapLineHarnesses();
+
+afterEach(() => harnesses.checkSeqs());
 
 test("an answer whose response has a status from 200 to 299 but is not an event stream gives an unreadable-response gap line at the time of the response, and no response line", () => {
   const responses = [
@@ -47,7 +48,7 @@ test("an answer whose response has a status from 200 to 299 but is not an event 
     [200, ""],
   ] as const;
   for (const [status, contentType] of responses) {
-    const harness = newHarness();
+    const harness = harnesses.create();
     const sent = harness.sendPrompt("r1", followUp);
 
     const answered = harness.feed.response("r1", status, contentType);
@@ -63,7 +64,7 @@ test("an answer whose response has a status from 200 to 299 but is not an event 
 });
 
 test("the gap line of a new conversation whose answer is not an event stream waits with the prompt line for the thread ID: new: and the message ID when the request ends", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   const sent = harness.sendPrompt("r1", newChat);
   const answered = harness.feed.response("r1", 200, "application/json");
   harness.feed.data("r1", JSON.stringify({ detail: "Not an answer stream" }));
@@ -78,7 +79,7 @@ test("the gap line of a new conversation whose answer is not an event stream wai
 });
 
 test("a stream with a delta encoding other than v1 gives an unreadable-response gap line at the time of that event, and the reader then reads only the conversation ID", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   const sent = harness.sendPrompt("r1", newChat);
   harness.feed.response("r1");
 
@@ -118,7 +119,7 @@ test("an answer that ends with no answer message, no tool message and no subagen
     },
   ];
   for (const { name, end } of endings) {
-    const harness = newHarness();
+    const harness = harnesses.create();
 
     const ended = end(harness);
 
@@ -128,7 +129,7 @@ test("an answer that ends with no answer message, no tool message and no subagen
 });
 
 test("a scratch pad is not an answer: an answer with only a note gives the thinking line and then the gap line", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   const note = add({ author: { role: "assistant" }, recipient: "all", channel: "commentary", status: "finished_successfully", content: { content_type: "text", parts: ["I'll check."] } });
 
   const [noted, completed] = answer(harness, [note, streamComplete]);
@@ -147,11 +148,11 @@ test("an answer with only tool messages, an answer with only a subagent, and an 
   const output = { author: { role: "tool", name: "web.run" }, recipient: "all", status: "finished_successfully", content: { content_type: "text", parts: ["Paris: cloudy"] } };
   const subagentThread = "44444444-4444-4444-8444-000000000201";
 
-  const tools = newHarness();
+  const tools = harnesses.create();
   answer(tools, [add(call), add(output), streamComplete]);
   assert.deepEqual(tools.sink.types(), ["prompt", "tool-call", "tool-response"]);
 
-  const subagent = newHarness();
+  const subagent = harnesses.create();
   answer(subagent, [
     ChatGptSubagentMarkers.event("started", "/root/review", subagentThread, threadId),
     ChatGptSubagentMarkers.event("completed", "/root/review", subagentThread, threadId),
@@ -161,7 +162,7 @@ test("an answer with only tool messages, an answer with only a subagent, and an 
   assert.deepEqual(subagent.sink.types(), ["prompt", "tool-call", "gap", "tool-response"]);
 
   // As the owner decided on 5 December 2026: a complete response line with an empty text, at the time of the end.
-  const empty = newHarness();
+  const empty = harnesses.create();
   const [, completed] = answer(empty, [answerMessage(""), streamComplete]);
   assert.deepEqual(empty.sink.records.slice(1), [{ ...base, time: completed, seq: 2, type: "response", threadId, text: "", complete: true }]);
 });
@@ -177,7 +178,7 @@ test("an event that the reader cannot read in a stream that it can read is not a
     'event: ping\ndata: "ping"\n\n',
     'data: "v2"\n\n',
   ];
-  const harness = newHarness();
+  const harness = harnesses.create();
   const [first = "", ...others] = completeAnswer;
 
   answer(harness, [first, ...unreadable, ...others]);
@@ -232,7 +233,7 @@ test("a stop, an abort, a reload, a failed connection and an HTTP error of an an
     },
   ];
   for (const { name, end, types } of ends) {
-    const harness = newHarness();
+    const harness = harnesses.create();
 
     end(harness);
 
@@ -253,7 +254,7 @@ test("when the stream becomes unreadable after the text of the answer took its s
     [encoding("v2"), messages.encoding],
     [handoffWithNoTopic, messages.noTopic],
   ] as const) {
-    const harness = newHarness();
+    const harness = harnesses.create();
     const [, , unreadable] = answer(harness, [encoding("v1"), answerMessage("O"), problem, appendText("K"), streamComplete]);
     harness.feed.finished("r1");
 
@@ -261,7 +262,7 @@ test("when the stream becomes unreadable after the text of the answer took its s
   }
 
   // After a hand-off: a stream item with a delta encoding other than v1, after the item with the first text.
-  const harness = newHarness();
+  const harness = harnesses.create();
   handOff(harness);
   const [, unreadable] = harness.receiveFrames([streamItem("item-text", answerMessage("O")), streamItem("item-encoding-v2", encoding("v2") + appendText("K")), topicDone]);
 
@@ -269,7 +270,7 @@ test("when the stream becomes unreadable after the text of the answer took its s
 });
 
 test("after an answer message with no text, a delta encoding other than v1 gives the gap line a new seq, and the end of the answer takes no seq for a response line", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   const [, , unreadable] = answer(harness, [encoding("v1"), answerMessage(""), encoding("v2"), streamComplete]);
   harness.feed.finished("r1");
 
@@ -279,7 +280,7 @@ test("after an answer message with no text, a delta encoding other than v1 gives
 });
 
 test("an event that makes the stream unreadable after the end of the answer changes nothing: the answer keeps its response line and its seq", () => {
-  const harness = newHarness();
+  const harness = harnesses.create();
   // A new conversation whose stream has no conversation ID: its lines wait for the end of the request.
   const answerWithNoConversation = delta({
     p: "",
