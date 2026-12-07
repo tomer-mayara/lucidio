@@ -6,3 +6,4 @@ entries:
 tests: ../../test
 scenarios: ../../test/acceptance/test-relay.feature
 boundaries: ../../.dependency-cruiser.json
+deploy: ../../deploy/test-relay/
