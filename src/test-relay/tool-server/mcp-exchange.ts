@@ -20,7 +20,8 @@ export interface McpHttpRequest {
  * The MCP version family of a request (plan, rule 5). `legacy` is 2025-11-25
  * and earlier, which start with `initialize`. `modern` is 2026-07-28, which
  * puts the protocol version in the `_meta` of each request. `none` is a
- * request that is not a JSON-RPC message, for example a GET.
+ * request that is not a JSON-RPC message, for example a GET. The laptop part
+ * also gives `none` to a request that the server failed on (plan, item 4).
  */
 export type McpEra = "legacy" | "modern" | "none";
 

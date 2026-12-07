@@ -5,8 +5,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Poll } from "../poll.ts";
 import { RepositoryFolder } from "../repository-folder.ts";
 
-/** The environment variables that a part of the test relay reads (plan of Phase 0 task 6, rule 9). */
-type RelayVariable = "PORT" | "HOST" | "TEST_RELAY_LINK_KEY" | "TEST_RELAY_URL" | "LUCIDIO_CALL_RECORD";
+/** The environment variables that a part of the test relay reads (plan of Phase 0 task 6, rules 9 and 10). */
+type RelayVariable = "PORT" | "HOST" | "TEST_RELAY_LINK_KEY" | "TEST_RELAY_URL" | "LUCIDIO_CALL_RECORD" | "LUCIDIO_PLACEHOLDER_KEY";
 
 /**
  * An entry point of the test relay, built in `dist/src/test-relay/`, that runs
@@ -18,7 +18,7 @@ type RelayVariable = "PORT" | "HOST" | "TEST_RELAY_LINK_KEY" | "TEST_RELAY_URL" 
 export class ProgramProcess {
   /** The longest wait for the end of the program after SIGTERM, in ms. Then the stop kills the program. */
   private static readonly stopTimeout = 5000;
-  private static readonly relayVariables: readonly RelayVariable[] = ["PORT", "HOST", "TEST_RELAY_LINK_KEY", "TEST_RELAY_URL", "LUCIDIO_CALL_RECORD"];
+  private static readonly relayVariables: readonly RelayVariable[] = ["PORT", "HOST", "TEST_RELAY_LINK_KEY", "TEST_RELAY_URL", "LUCIDIO_CALL_RECORD", "LUCIDIO_PLACEHOLDER_KEY"];
 
   /** The lines of the console of the program, from its output and its error output, in the order that they came. */
   readonly lines: string[] = [];

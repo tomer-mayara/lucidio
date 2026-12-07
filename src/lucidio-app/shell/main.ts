@@ -4,6 +4,7 @@ import type { EventLog } from "../audit-log/event-log.ts";
 import { LocalFileEventLog } from "../audit-log/event-log-local-file.ts";
 import { ChatGptReader } from "../capture/chatgpt/chatgpt-reader.ts";
 import type { NetworkReader } from "../capture/network-event.ts";
+import { Redaction } from "../traffic-record/redaction.ts";
 import { TrafficRecorder } from "../traffic-record/traffic-recorder.ts";
 import { AppIcon } from "./app-icon.ts";
 import { CaptureSession } from "./capture-session.ts";
@@ -110,10 +111,13 @@ function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
  * 12, decision 2). The traffic recorder takes the place of the reader and the
  * event log of the capture. The traffic goes from the tap to the recorder,
  * and then to the traffic file. The app opens no event log, and sends no
- * request of its own. The session closes the file at quit.
+ * request of its own. The session closes the file at quit. With the
+ * development setting `LUCIDIO_PLACEHOLDER_KEY`, the placeholders have keyed
+ * names (plan of Phase 0 task 6, rule 10).
  */
 function recordTraffic(vendorWindow: VendorWindow, file: TrafficFile): CaptureSession {
-  return captureSession(vendorWindow, new TrafficRecorder(settings.productUrl, chatGptSignInHosts, file), file);
+  const recorder = new TrafficRecorder(settings.productUrl, chatGptSignInHosts, file, new Redaction(settings.placeholderNames));
+  return captureSession(vendorWindow, recorder, file);
 }
 
 /**

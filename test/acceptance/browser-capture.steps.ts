@@ -59,11 +59,13 @@ export class BrowserCaptureWorld extends World {
   /**
    * The next start of the app records the traffic in a new temporary folder
    * (plan, item 12). The folder and its files go at the end of the scenario,
-   * as the data folder of the app does.
+   * as the data folder of the app does. With `placeholderKey`, the
+   * placeholders of the recording have keyed names (plan of Phase 0 task 6,
+   * rule 10).
    */
-  async recordTraffic(): Promise<void> {
+  async recordTraffic(placeholderKey?: string): Promise<void> {
     this.trafficFolder ??= await mkdtemp(join(tmpdir(), "lucidio-traffic-test-"));
-    this.appOptions = { ...this.appOptions, trafficRecord: this.trafficFolder };
+    this.appOptions = { ...this.appOptions, trafficRecord: this.trafficFolder, placeholderKey };
   }
 
   /**

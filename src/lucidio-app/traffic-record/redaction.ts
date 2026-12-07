@@ -2,12 +2,37 @@
 type PlaceholderKind = "secret" | "jwt" | "email" | "uuid" | "id" | "hex";
 
 /**
+ * The port that names the placeholders of a redaction (plan of Phase 0 task
+ * 6, rule 10). `kind` is the kind of the placeholder, for example `uuid`.
+ * `value` is the value in the one form that the rules give each of its
+ * forms, for example a UUID in small letters. `number` is the number of the
+ * value in its kind, from 1. A name has no quote, no backslash and no white
+ * space, and no rule of the redaction finds a value in it. For example
+ * `<uuid-1>`, or `<uuid-k3f9a2c1d4e5b>` from `KeyedPlaceholderNames` in
+ * `src/shared/`, which fits this port by its shape.
+ */
+export interface PlaceholderNames {
+  name(kind: string, value: string, number: number): string;
+}
+
+/** The names of item 12, decision 4: the kind and the number of the value, for example `<uuid-1>`. */
+export class NumberedPlaceholderNames implements PlaceholderNames {
+  name(kind: string, _value: string, number: number): string {
+    return `<${kind}-${number}>`;
+  }
+}
+
+/**
  * Replaces the tokens and the IDs in a text of the traffic with placeholders
  * (plan, item 12, decision 4). The same value gets the same placeholder for
  * the life of the redaction, so that a person can follow an ID from one
  * request to the next. Each kind of placeholder numbers its values from 1:
  * `<secret-1>`, `<jwt-1>`, `<email-1>`, `<uuid-1>`, `<id-1>` and `<hex-1>`.
  * The redaction keeps the values only in memory.
+ *
+ * The port `PlaceholderNames` gives these names. With keyed names (plan of
+ * Phase 0 task 6, rule 10), the same value gets the same placeholder also in
+ * another redaction with the same key, for example `<uuid-k3f9a2c1d4e5b>`.
  *
  * The rules apply in this order. A placeholder matches no later rule.
  *
@@ -141,6 +166,9 @@ export class Redaction {
     hex: new Map(),
   };
 
+  /** `names` names each placeholder. The default gives the numbered names of item 12, for example `<uuid-1>`. */
+  constructor(private readonly names: PlaceholderNames = new NumberedPlaceholderNames()) {}
+
   /** The text with each token and each ID replaced with its placeholder. */
   text(value: string): string {
     return value
@@ -174,12 +202,12 @@ export class Redaction {
     return this.placeholder("secret", value);
   }
 
-  /** The placeholder of the value: the same for the same value, and the next number for a new value. */
+  /** The placeholder of the value, from the port: the same for the same value, and the next number for a new value. */
   private placeholder(kind: PlaceholderKind, value: string): string {
     const values = this.numbers[kind];
     const number = values.get(value) ?? values.size + 1;
     values.set(value, number);
-    return `<${kind}-${number}>`;
+    return this.names.name(kind, value, number);
   }
 
   /**

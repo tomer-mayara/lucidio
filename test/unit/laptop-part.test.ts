@@ -8,8 +8,9 @@ import type { LinkReply } from "../../src/test-relay/laptop/relay-link.ts";
 import type { RequestMessage } from "../../src/test-relay/link/link-messages.ts";
 import { FakeToolServer } from "../fixtures/test-relay/fake-tool-server.ts";
 import { RecordingCallSink } from "../fixtures/test-relay/recording-call-sink.ts";
+import { RecordingConsole } from "../fixtures/test-relay/recording-console.ts";
 
-// The laptop part between the link, the tool server and the call record (plan of Phase 0 task 6, rules 1 and 7). All values here are fake.
+// The laptop part between the link, the tool server and the call record (plan of Phase 0 task 6, rules 1 and 7, and item 4). All values here are fake.
 
 const request: RequestMessage = {
   type: "request",
@@ -41,7 +42,13 @@ const laptopOut: LaptopMoment = { time: new Date("2026-12-06T14:05:20.103Z"), cl
 function laptopPart(clock: FakeClock) {
   const server = new FakeToolServer();
   const sink = new RecordingCallSink();
-  return { server, sink, part: new LaptopPart(server, new CallRecorder(sink, new BodyRedaction(new Redaction())), clock) };
+  const laptopConsole = new RecordingConsole();
+  return { server, sink, laptopConsole, part: new LaptopPart(server, new CallRecorder(sink, new BodyRedaction(new Redaction())), clock, laptopConsole) };
+}
+
+/** The JSON-RPC error of the laptop part when the tool server fails, with this ID. */
+function serverFailure(id: unknown): string {
+  return JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "The test tool server failed." } });
 }
 
 test("answers each request with the tool server, and sends the reply of the server on the link", () => {
@@ -105,4 +112,53 @@ test("writes a link line when the relay accepts the link, when the link closes, 
     { kind: "link", time: "2026-12-06T14:10:00.000Z", event: "closed" },
     { kind: "link", time: "2026-12-06T14:20:00.000Z", event: "refused" },
   ]);
+});
+
+test("answers HTTP 500 with the JSON-RPC error -32603 and the ID of the request when the tool server fails, records the call, and continues", () => {
+  const moments = [laptopIn, laptopOut, laptopIn, laptopOut];
+  const { server, sink, laptopConsole, part } = laptopPart(new FakeClock(...moments));
+  const replies: LinkReply[] = [];
+  const body = '{"jsonrpc":"2.0","id":"test-rpc-id-7","method":"tools/call","params":{"name":"lookup_record","arguments":{"recordId":"R-1"}}}';
+  server.failure = new RangeError(`A fault with a part of the body: ${body}`);
+
+  part.request({ ...request, body }, (reply) => replies.push(reply));
+  server.failure = undefined;
+  part.request({ ...request, id: 5 }, (reply) => replies.push(reply));
+
+  assert.deepEqual(replies, [{ status: 500, contentType: "application/json", body: serverFailure("test-rpc-id-7") }, server.reply.reply]);
+  assert.deepEqual(sink.lines.slice(0, 2), [
+    { kind: "request", id: 4, laptopIn: "2026-12-06T14:05:20.101Z", httpMethod: "POST", path: "/mcp", headerNames: ["content-type", "mcp-protocol-version"], era: "none", body },
+    { kind: "reply", id: 4, laptopOut: "2026-12-06T14:05:20.103Z", status: 500, body: serverFailure("test-rpc-id-7") },
+  ]);
+  assert.deepEqual(
+    sink.lines.map((line) => line.kind),
+    ["request", "reply", "request", "reply"],
+  );
+  assert.equal(laptopConsole.lines.length, 1);
+  assert.match(laptopConsole.lines[0] ?? "", /request 4/);
+  for (const value of ["test-rpc-id-7", "R-1", "lookup_record", "A fault"]) assert.ok(!laptopConsole.lines.join("\n").includes(value), `The console line has ${value}`);
+});
+
+test("gives the JSON-RPC ID null when the tool server fails on a body with no ID that it can use", () => {
+  const bodies = ["not JSON", '[{"jsonrpc":"2.0","id":1,"method":"ping"}]', '{"jsonrpc":"2.0","method":"notifications/initialized"}', '{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}', ""];
+
+  for (const body of bodies) {
+    const { server, part } = laptopPart(new FakeClock(laptopIn, laptopOut));
+    server.failure = new Error("A fault of the test.");
+    const replies: LinkReply[] = [];
+
+    part.request({ ...request, body }, (reply) => replies.push(reply));
+
+    assert.deepEqual(replies, [{ status: 500, contentType: "application/json", body: serverFailure(null) }], `The reply to the body ${body} is not correct`);
+  }
+});
+
+test("gives the number ID of the request when the tool server fails", () => {
+  const { server, part } = laptopPart(new FakeClock(laptopIn, laptopOut));
+  server.failure = new Error("A fault of the test.");
+  const replies: LinkReply[] = [];
+
+  part.request(request, (reply) => replies.push(reply));
+
+  assert.equal(replies[0]?.body, serverFailure(1));
 });

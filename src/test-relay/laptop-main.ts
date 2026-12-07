@@ -49,7 +49,10 @@ const settings = readSettings();
 const callRecord = openCallRecord(settings.callRecordFolder);
 console.log(`The laptop part writes the call record to ${callRecord.path}. After you write the result, delete the file.`);
 // One redaction for the life of the laptop part: one value gets the same placeholder in each line of the call record (plan, rule 8).
-const laptopPart = new LaptopPart(new TestToolServer(new TestRecords()), new CallRecorder(callRecord, new BodyRedaction(new Redaction())), new SystemClock());
+// With LUCIDIO_PLACEHOLDER_KEY, both get the keyed names, as the traffic file of the app does (rule 10).
+const { placeholderNames } = settings;
+const bodies = new BodyRedaction(new Redaction(placeholderNames), placeholderNames);
+const laptopPart = new LaptopPart(new TestToolServer(new TestRecords()), new CallRecorder(callRecord, bodies), new SystemClock());
 let stopping = false;
 
 /** Writes the end of the link to the call record, closes the file, and ends the process. */

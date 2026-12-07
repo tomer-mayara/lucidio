@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { test } from "node:test";
 import { Redaction } from "../../src/lucidio-app/traffic-record/redaction.ts";
+import { KeyedPlaceholderNames } from "../../src/shared/keyed-placeholder-names.ts";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
+import { RecordingPlaceholderNames } from "../fixtures/recording-placeholder-names.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 
 // The values that the traffic recorder replaces before it writes a line (plan, item 12, decision 4). All values here are fake.
@@ -174,6 +176,58 @@ test("one redaction gives the same value the same placeholder in each later text
 test("a placeholder matches no rule, so a text of placeholders does not change", () => {
   const placeholders = "file_<id-1> g-<id-22> <secret-12> <jwt-3> <email-4> <uuid-5> <hex-6> https://example.com/a?<query> Bearer <jwt-3>";
   assert.equal(redacted(placeholders), placeholders);
+});
+
+// The port of the placeholder names (plan of Phase 0 task 6, rule 10, decision D6). The key here is fake.
+
+/** A plainly fake placeholder key: 64 hex digits. */
+const fakeKey = "0123456789abcdef".repeat(4);
+/** A UUID with letters, to show that the port gets it in small letters. */
+const letterUuid = "5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10";
+
+test("the port names each placeholder from its kind, the value in the one form that the rules give it, and the number of the value in its kind", () => {
+  const names = new RecordingPlaceholderNames();
+  const text = JSON.stringify({ token: "a/b", by: "Alex%40Example.COM", id: letterUuid.toUpperCase(), file: "file_0123456789abcdefXYZ", hex: "0123456789ABCDEF", jwt, again: letterUuid, blob: "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" }).replace("a/b", String.raw`a\/b`);
+
+  const result = new Redaction(names).text(text);
+
+  assert.equal(
+    result,
+    JSON.stringify({ token: "<secret-port-1>", by: "<email-port-1>", id: "<uuid-port-1>", file: "file_<id-port-1>", hex: "<hex-port-1>", jwt: "<jwt-port-1>", again: "<uuid-port-1>", blob: "<secret-port-2>" }),
+  );
+  assert.deepEqual(names.named, [
+    { kind: "secret", value: "a/b", number: 1 },
+    { kind: "jwt", value: jwt, number: 1 },
+    { kind: "email", value: "alex@example.com", number: 1 },
+    { kind: "uuid", value: letterUuid, number: 1 },
+    { kind: "uuid", value: letterUuid, number: 1 },
+    { kind: "id", value: "0123456789abcdefXYZ", number: 1 },
+    { kind: "hex", value: "0123456789abcdef", number: 1 },
+    { kind: "secret", value: "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", number: 2 },
+  ]);
+});
+
+// Rule 1 replaces each value of a key that names a secret, also a placeholder. Thus the text has no such key.
+test("a keyed placeholder of each kind matches no rule, so a second redaction does not change the text, and the JSON still parses", () => {
+  const text = nested({ jwt, header: "Bearer abcdefgh123456", by: "alex@example.com", id: uuid, file: "file_0123456789abcdefXYZ", hex: "0123456789abcdef", blob: "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" }, 1);
+
+  const keyed = new Redaction(KeyedPlaceholderNames.fromSetting(fakeKey)).text(text);
+
+  for (const kind of ["secret", "jwt", "email", "uuid", "id", "hex"]) assert.match(keyed, new RegExp(`<${kind}-k[0-9a-f]{12}>`), kind);
+  assert.equal(redacted(keyed), keyed);
+  parseJson(keyed);
+});
+
+test("with keyed names, two redactions with the same key give a value the same placeholder, also when one of them saw other values before", () => {
+  const first = new Redaction(KeyedPlaceholderNames.fromSetting(fakeKey));
+  const second = new Redaction(KeyedPlaceholderNames.fromSetting(fakeKey));
+
+  const other = first.text(otherUuid);
+  const placeholder = first.text(uuid);
+
+  assert.match(placeholder, /^<uuid-k[0-9a-f]{12}>$/);
+  assert.equal(second.text(uuid), placeholder);
+  assert.notEqual(other, placeholder);
 });
 
 test("the structure, the keys, short words, numbers and type values stay as they were", () => {

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { KeyedPlaceholderNames } from "../../shared/keyed-placeholder-names.ts";
 import { WebAddress } from "./web-address.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -18,6 +19,12 @@ type Environment = Readonly<Record<string, string | undefined>>;
  *   page in a new file in this folder, in the place of the event log (plan,
  *   item 12). The default is no recording. The recorder needs the capture.
  *   Thus this setting with `LUCIDIO_CAPTURE=off` stops the start of the app.
+ * - `LUCIDIO_PLACEHOLDER_KEY`: the run key of 64 hex digits. The placeholders
+ *   of the traffic recording get keyed names, as in the call record of the
+ *   test relay (plan of Phase 0 task 6, rule 10). The default is numbered
+ *   placeholders. The key is only for the recorder. Thus the key without
+ *   `LUCIDIO_TRAFFIC_RECORD` stops the start of the app, and so does a value
+ *   that is not 64 hex digits. No message has the key.
  * - `LUCIDIO_WINDOW`: `background` opens the app window in the background, and
  *   `normal` opens it as usual. The default is normal. Another value stops the
  *   start of the app.
@@ -42,6 +49,11 @@ export class LaunchSettings {
      * when the app does not record the traffic (plan, item 12).
      */
     readonly trafficRecordFolder: string | undefined,
+    /**
+     * The keyed names of the placeholders of the traffic recording, or
+     * undefined for numbered placeholders (plan of Phase 0 task 6, rule 10).
+     */
+    readonly placeholderNames: KeyedPlaceholderNames | undefined,
     /** True when the app opens its window in the background in development. */
     readonly backgroundWindow: boolean,
     /** True when the app is not packaged. */
@@ -49,15 +61,17 @@ export class LaunchSettings {
   ) {}
 
   static read(isPackaged: boolean, environment: Environment): LaunchSettings {
-    if (isPackaged) return new LaunchSettings(new URL(LaunchSettings.chatGpt), undefined, undefined, true, undefined, false, false);
+    if (isPackaged) return new LaunchSettings(new URL(LaunchSettings.chatGpt), undefined, undefined, true, undefined, undefined, false, false);
     const productUrl = LaunchSettings.productUrlFrom(LaunchSettings.value(environment, "LUCIDIO_PRODUCT_URL") ?? LaunchSettings.chatGpt);
     const capture = LaunchSettings.captureFrom(LaunchSettings.value(environment, "LUCIDIO_CAPTURE"));
+    const trafficRecordFolder = LaunchSettings.trafficRecordFolderFrom(LaunchSettings.path(environment, "LUCIDIO_TRAFFIC_RECORD"), capture);
     return new LaunchSettings(
       productUrl,
       LaunchSettings.path(environment, "LUCIDIO_DATA_DIR"),
       LaunchSettings.path(environment, "LUCIDIO_EVENT_LOG"),
       capture,
-      LaunchSettings.trafficRecordFolderFrom(LaunchSettings.path(environment, "LUCIDIO_TRAFFIC_RECORD"), capture),
+      trafficRecordFolder,
+      LaunchSettings.placeholderNamesFrom(environment[KeyedPlaceholderNames.variable], trafficRecordFolder),
       LaunchSettings.backgroundWindowFrom(LaunchSettings.value(environment, "LUCIDIO_WINDOW")),
       true,
     );
@@ -91,6 +105,18 @@ export class LaunchSettings {
   private static trafficRecordFolderFrom(folder: string | undefined, capture: boolean): string | undefined {
     if (folder !== undefined && !capture) throw new Error("LUCIDIO_TRAFFIC_RECORD needs the capture. Do not set LUCIDIO_CAPTURE=off with it.");
     return folder;
+  }
+
+  /**
+   * The keyed names of the placeholders. Only the traffic recorder has
+   * placeholders. Thus the key needs the folder of the traffic recordings.
+   */
+  private static placeholderNamesFrom(value: string | undefined, trafficRecordFolder: string | undefined): KeyedPlaceholderNames | undefined {
+    const names = KeyedPlaceholderNames.fromSetting(value);
+    if (names !== undefined && trafficRecordFolder === undefined) {
+      throw new Error(`${KeyedPlaceholderNames.variable} needs LUCIDIO_TRAFFIC_RECORD, because the key names the placeholders of the traffic recording.`);
+    }
+    return names;
   }
 
   /** True when the window opens in the background. Only `background` turns it on. */

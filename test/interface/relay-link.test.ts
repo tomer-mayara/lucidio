@@ -5,8 +5,9 @@ import { LinkKey } from "../../src/test-relay/link/link-key.ts";
 import type { RequestMessage, TimingMessage } from "../../src/test-relay/link/link-messages.ts";
 import { TestRelay } from "../../src/test-relay/relay/test-relay.ts";
 import { Poll } from "../fixtures/poll.ts";
+import { RecordingConsole } from "../fixtures/test-relay/recording-console.ts";
 
-// The WebSocket client of the laptop part, with a local relay (plan of Phase 0 task 6, rules 1 and 2). All values here are fake.
+// The WebSocket client of the laptop part, with a local relay (plan of Phase 0 task 6, rules 1 and 2, and item 4). All values here are fake.
 
 const linkKey = LinkKey.from("test-link-key-for-the-relay-link-0123");
 
@@ -43,7 +44,7 @@ class RecordingListener implements RelayLinkListener {
 
 /** Starts a relay on 127.0.0.1, on a free port, with the link key. It stops when the test ends. */
 async function startRelay(t: TestContext): Promise<TestRelay> {
-  const relay = await TestRelay.start({ host: "127.0.0.1", port: 0, linkKey });
+  const relay = await TestRelay.start({ host: "127.0.0.1", port: 0, linkKey, console: new RecordingConsole() });
   t.after(() => relay.close());
   return relay;
 }
@@ -101,6 +102,21 @@ test("sends a reply with no body and no media type", async (t) => {
   assert.deepEqual([response.status, response.headers.get("content-type"), await response.text()], [202, null, ""]);
 });
 
+test("gives the listener a request with a body of 1 MiB, the limit of the relay, with many characters that JSON escapes", async (t) => {
+  const relay = await startRelay(t);
+  const listener = new RecordingListener();
+  await openLink(t, relay, listener);
+  // 8 bytes, which take 44 bytes in the JSON text of the link: \u0001 to \u0007 take 6 bytes each, and \" takes 2. Thus the request message has about 5.5 MiB.
+  const body = '\u0001\u0002\u0003\u0004\u0005\u0006\u0007"'.repeat(128 * 1024);
+  assert.equal(Buffer.byteLength(body), 1024 * 1024);
+
+  const response = await fetch(new URL("/mcp", relay.address), { method: "POST", headers: { "content-type": "application/json" }, body });
+
+  assert.equal(response.status, 200);
+  assert.equal(listener.requests.length, 1);
+  assert.ok(listener.requests[0]?.body === body, "The listener did not get the body that the client sent");
+});
+
 test("tells the listener that the relay refused the link when the key is wrong, and the relay sends it no request", async (t) => {
   const relay = await startRelay(t);
   const listener = new RecordingListener();
@@ -125,7 +141,7 @@ test("close() closes the link: the listener gets the close, and the relay has no
 });
 
 test("tells the listener that the link closed when the relay stops, or when no relay listens", async () => {
-  const relay = await TestRelay.start({ host: "127.0.0.1", port: 0, linkKey });
+  const relay = await TestRelay.start({ host: "127.0.0.1", port: 0, linkKey, console: new RecordingConsole() });
   const listener = new RecordingListener();
   RelayLink.open(linkAddress(relay), linkKey, listener);
   await listener.waitFor("linked");

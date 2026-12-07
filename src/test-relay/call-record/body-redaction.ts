@@ -1,4 +1,4 @@
-import type { Redaction } from "../../lucidio-app/traffic-record/redaction.ts";
+import { NumberedPlaceholderNames, type PlaceholderNames, type Redaction } from "../../lucidio-app/traffic-record/redaction.ts";
 
 /** A JSON object or a JSON array in a parsed body. The rules change its values in place. */
 type JsonContainer = Record<string, unknown> | unknown[];
@@ -27,9 +27,12 @@ interface Visit {
  *    `openai/session` or `openai/organization` (fact F9), at each depth,
  *    gets a placeholder. When `Redaction` changes the value, the value gets
  *    the result of `Redaction`. Thus a UUID gets the same `<uuid-N>` as in
- *    each other place, and 16 or more digits get the same `<hex-N>`. When `Redaction` does not change the value, the value
- *    gets `<meta-id-N>`. The same value gets the same number, and a new value
- *    gets the next number, from 1. An empty string stays.
+ *    each other place, and 16 or more digits get the same `<hex-N>`. When
+ *    `Redaction` does not change the value, the value gets `<meta-id-N>`.
+ *    The same value gets the same number, and a new value gets the next
+ *    number, from 1. An empty string stays. The port of the placeholder
+ *    names gives the name of `<meta-id-N>`, as it gives the names of
+ *    `Redaction`. With keyed names (rule 10), it is `<meta-id-k…>`.
  * 3. Only when rule 1 or 2 changed a value, `JSON.stringify` writes the body
  *    again. Then the white space goes, and an escape such as `\u00e9` becomes
  *    its character. The keys that are integers come first. A key that occurs
@@ -54,10 +57,21 @@ export class BodyRedaction {
   /** The value of each field of a location after rule 1. */
   private static readonly removed = "<removed>";
 
+  /** The kind of the placeholder of rule 2 when `Redaction` does not change the value. */
+  private static readonly metaIdKind = "meta-id";
+
   /** The number of each ID that has a placeholder `<meta-id-N>`. */
   private readonly numbers = new Map<string, number>();
 
-  constructor(private readonly redaction: Redaction) {}
+  /**
+   * `names` names the placeholders `<meta-id-N>`. Give it the port of the
+   * names of `redaction`, so that both use the same names. The default gives
+   * the numbered names, for example `<meta-id-1>`.
+   */
+  constructor(
+    private readonly redaction: Redaction,
+    private readonly names: PlaceholderNames = new NumberedPlaceholderNames(),
+  ) {}
 
   /** The body after the data rules. */
   body(text: string): string {
@@ -114,7 +128,7 @@ export class BodyRedaction {
     }
     const number = this.numbers.get(value) ?? this.numbers.size + 1;
     this.numbers.set(value, number);
-    return `<meta-id-${number}>`;
+    return this.names.name(BodyRedaction.metaIdKind, value, number);
   }
 
   /** The JSON object or the JSON array in the text. Undefined when the text is not JSON, or is a JSON value with no members. */

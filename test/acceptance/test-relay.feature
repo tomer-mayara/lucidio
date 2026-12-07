@@ -37,14 +37,12 @@ Feature: Tool calls through the test relay
     And the request line has the header names, the names of the location fields and a placeholder for the conversation ID
     And the console of the relay has no arguments, no result and no ID
 
-  @wip
   Scenario: The relay returns an error when no laptop is linked
     Given the test relay runs, and no laptop part is linked to it
     When the test client calls "lookup_record" for the record "R-1"
     Then the test client gets the error "The laptop is not connected." in less than 1 second
     And the console of the relay shows the call with the status 503
 
-  @wip
   Scenario: A laptop with a wrong link key gets no calls
     Given the test relay runs
     When a laptop part tries to link with a wrong key
@@ -53,7 +51,6 @@ Feature: Tool calls through the test relay
     And a call of the test client gets the error "The laptop is not connected."
 
   # Decision D6.
-  @wip
   Scenario: The call record and the traffic file give one ID the same placeholder
     Given the app records the traffic, and the laptop part writes the call record, with the same placeholder key
     And the AI product shows the conversation "5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10"

@@ -1,6 +1,6 @@
 # Phase 0 task 6: tool calls through a test relay
 
-Plan · 7 December 2026 · Version 4 · The owner accepted decisions D1 to D8 on 6 December 2026. Items 1 to 3 are done.
+Plan · 7 December 2026 · Version 5 · The owner accepted decisions D1 to D8 on 6 December 2026. Items 1 to 5 are done.
 
 ## Goal
 
@@ -109,9 +109,9 @@ Two entry points start the parts: `relay-main.ts` and `laptop-main.ts`.
 ### Rules
 
 1. **The relay.** `TestRelay` accepts each method and each path. It gives each HTTP request a number, and sends the laptop the method, the path, the names of the headers and the body. It never sends or keeps a header value. It holds the body in memory only until the reply goes out. It returns the laptop's status, media type and body. Then it sends the laptop its own times of the request: when it came, and when the reply went out.
-2. **The link.** The laptop opens a WebSocket to `/link`. Its first message has the link key. The key is never in the address, because host logs keep addresses. The relay compares the key in constant time. A wrong key, or no key in 5 seconds, closes the link with the code 1008. After the correct key, the relay sends the message `linked`. Thus the laptop part writes the link line `opened` only after the check of the key. The relay accepts one link: a new correct link replaces the old link.
-3. **No laptop.** When no laptop is linked, the relay answers each request with HTTP 503 and a JSON-RPC error: "The laptop is not connected." When the laptop gives no reply in 120 seconds, the relay answers with HTTP 504 and a JSON-RPC error. This is the limit of OpenAI's tunnel (F11). The docs give no limit for a public address (F12).
-4. **The relay's console.** One line at each link event, and one line for each request: the time, the request number, the HTTP method, the path, the status and the duration. The path is `/mcp`, `/link` or `other`. No body, no header value and no ID. A refused request has the status 503. Thus the console counts the refused calls.
+2. **The link.** The laptop opens a WebSocket to `/link`. Its first message has the link key. The key is never in the address, because host logs keep addresses. The relay compares the key in constant time. A wrong key, or no key in 5 seconds, closes the link with the code 1008. A link that closes before its first message is not refused. After the correct key, the relay sends the message `linked`. Thus the laptop part writes the link line `opened` only after the check of the key. The relay accepts one link: a new correct link replaces the old link.
+3. **No laptop.** When no laptop is linked, the relay answers each request with HTTP 503 and a JSON-RPC error: "The laptop is not connected." When the laptop gives no reply in 120 seconds, the relay answers with HTTP 504 and a JSON-RPC error. This is the limit of OpenAI's tunnel (F11). The docs give no limit for a public address (F12). A body over 1 MiB gets HTTP 413 and does not go to the laptop. When the test tool server fails, the laptop part answers HTTP 500 with the JSON-RPC error -32603, and does not stop.
+4. **The relay's console.** One line at each link event, and one line for each request: the time, the request number, the HTTP method, the path, the status and the duration. The path is `/mcp`, `/link` or `other`. No body, no header value and no ID. A refused request has the status 503. Thus the console counts the refused calls. The forms are `<time> request <number> <method> <path> <status> <ms> ms` and `<time> link <number> <event>`, with the events `accepted`, `replaced`, `refused` and `closed`.
 5. **The MCP versions.** An `initialize` request selects the legacy behavior. The server accepts the versions 2025-03-26, 2025-06-18 and 2025-11-25, and answers with the version that the client asks. For another version, it answers with 2025-11-25. It sends no session ID. A request with the modern `_meta` fields gets the 2026-07-28 behavior. `server/discover` gives both versions. A POST with only a notification gets 202 with no body. GET and DELETE get 405. Another path gets 404. A method that the server does not know gets the JSON-RPC error -32601. Each of these goes to the call record, so the record shows what the AI product tried.
 6. **The test tools (decision D4).** They read and change only the records in the memory of the laptop part. Each start gives the same records: `R-1` to `R-20`, with fake titles and the status "open".
 
@@ -140,7 +140,7 @@ Two entry points start the parts: `relay-main.ts` and `laptop-main.ts`.
    - When one of these rules changes a value in a JSON body, the laptop part writes the JSON again. Then the white space of the body is lost. Else the body stays as it came.
    - Test workspace, test prompts and test records only. After a person writes the result, that person deletes the files (item 8).
 9. **Settings.** The relay reads `PORT`, `HOST` and `TEST_RELAY_LINK_KEY`. `HOST` is the IP address that the relay listens on. The default is `127.0.0.1`. A cloud host usually needs `0.0.0.0`. The laptop part reads `TEST_RELAY_URL`, `TEST_RELAY_LINK_KEY` and `LUCIDIO_CALL_RECORD`. `TEST_RELAY_URL` must use `wss`, except for a relay on the same computer, because the link key goes on the link. A link key has at least 32 characters. A missing or wrong value stops the start, with a console message and exit code 1. The owner sets the link key by hand, in the cloud host and in the terminal of the laptop part. It is never in a file of the repository.
-10. **Keyed placeholders (decision D6).** `Redaction` gets a port that names the placeholders. The default port numbers them, as now. `KeyedPlaceholderNames` in `src/shared/` names a placeholder with the HMAC-SHA-256 of the value and a run key, cut to 12 hex digits, for example `<uuid-k3f9a2c1d4e5b>`. The development setting `LUCIDIO_PLACEHOLDER_KEY` (64 hex digits) gives the run key to the app's traffic recorder and to the laptop part. Then the same ID has the same placeholder in the traffic file and in the call record. The key is only in memory, and is lost at the end of the run. A packaged app ignores the setting. The person makes the key in the terminal at the start of the run, for example with `openssl rand -hex 32`. The person never writes it to a file.
+10. **Keyed placeholders (decision D6).** `Redaction` gets a port that names the placeholders. The default port numbers them, as now. `KeyedPlaceholderNames` in `src/shared/` names a placeholder with the HMAC-SHA-256 of the value and a run key, cut to 12 hex digits, for example `<uuid-k3f9a2c1d4e5b>`. The development setting `LUCIDIO_PLACEHOLDER_KEY` (64 hex digits) gives the run key to the app's traffic recorder and to the laptop part. Then the same ID has the same placeholder in the traffic file and in the call record. The `<meta-id-N>` placeholders of rule 8 get keyed names too. In the app, the key needs `LUCIDIO_TRAFFIC_RECORD`. A wrong value stops the start of the app or of the laptop part with exit code 1, and no message shows the key. The key is only in memory, and is lost at the end of the run. A packaged app ignores the setting. The person makes the key in the terminal at the start of the run, for example with `openssl rand -hex 32`. The person never writes it to a file.
 
 ## The four constraints
 
@@ -249,8 +249,8 @@ Do one scenario at a time. The manager reviews the change after each item. `bun 
 | 1 | Write the feature file, the dependency rules, the component map and the knip entries. Move `WebSocketConnection` to `src/shared/`, and keep the test site green. Build the relay, the link, the tool server with `lookup_record` in both MCP versions, and the call record (rules 1, 2, 5, 6, 7 and 9). | A read call through the test relay is recorded with its contents and its times | Done, 7 December 2026. See "Result of item 1". |
 | 2 | Add `update_record_status` and `archive_record`. | A write call changes only the memory of the laptop part | Done, 7 December 2026. See "Result of items 2 and 3". |
 | 3 | The data rules (rule 8). | The records have no token, no header value and no location | Done, 7 December 2026. See "Result of items 2 and 3". |
-| 4 | No laptop and a wrong link key (rules 3 and 4). Item 1 built rule 2 and the answer 503. Item 4 adds the console lines of rule 4, the limit of 120 seconds, and the two scenarios. It also makes the parts ready for the cloud host: a limit of 1 MiB for a body (HTTP 413), a limit on the size of a WebSocket message and of the bytes that `WebSocketConnection` keeps (close code 1009), the JSON-RPC error -32603 when the tool server fails, and a message every 30 seconds on the link. | The relay returns an error when no laptop is linked; A laptop with a wrong link key gets no calls | Not started |
-| 5 | Keyed placeholders (rule 10, decision D6). It changes other files than items 2 to 4, thus a second worker can do it at the same time. | The call record and the traffic file give one ID the same placeholder | Not started |
+| 4 | No laptop and a wrong link key (rules 3 and 4). Item 1 built rule 2 and the answer 503. Item 4 adds the console lines of rule 4, the limit of 120 seconds, and the two scenarios. It also makes the parts ready for the cloud host: a limit of 1 MiB for a body (HTTP 413), a limit on the size of a WebSocket message and of the bytes that `WebSocketConnection` keeps (close code 1009), the JSON-RPC error -32603 when the tool server fails, and a message every 30 seconds on the link. | The relay returns an error when no laptop is linked; A laptop with a wrong link key gets no calls | Done, 7 December 2026. See "Result of items 4 and 5". |
+| 5 | Keyed placeholders (rule 10, decision D6). It changes other files than items 2 to 4, thus a second worker can do it at the same time. | The call record and the traffic file give one ID the same placeholder | Done, 7 December 2026. See "Result of items 4 and 5". |
 | 6 | Put the relay on the cloud host (D2). The owner sets the link key there. A dry run: the test client calls the relay on the host, from the laptop. | — | Not started |
 | 7 | The live run in ChatGPT. See below. | — | Not started |
 | 8 | Write the result in this plan. Write test samples, with fake values, into `test/fixtures/chatgpt-mcp/`. Update the facts in the coverage matrix and the brief. Then delete the call record and the traffic file. | — | Not started |
@@ -286,6 +286,37 @@ Done on 7 December 2026. `bun run check` passes with Node 26.13.1 and Bun 1.4.4.
   - In Bun, `JSON.stringify` fails at about 100,000 levels after a rule changed a value. The laptop part runs on Node.
 - **To do in item 5.** The placeholders `<meta-id-N>` have numbers. Item 5 gives them keyed names too.
 - **Review of PR #35.** A `_meta` ID of 16 or more digits now gets the same `<hex-N>` as in the other places of the body. Before, it got `<meta-id-N>`, because `Redaction` read the value alone as a JSON number.
+
+### Result of items 4 and 5
+
+Done on 7 December 2026. Two workers did the items at the same time, in two worktrees. `bun run check` passes on the combined change with Node 26.13.1 and Bun 1.4.4. It runs 498 tests in Node, 498 in Bun, 88 in Electron, and 36 scenarios. All six scenarios of the feature file run. No scenario has the tag `@wip`.
+
+- **Built in item 4.**
+  - The console lines of rule 4. `relay-main.ts` gives the console of the process to `TestRelay` through a port.
+  - HTTP 504 after 120 seconds with no reply, and HTTP 413 for a body over 1 MiB. The relay reads no more of a body at the limit.
+  - `WebSocketConnection` has a limit on the size of a message and of the bytes that it keeps, and a limit of 1024 frames for a message. Over a limit, it closes the connection with the code 1009. The relay sets 4 MiB for the link. The reply to a request of 1 MiB can be a little more than 2 MiB on the link, because the link escapes the reply again.
+  - The relay sends a WebSocket ping every 30 seconds on the link of the laptop part. Tests show that the WebSocket client of Node and of Bun answers it.
+  - When the test tool server fails, the laptop part answers HTTP 500 with the JSON-RPC error -32603. It writes the call to the call record, and does not stop.
+- **Built in item 5.**
+  - `Redaction` has the port `PlaceholderNames`. The default gives the numbered names of item 12.
+  - `KeyedPlaceholderNames` in `src/shared/` reads `LUCIDIO_PLACEHOLDER_KEY`, and keeps the key as a key object of `node:crypto`. The app reads the setting only when it is not packaged.
+  - The laptop part gives the same names to `Redaction` and to `BodyRedaction`.
+  - Scenario 6 runs the test build of the app and the test relay with one key. It checks that one conversation ID has the same keyed placeholder in the traffic file and in the call record.
+- **Decisions in the work.**
+  - The relay writes a request line when the answer has gone. A refused WebSocket upgrade gets a request line. An accepted link gets only link lines.
+  - A refused link gets the line `refused`, and no later `closed` line.
+  - The relay sends a ping only on the link of the laptop part, not on a link that has not given its key.
+  - The HMAC of a keyed name uses only the value, not the kind of the placeholder.
+- **Limits that stay.**
+  - `LaptopPart` does not catch a failure of the call record, for example a full disk.
+  - The ping has not been tried through the proxy of a cloud host. Item 6 does this.
+  - A keyed name has 12 hex digits (48 bits). Two values can get the same name, but the chance in one run is very small.
+  - A person who has the key can test a value that they guess. The key stays only in memory.
+- **Review of PR #36.**
+  - `WebSocketConnection` closes with the code 1002 at a frame that breaks RFC 6455. Examples are a reserved opcode, a control frame in parts or with more than 125 bytes, and a frame out of the sequence of a message.
+  - After a close with the code 1009 or 1002, it destroys the TCP connection in 1 second if the client keeps its side open. Thus a failed link of the laptop part goes away, and new requests get HTTP 503, not 504.
+  - The relay does not refuse a link that closed before its first message.
+  - The README names `LUCIDIO_PLACEHOLDER_KEY`.
 
 ### Item 7: the live run
 
@@ -354,7 +385,7 @@ The owner accepted each recommendation on 6 December 2026. The other options sta
 | A person who knows the relay's address can call the test tools, because the connector has no sign-in (D3). | The tools change only memory. The relay runs only during the test. |
 | The traffic recorder of item 12 has had no live run on chatgpt.com. | Step 15 checks its file too. |
 | The clocks of the relay and the laptop do not agree. | Each time difference uses one clock (rule 7). |
-| The laptop part stops when the link closes. It does not link again. | The person starts it again. Each start writes a new call record. Item 4 adds a message every 30 seconds on the link, so that a proxy of the cloud host does not close an idle link. |
+| The laptop part stops when the link closes. It does not link again. | The person starts it again. Each start writes a new call record. The relay sends a WebSocket ping every 30 seconds on the link, so that a proxy of the cloud host does not close an idle link (item 4). Item 6 checks it on the cloud host. |
 | The test MCP server is not the MCP proxy of the product. | The result gives the time of the path, not of the proxy checks. Build item 4 measures its checks. |
 
 ## Sources

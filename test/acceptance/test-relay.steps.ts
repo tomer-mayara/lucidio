@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { After, Given, Then, When, type World } from "@cucumber/cucumber";
+import { Poll } from "../fixtures/poll.ts";
 import type { CallRecordLine } from "../fixtures/test-relay/call-record-folder.ts";
 import { McpRequests, type McpVersion } from "../fixtures/test-relay/mcp-requests.ts";
-import type { ClientExchange } from "../fixtures/test-relay/test-client.ts";
+import type { ClientExchange, ClientReply } from "../fixtures/test-relay/test-client.ts";
 import { TestRelayRun } from "../fixtures/test-relay/test-relay-run.ts";
 
 /**
@@ -22,10 +23,20 @@ interface TestRelayWorld extends World {
   mcpRequests?: McpRequests;
   /** The last `tools/call` that the test client sent, and its reply. */
   toolCall?: ClientExchange;
+  /** The time from the send of the last `tools/call` to its reply, in ms. */
+  toolCallMs?: number;
+  /** How the laptop part with a wrong link key ended, for example `exit code 1`, when a step started one. */
+  wrongKeyEnd?: string;
 }
 
 /** A time in UTC with milliseconds, as the call record writes it (plan of Phase 0 task 6, rule 7). */
 const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+/** A request line of the console of the relay: `<time> request <number> <method> <path> <status> <ms> ms` (plan, rule 4). */
+const relayRequestLine = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z request \d+ (\S+) (\S+) (\S+) \d+\.\d{3} ms$/;
+/** A line of the console of the relay for a link that it refused (plan, rule 4). */
+const refusedLinkLine = /^\S+ link \d+ refused$/;
+/** A line of the console of the relay for a link that it accepted. */
+const acceptedLinkLine = /^\S+ link \d+ accepted$/;
 
 /** The relay and the laptop part, which a step before must start. */
 function runOf(world: TestRelayWorld): TestRelayRun {
@@ -121,11 +132,40 @@ async function startedRequests(world: TestRelayWorld): Promise<McpRequests> {
   return requests;
 }
 
-/** Sends a `tools/call` of the test client, and keeps it as the tool call of the scenario. Resolves with the call and its reply. */
+/**
+ * Sends a `tools/call` of the test client, and keeps it as the tool call of
+ * the scenario, with the time until its reply. Resolves with the call and
+ * its reply.
+ */
 async function callTool(world: TestRelayWorld, tool: string, args: Readonly<Record<string, unknown>>): Promise<ClientExchange> {
   const request = (await startedRequests(world)).callTool(tool, args);
+  const sent = performance.now();
   world.toolCall = { request, reply: await runOf(world).client.send(request) };
+  world.toolCallMs = performance.now() - sent;
   return world.toolCall;
+}
+
+/** Fails when the reply is not the answer HTTP 503 of the relay with this JSON-RPC error (plan, rule 3). */
+function assertNotConnected(reply: ClientReply, message: string): void {
+  assert.equal(reply.status, 503, `The call got HTTP ${reply.status}: ${reply.body}`);
+  assert.deepEqual(JSON.parse(reply.body), { jsonrpc: "2.0", id: null, error: { code: -32000, message } });
+}
+
+/**
+ * The method, the path and the status of each request line of the console
+ * of the relay, in their order. The relay writes a line when the answer has
+ * gone, thus the step waits until the console has a line for each request
+ * of the test client.
+ */
+function relayRequests(run: TestRelayRun): Promise<string[][]> {
+  const count = run.client.exchanges.length;
+  return Poll.until(`${count} request lines in the console of the relay`, () => {
+    const requests = run.relayConsole.flatMap((line) => {
+      const match = relayRequestLine.exec(line);
+      return match === null ? [] : [match.slice(1)];
+    });
+    return requests.length >= count ? requests : undefined;
+  });
 }
 
 /** The structured content of the result of a tool call. Fails when the call did not give a result, or gave an error. */
@@ -184,6 +224,14 @@ Given("the test relay runs, and the laptop part is linked to it with a test link
   await startLinkedRun(this);
 });
 
+Given("the test relay runs", async function (this: TestRelayWorld) {
+  this.relayRun = await TestRelayRun.start();
+});
+
+Given("the test relay runs, and no laptop part is linked to it", async function (this: TestRelayWorld) {
+  this.relayRun = await TestRelayRun.start();
+});
+
 Given("the test client uses the MCP version {word}", function (this: TestRelayWorld, version: string) {
   const versions: readonly McpVersion[] = ["2025-11-25", "2026-07-28"];
   const known = versions.find((each) => each === version);
@@ -199,6 +247,14 @@ When(
     await callTool(this, tool, { recordId });
   },
 );
+
+When("the test client calls {string} for the record {string}", async function (this: TestRelayWorld, tool: string, recordId: string) {
+  await callTool(this, tool, { recordId });
+});
+
+When("a laptop part tries to link with a wrong key", async function (this: TestRelayWorld) {
+  this.wrongKeyEnd = await runOf(this).linkWithWrongKey();
+});
 
 When(
   "the test client calls {string} for the record {string} with the status {string}",
@@ -345,6 +401,44 @@ Then("the console of the relay has no arguments, no result and no ID", async fun
     privateValue("the bearer token", bearerTokenOf(this)),
     linkKeyOf(run),
   ]);
+});
+
+Then("the test client gets the error {string} in less than {int} second", function (this: TestRelayWorld, message: string, seconds: number) {
+  assertNotConnected(toolCallOf(this).reply, message);
+  assert.ok(this.toolCallMs !== undefined && this.toolCallMs < seconds * 1000, `The error came after ${String(this.toolCallMs)} ms`);
+});
+
+Then("the console of the relay shows the call with the status {int}", async function (this: TestRelayWorld, status: number) {
+  const run = runOf(this);
+  const requests = await relayRequests(run);
+  assert.deepEqual(
+    requests,
+    run.client.exchanges.map(({ request, reply }) => [request.httpMethod, request.path, String(reply.status)]),
+    "The console of the relay does not show each request of the test client with its status",
+  );
+  assert.equal(requests.at(-1)?.[2], String(status), "The console of the relay does not show the tool call with this status");
+});
+
+Then("the relay closes that link", async function (this: TestRelayWorld) {
+  const run = runOf(this);
+  await Poll.until("the line of the refused link in the console of the relay", () => run.relayConsole.find((line) => refusedLinkLine.test(line)));
+  assert.ok(!run.relayConsole.some((line) => acceptedLinkLine.test(line)), "The relay accepted a link");
+  // The laptop part ends with exit code 1 when the relay refuses its link (plan, rule 9).
+  assert.equal(this.wrongKeyEnd, "exit code 1", `The laptop part with the wrong key did not end with exit code 1. ${run.report}`);
+});
+
+Then("the call record of that laptop part has a refused link", async function (this: TestRelayWorld) {
+  const lines = await runOf(this).callRecord.lines();
+  assert.deepEqual(
+    lines.map(({ kind, event }) => [kind, event]),
+    [["link", "refused"]],
+    "The call record of the laptop part with the wrong key does not have only a refused link",
+  );
+});
+
+Then("a call of the test client gets the error {string}", async function (this: TestRelayWorld, message: string) {
+  const { reply } = await callTool(this, "lookup_record", { recordId: "R-1" });
+  assertNotConnected(reply, message);
 });
 
 After(async function (this: TestRelayWorld) {

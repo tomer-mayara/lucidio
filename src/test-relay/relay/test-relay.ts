@@ -2,20 +2,40 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { text } from "node:stream/consumers";
 import { WebSocketConnection } from "../../shared/web-socket-connection.ts";
 import type { LinkKey } from "../link/link-key.ts";
 import { LinkMessages, type LaptopMessage, type ReplyMessage } from "../link/link-messages.ts";
+import { BodyLimit } from "./body-limit.ts";
+import { RelayLog, type LinkLogEvent, type RelayConsole } from "./relay-log.ts";
 
-/** Where the relay listens, and the link key that a laptop part must give. */
+/** Where the relay listens, the link key that a laptop part must give, the console of the relay, and its limits. */
 export interface RelayOptions {
   /** The IP address, or `localhost`. */
   readonly host: string;
   /** The TCP port. 0 gives a free port. */
   readonly port: number;
   readonly linkKey: LinkKey;
+  /** Gets the console lines of the relay (plan, rule 4). */
+  readonly console: RelayConsole;
   /** The longest time, in ms, from the start of a link to its correct key (plan, rule 2). The default is 5 seconds. */
   readonly keyLimitMs?: number;
+  /** The longest time, in ms, that a request waits for the reply of the laptop part (plan, rule 3). The default is 120 seconds. */
+  readonly replyLimitMs?: number;
+  /** The largest body of a request, in bytes (plan, item 4). The default is 1 MiB. */
+  readonly bodyLimitBytes?: number;
+  /** The time, in ms, between two pings on the link of the laptop part (plan, item 4). The default is 30 seconds. */
+  readonly pingIntervalMs?: number;
+}
+
+/** The limits of the relay. */
+type RelayLimits = Required<Pick<RelayOptions, "keyLimitMs" | "replyLimitMs" | "bodyLimitBytes" | "pingIntervalMs">>;
+
+/** A WebSocket at `/link`, as the relay knows it. */
+interface Link {
+  /** The number of the link, from 1, for the console lines. */
+  readonly number: number;
+  /** `waiting`: the link has not given its first message. `accepted`: its first message had the correct key. `refused`: the relay closed it with the code 1008. */
+  state: "waiting" | "accepted" | "refused";
 }
 
 /** An HTTP request that waits for the reply of the laptop part. It holds no body and no header (plan, rule 1). */
@@ -27,10 +47,12 @@ interface OpenRequest {
   readonly relayIn: Date;
   /** The same moment on the monotonic clock of the relay, in ms. */
   readonly clockIn: number;
+  /** The timer of the limit of the reply. */
+  readonly timer: ReturnType<typeof setTimeout>;
 }
 
 /**
- * The test relay (plan of Phase 0 task 6, rules 1 and 2). It runs on a cloud
+ * The test relay (plan of Phase 0 task 6, rules 1 to 4). It runs on a cloud
  * host, and sends each HTTP request that comes to it to the laptop part,
  * over a WebSocket that the laptop part opens.
  *
@@ -46,44 +68,78 @@ interface OpenRequest {
  * Rule 2: the laptop part opens a WebSocket at `/link`. Its first message is
  * `hello`, with the link key. The relay compares the key in constant time.
  * A wrong key, another first message, or no key in 5 seconds closes the link
- * with the code 1008. After the correct key, the relay sends `linked`, and
- * then sends the requests on this link. A new link with the correct key
+ * with the code 1008. The time limit refuses only an open link: a link that
+ * closes before its first message has only the console line `closed`. After
+ * the correct key, the relay sends `linked`, and then sends the requests on
+ * this link. A new link with the correct key
  * replaces the old link: the relay closes the old link with the code 1000.
  * The relay reads only the first message of a new link. It ignores each
  * message of a link that it refused, and destroys that link when the
  * laptop part does not close it in 1 second.
  *
- * When no laptop part is linked, the relay immediately answers HTTP 503 with
- * a JSON-RPC error (rule 3). The relay does not read the body, and closes
- * the connection after the answer. The relay gives the same answer to each
- * open request of a link that closes, and to each open request when the
- * relay stops. Item 4 of the plan makes this answer exact, and adds the
- * limit of 120 seconds for a reply.
+ * Rule 3: each answer of the relay itself has a JSON-RPC error with no ID
+ * and the code -32000.
+ *
+ * - When no laptop part is linked, the relay answers HTTP 503 at once. It
+ *   does not read the body, and closes the connection after the answer. It
+ *   gives the same answer to each open request of a link that closes, and
+ *   to each open request when the relay stops.
+ * - When the laptop part gives no reply in 120 seconds, the relay answers
+ *   HTTP 504, and drops a later reply to the request.
+ *
+ * Rule 4: the relay writes one console line for each HTTP request and one
+ * at each event of a link. See `RelayLog`.
+ *
+ * The limits for the cloud host (plan, item 4):
+ *
+ * - A body over 1 MiB gets HTTP 413, and does not go to the laptop part.
+ *   At the limit, the relay reads no more of the body. It closes the
+ *   connection after the answer.
+ * - A message from a laptop part over 4 MiB closes its link with the code
+ *   1009. The laptop part sends only replies. The reply to a request of
+ *   1 MiB can be a little more than 2 MiB on the link: for example, a
+ *   JSON-RPC ID of quotes is escaped in the reply, and again in the link
+ *   message.
+ * - A message in more than 1024 frames also closes the link with the code
+ *   1009. A frame that breaks RFC 6455 closes the link with the code 1002
+ *   (see `WebSocketConnection`). When the laptop part does not close the link
+ *   in 1 second after the close frame, `WebSocketConnection` destroys the
+ *   link. Then the open requests of the link and each new request get
+ *   HTTP 503.
+ * - Every 30 seconds, the relay sends a ping on the link of the laptop part.
+ *   Thus a proxy of the cloud host does not close a link with no calls.
  */
 export class TestRelay {
-  /** The default time limit for the key of a link, in ms (plan, rule 2). */
-  private static readonly defaultKeyLimitMs = 5000;
+  /** The default of each limit. */
+  private static readonly defaults: RelayLimits = { keyLimitMs: 5000, replyLimitMs: 120_000, bodyLimitBytes: 1024 * 1024, pingIntervalMs: 30_000 };
+  /** The largest message from a laptop part, in bytes: 4 MiB. */
+  private static readonly linkMessageBytes = 4 * 1024 * 1024;
   /** The close code of a link that a new link replaces: a normal close. */
   private static readonly replacedCode = 1000;
   /** The time, in ms, that the laptop part has to close a refused link. Then the relay destroys the link. */
   private static readonly refusedCloseMs = 1000;
   /** The longest time, in ms, that `close()` waits for its answers to the open requests. Thus an HTTP client that does not read cannot stop the close. */
   private static readonly closeAnswersMs = 1000;
-  /** The body of the answer when no laptop part is linked (plan, rule 3). */
-  private static readonly notConnected = JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "The laptop is not connected." } });
+  /** The JSON-RPC code of each error of the relay: an error of the server, not of JSON-RPC. */
+  private static readonly errorCode = -32000;
+  /** The message of the answer when no laptop part is linked (plan, rule 3). */
+  private static readonly notConnected = "The laptop is not connected.";
 
   /** The number of the last HTTP request. */
   private count = 0;
+  /** The number of the last link. */
+  private linkCount = 0;
   /** The link that gets the requests: the last link that gave the correct key. */
   private laptop: WebSocketConnection | undefined;
-  /** Each open WebSocket at `/link`, also a link that has not given its key. */
-  private readonly links = new Set<WebSocketConnection>();
-  /** The links that wait for their first message. A link stays here until its first message, or until the end of its time limit. */
-  private readonly pending = new Set<WebSocketConnection>();
-  /** The links that gave the correct key. */
-  private readonly accepted = new WeakSet<WebSocketConnection>();
+  /** Each open WebSocket at `/link`, also a link that has not given its key, and a link that the relay refused. */
+  private readonly links = new Map<WebSocketConnection, Link>();
   /** The requests that wait for their reply, by number. */
   private readonly open = new Map<number, OpenRequest>();
+  /** True after `close()` started. Then the relay accepts no new link, and no first message. */
+  private stopping = false;
+  private readonly bodyLimit: BodyLimit;
+  /** The timer of the pings. */
+  private readonly pinger: ReturnType<typeof setInterval>;
 
   private constructor(
     private readonly server: Server,
@@ -91,11 +147,17 @@ export class TestRelay {
     private readonly keyHash: Buffer,
     /** The address of the relay, for example `http://127.0.0.1:8080/`. */
     readonly address: URL,
-    private readonly keyLimitMs: number,
-  ) {}
+    private readonly limits: RelayLimits,
+    private readonly log: RelayLog,
+  ) {
+    this.bodyLimit = new BodyLimit(limits.bodyLimitBytes);
+    // The timer does not keep the process running.
+    this.pinger = setInterval(() => this.laptop?.ping(), limits.pingIntervalMs).unref();
+  }
 
   /** Starts the relay. Rejects when it cannot listen, for example when the port is in use. */
-  static async start({ host, port, linkKey, keyLimitMs = TestRelay.defaultKeyLimitMs }: RelayOptions): Promise<TestRelay> {
+  static async start(options: RelayOptions): Promise<TestRelay> {
+    const { host, port, linkKey } = options;
     const server = createServer();
     server.listen(port, host);
     await once(server, "listening");
@@ -105,7 +167,7 @@ export class TestRelay {
       throw new Error("The test relay did not get a TCP port.");
     }
     const address = new URL(`http://${host.includes(":") ? `[${host}]` : host}:${listening.port}/`);
-    const relay = new TestRelay(server, TestRelay.hash(linkKey.text()), address, keyLimitMs);
+    const relay = new TestRelay(server, TestRelay.hash(linkKey.text()), address, TestRelay.limitsOf(options), new RelayLog(options.console));
     // No request can come before this: the event loop runs no I/O between the "listening" event and this line.
     server.on("request", (request: IncomingMessage, response: ServerResponse) => void relay.relay(request, response));
     server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => relay.upgrade(request, socket, head));
@@ -120,21 +182,24 @@ export class TestRelay {
    */
   async close(): Promise<void> {
     // From now, a new request gets HTTP 503 at once, and the relay accepts no new link.
+    this.stopping = true;
     this.laptop = undefined;
-    this.pending.clear();
-    const answers =[...this.open.values()].map(({ response }) => TestRelay.answerNotConnected(response));
-    this.open.clear();
+    clearInterval(this.pinger);
+    const answers = [...this.open.keys()].map((id) => this.answerNotConnected(id));
     await TestRelay.waitAtMost(Promise.all(answers), TestRelay.closeAnswersMs);
-    for (const link of this.links) link.destroy();
+    for (const link of this.links.keys()) link.destroy();
     const closed = once(this.server, "close");
     this.server.close();
     this.server.closeAllConnections();
     await closed;
   }
 
-  /** Sends the HTTP request to the laptop part, or answers HTTP 503 when no laptop part is linked. */
+  /** Sends the HTTP request to the laptop part, or answers with an error of rule 3 or of a limit. */
   private async relay(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const id = ++this.count;
+    const came = new Date();
+    const clock = performance.now();
+    response.once("close", () => this.logRequest(id, request, came, clock, response.headersSent ? response.statusCode : undefined));
     const path = TestRelay.pathOf(request);
     if (path === LinkMessages.path) {
       TestRelay.answer(response, 426, { connection: "Upgrade", upgrade: "websocket" }, "");
@@ -142,15 +207,17 @@ export class TestRelay {
     }
     if (this.laptop === undefined) {
       // The relay does not read the body. Thus the connection closes after the answer, and no part of the body stays on it.
-      void TestRelay.answerNotConnected(response, { connection: "close" });
+      void TestRelay.answerError(response, 503, TestRelay.notConnected, { connection: "close" });
       return;
     }
-    let body: string;
-    try {
-      body = await text(request);
-    } catch {
-      // The client went away before the whole body came.
+    const body = this.bodyLimit.isExceededBy(request) ? ({ kind: "too-large" } as const) : await this.bodyLimit.read(request);
+    if (body.kind === "gone") {
       response.destroy();
+      return;
+    }
+    if (body.kind === "too-large") {
+      // The rest of the body stays on the connection. Thus the connection closes after the answer.
+      void TestRelay.answerError(response, 413, `The body of the request is larger than ${this.limits.bodyLimitBytes} bytes.`, { connection: "close" });
       return;
     }
     const relayIn = new Date();
@@ -158,34 +225,49 @@ export class TestRelay {
     const link = this.laptop;
     if (link === undefined) {
       // The link closed while the body came.
-      void TestRelay.answerNotConnected(response);
+      void TestRelay.answerError(response, 503, TestRelay.notConnected);
       return;
     }
-    this.open.set(id, { response, link, relayIn, clockIn });
-    link.sendText(LinkMessages.text({ type: "request", id, httpMethod: request.method ?? "GET", path, headerNames: Object.keys(request.headers), body }));
+    // The timer does not keep the process running.
+    const timer = setTimeout(() => this.timeOut(id), this.limits.replyLimitMs).unref();
+    this.open.set(id, { response, link, relayIn, clockIn, timer });
+    link.sendText(LinkMessages.text({ type: "request", id, httpMethod: request.method ?? "GET", path, headerNames: Object.keys(request.headers), body: body.text }));
   }
 
-  /** Accepts a WebSocket at `/link`, and refuses a WebSocket to another path. */
+  /**
+   * Accepts a WebSocket at `/link`, and refuses a WebSocket to another path.
+   * A refused WebSocket request gets a number and a console line, as an HTTP
+   * request. An accepted WebSocket gets a link number and link lines.
+   */
   private upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
-    if (TestRelay.pathOf(request) !== LinkMessages.path) {
+    const came = new Date();
+    const clock = performance.now();
+    if (this.stopping || TestRelay.pathOf(request) !== LinkMessages.path) {
       socket.on("error", () => socket.destroy());
       socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
+      this.logRequest(++this.count, request, came, clock, 404);
       return;
     }
-    const link = WebSocketConnection.accept(
+    const connection = WebSocketConnection.accept(
       request,
       socket,
       head,
       (from, message) => this.receive(from, message),
       (closed) => this.unlink(closed),
+      TestRelay.linkMessageBytes,
     );
-    if (link === undefined) return;
-    this.links.add(link);
-    this.pending.add(link);
+    if (connection === undefined) {
+      // `accept()` refuses a request that is not a WebSocket request of version 13 with HTTP 400.
+      this.logRequest(++this.count, request, came, clock, 400);
+      return;
+    }
+    const link: Link = { number: ++this.linkCount, state: "waiting" };
+    this.links.set(connection, link);
     // The timer does not keep the process running.
     setTimeout(() => {
-      if (this.pending.delete(link)) this.refuse(link);
-    }, this.keyLimitMs).unref();
+      // A link that closed is not in `links`, and has its line `closed`. Thus the relay does not refuse it.
+      if (this.links.get(connection)?.state === "waiting" && !this.stopping) this.refuse(connection, link);
+    }, this.limits.keyLimitMs).unref();
   }
 
   /**
@@ -193,41 +275,48 @@ export class TestRelay {
    * correct key, and the first message of a new link. It ignores each other
    * message, also each message of a link that it refused (plan, rule 2).
    */
-  private receive(link: WebSocketConnection, text: string): void {
-    if (this.accepted.has(link)) {
+  private receive(connection: WebSocketConnection, text: string): void {
+    const link = this.links.get(connection);
+    if (link?.state === "accepted") {
       const message = LinkMessages.fromLaptop(text);
-      if (message?.type === "reply") this.reply(link, message);
-    } else if (this.pending.delete(link)) {
-      this.check(link, LinkMessages.fromLaptop(text));
+      if (message?.type === "reply") this.reply(connection, message);
+    } else if (link?.state === "waiting" && !this.stopping) {
+      this.check(connection, link, LinkMessages.fromLaptop(text));
     }
   }
 
   /** Checks the first message of a link. It must be the hello with the correct key. A correct key replaces the old link. */
-  private check(link: WebSocketConnection, message: LaptopMessage | undefined): void {
+  private check(connection: WebSocketConnection, link: Link, message: LaptopMessage | undefined): void {
     if (message?.type !== "hello" || !this.isKey(message.key)) {
-      this.refuse(link);
+      this.refuse(connection, link);
       return;
     }
-    this.accepted.add(link);
+    link.state = "accepted";
     const old = this.laptop;
-    this.laptop = link;
-    link.sendText(LinkMessages.text({ type: "linked" }));
+    this.laptop = connection;
+    connection.sendText(LinkMessages.text({ type: "linked" }));
+    this.logLink(link, "accepted");
+    if (old === undefined) return;
     // The old link can still send the replies to its open requests until it closes.
-    old?.close(TestRelay.replacedCode);
+    old.close(TestRelay.replacedCode);
+    const oldLink = this.links.get(old);
+    if (oldLink !== undefined) this.logLink(oldLink, "replaced");
   }
 
   /** Closes the link with the code 1008. When the laptop part does not close the link in a short time, destroys it. */
-  private refuse(link: WebSocketConnection): void {
-    link.close(LinkMessages.refusedCode);
+  private refuse(connection: WebSocketConnection, link: Link): void {
+    link.state = "refused";
+    connection.close(LinkMessages.refusedCode);
+    this.logLink(link, "refused");
     // The timer does not keep the process running.
-    setTimeout(() => link.destroy(), TestRelay.refusedCloseMs).unref();
+    setTimeout(() => connection.destroy(), TestRelay.refusedCloseMs).unref();
   }
 
   /** Returns the reply of the laptop part to the HTTP client. Then sends the times of the relay to the laptop part. */
   private reply(link: WebSocketConnection, { id, status, contentType, body }: ReplyMessage): void {
     const request = this.open.get(id);
     if (request?.link !== link) return;
-    this.open.delete(id);
+    this.take(id);
     TestRelay.answer(request.response, status, contentType === undefined ? {} : { "content-type": contentType }, body, () => {
       const relayMs = LinkMessages.duration(performance.now() - request.clockIn);
       const relayOut = new Date().toISOString();
@@ -235,16 +324,47 @@ export class TestRelay {
     });
   }
 
+  /** Answers HTTP 504 when the laptop part gave no reply in the limit. A later reply to the request finds no open request. */
+  private timeOut(id: number): void {
+    const request = this.take(id);
+    if (request !== undefined) void TestRelay.answerError(request.response, 504, `The laptop did not answer in ${this.limits.replyLimitMs / 1000} seconds.`);
+  }
+
   /** Forgets a closed link, and answers HTTP 503 to each request that waits for a reply on it. */
-  private unlink(link: WebSocketConnection): void {
-    this.links.delete(link);
-    this.pending.delete(link);
-    if (this.laptop === link) this.laptop = undefined;
+  private unlink(connection: WebSocketConnection): void {
+    const link = this.links.get(connection);
+    this.links.delete(connection);
+    if (this.laptop === connection) this.laptop = undefined;
+    // A refused link has its console line.
+    if (link !== undefined && link.state !== "refused") this.logLink(link, "closed");
     for (const [id, request] of this.open) {
-      if (request.link !== link) continue;
-      this.open.delete(id);
-      void TestRelay.answerNotConnected(request.response);
+      if (request.link === connection) void this.answerNotConnected(id);
     }
+  }
+
+  /** Takes the open request from the requests that wait, and stops the timer of its limit. Undefined when the request is not open. */
+  private take(id: number): OpenRequest | undefined {
+    const request = this.open.get(id);
+    if (request === undefined) return undefined;
+    this.open.delete(id);
+    clearTimeout(request.timer);
+    return request;
+  }
+
+  /** Answers HTTP 503 to the open request. Resolves when the relay has written the answer, or at once when it writes none. */
+  private answerNotConnected(id: number): Promise<void> {
+    const request = this.take(id);
+    return request === undefined ? Promise.resolve() : TestRelay.answerError(request.response, 503, TestRelay.notConnected);
+  }
+
+  /** Writes the console line of an HTTP request (plan, rule 4). `came` and `clock` are when the request came. */
+  private logRequest(number: number, request: IncomingMessage, came: Date, clock: number, status: number | undefined): void {
+    this.log.request({ number, came, method: request.method ?? "GET", path: TestRelay.pathOf(request), status, ms: performance.now() - clock });
+  }
+
+  /** Writes the console line of an event of a link (plan, rule 4). */
+  private logLink(link: Link, event: LinkLogEvent): void {
+    this.log.link(link.number, event, new Date());
   }
 
   /** True when the key is the link key. The comparison takes the same time for each key. */
@@ -254,6 +374,17 @@ export class TestRelay {
 
   private static hash(key: string): Buffer {
     return createHash("sha256").update(key, "utf8").digest();
+  }
+
+  /** The limits in the options, with the default of each limit that the options do not give. */
+  private static limitsOf(options: RelayOptions): RelayLimits {
+    const { defaults } = TestRelay;
+    return {
+      keyLimitMs: options.keyLimitMs ?? defaults.keyLimitMs,
+      replyLimitMs: options.replyLimitMs ?? defaults.replyLimitMs,
+      bodyLimitBytes: options.bodyLimitBytes ?? defaults.bodyLimitBytes,
+      pingIntervalMs: options.pingIntervalMs ?? defaults.pingIntervalMs,
+    };
   }
 
   /** The path of the address of the request, with no query. */
@@ -274,13 +405,14 @@ export class TestRelay {
   }
 
   /**
-   * Answers HTTP 503 with the JSON-RPC error of rule 3, and with these other
-   * headers. Resolves when the relay has written the answer, or at once when
-   * it writes none.
+   * Answers with the status and a JSON-RPC error of the relay (plan, rule 3),
+   * with these other headers. Resolves when the relay has written the
+   * answer, or at once when it writes none.
    */
-  private static answerNotConnected(response: ServerResponse, headers: OutgoingHttpHeaders = {}): Promise<void> {
+  private static answerError(response: ServerResponse, status: number, message: string, headers: OutgoingHttpHeaders = {}): Promise<void> {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: TestRelay.errorCode, message } });
     return new Promise((resolve) => {
-      if (!TestRelay.answer(response, 503, { "content-type": "application/json", ...headers }, TestRelay.notConnected, resolve)) resolve();
+      if (!TestRelay.answer(response, status, { "content-type": "application/json", ...headers }, body, resolve)) resolve();
     });
   }
 

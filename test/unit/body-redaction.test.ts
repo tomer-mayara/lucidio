@@ -1,17 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Redaction } from "../../src/lucidio-app/traffic-record/redaction.ts";
+import { KeyedPlaceholderNames } from "../../src/shared/keyed-placeholder-names.ts";
 import { BodyRedaction } from "../../src/test-relay/call-record/body-redaction.ts";
+import { RecordingPlaceholderNames } from "../fixtures/recording-placeholder-names.ts";
 
 // The data rules of the call record for each body (plan of Phase 0 task 6, rule 8). All values here are fake.
 
 const session = "11111111-2222-4333-8444-555555555555";
 const location = { city: "Lisbon", region: "Lisbon", country: "PT", timezone: "Europe/Lisbon", latitude: 38.7223, longitude: -9.1393 };
 const removedLocation = { city: "<removed>", region: "<removed>", country: "<removed>", timezone: "<removed>", latitude: "<removed>", longitude: "<removed>" };
+/** A plainly fake placeholder key: 64 hex digits. */
+const fakeKey = "0123456789abcdef".repeat(4);
 
 /** The data rules with a new redaction, as at the start of the laptop part. */
 function newRules(): BodyRedaction {
   return new BodyRedaction(new Redaction());
+}
+
+/** The data rules at a start of the laptop part with the placeholder key `key` (plan, rule 10): one port for both. */
+function keyedRules(key: string): BodyRedaction {
+  const names = KeyedPlaceholderNames.fromSetting(key);
+  return new BodyRedaction(new Redaction(names), names);
 }
 
 /** The body of a `tools/call`, with these `_meta` fields. */
@@ -75,6 +85,30 @@ test("an ID in which the redaction finds nothing gets <meta-id-N>: the same for 
 
   assert.equal(first, toolCall({ "openai/subject": "<meta-id-1>", "openai/organization": "<meta-id-2>" }));
   assert.equal(later, toolCall({ "openai/organization": "<meta-id-2>", "openai/subject": "<meta-id-3>" }));
+});
+
+test("an ID in which the redaction finds nothing gets the name that the port gives for the kind meta-id, its value and its number", () => {
+  const names = new RecordingPlaceholderNames();
+  const rules = new BodyRedaction(new Redaction(names), names);
+
+  const body = rules.body(toolCall({ "openai/subject": "test-subject-0001", "openai/organization": "test-organization-0001", "openai/session": "test-subject-0001" }));
+
+  assert.equal(body, toolCall({ "openai/subject": "<meta-id-port-1>", "openai/organization": "<meta-id-port-2>", "openai/session": "<meta-id-port-1>" }));
+  assert.deepEqual(names.named, [
+    { kind: "meta-id", value: "test-subject-0001", number: 1 },
+    { kind: "meta-id", value: "test-organization-0001", number: 2 },
+    { kind: "meta-id", value: "test-subject-0001", number: 1 },
+  ]);
+});
+
+test("with keyed names, each ID gets the same keyed placeholder at each start of the laptop part with the same key, also after other IDs", () => {
+  const first = keyedRules(fakeKey);
+  first.body(toolCall({ "openai/subject": "test-subject-0002", "openai/session": "22222222-3333-4444-8555-666666666666" }));
+
+  const body = first.body(toolCall({ "openai/subject": "test-subject-0001", "openai/session": session }));
+
+  assert.equal(keyedRules(fakeKey).body(toolCall({ "openai/subject": "test-subject-0001", "openai/session": session })), body);
+  assert.match(body, /"openai\/subject":"<meta-id-k[0-9a-f]{12}>","openai\/session":"<uuid-k[0-9a-f]{12}>"/);
 });
 
 test("an ID at another depth of the body gets a placeholder, and an ID that is empty or that is not a string stays", () => {
