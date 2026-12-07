@@ -48,6 +48,11 @@ export class WebSocketConnection {
    * once, when its TCP connection has closed, for each cause. Gives
    * undefined, and refuses the request, when it is not a WebSocket request of
    * version 13.
+   *
+   * The connection reads `head`, and the data that comes after it, only after
+   * `accept()` returns. Thus the caller can keep the connection before
+   * `onText` gets the first message. This is also true when the client sent
+   * that message in the same TCP write as the upgrade request.
    */
   static accept(
     request: IncomingMessage,
@@ -66,10 +71,15 @@ export class WebSocketConnection {
     const accept = createHash("sha1").update(`${key}${WebSocketConnection.keyGuid}`).digest("base64");
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n\r\n`);
     const connection = new WebSocketConnection(socket, onText);
-    socket.on("data", (data: Buffer) => connection.receive(data));
     // A socket emits "close" once.
     if (onClose !== undefined) socket.on("close", () => onClose(connection));
-    connection.receive(head);
+    // The socket holds the next data until the connection reads `head`. Thus the data stays in the correct sequence.
+    socket.pause();
+    queueMicrotask(() => {
+      connection.receive(head);
+      socket.on("data", (data: Buffer) => connection.receive(data));
+      socket.resume();
+    });
     return connection;
   }
 
@@ -125,7 +135,8 @@ export class WebSocketConnection {
     const mask = bytes.subarray(start, start + maskLength);
     const payload = Buffer.from(bytes.subarray(start + maskLength, end));
     if (maskLength > 0) for (let index = 0; index < payload.length; index += 1) payload[index] ^= mask[index % 4];
-    this.received = bytes.subarray(end);
+    // An empty subarray keeps all of `bytes` in memory, also the body of the last message.
+    this.received = end === bytes.length ? Buffer.alloc(0) : bytes.subarray(end);
     return { final: (first & WebSocketConnection.finalBit) !== 0, opcode: first & 0x0f, payload };
   }
 

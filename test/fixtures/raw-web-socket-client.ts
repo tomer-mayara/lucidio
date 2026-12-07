@@ -1,0 +1,146 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { connect, type Socket } from "node:net";
+import { Poll } from "./poll.ts";
+
+/** How a raw WebSocket client opens its connection. */
+export interface RawClientOptions {
+  /** The text messages that go in the same TCP write as the upgrade request. */
+  readonly firstTexts?: readonly string[];
+  /** True: the client keeps its side of the TCP connection open when the server closes its side. Thus the client can continue to send. */
+  readonly allowHalfOpen?: boolean;
+}
+
+/**
+ * A WebSocket client for tests on a TCP socket, after RFC 6455, with no
+ * package. The WebSocket of the runtime cannot do two things that this
+ * client does. This client sends text messages in the same TCP write as the
+ * upgrade request. It can also send after the close frame of the server.
+ *
+ * The client masks each frame that it sends. It reads only frames from the
+ * server with a payload of 125 bytes or less, and each message in one frame.
+ */
+export class RawWebSocketClient {
+  /** The largest payload length that the second byte of a frame header can give (RFC 6455, section 5.2). */
+  private static readonly maxShortLength = 125;
+  /** The first byte of a text message in one frame: the bit of the last frame, and the opcode 1. */
+  private static readonly textStart = 0x81;
+  /** The frame types that the client reads. */
+  private static readonly opcode = { text: 0x1, close: 0x8 } as const;
+  /** The bit of the second byte that marks a masked frame. */
+  private static readonly maskBit = 0x80;
+
+  /** The text of each text message from the server, in their order. */
+  readonly texts: string[] = [];
+  /** Resolves when the server has closed its side of the TCP connection. */
+  readonly ended: Promise<void>;
+  /** The HTTP status of the response to the upgrade request. Undefined until the whole header has come. */
+  private status: number | undefined;
+  /** The status code of the close frame from the server. Undefined until that frame comes. */
+  private code: number | undefined;
+  /** The bytes from the server that the client has not read yet. */
+  private received = Buffer.alloc(0);
+
+  private constructor(private readonly socket: Socket) {
+    socket.on("data", (data: Buffer) => this.receive(data));
+    // A write after the server destroyed its socket gives an error, for example a reset. Then the connection closes.
+    socket.on("error", () => socket.destroy());
+    this.ended = new Promise((resolve) => socket.once("end", () => resolve()));
+  }
+
+  /**
+   * Opens a WebSocket to the host, the port and the path of the address.
+   * Sends the first texts in the same TCP write as the upgrade request.
+   * Resolves after the response 101 of the server. Rejects after another
+   * response.
+   */
+  static async open(address: URL, { firstTexts = [], allowHalfOpen = false }: RawClientOptions = {}): Promise<RawWebSocketClient> {
+    const socket = connect({ host: address.hostname, port: Number(address.port), allowHalfOpen });
+    const client = new RawWebSocketClient(socket);
+    await once(socket, "connect");
+    socket.write(Buffer.concat([RawWebSocketClient.upgradeRequest(address), ...firstTexts.map((text) => RawWebSocketClient.textFrame(text))]));
+    const status = await Poll.until(`response to the upgrade request to ${address.href}`, () => client.status);
+    if (status !== 101) {
+      socket.destroy();
+      throw new Error(`The server answered the upgrade request with HTTP ${status}.`);
+    }
+    return client;
+  }
+
+  /** True until the TCP connection closes, also after a reset. */
+  get connected(): boolean {
+    return !this.socket.destroyed;
+  }
+
+  /** The status code of the close frame from the server. Waits for the frame. */
+  closeCode(): Promise<number> {
+    return Poll.until("close frame from the server", () => this.code);
+  }
+
+  /** The text of the text message with this index, from 0. Waits for the message. */
+  text(index: number): Promise<string> {
+    return Poll.until(`text message ${index + 1} from the server`, () => this.texts[index]);
+  }
+
+  /** Sends a text message as one masked frame. Does nothing after the TCP connection closed. */
+  sendText(text: string): void {
+    if (this.connected) this.socket.write(RawWebSocketClient.textFrame(text));
+  }
+
+  /** Closes the TCP connection at once. */
+  destroy(): void {
+    this.socket.destroy();
+  }
+
+  private receive(data: Buffer): void {
+    this.received = Buffer.concat([this.received, data]);
+    if (this.status === undefined) this.readStatus();
+    if (this.status !== undefined) this.readFrames();
+  }
+
+  /** Reads the status of the response to the upgrade request, when the whole header has come. */
+  private readStatus(): void {
+    const headerEnd = this.received.indexOf("\r\n\r\n");
+    if (headerEnd < 0) return;
+    // The status line starts with "HTTP/1.1 " and the status, for example "HTTP/1.1 101 Switching Protocols".
+    this.status = Number(this.received.toString("latin1", 9, 12));
+    this.received = this.received.subarray(headerEnd + 4);
+  }
+
+  /** Reads each complete frame from the server. The frames of the server have no mask. */
+  private readFrames(): void {
+    while (this.received.length >= 2) {
+      const [first = 0, second = 0] = this.received;
+      const length = second & 0x7f;
+      if (length > RawWebSocketClient.maxShortLength) throw new Error("The raw WebSocket client reads only payloads of 125 bytes or less.");
+      if (this.received.length < 2 + length) return;
+      const payload = this.received.subarray(2, 2 + length);
+      this.received = this.received.subarray(2 + length);
+      const opcode = first & 0x0f;
+      if (opcode === RawWebSocketClient.opcode.text) this.texts.push(payload.toString("utf8"));
+      else if (opcode === RawWebSocketClient.opcode.close && payload.length >= 2) this.code = payload.readUInt16BE(0);
+    }
+  }
+
+  /** The upgrade request to the path of the address (RFC 6455, section 4.1). */
+  private static upgradeRequest(address: URL): Buffer {
+    const lines = [
+      `GET ${address.pathname}${address.search} HTTP/1.1`,
+      `host: ${address.host}`,
+      "upgrade: websocket",
+      "connection: Upgrade",
+      `sec-websocket-key: ${randomBytes(16).toString("base64")}`,
+      "sec-websocket-version: 13",
+    ];
+    return Buffer.from(`${lines.join("\r\n")}\r\n\r\n`, "latin1");
+  }
+
+  /** A text message in one masked frame (RFC 6455, sections 5.2 and 5.3). */
+  private static textFrame(text: string): Buffer {
+    const payload = Buffer.from(text, "utf8");
+    if (payload.length > RawWebSocketClient.maxShortLength) throw new Error("The raw WebSocket client sends only payloads of 125 bytes or less.");
+    const mask = randomBytes(4);
+    const masked = Uint8Array.from(payload, (byte, index) => byte ^ (mask[index % 4] ?? 0));
+    return Buffer.concat([Buffer.from([RawWebSocketClient.textStart, RawWebSocketClient.maskBit | payload.length]), mask, masked]);
+  }
+}

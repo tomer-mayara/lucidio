@@ -5,16 +5,25 @@ import type { Duplex } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { WebSocketConnection } from "../../src/shared/web-socket-connection.ts";
 import { Poll } from "../fixtures/poll.ts";
+import { RawWebSocketClient } from "../fixtures/raw-web-socket-client.ts";
 import { LocalServer } from "../fixtures/test-site/local-server.ts";
 import { WebSocketClient } from "../fixtures/web-socket-client.ts";
 
+/** A text message from a client, as the server got it. */
+interface ReceivedText {
+  readonly from: WebSocketConnection;
+  readonly text: string;
+  /** True when `accept()` had given the connection to the server before the message came. */
+  readonly afterAccept: boolean;
+}
+
 /**
  * A local HTTP server that accepts each WebSocket with `WebSocketConnection`.
- * It keeps each connection and the text of each message from the clients.
+ * It keeps each connection and each message from the clients.
  */
 class SocketServer {
-  /** The text of each text message from a client, in their order. */
-  readonly texts: string[] = [];
+  /** Each text message from a client, in their order. */
+  readonly received: ReceivedText[] = [];
   /** Each connection that the server accepted, in their order. */
   readonly connections: WebSocketConnection[] = [];
   /** Each connection that closed, in the order of the close. */
@@ -46,6 +55,11 @@ class SocketServer {
     return new URL(this.url.href.replace("http:", "ws:"));
   }
 
+  /** The text of each text message from a client, in their order. */
+  get texts(): string[] {
+    return this.received.map(({ text }) => text);
+  }
+
   /** The connection with this index, from 0. Waits for the connection. */
   connection(index: number): Promise<WebSocketConnection> {
     return Poll.until(`connection ${index + 1}`, () => this.connections[index]);
@@ -56,10 +70,7 @@ class SocketServer {
       incoming,
       socket,
       head,
-      (from, text) => {
-        assert.equal(from, this.connections.at(-1));
-        this.texts.push(text);
-      },
+      (from, text) => this.received.push({ from, text, afterAccept: this.connections.includes(from) }),
       (closed) => this.closedConnections.push(closed),
     );
     if (connection !== undefined) this.connections.push(connection);
@@ -76,7 +87,21 @@ test("accepts a WebSocket of version 13, and gives the text of each message of t
 
   await Poll.until("two messages", () => (server.texts.length === 2 ? true : undefined));
   assert.deepEqual(server.texts, ["hello", "Zwölf € 😀"]);
-  assert.equal((await server.connection(0)).open, true);
+  const connection = await server.connection(0);
+  assert.ok(server.received.every(({ from, afterAccept }) => from === connection && afterAccept));
+  assert.equal(connection.open, true);
+});
+
+test("reads the first data of a connection only after accept() has returned, also a message in the TCP write of the upgrade request", async (t) => {
+  const server = await SocketServer.start(t);
+  const client = await RawWebSocketClient.open(server.socketUrl, { firstTexts: ["sent with the upgrade request"] });
+  t.after(() => client.destroy());
+
+  const message = await Poll.until("message from the first write", () => server.received[0]);
+
+  assert.equal(message.text, "sent with the upgrade request");
+  assert.equal(message.from, await server.connection(0));
+  assert.equal(message.afterAccept, true, "onText got the message before accept() returned the connection");
 });
 
 test("sends text and binary messages to the client, also messages with a length of 2 and 8 bytes in the frame header", async (t) => {
