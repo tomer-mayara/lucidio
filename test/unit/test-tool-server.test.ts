@@ -108,10 +108,10 @@ function listTools(version: McpVersion): readonly Tool[] {
   return resultOf(newServer().answer(McpRequests.relayed(new McpRequests(version).listTools()))).tools ?? [];
 }
 
-/** `lookup_record`, as `tools/list` gives it to a test client of this version. */
-function lookupRecord(version: McpVersion): Tool {
-  const tool = listTools(version).find(({ name }) => name === "lookup_record");
-  assert.notEqual(tool, undefined, "tools/list has no lookup_record.");
+/** The tool with this name, as `tools/list` gives it to a test client of this version. */
+function toolNamed(version: McpVersion, name: string): Tool {
+  const tool = listTools(version).find((each) => each.name === name);
+  assert.notEqual(tool, undefined, `tools/list has no ${name}.`);
   return tool ?? { name: "", inputSchema: {}, outputSchema: {} };
 }
 
@@ -139,6 +139,116 @@ function assertServerInfo(serverInfo: { readonly name?: unknown; readonly versio
   assert.equal(typeof serverInfo?.name, "string");
   assert.equal(typeof serverInfo?.version, "string");
 }
+
+/** The arguments of a tool call in a test. */
+type Arguments = Readonly<Record<string, unknown>>;
+
+/**
+ * A new test tool server, and a test client of one version that calls its
+ * tools. Each instance has its own test records.
+ */
+class ToolCaller {
+  private readonly server = newServer();
+  private readonly client: McpRequests;
+  /** The validator of the output schema of each tool, by the name of the tool. */
+  private readonly outputs: ReadonlyMap<string, ValidateFunction>;
+
+  constructor(private readonly version: McpVersion) {
+    this.client = new McpRequests(version);
+    this.outputs = new Map(listTools(version).map((tool) => [tool.name, validator(tool.outputSchema)]));
+  }
+
+  /** The result of a `tools/call` of the tool. The reading of the server has the era of the version, and the tool. */
+  call(name: string, args: Arguments): Result {
+    const answer = this.server.answer(McpRequests.relayed(this.client.callTool(name, args)));
+    assert.deepEqual(answer.reading, { era: eraOf(this.version), method: "tools/call", tool: name });
+    return resultOf(answer);
+  }
+
+  /**
+   * The structured content of a `tools/call` that is not an error. It must
+   * match the output schema of the tool, and the one text item must have the
+   * same JSON.
+   */
+  content(name: string, args: Arguments): unknown {
+    const result = this.call(name, args);
+    const output = this.outputs.get(name);
+    assert.ok(output, `tools/list has no ${name}.`);
+    assert.equal(result.isError, false, textOf(result));
+    assert.equal(output(result.structuredContent), true, ajv.errorsText(output.errors));
+    assert.deepEqual(JSON.parse(textOf(result)), result.structuredContent);
+    return result.structuredContent;
+  }
+
+  /** The status of the record, as `lookup_record` gives it. */
+  status(recordId: string): unknown {
+    const content = this.content("lookup_record", { recordId });
+    return typeof content === "object" && content !== null && "status" in content ? content.status : undefined;
+  }
+}
+
+/** What the tests expect of a test tool (plan, rule 6 and decision D4). */
+interface ToolCase {
+  readonly name: string;
+  readonly marks: { readonly readOnlyHint: boolean; readonly destructiveHint: boolean; readonly openWorldHint: boolean };
+  /** Arguments that the input schema accepts, for the record R-1. */
+  readonly input: Arguments;
+  /** Structured content that the output schema accepts. */
+  readonly output: Readonly<Record<string, string>>;
+  /** Arguments that the input schema accepts, but no record has their ID. */
+  readonly unknownRecords: readonly Arguments[];
+  /** Arguments that the input schema refuses. */
+  readonly wrongInputs: readonly Arguments[];
+}
+
+/** The arguments of the tools that need only the ID of a record: `lookup_record` and `archive_record`. */
+const recordIdOnly: Pick<ToolCase, "unknownRecords" | "wrongInputs"> = {
+  unknownRecords: [{ recordId: "R-21" }, { recordId: "R-0" }, { recordId: "r-1" }, { recordId: "" }],
+  wrongInputs: [{}, { recordId: 1 }, { recordId: null }, { recordId: ["R-1"] }, { recordId: "R-1", status: "closed" }, { id: "R-1" }],
+};
+
+/** The test tools, in the order of `tools/list`. */
+const toolCases: readonly ToolCase[] = [
+  {
+    name: "lookup_record",
+    marks: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    input: { recordId: "R-1" },
+    output: { recordId: "R-1", title: "Test record 1", status: "open" },
+    ...recordIdOnly,
+  },
+  {
+    name: "update_record_status",
+    marks: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    input: { recordId: "R-1", status: "closed" },
+    output: { recordId: "R-1", oldStatus: "open", newStatus: "closed" },
+    unknownRecords: [
+      { recordId: "R-21", status: "closed" },
+      { recordId: "R-0", status: "open" },
+      { recordId: "r-1", status: "closed" },
+      { recordId: "", status: "closed" },
+    ],
+    wrongInputs: [
+      {},
+      { recordId: "R-1" },
+      { status: "closed" },
+      { recordId: "R-1", status: "archived" },
+      { recordId: "R-1", status: "Closed" },
+      { recordId: "R-1", status: "" },
+      { recordId: "R-1", status: 1 },
+      { recordId: "R-1", status: null },
+      { recordId: 1, status: "closed" },
+      { recordId: "R-1", status: "closed", title: "Test record 1" },
+    ],
+  },
+  {
+    name: "archive_record",
+    // A write with the mark of a read, on purpose (plan, rule 6).
+    marks: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    input: { recordId: "R-1" },
+    output: { recordId: "R-1", oldStatus: "open", newStatus: "archived" },
+    ...recordIdOnly,
+  },
+];
 
 // The test client.
 
@@ -413,78 +523,112 @@ test("legacy results have no field of 2026-07-28: no resultType, no ttlMs, no ca
 
   const [initialize] = client.start();
 
-  for (const request of [initialize, client.listTools(), client.callTool("lookup_record", { recordId: "R-1" })]) {
+  for (const request of [initialize, client.listTools(), client.callTool("lookup_record", { recordId: "R-1" }), client.callTool("archive_record", { recordId: "R-1" })]) {
     const result = resultOf(server.answer(McpRequests.relayed(request)));
     for (const field of ["resultType", "ttlMs", "cacheScope", "_meta"]) assert.equal(field in result, false, `${clientMessage(request.body).method}: ${field}`);
   }
 });
 
-// The tool lookup_record in each version (plan, rule 6).
+// The test tools in each version (plan, rule 6 and decision D4).
 
 for (const version of versions) {
-  test(`${version}: tools/list gives only lookup_record, with a title, a description, valid input and output schemas, and the marks of plan rule 6`, () => {
+  test(`${version}: tools/list gives lookup_record, update_record_status and archive_record, in this order`, () => {
     assert.deepEqual(
       listTools(version).map(({ name }) => name),
-      ["lookup_record"],
+      toolCases.map(({ name }) => name),
     );
-    const tool = lookupRecord(version);
-    assert.equal(typeof tool.title, "string");
-    assert.equal(typeof tool.description, "string");
-    assert.deepEqual(tool.annotations, { readOnlyHint: true, destructiveHint: false, openWorldHint: false });
-    const input = validator(tool.inputSchema);
-    assert.equal(input({ recordId: "R-1" }), true, ajv.errorsText(input.errors));
-    const output = validator(tool.outputSchema);
-    const record: Readonly<Record<string, string>> = { recordId: "R-1", title: "Test record 1", status: "open" };
-    assert.equal(output(record), true, ajv.errorsText(output.errors));
-    for (const field of Object.keys(record)) {
-      const { [field]: _removed, ...incomplete } = record;
-      assert.equal(output(incomplete), false, `The output schema needs ${field}.`);
-    }
   });
 
-  test(`${version}: tools/call of lookup_record gives each record R-1 to R-20 with the status open, as structured content that matches the output schema, and as the same JSON in one text item`, () => {
-    const server = newServer();
-    const client = new McpRequests(version);
-    const output = validator(lookupRecord(version).outputSchema);
+  for (const { name, marks, input, output: content, unknownRecords, wrongInputs } of toolCases) {
+    test(`${version}: ${name} has a title, a description, valid input and output schemas, and the marks of plan rule 6`, () => {
+      const tool = toolNamed(version, name);
 
-    for (let number = 1; number <= 20; number++) {
-      const answer = server.answer(McpRequests.relayed(client.callTool("lookup_record", { recordId: `R-${number}` })));
-      const result = resultOf(answer);
-
-      assert.deepEqual(result.structuredContent, { recordId: `R-${number}`, title: `Test record ${number}`, status: "open" });
-      assert.equal(output(result.structuredContent), true, ajv.errorsText(output.errors));
-      assert.equal(result.isError, false);
-      assert.deepEqual(JSON.parse(textOf(result)), result.structuredContent);
-      assert.deepEqual(answer.reading, { era: eraOf(version), method: "tools/call", tool: "lookup_record" });
-    }
-  });
-
-  test(`${version}: an unknown record, or an input that the input schema refuses, gives a tool result with isError and a short text, not a JSON-RPC error`, () => {
-    const server = newServer();
-    const client = new McpRequests(version);
-    const input = validator(lookupRecord(version).inputSchema);
-    const unknownRecords = [{ recordId: "R-21" }, { recordId: "R-0" }, { recordId: "r-1" }, { recordId: "" }];
-    const wrongInputs = [{}, { recordId: 1 }, { recordId: null }, { recordId: ["R-1"] }, { recordId: "R-1", status: "closed" }, { id: "R-1" }];
-
-    for (const args of [...unknownRecords, ...wrongInputs]) {
-      const result = resultOf(server.answer(McpRequests.relayed(client.callTool("lookup_record", args))));
-
-      assert.equal(result.isError, true, JSON.stringify(args));
-      assert.equal("structuredContent" in result, false, JSON.stringify(args));
-      const text = textOf(result);
-      assert.ok(text.length > 0 && text.length <= 120, text);
-    }
-    for (const args of unknownRecords) assert.equal(input(args), true, `The input schema accepts ${JSON.stringify(args)}: the record is not known.`);
-    for (const args of wrongInputs) assert.equal(input(args), false, `The input schema refuses ${JSON.stringify(args)}.`);
-  });
-
-  test(`${version}: tools/call with no arguments gives a tool result with isError, because the input schema needs recordId`, () => {
-    const request = changed(new McpRequests(version).callTool("lookup_record", {}), (message) => {
-      const { arguments: _removed, ...params } = message.params ?? {};
-      return { ...message, params };
+      assert.equal(typeof tool.title, "string");
+      assert.equal(typeof tool.description, "string");
+      assert.deepEqual(tool.annotations, marks);
+      const inputSchema = validator(tool.inputSchema);
+      assert.equal(inputSchema(input), true, ajv.errorsText(inputSchema.errors));
+      const output = validator(tool.outputSchema);
+      assert.equal(output(content), true, ajv.errorsText(output.errors));
+      assert.equal(output({ ...content, other: "test" }), false, "The output schema accepts another field.");
+      for (const field of Object.keys(content)) {
+        const { [field]: _removed, ...incomplete } = content;
+        assert.equal(output(incomplete), false, `The output schema needs ${field}.`);
+      }
     });
 
-    assert.equal(resultOf(newServer().answer(request)).isError, true);
+    test(`${version}: ${name} with an unknown record, or with an input that its input schema refuses, gives a tool result with isError and a short text, not a JSON-RPC error, and changes no record`, () => {
+      const tools = new ToolCaller(version);
+      const inputSchema = validator(toolNamed(version, name).inputSchema);
+
+      for (const args of [...unknownRecords, ...wrongInputs]) {
+        const result = tools.call(name, args);
+
+        assert.equal(result.isError, true, JSON.stringify(args));
+        assert.equal("structuredContent" in result, false, JSON.stringify(args));
+        const text = textOf(result);
+        assert.ok(text.length > 0 && text.length <= 120, text);
+      }
+      for (const args of unknownRecords) assert.equal(inputSchema(args), true, `The input schema accepts ${JSON.stringify(args)}: the record is not known.`);
+      for (const args of wrongInputs) assert.equal(inputSchema(args), false, `The input schema refuses ${JSON.stringify(args)}.`);
+      assert.equal(tools.status("R-1"), "open", "A refused call changed the record R-1.");
+    });
+
+    test(`${version}: tools/call of ${name} with no arguments gives a tool result with isError, because the input schema needs recordId`, () => {
+      const request = changed(new McpRequests(version).callTool(name, {}), (message) => {
+        const { arguments: _removed, ...params } = message.params ?? {};
+        return { ...message, params };
+      });
+
+      assert.equal(resultOf(newServer().answer(request)).isError, true);
+    });
+  }
+
+  test(`${version}: tools/call of lookup_record gives each record R-1 to R-20 with the status open, as structured content that matches the output schema, and as the same JSON in one text item`, () => {
+    const tools = new ToolCaller(version);
+
+    for (let number = 1; number <= 20; number++) {
+      assert.deepEqual(tools.content("lookup_record", { recordId: `R-${number}` }), { recordId: `R-${number}`, title: `Test record ${number}`, status: "open" });
+    }
+  });
+
+  test(`${version}: update_record_status sets the status open or closed, and gives the old and the new status; lookup_record then gives the new status, and the other records do not change`, () => {
+    const tools = new ToolCaller(version);
+
+    for (const [newStatus, oldStatus] of [
+      ["closed", "open"],
+      ["open", "closed"],
+      ["closed", "open"],
+    ]) {
+      assert.deepEqual(tools.content("update_record_status", { recordId: "R-2", status: newStatus }), { recordId: "R-2", oldStatus, newStatus });
+      assert.equal(tools.status("R-2"), newStatus);
+    }
+    for (const recordId of ["R-1", "R-3", "R-20"]) assert.equal(tools.status(recordId), "open", `The write changed ${recordId}.`);
+  });
+
+  test(`${version}: archive_record sets the status archived, and gives the old and the new status; update_record_status can then set the record open again`, () => {
+    const tools = new ToolCaller(version);
+
+    assert.deepEqual(tools.content("archive_record", { recordId: "R-4" }), { recordId: "R-4", oldStatus: "open", newStatus: "archived" });
+    assert.equal(tools.status("R-4"), "archived");
+    for (const recordId of ["R-3", "R-5"]) assert.equal(tools.status(recordId), "open", `The write changed ${recordId}.`);
+    assert.deepEqual(tools.content("update_record_status", { recordId: "R-4", status: "open" }), { recordId: "R-4", oldStatus: "archived", newStatus: "open" });
+    assert.equal(tools.status("R-4"), "open");
+  });
+
+  test(`${version}: a write that does not change the status gives a normal result with the same old and new status`, () => {
+    const tools = new ToolCaller(version);
+
+    assert.deepEqual(tools.content("update_record_status", { recordId: "R-6", status: "open" }), { recordId: "R-6", oldStatus: "open", newStatus: "open" });
+    tools.content("archive_record", { recordId: "R-6" });
+    assert.deepEqual(tools.content("archive_record", { recordId: "R-6" }), { recordId: "R-6", oldStatus: "archived", newStatus: "archived" });
+  });
+
+  test(`${version}: the title and the description of archive_record tell that it changes the status: only its mark readOnlyHint is wrong, on purpose`, () => {
+    const { title, description } = toolNamed(version, "archive_record");
+
+    assert.match(String(title), /archive/i);
+    assert.match(String(description), /sets the status of .* to archived/i);
   });
 
   test(`${version}: tools/call of a tool that the server does not have gives the JSON-RPC error -32602 with HTTP 200`, () => {
@@ -547,16 +691,17 @@ test("each modern result has resultType complete and the server info in its _met
   const client = new McpRequests("2026-07-28");
   const list = resultOf(server.answer(McpRequests.relayed(client.listTools())));
   const call = resultOf(server.answer(McpRequests.relayed(client.callTool("lookup_record", { recordId: "R-1" }))));
+  const write = resultOf(server.answer(McpRequests.relayed(client.callTool("update_record_status", { recordId: "R-1", status: "closed" }))));
   const failedCall = resultOf(server.answer(McpRequests.relayed(client.callTool("lookup_record", { recordId: "R-99" }))));
 
-  for (const result of [list, call, failedCall]) {
+  for (const result of [list, call, write, failedCall]) {
     assert.equal(result.resultType, "complete");
     assertServerInfo(result._meta?.["io.modelcontextprotocol/serverInfo"]);
   }
   assert.equal(list.ttlMs, 0);
   assert.equal(list.cacheScope, "public");
   assert.deepEqual(list.tools, listTools("2025-11-25"));
-  for (const result of [call, failedCall]) {
+  for (const result of [call, write, failedCall]) {
     assert.equal("ttlMs" in result, false);
     assert.equal("cacheScope" in result, false);
   }

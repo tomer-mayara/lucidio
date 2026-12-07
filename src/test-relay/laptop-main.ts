@@ -1,3 +1,5 @@
+import { Redaction } from "../lucidio-app/traffic-record/redaction.ts";
+import { BodyRedaction } from "./call-record/body-redaction.ts";
 import { CallRecorder } from "./call-record/call-recorder.ts";
 import { CallRecordFile } from "./laptop/call-record-file.ts";
 import { LaptopPart, SystemClock } from "./laptop/laptop-part.ts";
@@ -46,7 +48,8 @@ function openCallRecord(folder: string): CallRecordFile {
 const settings = readSettings();
 const callRecord = openCallRecord(settings.callRecordFolder);
 console.log(`The laptop part writes the call record to ${callRecord.path}. After you write the result, delete the file.`);
-const laptopPart = new LaptopPart(new TestToolServer(new TestRecords()), new CallRecorder(callRecord), new SystemClock());
+// One redaction for the life of the laptop part: one value gets the same placeholder in each line of the call record (plan, rule 8).
+const laptopPart = new LaptopPart(new TestToolServer(new TestRecords()), new CallRecorder(callRecord, new BodyRedaction(new Redaction())), new SystemClock());
 let stopping = false;
 
 /** Writes the end of the link to the call record, closes the file, and ends the process. */

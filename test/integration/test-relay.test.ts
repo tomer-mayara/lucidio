@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { Redaction } from "../../src/lucidio-app/traffic-record/redaction.ts";
+import { BodyRedaction } from "../../src/test-relay/call-record/body-redaction.ts";
 import type { CallLine, ReplyLine, RequestLine, TimingLine } from "../../src/test-relay/call-record/call-line.ts";
 import { CallRecorder } from "../../src/test-relay/call-record/call-recorder.ts";
 import { LaptopPart, SystemClock } from "../../src/test-relay/laptop/laptop-part.ts";
@@ -15,7 +17,7 @@ import { TestClient, type ClientReply } from "../fixtures/test-relay/test-client
 
 // The relay, the link, the test tool server and the call recorder, wired
 // together in one process, with the test client (plan of Phase 0 task 6,
-// rules 1, 2, 6 and 7). All values here are fake.
+// rules 1, 2, 6, 7 and 8). All values here are fake.
 
 const linkKey = LinkKey.from("test-link-key-for-the-integration-0123");
 const bearerToken = "test-bearer-token-of-the-integration";
@@ -36,7 +38,7 @@ async function wireParts(t: TestContext): Promise<WiredParts> {
   const relay = await TestRelay.start({ host: "127.0.0.1", port: 0, linkKey });
   t.after(() => relay.close());
   const sink = new RecordingCallSink();
-  const laptopPart = new LaptopPart(new TestToolServer(new TestRecords()), new CallRecorder(sink), new SystemClock());
+  const laptopPart = new LaptopPart(new TestToolServer(new TestRecords()), new CallRecorder(sink, new BodyRedaction(new Redaction())), new SystemClock());
   const linkUrl = new URL("ws://127.0.0.1/link");
   linkUrl.port = relay.address.port;
   const link = RelayLink.open(linkUrl, linkKey, laptopPart);
@@ -103,7 +105,8 @@ for (const version of ["2025-11-25", "2026-07-28"] satisfies McpVersion[]) {
       const requestLine: RequestLine = lineFor(lines, "request", id);
       const replyLine: ReplyLine = lineFor(lines, "reply", id);
       const timing: TimingLine = lineFor(lines, "timing", id);
-      assert.deepEqual([requestLine.httpMethod, requestLine.path, requestLine.body], [request.httpMethod, request.path, request.body]);
+      assert.deepEqual([requestLine.httpMethod, requestLine.path], [request.httpMethod, request.path]);
+      assert.deepEqual(McpRequests.comparable(requestLine.body), McpRequests.comparable(request.body), `The request line ${id} does not have the body of the request`);
       assert.equal(requestLine.era, version === "2025-11-25" ? "legacy" : "modern");
       assert.equal(requestLine.method, methodOf(request.body));
       assert.equal(requestLine.tool, requestLine.method === "tools/call" ? "lookup_record" : undefined);
@@ -114,8 +117,20 @@ for (const version of ["2025-11-25", "2026-07-28"] satisfies McpVersion[]) {
       assert.ok(timing.addedMs > 0, `The relay and the link added no time to the request ${id}`);
       assert.ok(Math.abs(timing.relayMs - timing.toolMs - timing.addedMs) <= 0.0015, `addedMs of the request ${id} is not relayMs minus toolMs`);
     }
+    // The relay sends no header value, and the data rules remove the location and the IDs of the _meta fields (plan, rule 8).
     const record = JSON.stringify(lines);
-    for (const value of [bearerToken, "text/event-stream"]) assert.ok(!record.includes(value), `The call record has the header value ${value}`);
+    const { city, latitude, longitude } = McpRequests.userLocation;
+    const privateValues = {
+      "the bearer token": bearerToken,
+      "the value of the header Accept": "text/event-stream",
+      "the city of the location": city,
+      "the latitude of the location": String(latitude),
+      "the longitude of the location": String(longitude),
+      "the subject ID": McpRequests.subject,
+      "the session ID": McpRequests.session,
+      "the organization ID": McpRequests.organization,
+    };
+    for (const [what, value] of Object.entries(privateValues)) assert.ok(!record.includes(value), `The call record has ${what}`);
   });
 }
 

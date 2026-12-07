@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { After, Given, Then, When, type World } from "@cucumber/cucumber";
 import type { CallRecordLine } from "../fixtures/test-relay/call-record-folder.ts";
 import { McpRequests, type McpVersion } from "../fixtures/test-relay/mcp-requests.ts";
@@ -13,9 +14,13 @@ import { TestRelayRun } from "../fixtures/test-relay/test-relay-run.ts";
 interface TestRelayWorld extends World {
   /** The relay and the laptop part, when a step started them. The scenario stops them at its end. */
   relayRun?: TestRelayRun;
-  /** The requests of the test client, in the MCP version of the scenario. */
+  /** The MCP version of the test client, when a step set it. */
+  mcpVersion?: McpVersion;
+  /** The test bearer token of the test client, when a step made one. It is new for each scenario, and no step writes it. */
+  bearerToken?: string;
+  /** The requests of the test client, after it sent the start requests of its MCP version. */
   mcpRequests?: McpRequests;
-  /** The `tools/call` that the test client sent, and its reply. */
+  /** The last `tools/call` that the test client sent, and its reply. */
   toolCall?: ClientExchange;
 }
 
@@ -34,16 +39,108 @@ function toolCallOf(world: TestRelayWorld): ClientExchange {
   return world.toolCall;
 }
 
+/** The test bearer token of the test client, which a step before must make. */
+function bearerTokenOf(world: TestRelayWorld): string {
+  assert.ok(world.bearerToken, "The test client has no bearer token");
+  return world.bearerToken;
+}
+
 /** A JSON object in a body. Fails when the value is not one. */
 function jsonObject(value: unknown, what: string): Readonly<Record<string, unknown>> {
   assert.ok(typeof value === "object" && value !== null && !Array.isArray(value), `${what} is not a JSON object`);
   return Object.fromEntries(Object.entries(value));
 }
 
+/** A body as text. Fails when the value is not a text. */
+function bodyText(body: unknown, what: string): string {
+  assert.equal(typeof body, "string", `${what} has no body`);
+  return String(body);
+}
+
+/** The JSON-RPC message in a body. */
+function messageOf(body: unknown, what: string): Readonly<Record<string, unknown>> {
+  return jsonObject(JSON.parse(bodyText(body, what)), `The body of ${what}`);
+}
+
 /** The `params` of the JSON-RPC message in a body. */
 function paramsOf(body: unknown, what: string): Readonly<Record<string, unknown>> {
-  assert.equal(typeof body, "string", `${what} has no body`);
-  return jsonObject(jsonObject(JSON.parse(String(body)), `The body of ${what}`).params, `The params of ${what}`);
+  return jsonObject(messageOf(body, what).params, `The params of ${what}`);
+}
+
+/**
+ * A value that no file of the call record and no console line may have
+ * (plan of Phase 0 task 6, rule 8). `what` names the value for the message
+ * of a failed step. No message shows the value.
+ */
+interface PrivateValue {
+  readonly what: string;
+  /** True when the text has the value. */
+  readonly isIn: (text: string) => boolean;
+}
+
+/** The private value `value`, with the name `what`. */
+function privateValue(what: string, value: string): PrivateValue {
+  return { what, isIn: (text) => text.includes(value) };
+}
+
+/** The link key of the run, as a private value. Only the run knows the key. */
+function linkKeyOf(run: TestRelayRun): PrivateValue {
+  return { what: "the link key", isIn: (text) => run.hasLinkKey(text) };
+}
+
+/**
+ * Each header value that the test client sent, as a private value, except a
+ * value that the body of the same request also has, for example the protocol
+ * version, the method and the tool name. The relay sends no header value to
+ * the laptop part (plan, rule 1).
+ */
+function headerValuesOf(run: TestRelayRun): PrivateValue[] {
+  return run.client.exchanges.flatMap(({ request }) =>
+    Object.entries(request.headers)
+      .filter(([, value]) => !request.body.includes(value))
+      .map(([name, value]) => privateValue(`the value of the header ${name}`, value)),
+  );
+}
+
+/** Fails when a text has one of the private values. The message names the value, and does not show it. */
+function assertNoPrivateValue(texts: readonly string[], where: string, values: readonly PrivateValue[]): void {
+  for (const { what, isIn } of values) assert.ok(!texts.some(isIn), `${where} has ${what}`);
+}
+
+/**
+ * The requests of the test client. Before its first request, the test client
+ * sends the start requests of its MCP version, as an AI product does. A
+ * scenario with no step for the version uses 2026-07-28. When a step made a
+ * test bearer token, each request has it.
+ */
+async function startedRequests(world: TestRelayWorld): Promise<McpRequests> {
+  if (world.mcpRequests !== undefined) return world.mcpRequests;
+  const requests = new McpRequests(world.mcpVersion ?? "2026-07-28", { bearerToken: world.bearerToken });
+  await runOf(world).client.sendAll(requests.start());
+  world.mcpRequests = requests;
+  return requests;
+}
+
+/** Sends a `tools/call` of the test client, and keeps it as the tool call of the scenario. Resolves with the call and its reply. */
+async function callTool(world: TestRelayWorld, tool: string, args: Readonly<Record<string, unknown>>): Promise<ClientExchange> {
+  const request = (await startedRequests(world)).callTool(tool, args);
+  world.toolCall = { request, reply: await runOf(world).client.send(request) };
+  return world.toolCall;
+}
+
+/** The structured content of the result of a tool call. Fails when the call did not give a result, or gave an error. */
+function structuredContentOf({ reply }: ClientExchange): Readonly<Record<string, unknown>> {
+  assert.equal(reply.status, 200, `The tool call got HTTP ${reply.status}: ${reply.body}`);
+  const result = jsonObject(jsonObject(JSON.parse(reply.body), "The reply of the tool call").result, "The result of the tool call");
+  assert.notEqual(result.isError, true, `The tool call gave an error: ${reply.body}`);
+  return jsonObject(result.structuredContent, "The structured content of the result");
+}
+
+/** Fails when the tool call did not give the record with this status. */
+function assertRecord(toolCall: ClientExchange, recordId: string, status: string): void {
+  const record = structuredContentOf(toolCall);
+  assert.equal(record.recordId, recordId);
+  assert.equal(record.status, status);
 }
 
 /**
@@ -58,49 +155,90 @@ function waitForTimings(run: TestRelayRun): Promise<readonly CallRecordLine[]> {
   );
 }
 
-/** The request line of the tool call of the test client: the request line with its body. */
+/**
+ * The request line of the last tool call of the test client: the last request
+ * line of a `tools/call`. The body in the line has placeholders (plan,
+ * rule 8), thus the step finds the line by its method, and checks its
+ * JSON-RPC ID.
+ */
 async function toolCallLine(world: TestRelayWorld): Promise<CallRecordLine> {
   const { request } = toolCallOf(world);
   const lines = await waitForTimings(runOf(world));
-  const line = lines.find((found) => found.kind === "request" && found.body === request.body);
-  assert.ok(line, "The call record has no request line of the tool call");
+  const line = lines.findLast((found) => found.kind === "request" && found.method === "tools/call");
+  assert.ok(line, "The call record has no request line of a tool call");
+  assert.equal(messageOf(line.body, "the request line").id, messageOf(request.body, "the tool call").id, "The last tool call in the call record is not that of the test client");
   return line;
 }
 
+/** Starts the relay, and links a laptop part to it. The run makes a new test link key. */
+async function startLinkedRun(world: TestRelayWorld): Promise<void> {
+  world.relayRun = await TestRelayRun.start();
+  await world.relayRun.linkLaptop();
+}
+
 Given("the test relay runs, and the laptop part is linked to it", async function (this: TestRelayWorld) {
-  this.relayRun = await TestRelayRun.start();
-  await this.relayRun.linkLaptop();
+  await startLinkedRun(this);
+});
+
+Given("the test relay runs, and the laptop part is linked to it with a test link key", async function (this: TestRelayWorld) {
+  await startLinkedRun(this);
 });
 
 Given("the test client uses the MCP version {word}", function (this: TestRelayWorld, version: string) {
   const versions: readonly McpVersion[] = ["2025-11-25", "2026-07-28"];
   const known = versions.find((each) => each === version);
   assert.ok(known, `The test client has no MCP version ${version}`);
-  this.mcpRequests = new McpRequests(known);
+  this.mcpVersion = known;
 });
 
 When(
   "the test client lists the tools and calls {string} for the record {string}",
   async function (this: TestRelayWorld, tool: string, recordId: string) {
-    const requests = this.mcpRequests;
-    assert.ok(requests, "No step set the MCP version of the test client");
-    const { client } = runOf(this);
-    await client.sendAll(requests.start());
-    await client.send(requests.listTools());
-    const request = requests.callTool(tool, { recordId });
-    this.toolCall = { request, reply: await client.send(request) };
+    const requests = await startedRequests(this);
+    await runOf(this).client.send(requests.listTools());
+    await callTool(this, tool, { recordId });
+  },
+);
+
+When(
+  "the test client calls {string} for the record {string} with the status {string}",
+  async function (this: TestRelayWorld, tool: string, recordId: string, status: string) {
+    await callTool(this, tool, { recordId, status });
+  },
+);
+
+When(
+  "the test client calls {string} with a test bearer token, the location {string} and a conversation ID",
+  async function (this: TestRelayWorld, tool: string, city: string) {
+    // Each tool call of the test client has the fixed location and conversation ID of McpRequests (plan, fact F9).
+    assert.equal(city, McpRequests.userLocation.city, "The test client sends the location of another city");
+    assert.equal(this.mcpRequests, undefined, "The test client sent a request before the step made the bearer token");
+    this.bearerToken = `test-bearer-token-${randomBytes(16).toString("hex")}`;
+    await callTool(this, tool, { recordId: "R-1" });
   },
 );
 
 Then("the test client gets the record {string} with the status {string}", function (this: TestRelayWorld, recordId: string, status: string) {
-  const { reply } = toolCallOf(this);
-  assert.equal(reply.status, 200, `The tool call got HTTP ${reply.status}: ${reply.body}`);
-  const result = jsonObject(jsonObject(JSON.parse(reply.body), "The reply of the tool call").result, "The result of the tool call");
-  assert.notEqual(result.isError, true, `The tool call gave an error: ${reply.body}`);
-  const record = jsonObject(result.structuredContent, "The structured content of the result");
-  assert.equal(record.recordId, recordId);
-  assert.equal(record.status, status);
+  assertRecord(toolCallOf(this), recordId, status);
 });
+
+Then("the test client gets the old status {string} and the new status {string}", function (this: TestRelayWorld, oldStatus: string, newStatus: string) {
+  const toolCall = toolCallOf(this);
+  const { recordId } = jsonObject(paramsOf(toolCall.request.body, "the tool call of the test client").arguments, "The arguments of the tool call");
+  assert.deepEqual(structuredContentOf(toolCall), { recordId, oldStatus, newStatus });
+});
+
+Then("a call of {string} for the record {string} gives the status {string}", async function (this: TestRelayWorld, tool: string, recordId: string, status: string) {
+  assertRecord(await callTool(this, tool, { recordId }), recordId, status);
+});
+
+Then(
+  "after a restart of the laptop part, {string} for the record {string} gives the status {string}",
+  async function (this: TestRelayWorld, tool: string, recordId: string, status: string) {
+    await runOf(this).restartLaptop();
+    assertRecord(await callTool(this, tool, { recordId }), recordId, status);
+  },
+);
 
 Then(
   "the call record has a request line, a reply line and a timing line for each request of the test client",
@@ -110,8 +248,8 @@ Then(
     const requests = lines.filter((line) => line.kind === "request");
     const { exchanges } = run.client;
     assert.deepEqual(
-      requests.map((line) => line.body),
-      exchanges.map(({ request }) => request.body),
+      requests.map((line) => McpRequests.comparable(bodyText(line.body, "A request line"))),
+      exchanges.map(({ request }) => McpRequests.comparable(request.body)),
       "The request lines do not have the bodies of the requests of the test client, in their order",
     );
     const ids = requests.map((line) => line.id);
@@ -155,6 +293,58 @@ Then("the timing line of the call has the time that the relay added", async func
   for (const duration of [relayMs, toolMs, addedMs]) assert.ok(typeof duration === "number" && duration >= 0, `The duration ${String(duration)} is not a time`);
   // The rounding of each duration to 0.001 ms can change the difference by 0.001 ms.
   assert.ok(Math.abs(Number(relayMs) - Number(toolMs) - Number(addedMs)) <= 0.0015, "addedMs is not relayMs minus toolMs");
+});
+
+Then(
+  "no file of the call record has the bearer token, the link key, a header value, {string} or the conversation ID",
+  async function (this: TestRelayWorld, city: string) {
+    const run = runOf(this);
+    await waitForTimings(run);
+    const files = await run.callRecord.texts();
+    assert.ok(files.length > 0, "The folder of the call record has no file");
+    assertNoPrivateValue(files, "A file of the call record", [
+      privateValue("the bearer token", bearerTokenOf(this)),
+      linkKeyOf(run),
+      ...headerValuesOf(run),
+      privateValue(`the location "${city}"`, city),
+      privateValue("the conversation ID", McpRequests.session),
+    ]);
+  },
+);
+
+Then(
+  "the request line has the header names, the names of the location fields and a placeholder for the conversation ID",
+  async function (this: TestRelayWorld) {
+    const line = await toolCallLine(this);
+    const { headerNames } = line;
+    assert.ok(Array.isArray(headerNames), "The request line has no header names");
+    for (const name of McpRequests.relayed(toolCallOf(this).request).headerNames) assert.ok(headerNames.includes(name), `The request line has no header name ${name}`);
+    const meta = jsonObject(paramsOf(line.body, "the request line of the tool call")._meta, "The _meta of the request line");
+    assert.deepEqual(
+      meta["openai/userLocation"],
+      Object.fromEntries(Object.keys(McpRequests.userLocation).map((name) => [name, "<removed>"])),
+      "The location in the request line does not have only the names of its fields",
+    );
+    assert.match(String(meta["openai/session"]), /^<uuid-\w+>$/, "The request line has no placeholder for the conversation ID");
+  },
+);
+
+Then("the console of the relay has no arguments, no result and no ID", async function (this: TestRelayWorld) {
+  const run = runOf(this);
+  await waitForTimings(run);
+  const toolCall = toolCallOf(this);
+  const args = jsonObject(paramsOf(toolCall.request.body, "the tool call of the test client").arguments, "The arguments of the tool call");
+  const { title } = structuredContentOf(toolCall);
+  assert.equal(typeof title, "string", "The result of the tool call has no title");
+  assertNoPrivateValue(run.relayConsole, "The console of the relay", [
+    ...Object.values(args).map((value) => privateValue("an argument of the tool call", String(value))),
+    privateValue("the title of the record", String(title)),
+    privateValue("the conversation ID", McpRequests.session),
+    privateValue("the subject ID", McpRequests.subject),
+    privateValue("the organization ID", McpRequests.organization),
+    privateValue("the bearer token", bearerTokenOf(this)),
+    linkKeyOf(run),
+  ]);
 });
 
 After(async function (this: TestRelayWorld) {

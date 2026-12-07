@@ -1,5 +1,6 @@
 import { LinkMessages, type RequestMessage, type TimingMessage } from "../link/link-messages.ts";
 import type { McpReading } from "../tool-server/mcp-exchange.ts";
+import type { BodyRedaction } from "./body-redaction.ts";
 import type { CallSink, LinkEvent } from "./call-line.ts";
 
 /**
@@ -36,26 +37,35 @@ export interface AnsweredCall {
  * need not agree, and a change of the clock of the day does not change a
  * duration.
  *
- * The bodies go to the record as the relay sent them.
+ * Each request body and each reply body goes to the record after the data
+ * rules of rule 8: see `BodyRedaction`. One `BodyRedaction` serves all lines,
+ * so a value gets the same placeholder in each line of the record.
  */
 export class CallRecorder {
   /** The time of the tool in ms, for each call that has no timing line yet. */
   private readonly toolTimes = new Map<number, number>();
 
-  constructor(private readonly sink: CallSink) {}
+  constructor(
+    private readonly sink: CallSink,
+    private readonly bodies: BodyRedaction,
+  ) {}
 
   /** Writes a link line. */
   link(event: LinkEvent, time: Date): void {
     this.sink.write({ kind: "link", time: time.toISOString(), event });
   }
 
-  /** Writes the request line and the reply line of a call, and keeps the time of the tool until the timing comes. */
+  /**
+   * Writes the request line and the reply line of a call, with the bodies
+   * after the data rules, and keeps the time of the tool until the timing
+   * comes.
+   */
   call({ request, reading, reply, laptopIn, laptopOut }: AnsweredCall): void {
     const { id, httpMethod, path, headerNames, body } = request;
     const { era, method, tool } = reading;
     const names = { ...(method === undefined ? {} : { method }), ...(tool === undefined ? {} : { tool }) };
-    this.sink.write({ kind: "request", id, laptopIn: laptopIn.time.toISOString(), httpMethod, path, headerNames, era, ...names, body });
-    this.sink.write({ kind: "reply", id, laptopOut: laptopOut.time.toISOString(), status: reply.status, body: reply.body });
+    this.sink.write({ kind: "request", id, laptopIn: laptopIn.time.toISOString(), httpMethod, path, headerNames, era, ...names, body: this.bodies.body(body) });
+    this.sink.write({ kind: "reply", id, laptopOut: laptopOut.time.toISOString(), status: reply.status, body: this.bodies.body(reply.body) });
     this.toolTimes.set(id, LinkMessages.duration(laptopOut.clock - laptopIn.clock));
   }
 
