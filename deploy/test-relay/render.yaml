@@ -1,0 +1,30 @@
+# The test relay of Phase 0 task 6 on Render (plan of Phase 0 task 6, "Item 6:
+# the relay on Render"). This file is a Render Blueprint. It is not at the
+# default path: give deploy/test-relay/render.yaml as the Blueprint path.
+#
+# The build context is the root of the repository, and .dockerignore gives
+# the files that the build can use.
+#
+# The owner types TEST_RELAY_LINK_KEY in the Render dashboard when the
+# Blueprint is made (sync: false). It is never in a file of the repository.
+# Agents never read the environment variables of this service, because a
+# Render API key can read their values.
+
+services:
+  - type: web
+    name: lucidio-test-relay
+    runtime: docker
+    # Free: no payment method. Without this line, the plan costs money.
+    plan: free
+    region: virginia
+    dockerfilePath: ./deploy/test-relay/Dockerfile
+    dockerContext: .
+    # Deploy by hand only: a deploy closes the link to the laptop part.
+    autoDeployTrigger: "off"
+    # No health check path. With no laptop part, the relay answers each path
+    # with 503 (rule 3). Render then checks only that the port is open.
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: TEST_RELAY_LINK_KEY
+        sync: false

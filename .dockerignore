@@ -1,0 +1,12 @@
+# The only Docker build of this repository is the test relay of Phase 0 task 6
+# (deploy/test-relay/Dockerfile). It can use only these files. Thus no call
+# record, traffic file, .env file, node_modules/ or .git/ goes to a builder.
+*
+!package.json
+!bun.lock
+!bunfig.toml
+!.swcrc
+!src/shared/
+!src/test-relay/relay-main.ts
+!src/test-relay/relay/
+!src/test-relay/link/

@@ -63,11 +63,18 @@
       "to": { "pathNot": "^(src/test-relay/($1|link)/|src/test-relay/tool-server/mcp-exchange[.]ts$|src/lucidio-app/traffic-record/redaction[.]ts$)" }
     },
     {
-      "name": "shared-uses-no-project-folder",
-      "comment": "Each component can use the files in src/shared/. Thus these files import no other folder of the project.",
+      "name": "test-relay-relay-uses-only-the-link-and-shared",
+      "comment": "The image of the relay has only relay-main.ts, relay/, link/ and src/shared/ (plan of Phase 0 task 6, item 6). Thus these files import no other file of the project.",
+      "severity": "error",
+      "from": { "path": "^src/test-relay/(relay/|link/|relay-main[.]ts$)" },
+      "to": { "dependencyTypesNot": ["core"], "pathNot": "^(src/test-relay/(relay|link)/|src/shared/)" }
+    },
+    {
+      "name": "shared-uses-only-node-and-shared",
+      "comment": "Each component can use the files in src/shared/. Thus these files import no other folder of the project. The image of the test relay has src/shared/ and no node_modules/ (plan of Phase 0 task 6, item 6). Thus these files also import no package: only the modules of Node.",
       "severity": "error",
       "from": { "path": "^src/shared/" },
-      "to": { "path": "^src/", "pathNot": "^src/shared/" }
+      "to": { "dependencyTypesNot": ["core"], "pathNot": "^src/shared/" }
     }
   ],
   "options": {
