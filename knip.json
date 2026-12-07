@@ -1,6 +1,8 @@
 {
   "entry": [
     "src/lucidio-app/shell/main.ts",
+    "src/test-relay/relay-main.ts",
+    "src/test-relay/laptop-main.ts",
     "test/acceptance/**/*.steps.ts",
     "test/**/*.test.ts",
     "test/**/*.electron-test.ts"

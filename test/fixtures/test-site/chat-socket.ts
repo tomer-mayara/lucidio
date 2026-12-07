@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { JsonObject } from "../../../src/lucidio-app/capture/json-object.ts";
+import { WebSocketConnection } from "../../../src/shared/web-socket-connection.ts";
 import { Poll } from "../poll.ts";
-import { WebSocketConnection } from "./web-socket.ts";
 
 /** A message of the socket. Each frame is a JSON array of messages. */
 export type SocketMessage = Readonly<Record<string, unknown>>;

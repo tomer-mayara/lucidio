@@ -163,3 +163,6 @@ vite.config.ts.timestamp-*
 
 # Traffic recordings (plan, item 12) can contain test data. Delete them after you write the test samples.
 traffic-*.jsonl
+
+# Call records of the test relay (Phase 0 task 6, rule 7) have the bodies of the calls. Delete them after you write the result.
+calls-*.jsonl
