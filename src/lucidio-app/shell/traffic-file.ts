@@ -19,8 +19,10 @@ import type { TrafficLine, TrafficSink } from "../traffic-record/traffic-line.ts
  *
  * Each start of the app writes a new file. The recorder keeps the values that
  * it replaced only in memory, and starts the numbers of the placeholders
- * again at each start. Thus a placeholder is the same value only in one
- * file, and a file must never get the lines of a later start.
+ * again at each start. Thus a numbered placeholder is the same value only in
+ * one file, and a file must never get the lines of a later start. A keyed
+ * placeholder (`LUCIDIO_PLACEHOLDER_KEY`) is the same value in each file and
+ * each call record of the same key.
  */
 export class TrafficFile implements TrafficSink {
   /** Only the account of the person who records can open a folder that `open()` makes. */

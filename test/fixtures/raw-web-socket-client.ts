@@ -13,20 +13,23 @@ export interface RawClientOptions {
 
 /**
  * A WebSocket client for tests on a TCP socket, after RFC 6455, with no
- * package. The WebSocket of the runtime cannot do two things that this
+ * package. The WebSocket of the runtime cannot do these things that this
  * client does. This client sends text messages in the same TCP write as the
- * upgrade request. It can also send after the close frame of the server.
+ * upgrade request. It can send after the close frame of the server. It can
+ * send a message in parts, and the header of a frame with no payload. It
+ * counts the pings of the server.
  *
- * The client masks each frame that it sends. It reads only frames from the
- * server with a payload of 125 bytes or less, and each message in one frame.
+ * The client masks each frame that it sends, with each payload length. It
+ * reads only frames from the server with a payload of 125 bytes or less, and
+ * each message in one frame.
  */
 export class RawWebSocketClient {
   /** The largest payload length that the second byte of a frame header can give (RFC 6455, section 5.2). */
   private static readonly maxShortLength = 125;
-  /** The first byte of a text message in one frame: the bit of the last frame, and the opcode 1. */
-  private static readonly textStart = 0x81;
-  /** The frame types that the client reads. */
-  private static readonly opcode = { text: 0x1, close: 0x8 } as const;
+  /** The bit of the first byte that marks the last frame of a message. */
+  private static readonly finalBit = 0x80;
+  /** The frame types of RFC 6455, section 5.2, that the client sends or reads. */
+  private static readonly opcode = { continuation: 0x0, text: 0x1, close: 0x8, ping: 0x9 } as const;
   /** The bit of the second byte that marks a masked frame. */
   private static readonly maskBit = 0x80;
 
@@ -38,6 +41,8 @@ export class RawWebSocketClient {
   private status: number | undefined;
   /** The status code of the close frame from the server. Undefined until that frame comes. */
   private code: number | undefined;
+  /** The number of ping frames from the server. */
+  private pingCount = 0;
   /** The bytes from the server that the client has not read yet. */
   private received = Buffer.alloc(0);
 
@@ -72,6 +77,11 @@ export class RawWebSocketClient {
     return !this.socket.destroyed;
   }
 
+  /** The number of ping frames from the server. The client does not answer them. */
+  get pings(): number {
+    return this.pingCount;
+  }
+
   /** The status code of the close frame from the server. Waits for the frame. */
   closeCode(): Promise<number> {
     return Poll.until("close frame from the server", () => this.code);
@@ -84,7 +94,22 @@ export class RawWebSocketClient {
 
   /** Sends a text message as one masked frame. Does nothing after the TCP connection closed. */
   sendText(text: string): void {
-    if (this.connected) this.socket.write(RawWebSocketClient.textFrame(text));
+    this.write(RawWebSocketClient.textFrame(text));
+  }
+
+  /**
+   * Sends a text message in parts: one masked frame for each part. The first
+   * frame has the opcode of a text message, and each next frame the opcode
+   * 0. Only the last frame has the bit of the last frame.
+   */
+  sendParts(parts: readonly string[]): void {
+    const { text, continuation } = RawWebSocketClient.opcode;
+    this.write(Buffer.concat(parts.map((part, index) => RawWebSocketClient.frame(index === 0 ? text : continuation, Buffer.from(part, "utf8"), index === parts.length - 1))));
+  }
+
+  /** Sends only the header and the mask of a text frame whose payload has `length` bytes. The payload does not come. */
+  sendHeader(length: number): void {
+    this.write(RawWebSocketClient.header(RawWebSocketClient.opcode.text, length, true));
   }
 
   /** Closes the TCP connection at once. */
@@ -119,7 +144,13 @@ export class RawWebSocketClient {
       const opcode = first & 0x0f;
       if (opcode === RawWebSocketClient.opcode.text) this.texts.push(payload.toString("utf8"));
       else if (opcode === RawWebSocketClient.opcode.close && payload.length >= 2) this.code = payload.readUInt16BE(0);
+      else if (opcode === RawWebSocketClient.opcode.ping) this.pingCount += 1;
     }
+  }
+
+  /** Writes the bytes, when the TCP connection is open. */
+  private write(bytes: Buffer): void {
+    if (this.connected) this.socket.write(bytes);
   }
 
   /** The upgrade request to the path of the address (RFC 6455, section 4.1). */
@@ -135,12 +166,28 @@ export class RawWebSocketClient {
     return Buffer.from(`${lines.join("\r\n")}\r\n\r\n`, "latin1");
   }
 
-  /** A text message in one masked frame (RFC 6455, sections 5.2 and 5.3). */
+  /** A text message in one masked frame. */
   private static textFrame(text: string): Buffer {
-    const payload = Buffer.from(text, "utf8");
-    if (payload.length > RawWebSocketClient.maxShortLength) throw new Error("The raw WebSocket client sends only payloads of 125 bytes or less.");
+    return RawWebSocketClient.frame(RawWebSocketClient.opcode.text, Buffer.from(text, "utf8"), true);
+  }
+
+  /** A masked frame (RFC 6455, sections 5.2 and 5.3). The header and the payload use the same mask. */
+  private static frame(opcode: number, payload: Buffer, final: boolean): Buffer {
+    const header = RawWebSocketClient.header(opcode, payload.length, final);
+    const mask = header.subarray(-4);
+    return Buffer.concat([header, Uint8Array.from(payload, (byte, index) => byte ^ (mask[index % 4] ?? 0))]);
+  }
+
+  /** The header of a masked frame with this payload length, with a new mask at its end. The length takes 0, 2 or 8 more bytes. */
+  private static header(opcode: number, length: number, final: boolean): Buffer {
+    const first = (final ? RawWebSocketClient.finalBit : 0) | opcode;
     const mask = randomBytes(4);
-    const masked = Uint8Array.from(payload, (byte, index) => byte ^ (mask[index % 4] ?? 0));
-    return Buffer.concat([Buffer.from([RawWebSocketClient.textStart, RawWebSocketClient.maskBit | payload.length]), mask, masked]);
+    if (length <= RawWebSocketClient.maxShortLength) return Buffer.concat([Buffer.from([first, RawWebSocketClient.maskBit | length]), mask]);
+    // The length 126 or 127 in the second byte means that the next 2 or 8 bytes give the length.
+    const twoBytes = length <= 0xffff;
+    const extended = Buffer.alloc(twoBytes ? 2 : 8);
+    if (twoBytes) extended.writeUInt16BE(length);
+    else extended.writeBigUInt64BE(BigInt(length));
+    return Buffer.concat([Buffer.from([first, RawWebSocketClient.maskBit | (twoBytes ? 126 : 127)]), extended, mask]);
   }
 }

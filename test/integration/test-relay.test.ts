@@ -13,6 +13,7 @@ import { TestToolServer } from "../../src/test-relay/tool-server/test-tool-serve
 import { Poll } from "../fixtures/poll.ts";
 import { McpRequests, type McpVersion } from "../fixtures/test-relay/mcp-requests.ts";
 import { RecordingCallSink } from "../fixtures/test-relay/recording-call-sink.ts";
+import { RecordingConsole } from "../fixtures/test-relay/recording-console.ts";
 import { TestClient, type ClientReply } from "../fixtures/test-relay/test-client.ts";
 
 // The relay, the link, the test tool server and the call recorder, wired
@@ -35,7 +36,7 @@ interface WiredParts {
  * The parts stop when the test ends.
  */
 async function wireParts(t: TestContext): Promise<WiredParts> {
-  const relay = await TestRelay.start({ host: "127.0.0.1", port: 0, linkKey });
+  const relay = await TestRelay.start({ host: "127.0.0.1", port: 0, linkKey, console: new RecordingConsole() });
   t.after(() => relay.close());
   const sink = new RecordingCallSink();
   const laptopPart = new LaptopPart(new TestToolServer(new TestRecords()), new CallRecorder(sink, new BodyRedaction(new Redaction())), new SystemClock());

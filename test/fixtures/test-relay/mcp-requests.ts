@@ -31,8 +31,10 @@ type JsonObject = Readonly<Record<string, unknown>>;
  *
  * Each `tools/call` also has the `_meta` fields that ChatGPT sends (plan,
  * fact F9), with fixed test values. The static fields give these values, so
- * that a test can look for them in a file. The JSON-RPC IDs of each instance
- * count up from 1. A notification has no ID.
+ * that a test can look for them in a file. The option `session` gives
+ * another value to `openai/session`, for example the conversation ID that the
+ * test AI product shows (plan, decision D6). The JSON-RPC IDs of each
+ * instance count up from 1. A notification has no ID.
  *
  * The test client sends no session ID: the test tool server sends none.
  * Thus it cannot send one back.
@@ -53,7 +55,7 @@ export class McpRequests {
   };
   /** `openai/subject` of each tool call: the anonymized user ID. */
   static readonly subject = "test-subject-0001";
-  /** `openai/session` of each tool call: the anonymized conversation ID, a fixed test UUID. */
+  /** `openai/session` of each tool call when the options give no session: the anonymized conversation ID, a fixed test UUID. */
   static readonly session = "11111111-2222-4333-8444-555555555555";
   /** `openai/organization` of each tool call: the anonymized organization ID. */
   static readonly organization = "test-organization-0001";
@@ -68,7 +70,7 @@ export class McpRequests {
 
   constructor(
     private readonly version: McpVersion,
-    private readonly options: { readonly bearerToken?: string } = {},
+    private readonly options: { readonly bearerToken?: string; readonly session?: string } = {},
   ) {}
 
   /**
@@ -90,7 +92,7 @@ export class McpRequests {
 
   /** A `tools/call` of the tool `name`. The name must be safe in a header: the client does not encode it for `Mcp-Name`. */
   callTool(name: string, args: JsonObject): McpClientRequest {
-    return this.request("tools/call", { name, arguments: args }, McpRequests.openAiMeta());
+    return this.request("tools/call", { name, arguments: args }, this.openAiMeta());
   }
 
   /** The request as the relay sends it to the laptop part: the header names in lower case, and no header value (plan, rule 1). */
@@ -114,14 +116,14 @@ export class McpRequests {
     return JSON.parse(body, (name: string, value: unknown) => (McpRequests.changedMeta.includes(name) ? true : value));
   }
 
-  /** The `_meta` fields of a tool call of ChatGPT (plan, fact F9). */
-  private static openAiMeta(): JsonObject {
+  /** The `_meta` fields of a tool call of ChatGPT (plan, fact F9), with the session of the options, or the fixed session. */
+  private openAiMeta(): JsonObject {
     return {
       "openai/locale": McpRequests.locale,
       "openai/userAgent": McpRequests.userAgent,
       "openai/userLocation": McpRequests.userLocation,
       "openai/subject": McpRequests.subject,
-      "openai/session": McpRequests.session,
+      "openai/session": this.options.session ?? McpRequests.session,
       "openai/organization": McpRequests.organization,
     };
   }

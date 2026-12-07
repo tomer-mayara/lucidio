@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { inspect } from "node:util";
+import { KeyedPlaceholderNames } from "../../src/shared/keyed-placeholder-names.ts";
 import { LaptopSettings } from "../../src/test-relay/laptop/laptop-settings.ts";
 import { RelaySettings } from "../../src/test-relay/relay/relay-settings.ts";
+import { TestPlaceholderKey } from "../fixtures/test-placeholder-key.ts";
 
 /** A test link key with 32 characters, the shortest key that the parts accept. */
 const linkKey = "test-link-key-0123456789abcdefgh";
@@ -94,6 +96,28 @@ test("LUCIDIO_CALL_RECORD is necessary, and a relative folder starts at the work
     assertStops(() => LaptopSettings.read({ ...laptopEnvironment, LUCIDIO_CALL_RECORD: folder }), "LUCIDIO_CALL_RECORD", `LUCIDIO_CALL_RECORD=${String(folder)}`);
   }
   assert.equal(LaptopSettings.read({ ...laptopEnvironment, LUCIDIO_CALL_RECORD: "calls" }).callRecordFolder, resolve("calls"));
+});
+
+test("the laptop part reads the optional placeholder key: with a key, the placeholders have the keyed names of the key, and else numbers", () => {
+  const key = TestPlaceholderKey.make();
+  const conversation = "5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10";
+
+  const names = LaptopSettings.read({ ...laptopEnvironment, LUCIDIO_PLACEHOLDER_KEY: key.toUpperCase() }).placeholderNames;
+
+  assert.match(names?.name("uuid", conversation) ?? "", /^<uuid-k[0-9a-f]{12}>$/);
+  assert.equal(names?.name("uuid", conversation), KeyedPlaceholderNames.fromSetting(key)?.name("uuid", conversation));
+  for (const value of [undefined, ""]) assert.equal(LaptopSettings.read({ ...laptopEnvironment, LUCIDIO_PLACEHOLDER_KEY: value }).placeholderNames, undefined);
+});
+
+test("a placeholder key that is not 64 hex digits stops the start of the laptop part, and no message has a part of it", () => {
+  for (const value of TestPlaceholderKey.wrongValues(TestPlaceholderKey.make())) {
+    TestPlaceholderKey.assertStops(() => LaptopSettings.read({ ...laptopEnvironment, LUCIDIO_PLACEHOLDER_KEY: value }), `A value of ${value.length} characters`);
+  }
+});
+
+test("the settings of the laptop part do not show the placeholder key in JSON or on the console", () => {
+  const key = TestPlaceholderKey.make();
+  TestPlaceholderKey.assertHidden(LaptopSettings.read({ ...laptopEnvironment, LUCIDIO_PLACEHOLDER_KEY: key }), key, "the settings of the laptop part");
 });
 
 test("each part needs a link key with 32 characters or more, and no message has the key", () => {

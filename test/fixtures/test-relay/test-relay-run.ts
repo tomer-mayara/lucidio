@@ -3,6 +3,16 @@ import { CallRecordFolder } from "./call-record-folder.ts";
 import { ProgramProcess } from "./program-process.ts";
 import { TestClient } from "./test-client.ts";
 
+/** How a run starts each laptop part. */
+interface LaptopOptions {
+  /**
+   * The placeholder key of the laptop part, in `LUCIDIO_PLACEHOLDER_KEY`
+   * (plan of Phase 0 task 6, rule 10): 64 hex digits. The default is no key:
+   * the placeholders have numbers.
+   */
+  readonly placeholderKey?: string;
+}
+
 /**
  * The test relay and the laptop part of one scenario, from `dist/` (plan of
  * Phase 0 task 6, "Tests and CI"). The relay listens on 127.0.0.1, on a free
@@ -27,16 +37,17 @@ export class TestRelayRun {
     readonly callRecord: CallRecordFolder,
     /** The test client, which sends its requests to the relay. */
     readonly client: TestClient,
+    private readonly laptopOptions: LaptopOptions,
   ) {}
 
-  /** Starts the relay. Resolves when the relay has written its address. */
-  static async start(): Promise<TestRelayRun> {
+  /** Starts the relay. Resolves when the relay has written its address. Each laptop part of the run starts with `laptopOptions`. */
+  static async start(laptopOptions: LaptopOptions = {}): Promise<TestRelayRun> {
     const linkKey = `test-link-key-${randomBytes(16).toString("hex")}`;
     const relay = ProgramProcess.start("relay-main", { PORT: "0", HOST: "127.0.0.1", TEST_RELAY_LINK_KEY: linkKey });
     try {
       const [, address = ""] = await relay.waitForLine(TestRelayRun.startLine, "the start line of the relay");
       const relayUrl = new URL(address);
-      return new TestRelayRun(relay, relayUrl, linkKey, await CallRecordFolder.create(), new TestClient(relayUrl));
+      return new TestRelayRun(relay, relayUrl, linkKey, await CallRecordFolder.create(), new TestClient(relayUrl), laptopOptions);
     } catch (error) {
       await relay.stop();
       throw error;
@@ -53,7 +64,12 @@ export class TestRelayRun {
     const earlierFiles = await this.callRecord.files();
     const link = new URL(this.relayUrl);
     link.protocol = "ws:";
-    const laptop = ProgramProcess.start("laptop-main", { TEST_RELAY_URL: link.href, TEST_RELAY_LINK_KEY: this.linkKey, LUCIDIO_CALL_RECORD: this.callRecord.path });
+    const laptop = ProgramProcess.start("laptop-main", {
+      TEST_RELAY_URL: link.href,
+      TEST_RELAY_LINK_KEY: this.linkKey,
+      LUCIDIO_CALL_RECORD: this.callRecord.path,
+      LUCIDIO_PLACEHOLDER_KEY: this.laptopOptions.placeholderKey,
+    });
     this.laptops.push(laptop);
     await this.callRecord.waitFor(
       "an opened link in the new file of the call record",
@@ -77,6 +93,21 @@ export class TestRelayRun {
     if (laptop === undefined) throw new Error("The run did not start a laptop part.");
     await laptop.stop();
     await this.linkLaptop();
+  }
+
+  /**
+   * Starts a laptop part with a wrong link key: a new test key that is not
+   * the key of the relay. It writes its call record to the folder of the
+   * run. Does not wait for an opened link: waits for the end of the laptop
+   * part. Resolves with how it ended, for example `exit code 1`.
+   */
+  async linkWithWrongKey(): Promise<string> {
+    const link = new URL(this.relayUrl);
+    link.protocol = "ws:";
+    const wrongKey = `wrong-test-link-key-${randomBytes(16).toString("hex")}`;
+    const laptop = ProgramProcess.start("laptop-main", { TEST_RELAY_URL: link.href, TEST_RELAY_LINK_KEY: wrongKey, LUCIDIO_CALL_RECORD: this.callRecord.path });
+    this.laptops.push(laptop);
+    return laptop.exit();
   }
 
   /** The lines of the console of the relay, in the order that they came. */

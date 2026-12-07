@@ -28,6 +28,13 @@ export interface AppOptions {
    * The driver does not make or delete the folder.
    */
   readonly trafficRecord?: string;
+  /**
+   * The placeholder key of the traffic recording, with
+   * `LUCIDIO_PLACEHOLDER_KEY` (plan of Phase 0 task 6, rule 10): 64 hex
+   * digits. The app accepts it only with `trafficRecord`. The default is no
+   * key: the placeholders have numbers.
+   */
+  readonly placeholderKey?: string;
 }
 
 /**
@@ -50,10 +57,11 @@ export class LucidioAppDriver {
   /**
    * The variables of the person who runs the tests that the app does not get.
    * Thus the app uses the default file of the event log, captures unless the
-   * options turn the capture off, and records the traffic only when the
-   * options give a folder.
+   * options turn the capture off, records the traffic only when the options
+   * give a folder, and has keyed placeholders only when the options give a
+   * key.
    */
-  private static readonly droppedVariables: ReadonlySet<string> = new Set(["LUCIDIO_EVENT_LOG", "LUCIDIO_CAPTURE", "LUCIDIO_TRAFFIC_RECORD"]);
+  private static readonly droppedVariables: ReadonlySet<string> = new Set(["LUCIDIO_EVENT_LOG", "LUCIDIO_CAPTURE", "LUCIDIO_TRAFFIC_RECORD", "LUCIDIO_PLACEHOLDER_KEY"]);
   /** The longest wait for the capture to read the page again after a stop, in ms. */
   private static readonly captureTimeout = 10_000;
   /** The number of last lines of the error output of the app that the driver keeps. */
@@ -319,6 +327,7 @@ export class LucidioAppDriver {
         LUCIDIO_WINDOW: process.env.LUCIDIO_WINDOW || "background",
         ...(options.capture === false ? { LUCIDIO_CAPTURE: "off" } : {}),
         ...(options.trafficRecord === undefined ? {} : { LUCIDIO_TRAFFIC_RECORD: options.trafficRecord }),
+        ...(options.placeholderKey === undefined ? {} : { LUCIDIO_PLACEHOLDER_KEY: options.placeholderKey }),
       },
       timeout: LucidioAppDriver.startTimeout,
     });

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { KeyedPlaceholderNames } from "../../shared/keyed-placeholder-names.ts";
 import { LinkKey } from "../link/link-key.ts";
 import { LinkMessages } from "../link/link-messages.ts";
 
@@ -18,8 +19,12 @@ type Environment = Readonly<Record<string, string | undefined>>;
  *   `LinkKey`.
  * - `LUCIDIO_CALL_RECORD`: the folder of the call records (rule 7). A
  *   relative path starts at the working folder.
+ * - `LUCIDIO_PLACEHOLDER_KEY`: optional. The run key of 64 hex digits. The
+ *   placeholders of the call record get keyed names, as in the traffic file
+ *   of the app (rule 10). Without it, the placeholders have numbers.
  *
- * A missing or wrong value stops the start. An empty variable is missing.
+ * A missing value of a necessary setting, or a wrong value, stops the start.
+ * An empty variable is missing. No message has a key.
  */
 export class LaptopSettings {
   private constructor(
@@ -28,6 +33,8 @@ export class LaptopSettings {
     readonly linkKey: LinkKey,
     /** An absolute path. */
     readonly callRecordFolder: string,
+    /** The keyed names of the placeholders, or undefined for numbered placeholders (rule 10). */
+    readonly placeholderNames: KeyedPlaceholderNames | undefined,
   ) {}
 
   /** The settings in the environment. Throws when a value is missing or wrong. */
@@ -36,6 +43,7 @@ export class LaptopSettings {
       LaptopSettings.linkUrlFrom(environment.TEST_RELAY_URL),
       LinkKey.from(environment[LinkKey.variable]),
       LaptopSettings.folderFrom(environment.LUCIDIO_CALL_RECORD),
+      KeyedPlaceholderNames.fromSetting(environment[KeyedPlaceholderNames.variable]),
     );
   }
 

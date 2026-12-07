@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { LaunchSettings } from "../../src/lucidio-app/shell/launch-settings.ts";
+import { KeyedPlaceholderNames } from "../../src/shared/keyed-placeholder-names.ts";
+import { TestPlaceholderKey } from "../fixtures/test-placeholder-key.ts";
 
 const developmentEnvironment = {
   LUCIDIO_PRODUCT_URL: "http://127.0.0.1:8080/",
@@ -13,6 +15,9 @@ const developmentEnvironment = {
 
 /** A folder for the traffic recordings (plan, item 12). */
 const trafficFolder = "/tmp/lucidio-traffic";
+/** A placeholder key (plan of Phase 0 task 6, rule 10), new for each run of the tests. No test writes it. */
+const placeholderKey = TestPlaceholderKey.make();
+const uuid = "5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10";
 
 function assertDefaultSettings(settings: LaunchSettings): void {
   assert.equal(settings.productUrl.href, "https://chatgpt.com/");
@@ -20,6 +25,7 @@ function assertDefaultSettings(settings: LaunchSettings): void {
   assert.equal(settings.eventLogFile, undefined);
   assert.equal(settings.capture, true);
   assert.equal(settings.trafficRecordFolder, undefined);
+  assert.equal(settings.placeholderNames, undefined);
   assert.equal(settings.backgroundWindow, false);
 }
 
@@ -60,6 +66,7 @@ test("in development, an empty or missing setting gives the default", () => {
       LUCIDIO_EVENT_LOG: "",
       LUCIDIO_CAPTURE: "",
       LUCIDIO_TRAFFIC_RECORD: "",
+      LUCIDIO_PLACEHOLDER_KEY: "",
       LUCIDIO_WINDOW: "",
     },
   ]) {
@@ -88,6 +95,49 @@ test("with LUCIDIO_CAPTURE=off, an empty LUCIDIO_TRAFFIC_RECORD keeps the record
 
   assert.equal(settings.trafficRecordFolder, undefined);
   assert.equal(settings.capture, false);
+});
+
+test("in development, LUCIDIO_PLACEHOLDER_KEY with LUCIDIO_TRAFFIC_RECORD gives the keyed names of the key, in capital letters or not", () => {
+  const keyed = KeyedPlaceholderNames.fromSetting(placeholderKey)?.name("uuid", uuid);
+  for (const key of [placeholderKey, placeholderKey.toUpperCase()]) {
+    const settings = LaunchSettings.read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PLACEHOLDER_KEY: key });
+
+    assert.match(settings.placeholderNames?.name("uuid", uuid) ?? "", /^<uuid-k[0-9a-f]{12}>$/);
+    assert.equal(settings.placeholderNames?.name("uuid", uuid), keyed);
+  }
+});
+
+test("without LUCIDIO_PLACEHOLDER_KEY, or with an empty value, the traffic recording has numbered placeholders", () => {
+  for (const environment of [{ LUCIDIO_TRAFFIC_RECORD: trafficFolder }, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PLACEHOLDER_KEY: "" }]) {
+    assert.equal(LaunchSettings.read(false, environment).placeholderNames, undefined);
+  }
+});
+
+test("the placeholder key needs LUCIDIO_TRAFFIC_RECORD: without it, the start stops, and the message does not have the key", () => {
+  for (const environment of [{}, { LUCIDIO_TRAFFIC_RECORD: "" }, { LUCIDIO_CAPTURE: "off" }]) {
+    TestPlaceholderKey.assertStops(
+      () => LaunchSettings.read(false, { ...environment, LUCIDIO_PLACEHOLDER_KEY: placeholderKey }),
+      `The key with ${JSON.stringify(environment)}`,
+      "LUCIDIO_TRAFFIC_RECORD",
+    );
+  }
+});
+
+test("a placeholder key that is not 64 hex digits stops the start, and the message has no part of it", () => {
+  for (const value of TestPlaceholderKey.wrongValues(placeholderKey)) {
+    TestPlaceholderKey.assertStops(() => LaunchSettings.read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PLACEHOLDER_KEY: value }), `A value of ${value.length} characters`);
+  }
+});
+
+test("a packaged app ignores LUCIDIO_PLACEHOLDER_KEY, also a wrong key or a key without LUCIDIO_TRAFFIC_RECORD", () => {
+  for (const value of [placeholderKey, ...TestPlaceholderKey.wrongValues(placeholderKey)]) {
+    assertDefaultSettings(LaunchSettings.read(true, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PLACEHOLDER_KEY: value }));
+    assertDefaultSettings(LaunchSettings.read(true, { LUCIDIO_PLACEHOLDER_KEY: value }));
+  }
+});
+
+test("the settings do not show the placeholder key in JSON or on the console", () => {
+  TestPlaceholderKey.assertHidden(LaunchSettings.read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PLACEHOLDER_KEY: placeholderKey }), placeholderKey, "the settings");
 });
 
 test("in development, LUCIDIO_CAPTURE=on keeps the capture on", () => {

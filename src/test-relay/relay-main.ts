@@ -24,10 +24,14 @@ function readSettings(): RelaySettings {
   }
 }
 
-/** Starts the relay. When the relay cannot listen, for example on a port in use, the start stops. */
-async function startRelay(settings: RelaySettings): Promise<TestRelay> {
+/**
+ * Starts the relay, with the console of the process for its lines (plan,
+ * rule 4). When the relay cannot listen, for example on a port in use, the
+ * start stops.
+ */
+async function startRelay({ host, port, linkKey }: RelaySettings): Promise<TestRelay> {
   try {
-    return await TestRelay.start(settings);
+    return await TestRelay.start({ host, port, linkKey, console: { line: (text) => console.log(text) } });
   } catch (error) {
     return stopStart(error);
   }
