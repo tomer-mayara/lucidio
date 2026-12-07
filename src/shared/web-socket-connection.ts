@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 
-/** A complete frame from the page. */
+/** A complete frame from the client. */
 interface Frame {
   /** True for the last frame of a message. */
   readonly final: boolean;
@@ -12,15 +12,16 @@ interface Frame {
 }
 
 /**
- * One WebSocket connection of the test site, after RFC 6455, with no package.
- * The site sends each message as one frame with no mask. The page sends
- * masked frames, and the connection joins the frames of a message that the
- * page sends in parts. The connection accepts no extension and no
- * subprotocol. It answers a ping with a pong, and a close frame with a close
- * frame.
+ * The server side of one WebSocket connection, after RFC 6455, with no
+ * package. The test site and the test relay use it (plan of Phase 0 task 6,
+ * "The parts"). The server sends each message as one frame with no mask. The
+ * client sends masked frames, and the connection joins the frames of a
+ * message that the client sends in parts. The connection accepts no
+ * extension and no subprotocol. It answers a ping with a pong, and a close
+ * frame with a close frame.
  */
 export class WebSocketConnection {
-  /** The text that RFC 6455 adds to the key of the page, in section 1.3. */
+  /** The text that RFC 6455 adds to the key of the client, in section 1.3. */
   private static readonly keyGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
   /** The frame types of RFC 6455, section 5.2. */
   private static readonly opcode = { text: 0x1, binary: 0x2, close: 0x8, ping: 0x9, pong: 0xa } as const;
@@ -29,7 +30,7 @@ export class WebSocketConnection {
   /** The bit of the second byte that marks a masked frame. */
   private static readonly maskBit = 0x80;
 
-  /** The bytes from the page that do not make a complete frame yet. */
+  /** The bytes from the client that do not make a complete frame yet. */
   private received = Buffer.alloc(0);
   /** The frames of a message that has no last frame yet. */
   private parts: Frame[] = [];
@@ -41,18 +42,21 @@ export class WebSocketConnection {
   ) {}
 
   /**
-   * Accepts the upgrade request of the page, and sends the handshake
+   * Accepts the upgrade request of the client, and sends the handshake
    * response. `head` is the first data of the connection. `onText` gets the
-   * text of each text message from the page. Gives undefined, and refuses
-   * the request, when it is not a WebSocket request of version 13.
+   * text of each text message from the client. `onClose` gets the connection
+   * once, when its TCP connection has closed, for each cause. Gives
+   * undefined, and refuses the request, when it is not a WebSocket request of
+   * version 13.
    */
   static accept(
     request: IncomingMessage,
     socket: Duplex,
     head: Buffer,
     onText: (connection: WebSocketConnection, text: string) => void,
+    onClose?: (connection: WebSocketConnection) => void,
   ): WebSocketConnection | undefined {
-    // The page can close the connection at any time, for example when its window closes.
+    // The client can close the connection at any time, for example when the window of a page closes.
     socket.on("error", () => socket.destroy());
     const key = request.headers["sec-websocket-key"];
     if (request.headers.upgrade?.toLowerCase() !== "websocket" || request.headers["sec-websocket-version"] !== "13" || key === undefined) {
@@ -63,6 +67,8 @@ export class WebSocketConnection {
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n\r\n`);
     const connection = new WebSocketConnection(socket, onText);
     socket.on("data", (data: Buffer) => connection.receive(data));
+    // A socket emits "close" once.
+    if (onClose !== undefined) socket.on("close", () => onClose(connection));
     connection.receive(head);
     return connection;
   }
@@ -82,6 +88,16 @@ export class WebSocketConnection {
     this.send(WebSocketConnection.opcode.binary, data);
   }
 
+  /**
+   * Sends a close frame with the status code, and then closes the TCP
+   * connection when the data has gone. Does nothing after a close frame.
+   */
+  close(code: number): void {
+    const payload = Buffer.alloc(2);
+    payload.writeUInt16BE(code, 0);
+    this.endWith(payload);
+  }
+
   /** Closes the connection at once, with no close frame. */
   destroy(): void {
     this.socket.destroy();
@@ -92,7 +108,7 @@ export class WebSocketConnection {
     for (let frame = this.nextFrame(); frame !== undefined; frame = this.nextFrame()) this.handle(frame);
   }
 
-  /** Takes the first complete frame from the bytes that the page sent. See RFC 6455, section 5.2. */
+  /** Takes the first complete frame from the bytes that the client sent. See RFC 6455, section 5.2. */
   private nextFrame(): Frame | undefined {
     const bytes = this.received;
     if (bytes.length < 2) return undefined;
@@ -117,10 +133,8 @@ export class WebSocketConnection {
     const { opcode } = WebSocketConnection;
     switch (frame.opcode) {
       case opcode.close:
-        // The reply has the status code of the page, and then the site closes the TCP connection.
-        this.send(opcode.close, frame.payload.subarray(0, 2));
-        this.closeSent = true;
-        this.socket.end();
+        // The reply has the status code of the client, and then the server closes the TCP connection.
+        this.endWith(frame.payload.subarray(0, 2));
         return;
       case opcode.ping:
         this.send(opcode.pong, frame.payload);
@@ -135,6 +149,13 @@ export class WebSocketConnection {
     const message = Buffer.concat(this.parts.map((part) => part.payload));
     this.parts = [];
     if (start?.opcode === opcode.text) this.onText(this, message.toString("utf8"));
+  }
+
+  /** Sends a close frame with this payload, if no close frame went before, and then closes the TCP connection. */
+  private endWith(payload: Uint8Array): void {
+    this.send(WebSocketConnection.opcode.close, payload);
+    this.closeSent = true;
+    this.socket.end();
   }
 
   private send(opcode: number, payload: Uint8Array): void {

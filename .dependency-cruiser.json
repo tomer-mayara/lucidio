@@ -40,6 +40,34 @@
       "severity": "error",
       "from": { "path": "^src/lucidio-app/traffic-record/" },
       "to": { "pathNot": "^src/lucidio-app/(traffic-record/|capture/network-event[.]ts$)" }
+    },
+    {
+      "name": "lucidio-app-uses-no-test-relay",
+      "comment": "The test relay is test code for Phase 0 task 6. The app does not use it.",
+      "severity": "error",
+      "from": { "path": "^src/lucidio-app/" },
+      "to": { "path": "^src/test-relay/" }
+    },
+    {
+      "name": "test-relay-uses-only-the-redaction-of-the-app",
+      "comment": "From the app, the test relay uses only the redaction of the traffic recorder (plan of Phase 0 task 6, decision D6).",
+      "severity": "error",
+      "from": { "path": "^src/test-relay/" },
+      "to": { "path": "^src/lucidio-app/", "pathNot": "^src/lucidio-app/traffic-record/redaction[.]ts$" }
+    },
+    {
+      "name": "test-relay-tool-server-call-record-and-link-are-pure",
+      "comment": "The tool server, the call recorder and the link messages have no input or output. Each imports only its own files, the link messages, the types of the MCP exchange and the redaction of the app.",
+      "severity": "error",
+      "from": { "path": "^src/test-relay/(tool-server|call-record|link)/" },
+      "to": { "pathNot": "^(src/test-relay/($1|link)/|src/test-relay/tool-server/mcp-exchange[.]ts$|src/lucidio-app/traffic-record/redaction[.]ts$)" }
+    },
+    {
+      "name": "shared-uses-no-project-folder",
+      "comment": "Each component can use the files in src/shared/. Thus these files import no other folder of the project.",
+      "severity": "error",
+      "from": { "path": "^src/shared/" },
+      "to": { "path": "^src/", "pathNot": "^src/shared/" }
     }
   ],
   "options": {
