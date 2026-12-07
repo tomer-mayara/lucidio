@@ -1,6 +1,6 @@
 # Browser capture spike for the Lucidio app
 
-Plan · 6 December 2026 · Version 17 · Items 0 to 10 done, items 5b and 6b included, with the fixes of the reviews of items 8 and 5b, and of the retro review of item 7.
+Plan · 6 December 2026 · Version 18 · Items 0 to 11 done, items 5b and 6b included, with the fixes of the reviews of items 8 and 5b, and of the retro review of item 7. The live run (item 11) did not do step 5. Item 12 is done, with no live recording.
 
 ## Goal
 
@@ -146,7 +146,7 @@ Pin exact versions. Add no other package.
     - **A stop.** At a stop, no more events come for the open requests. The reader ignores the later messages of the open WebSocket topics, also when they come on a WebSocket that the page kept open. The reader first writes each gap of a hand-off topic that is due (rule 13). Then it ends each open answer as cut off. It writes the lines that wait: the prompt and attachment lines, with a `new:` thread ID if the conversation ID did not come, the response line with the text so far, which is not complete, and the tool, thinking and subagent lines. A cut-off answer gets no gap line for "no content", and the app sends no request for the final response of a subagent. A reservation upload with a `PUT` and no claim gets a `capture-stopped` gap line with its `fileId`, because the app does not know the file name. Then the reader forgets each open request, topic and upload. Each `seq` that a held line took is written, so the `seq` values stay 1 to n.
 15. **Window defaults.** Turn off DevTools in the view of the AI product, because DevTools ends the debugger session. Refuse all permission requests, except `clipboard-sanitized-write` from the AI product's origin, which the Copy button needs. Refuse new windows, and open their links in the default browser. Top-level navigations stay in the app only for the AI product and the sign-in hosts in `main.ts`. Use Electron's default user agent, which names Lucidio and its version. Do not hide that the app is Electron.
 16. **The log file.** The product name of the app is "Lucidio". Thus the log file is `~/Library/Application Support/Lucidio/event-log.jsonl`. Create it with mode `0600`, so that only the employee's account can read it.
-17. **Development settings.** Only when the app is not packaged, environment variables can set the AI product's address, the data folder and the event log file. `LUCIDIO_CAPTURE=off` turns the capture off (item 8). Then the app attaches no debugger, sends no request of its own, and does not open the event log. The page loads as it does with the capture on. `LUCIDIO_WINDOW=background` opens the window in the background without taking focus or showing a macOS Dock icon, while a packaged app always uses a normal window. A packaged app always captures. A wrong value of a development setting stops the start of the app: the app writes the error to the console, and exits with code 1. Tests use a new data folder for each scenario.
+17. **Development settings.** Only when the app is not packaged, environment variables can set the AI product's address, the data folder and the event log file. `LUCIDIO_CAPTURE=off` turns the capture off (item 8). Then the app attaches no debugger, sends no request of its own, and does not open the event log. The page loads as it does with the capture on. `LUCIDIO_WINDOW=background` opens the window in the background without taking focus or showing a macOS Dock icon, while a packaged app always uses a normal window. `LUCIDIO_TRAFFIC_RECORD=<folder>` records the traffic in that folder in the place of the event log (item 12). A packaged app always captures, and never records the traffic. A wrong value of a development setting stops the start of the app: the app writes the error to the console, and exits with code 1. Tests use a new data folder for each scenario.
 
 ### Subagents
 
@@ -169,9 +169,9 @@ Pin exact versions. Add no other package.
 
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
-| Behavior | The feature file has eighteen scenarios. Nine are outlines with two examples each. CI runs each scenario that has no `@wip` tag: fifteen after item 9, seventeen after item 10, and eighteen after the fix for the open WebSocket after a detach. The owner runs a checklist against chatgpt.com at the end (item 11). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. Remove the `@wip` tag from a scenario when its work starts. |
+| Behavior | The feature file has nineteen scenarios. Nine are outlines with two examples each. CI runs each scenario that has no `@wip` tag: fifteen after item 9, seventeen after item 10, eighteen after the fix for the open WebSocket after a detach, and nineteen after item 12. The owner runs a checklist against chatgpt.com at the end (item 11). | [browser-capture.feature](../../../test/acceptance/browser-capture.feature) | `bun run test:acceptance`. Remove the `@wip` tag from a scenario when its work starts. |
 | Observability | The event log is the signal. Error lines show failed requests. Gap lines show what the app knows that it missed. The spike is a local app with no service, so it has no service objective. The brief's build item 3 adds the first one: the share of prompts that the app records with no gap. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) and the [log structure](../../spec/log-structure.md) | Each scenario checks the lines, except "The app opens the AI product", "The app keeps the sign-in state after a restart" and "The capture does not change what the AI product receives". Unit tests check the cases that no scenario covers. |
-| Architecture | `capture/` has no input or output. It imports only its own files and the line types in `audit-log/`. Its own request to the AI product goes through the port `ProductRequests`, which `shell/` gives (rule 18). The files in `capture/` itself do not import a product folder, for example `capture/chatgpt/`. `audit-log/` does not import the other parts or Electron, so its tests run in Node and Bun. Production code uses no development package except `electron`. | Four rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/lucidio-app/component.yaml) | `bun run boundaries`. When you add or change a rule, break it once with a temporary file, and make sure that the check finds it. |
+| Architecture | `capture/` has no input or output. It imports only its own files and the line types in `audit-log/`. Its own request to the AI product goes through the port `ProductRequests`, which `shell/` gives (rule 18). The files in `capture/` itself do not import a product folder, for example `capture/chatgpt/`. `audit-log/` does not import the other parts or Electron, so its tests run in Node and Bun. Production code uses no development package except `electron`. The traffic recorder of item 12 is in `traffic-record/`. It has no input or output, and imports only its own files and the network events. `audit-log/` does not import it. | Five rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). The [component map](../../../src/lucidio-app/component.yaml) | `bun run boundaries`. When you add or change a rule, break it once with a temporary file, and make sure that the check finds it. |
 | Interface | The event log line is the boundary that the project owns. Each release of the app gives customers its JSON Schema, `CaptureRecord.json`, as the log structure says. The spike has no release. `NetworkEvent`, `NetworkReader` and `ProductRequests` stay inside the app. The interface tests of `NetworkTap` and `SignedInRequests` check them. `NetworkReader.reads` names the bodies that the tap gives (rule 2). The fixtures are the contract for ChatGPT's traffic. | The [contract](../../../contracts/lucidio-app/capture-record.tsp) | `bun run contracts` compiles it to JSON Schema, with warnings as errors. The TypeScript types in `audit-log/capture-record.ts` are written by hand. An interface test writes one line of each type with `LocalFileEventLog`. It checks each line, and each example in the log structure, against the JSON Schema. |
 
 ## Tests and CI
@@ -182,8 +182,10 @@ Pin exact versions. Add no other package.
 | Interface | `NetworkTap` and `VendorWindow` | In Electron, with the test site. One test sends data before the tap calls `streamResourceContent`, and checks that the tap keeps it. One test checks that the tap gives the frames that the page receives on a WebSocket, and never the frames that it sends. Two tests check that the tap gives no request body and no response body that the reader did not name. One test checks that the tap asks for no body of an HTTP error. |
 | Interface | `SignedInRequests` | In Electron, with two local servers: the AI product and another host. The tests check each control of the security review of item 5b. |
 | Interface | `LocalFileEventLog` | In Node and Bun, with a temporary file |
+| Interface | `TrafficFile` (item 12) | In Node and Bun, with a temporary folder |
 | Unit | `ChatGptReader` and `RequestFailure` | In Node and Bun, with the fixtures in `test/fixtures/chatgpt/` |
 | Unit | `EventLog` and `LaunchSettings` | In Node and Bun |
+| Unit | `TrafficRecorder` and `Redaction` (item 12) | In Node and Bun, with network events and the fixtures in `test/fixtures/chatgpt/` |
 | Unit | The test code that keeps and compares the requests of the test site (item 8) | In Node and Bun. The test of the list of requests uses a local HTTP server. |
 
 Node and Bun cannot run tests that use Electron. These tests are `*.electron-test.ts`. `bun run test:electron` runs them with `node:test` in Electron's main process.
@@ -215,6 +217,89 @@ Do one scenario at a time. The manager reviews the change after each item. `bun 
 | 9 | Write gap lines for requests and answers that the app cannot read, also for a hand-off whose topic never comes on a WebSocket. Give the reader the response event of each POST to the AI product. A redirect can send a request that the reader reads to an address that it does not read. Then end the request, so that the reader writes the prompt line that it holds. Write a gap line for an upload that the reader cannot read: a response with no file ID or upload address, or a file with no name or size. Rule 13 gives the exact cases. The owner decisions of 5 December 2026, the four constraints and the result are below. | A request that the app cannot read is recorded as a gap. An answer that the app cannot read is recorded as a gap. | Done. See the result below. |
 | 10 | Stop and start the capture again after a crash, a detach or a failed `Network.enable`, with a `capture-stopped` gap line (rule 14). Give each CDP command a time limit of 5 seconds, and write a `not-available` gap line for a body that is lost. At a stop and at quit, write the lines that the reader holds. The owner decisions of 5 December 2026 and the four constraints are below. | The capture starts again after the page crashes; An answer that has not ended is recorded when the employee quits; The capture starts again after the debugger detaches, and reads the answers on the open WebSocket | Done. See the result below. |
 | 11 | Do the live run, by hand. See below. | None | Done on 6 December 2026, except step 5: the account had no company workspace. See the result below. |
+| 12 | The traffic recorder: a test build of the app records the browser traffic for Phase 0 tasks 14 and 15, with the rules of the brief. See below. | The test build records the traffic with no token and no ID | Done on 6 December 2026. The owner accepted the decisions. See the result below. The recordings of tasks 14 and 15 wait for a test workspace. |
+
+### Item 12: the traffic recorder
+
+Phase 0 tasks 14 and 15 of the [product brief](../../brief/product-brief.md) read all the browser traffic when a person uses connectors and skills. The brief lets these tasks use the app of the spike. A test build of the app records the traffic, with the rules of the brief:
+
+- Use a test workspace or test accounts, with test prompts and test files only.
+- Keep no header value and no cookie. Replace tokens and IDs.
+- Delete the raw traffic after the test samples are written.
+
+Item 0 used a HAR file from Chrome. A HAR file has the headers and the cookies, so a person removed them by hand. The traffic recorder uses the tap of the capture, which never gives a header, a cookie or a query. The recorder replaces the tokens and the IDs before it writes a line. Thus no raw traffic goes to the disk.
+
+**Decisions for the owner.** The owner accepted these decisions on 6 December 2026. The review of the work added the key words `access` and `private` with `key`, and `api-key` (decision 4).
+
+1. **The setting.** The development setting `LUCIDIO_TRAFFIC_RECORD` names a folder (rule 17). At each start, the app writes a new file `traffic-<start time>.jsonl` in that folder, with mode `0600`. If the folder does not exist, the app makes it, with mode `0700`. An empty value or no variable turns the recorder off. With `LUCIDIO_CAPTURE=off`, the start stops with code 1, because the recorder needs the tap. A packaged app ignores the variable.
+2. **The recorder takes the place of the reader.** With the setting, the tap gives its events to `TrafficRecorder`, not to `ChatGptReader`. The app writes no event log, and sends no request of its own (rule 18). Thus the file has only the traffic of the page. The test samples become fixtures. Then the unit tests of `ChatGptReader` show the lines that the event log gets. The other option is to record and capture at the same time. It needs a new reader that divides the events of the tap between two readers. Phase 0 does not need it.
+3. **The traffic that the recorder reads.**
+   - **The host of the AI product and its subdomains**, for example `chatgpt.com`, `ws.chatgpt.com` and `ab.chatgpt.com`: each request and its response, with the bodies. Also each frame that the page receives on a WebSocket to one of these hosts.
+   - **Other hosts**, for example the storage host of the uploads and the host of the static files: each request and its response, with no body.
+   - **The sign-in hosts in `main.ts`:** no line. The body of a sign-in request can have a password.
+   - **`GET /api/auth/session`:** a line with no body. Its body has the sign-in token of the page.
+   - **Static files.** The recorder asks for no body of an address that ends in the type of a static file, for example `.js`, `.css`, `.woff2` or `.png`. It writes a response body only when its media type is `application/json`, a type that ends in `+json`, `text/event-stream` or `text/plain`. For another media type, the line has only the size of the body.
+   - **The size.** The recorder cuts a body of more than 1 MiB after it replaces the values, and the line has `truncated: true`.
+   - **What the tap never gives:** the headers, the cookies and the query of an address. Also the frames that the page sends, and the body of an HTTP error (400 to 599). The recorder reads no body of a request to another host. Thus it keeps no file that the page uploads to the storage host. When a fact of Phase 0 can be only in these parts, the result of the task must say so.
+4. **The values that the recorder replaces.** The same value gets the same placeholder in one file, so a person can follow an ID from one request to the next. The recorder keeps the values only in memory.
+
+   | Value | Placeholder |
+   |---|---|
+   | A JSON string whose key contains `token`, `secret`, `password`, `authorization`, `cookie`, `credential` or `signature`, or `api`, `access` or `private` with `key`, also with `_` or `-` between them, as in `x-api-key`. In capital letters or not. | `<secret-1>` |
+   | A JSON web token: `eyJ`, and two dots | `<jwt-1>` |
+   | The value after `Bearer ` | `<secret-1>` |
+   | The query and the fragment of an address in a body or a frame | `?<query>`, and no fragment |
+   | An email address | `<email-1>` |
+   | A UUID | `<uuid-1>` |
+   | The random part of an ID with a prefix: 16 or more letters and digits after a prefix and `_` or `-`, for example `file_…` or `g-…` | `file_<id-1>`: the prefix stays |
+   | 16 or more hex digits | `<hex-1>` |
+   | Another string of 32 or more letters, digits, `+`, `/`, `_` or `-`, with at least one letter and one digit | `<secret-1>` |
+
+   The rules apply to the bodies, the frames and the path of each address. They also apply to the JSON form of a value, for example an address with `\/`. They cannot find a name, a phone number or a postal address in a text. An address with no origin, for example `/path?sig=…`, keeps its query, and only the rules of the IDs, the hex digits and the long strings apply to it. A short value of another key, for example `x-auth`, stays. Thus the rule of the brief stays: test accounts, test prompts and test files only.
+5. **The lines.** The file has one JSON object for each line, in the order of the events. `id` is the browser's ID of the request or of the WebSocket. It is not an ID of the AI product.
+
+   | Line | When | Fields |
+   |---|---|---|
+   | `request` | The browser sends the request | `time`, `id`, `method`, `url`, and `body` when the recorder reads it |
+   | `response` | The request ends | `time` of the status, `endTime`, `id`, `status`, `contentType`, `bytes`, and `body` and `truncated` when the recorder reads the body. When the request fails after the status, the line also has `errorText`, and `body` has the data so far. |
+   | `failed` | The request fails before the status | `time`, `id`, `errorText` |
+   | `lost` | The tap cannot get a body | `time`, `id`, `body`: `request` or `response` |
+   | `frame` | The page receives a text frame | `time`, `id` of the WebSocket, `data` |
+   | `capture-stopped` | The tap stops (rule 14) | `time`, `cause`. Before this line, the recorder writes each open response with the data so far and `errorText: "capture stopped"`. |
+
+6. **WRITER.** Not in item 12. The window keeps only the AI product and the ChatGPT sign-in hosts (rule 15). WRITER needs its own sign-in hosts. A later item adds them when a WRITER test workspace is available.
+7. **After a recording.** A person writes the test samples into `test/fixtures/`, with fake values, as for items 0 and 0b. Then the person deletes the file. `.gitignore` gets `traffic-*.jsonl`. At the start, the app writes a console message with the path of the file and this rule.
+
+**The live run of the recorder.** Tasks 14 and 15 need a test workspace with connectors and skills, in ChatGPT Enterprise. The owner has no company workspace now (item 11, step 5). Thus item 12 ends when the scenario passes. The recordings of tasks 14 and 15 come when a test workspace is available.
+
+### Item 12: the four constraints
+
+| Constraint | Decision | Check |
+|---|---|---|
+| Behavior | The new scenario "The test build records the traffic with no token and no ID" has the tag `@wip` until the work starts. The employee "alex@example.com" starts the app with the setting. The employee attaches the file "expenses.csv" and sends the prompt "Hello". The AI product answers through a WebSocket, after a hand-off. Then the file has the conversation request with "Hello", the answer stream and the frames of the answer. It has the upload to the storage host, with no body. No line has a token of the page, the resume token, the email or a UUID. No line has the signed query of the upload. No line has a header. The line of `GET /api/auth/session` has no body. The app wrote no event log. Unit tests check each rule of decision 4, and the same placeholder for the same value. They also check each line of decision 5, the choice of the hosts, and the values of the setting. | `bun run test:acceptance`, `bun run test:node` and `bun run test:bun` |
+| Observability | No new signal and no service objective. The recorder is a tool for Phase 0, not a part of the product. The app writes one console message at the start, with the path of the file. The `capture-stopped` lines show a stop of the tap. | The scenario checks the file. No test checks the console message. |
+| Architecture | A new folder, `src/lucidio-app/traffic-record/`, has `TrafficRecorder`, which is a `NetworkReader`, and `Redaction`. It has no input or output. It writes the lines to a port, `TrafficSink`. `shell/traffic-file.ts` writes them to the file. `main.ts` gives the recorder to the tap in the place of `ChatGptReader`, and gives the file to `CaptureSession`, which closes it at quit. Two rule changes: `traffic-record/` imports only its own files and `capture/network-event.ts`, and `audit-log/` does not import `traffic-record/`. The rule of `capture/` already stops it from importing `traffic-record/`. The component map does not change. | `bun run boundaries`. Break each new rule once with a temporary import, and see it fail. |
+| Interface | The line contract of the event log does not change. `NetworkReader` and the tap do not change. The new development setting is `LUCIDIO_TRAFFIC_RECORD` (decision 1 and rule 17). The lines of a recording are a format for the team, not a boundary of the product. Thus they have no TypeSpec contract. A TypeScript type gives them. | The unit tests of `LaunchSettings` and `TrafficRecorder` |
+
+### Item 12: the result
+
+- **The scenario.** "The test build records the traffic with no token and no ID" passed. Before `main.ts` used the recorder, it failed: the folder had no file.
+- **The checks fail when they must.** Each of these changes made a step fail:
+  - no redaction, or no rule for the email, the UUIDs or the query;
+  - a line with a `headers` field, or with the headers of a request;
+  - the body of the session request;
+  - a body of another host;
+  - no body of the conversation request, no answer stream, or no frames;
+  - an event log next to the file;
+  - a JSON web token in the file.
+- **A development setting of the person who runs the tests.** The driver drops `LUCIDIO_TRAFFIC_RECORD`. When the driver did not drop it, the scenarios of the event log failed.
+- **Starts by hand.** A folder with no permission, or a path to a file, stopped the start with code 1 and the message "Lucidio did not start. …". So did the setting with `LUCIDIO_CAPTURE=off`. A correct folder gave the console message, a folder with mode `0700` and a file with mode `0600`.
+- **What the test site showed.**
+  - Playwright attaches the file from memory. Then CDP gave the body of the `PUT` to the storage host. The recorder did not keep it, because the storage host is another host. The fact in "Where the facts are" is for a file on the disk.
+  - The test page reads `/api/auth/session` with a synchronous request. For it, the tap gave an empty body and no `lost` event. The recorder reads no body of this request (decision 3), so this does not change the result.
+  - The browser's `OPTIONS` request before an upload to another origin gets a line with no body.
+  - Some IDs of the browser's requests have 32 hex digits. The recorder does not replace the `id` of a line, because it is not an ID of the AI product (decision 5).
+- **Not done.** A recording of chatgpt.com. It needs a test workspace with connectors and skills (tasks 14 and 15).
 
 ### Item 10: the four constraints
 

@@ -11,11 +11,15 @@ const developmentEnvironment = {
   LUCIDIO_WINDOW: "background",
 };
 
+/** A folder for the traffic recordings (plan, item 12). */
+const trafficFolder = "/tmp/lucidio-traffic";
+
 function assertDefaultSettings(settings: LaunchSettings): void {
   assert.equal(settings.productUrl.href, "https://chatgpt.com/");
   assert.equal(settings.dataFolder, undefined);
   assert.equal(settings.eventLogFile, undefined);
   assert.equal(settings.capture, true);
+  assert.equal(settings.trafficRecordFolder, undefined);
   assert.equal(settings.backgroundWindow, false);
 }
 
@@ -28,6 +32,12 @@ test("a packaged app ignores the development settings, and always captures", () 
 
 test("a packaged app does not stop on wrong development settings: it uses ChatGPT, captures and uses a normal window", () => {
   assertDefaultSettings(LaunchSettings.read(true, { LUCIDIO_CAPTURE: "banana", LUCIDIO_PRODUCT_URL: "not an address", LUCIDIO_WINDOW: "banana" }));
+});
+
+test("a packaged app never records the traffic, and does not stop when LUCIDIO_TRAFFIC_RECORD comes with LUCIDIO_CAPTURE=off", () => {
+  for (const environment of [{ LUCIDIO_TRAFFIC_RECORD: trafficFolder }, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_CAPTURE: "off" }]) {
+    assertDefaultSettings(LaunchSettings.read(true, environment));
+  }
 });
 
 test("in development, the environment sets the AI product, the data folder, the event log, the capture and the window mode", () => {
@@ -49,11 +59,35 @@ test("in development, an empty or missing setting gives the default", () => {
       LUCIDIO_DATA_DIR: "",
       LUCIDIO_EVENT_LOG: "",
       LUCIDIO_CAPTURE: "",
+      LUCIDIO_TRAFFIC_RECORD: "",
       LUCIDIO_WINDOW: "",
     },
   ]) {
     assertDefaultSettings(LaunchSettings.read(false, environment));
   }
+});
+
+test("in development, LUCIDIO_TRAFFIC_RECORD names the folder of the traffic recordings, and the capture stays on", () => {
+  for (const environment of [{ LUCIDIO_TRAFFIC_RECORD: trafficFolder }, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_CAPTURE: "on" }]) {
+    const settings = LaunchSettings.read(false, environment);
+
+    assert.equal(settings.trafficRecordFolder, trafficFolder);
+    assert.equal(settings.capture, true);
+  }
+});
+
+test("the traffic recorder needs the capture: LUCIDIO_TRAFFIC_RECORD with LUCIDIO_CAPTURE=off stops the start", () => {
+  assert.throws(
+    () => LaunchSettings.read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_CAPTURE: "off" }),
+    (error: unknown) => error instanceof Error && error.message.includes("LUCIDIO_TRAFFIC_RECORD") && error.message.includes("LUCIDIO_CAPTURE=off"),
+  );
+});
+
+test("with LUCIDIO_CAPTURE=off, an empty LUCIDIO_TRAFFIC_RECORD keeps the recorder off, and does not stop the start", () => {
+  const settings = LaunchSettings.read(false, { LUCIDIO_TRAFFIC_RECORD: "", LUCIDIO_CAPTURE: "off" });
+
+  assert.equal(settings.trafficRecordFolder, undefined);
+  assert.equal(settings.capture, false);
 });
 
 test("in development, LUCIDIO_CAPTURE=on keeps the capture on", () => {
@@ -76,11 +110,12 @@ test("the window setting must be normal or background", () => {
   }
 });
 
-test("a relative data folder or event log starts at the working folder", () => {
-  const settings = LaunchSettings.read(false, { LUCIDIO_DATA_DIR: "lucidio-data", LUCIDIO_EVENT_LOG: "logs/events.jsonl" });
+test("a relative data folder, event log or traffic folder starts at the working folder", () => {
+  const settings = LaunchSettings.read(false, { LUCIDIO_DATA_DIR: "lucidio-data", LUCIDIO_EVENT_LOG: "logs/events.jsonl", LUCIDIO_TRAFFIC_RECORD: "recordings" });
 
   assert.equal(settings.dataFolder, resolve("lucidio-data"));
   assert.equal(settings.eventLogFile, resolve("logs/events.jsonl"));
+  assert.equal(settings.trafficRecordFolder, resolve("recordings"));
 });
 
 test("the address of the AI product must be an http or https address", () => {

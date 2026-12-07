@@ -6,7 +6,7 @@ import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
 /** The state of a scenario with files: the files that the employee attached, in their order. */
-interface UploadWorld extends BrowserCaptureWorld {
+export interface UploadWorld extends BrowserCaptureWorld {
   attachedFiles?: TestFile[];
 }
 
@@ -63,7 +63,7 @@ Given("the AI product uploads files with a create request", function (this: Uplo
   this.uploadFiles("create");
 });
 
-When("the employee attaches the file {string} of {int} bytes", async function (this: UploadWorld, name: string, size: number) {
+When("the employee attaches/attached the file {string} of {int} bytes", async function (this: UploadWorld, name: string, size: number) {
   await TestFile.attach(this, [new TestFile(name, size)]);
 });
 

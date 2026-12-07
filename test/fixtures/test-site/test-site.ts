@@ -192,6 +192,11 @@ export class TestSite {
     return this.uploads.receivedFile(fileId);
   }
 
+  /** The email of the employee's account, which `GET /backend-api/me` gives when the employee is signed in. Empty when the options give none. */
+  get account(): string {
+    return this.options.account ?? "";
+  }
+
   /** The access token that the page gets from the site, and sends on its requests to `/backend-api/`. It is new for each site. */
   get accessToken(): string {
     return this.session.accessToken;

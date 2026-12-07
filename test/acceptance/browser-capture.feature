@@ -222,3 +222,18 @@ Feature: Browser capture in the Lucidio app
       | how                                   |
       | in the conversation stream            |
       | through a WebSocket, after a hand-off |
+
+  Scenario: The test build records the traffic with no token and no ID
+    Given the test build of the app records the traffic
+    And the employee "alex@example.com" is signed in to the AI product
+    And the AI product sends its answers through a WebSocket, after a hand-off
+    And the employee attached the file "expenses.csv" of 2048 bytes
+    When the employee sends the prompt "Hello"
+    And the AI product answers "Hi there."
+    And the employee quits the Lucidio app
+    Then the traffic file has the conversation request with the prompt "Hello"
+    And the traffic file has the answer stream and the frames of the answer
+    And the traffic file has the upload to the storage host, with no body
+    And the traffic file has the request for the sign-in session, with no body
+    And no line of the traffic file has a token, the email, a UUID, a header or the signed query of the upload
+    And the app wrote no event log

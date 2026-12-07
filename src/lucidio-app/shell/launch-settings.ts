@@ -14,12 +14,16 @@ type Environment = Readonly<Record<string, string | undefined>>;
  *   `event-log.jsonl` in the data folder.
  * - `LUCIDIO_CAPTURE`: `off` turns the capture off, and `on` keeps it on. The
  *   default is on. Another value stops the start of the app.
+ * - `LUCIDIO_TRAFFIC_RECORD`: a folder. The app records the traffic of the
+ *   page in a new file in this folder, in the place of the event log (plan,
+ *   item 12). The default is no recording. The recorder needs the capture.
+ *   Thus this setting with `LUCIDIO_CAPTURE=off` stops the start of the app.
  * - `LUCIDIO_WINDOW`: `background` opens the app window in the background, and
  *   `normal` opens it as usual. The default is normal. Another value stops the
  *   start of the app.
  *
- * An empty variable gives the default. A packaged app always captures and uses
- * a normal window.
+ * An empty variable gives the default. A packaged app always captures, never
+ * records the traffic, and uses a normal window.
  */
 export class LaunchSettings {
   private static readonly chatGpt = "https://chatgpt.com/";
@@ -33,6 +37,11 @@ export class LaunchSettings {
     readonly eventLogFile: string | undefined,
     /** False when the app does not capture: no debugger, no own request and no event log (plan, rule 17). */
     readonly capture: boolean,
+    /**
+     * An absolute path of the folder of the traffic recordings, or undefined
+     * when the app does not record the traffic (plan, item 12).
+     */
+    readonly trafficRecordFolder: string | undefined,
     /** True when the app opens its window in the background in development. */
     readonly backgroundWindow: boolean,
     /** True when the app is not packaged. */
@@ -40,13 +49,15 @@ export class LaunchSettings {
   ) {}
 
   static read(isPackaged: boolean, environment: Environment): LaunchSettings {
-    if (isPackaged) return new LaunchSettings(new URL(LaunchSettings.chatGpt), undefined, undefined, true, false, false);
-    const productUrl = LaunchSettings.value(environment, "LUCIDIO_PRODUCT_URL");
+    if (isPackaged) return new LaunchSettings(new URL(LaunchSettings.chatGpt), undefined, undefined, true, undefined, false, false);
+    const productUrl = LaunchSettings.productUrlFrom(LaunchSettings.value(environment, "LUCIDIO_PRODUCT_URL") ?? LaunchSettings.chatGpt);
+    const capture = LaunchSettings.captureFrom(LaunchSettings.value(environment, "LUCIDIO_CAPTURE"));
     return new LaunchSettings(
-      LaunchSettings.productUrlFrom(productUrl ?? LaunchSettings.chatGpt),
+      productUrl,
       LaunchSettings.path(environment, "LUCIDIO_DATA_DIR"),
       LaunchSettings.path(environment, "LUCIDIO_EVENT_LOG"),
-      LaunchSettings.captureFrom(LaunchSettings.value(environment, "LUCIDIO_CAPTURE")),
+      capture,
+      LaunchSettings.trafficRecordFolderFrom(LaunchSettings.path(environment, "LUCIDIO_TRAFFIC_RECORD"), capture),
       LaunchSettings.backgroundWindowFrom(LaunchSettings.value(environment, "LUCIDIO_WINDOW")),
       true,
     );
@@ -74,6 +85,12 @@ export class LaunchSettings {
     if (value === undefined || value === "on") return true;
     if (value === "off") return false;
     throw new Error("LUCIDIO_CAPTURE must be on or off.");
+  }
+
+  /** The folder of the traffic recordings. The recorder needs the capture, because it reads the events of the tap. */
+  private static trafficRecordFolderFrom(folder: string | undefined, capture: boolean): string | undefined {
+    if (folder !== undefined && !capture) throw new Error("LUCIDIO_TRAFFIC_RECORD needs the capture. Do not set LUCIDIO_CAPTURE=off with it.");
+    return folder;
   }
 
   /** True when the window opens in the background. Only `background` turns it on. */

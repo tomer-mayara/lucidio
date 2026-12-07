@@ -1,0 +1,232 @@
+/** The kind of a placeholder. Each kind numbers its values from 1. */
+type PlaceholderKind = "secret" | "jwt" | "email" | "uuid" | "id" | "hex";
+
+/**
+ * Replaces the tokens and the IDs in a text of the traffic with placeholders
+ * (plan, item 12, decision 4). The same value gets the same placeholder for
+ * the life of the redaction, so that a person can follow an ID from one
+ * request to the next. Each kind of placeholder numbers its values from 1:
+ * `<secret-1>`, `<jwt-1>`, `<email-1>`, `<uuid-1>`, `<id-1>` and `<hex-1>`.
+ * The redaction keeps the values only in memory.
+ *
+ * The rules apply in this order. A placeholder matches no later rule.
+ *
+ * 1. The string value of a JSON key that contains `token`, `secret`,
+ *    `password`, `authorization`, `cookie`, `credential`, `signature`, or
+ *    `api`, `access` or `private` with `key`, also with `_` or `-` between
+ *    them, as in `x-api-key`. In capital letters or not: `<secret-1>`. An
+ *    empty string stays.
+ * 2. A JSON web token: `eyJ`, and two dots or more: `<jwt-1>`.
+ * 3. The value after `Bearer `, when it has 8 characters or more:
+ *    `<secret-1>`. A short word, as in "Bearer tokens", stays.
+ * 4. The query and the fragment of an http, https, ws or wss address:
+ *    `?<query>`, and no fragment.
+ * 5. An email address, also with `%40` in the place of `@`: `<email-1>`.
+ * 6. A UUID: `<uuid-1>`.
+ * 7. The random part of an ID with a prefix: letters, `_` or `-`, and then
+ *    16 or more letters and digits. The prefix stays: `file_<id-1>`.
+ * 8. 16 or more hex digits: `<hex-1>`. The digits of a JSON number stay, so
+ *    that the JSON still parses.
+ * 9. Another string of 32 or more of `[A-Za-z0-9+/_-]`, with a letter and a
+ *    digit: `<secret-1>`. A string with no capital letter and with `/`, `_`
+ *    or `-` is a path or a name, for example
+ *    `/backend-api/connectors/v2/check_auth`. Then each part between these
+ *    signs is checked alone. In a web address, each part of the host and of
+ *    the path is checked alone.
+ *
+ * Each rule also finds its value in the JSON form of a text, at each depth
+ * of JSON in a JSON string: `\"token\":\"…\"`, `https:\/\/host\/path?sig=…`.
+ * A value never starts in an escape such as `\n` or `\u00e9`, and a
+ * placeholder has no quote and no backslash. Thus a redacted JSON text still
+ * parses.
+ *
+ * The time of the redaction grows only with the length of the text, also for
+ * a value of some MiB: see `run()` and `atLeast()`.
+ *
+ * The rules cannot find a name, a phone number or a postal address in a text.
+ */
+export class Redaction {
+  /** An escape in an address in JSON form: `\/`, or `\u0026` in the place of `&`. */
+  private static readonly addressEscape = String.raw`\\+(?:\/|u[0-9A-Fa-f]{4})`;
+
+  /** An http, https, ws or wss address up to the end of its path, also in JSON form: `https:\/\/host\/path`. */
+  private static readonly address =
+    String.raw`(?:[Hh][Tt][Tt][Pp][Ss]?|[Ww][Ss][Ss]?):(?:\\*\/){2}` + Redaction.run(String.raw`[^\s"'<>\x60\\?#]`, Redaction.addressEscape);
+
+  /**
+   * Rule 1: a JSON key that names a secret, and its string value. Group 1 is
+   * the backslashes before each quote of the key, at its depth of JSON in
+   * JSON strings. The value ends at the first quote with the same
+   * backslashes. An escaped quote or backslash in the value has more. The
+   * first lookahead finds a key before the second looks for a word in it, so
+   * that a long string with many of these words takes a short time.
+   */
+  private static readonly secretKey = new RegExp(
+    String.raw`(?<!\\)(\\*)"(?=[^"\\]*\1"\s*:\s*\1")(?=[^"\\]*?(?:token|secret|password|authorization|cookie|credential|signature|(?:api|access|private)[_-]?key))` +
+      String.raw`([^"\\]*)\1"(\s*:\s*)\1"(` +
+      Redaction.run(String.raw`[^"\\]`, String.raw`(?:(?=(\\+))\5[^"\\]|(?=((?:\1\\\1\\)*\1\\\1"))\6)`) +
+      String.raw`(?:\1\\\1\\)*)\1"`,
+    "gi",
+  );
+
+  /** Rule 2: a JSON web token: `eyJ`, and two dots or more. */
+  private static readonly jwt = new RegExp(String.raw`${Redaction.start(String.raw`\w-`)}eyJ[\w-]*\.[\w-]*\.[\w.-]*`, "g");
+
+  /** Rule 3: `Bearer`, and the value after it, of 8 characters or more. A slash in it can be escaped. */
+  private static readonly bearer = new RegExp(
+    String.raw`${Redaction.start("A-Za-z0-9")}(bearer\s+)((?=(?:[\w.~+/-]|\\+\/){8})${Redaction.run(String.raw`[\w.~+/-]`, String.raw`\\+\/`)}=*)`,
+    "gi",
+  );
+
+  /** Rule 4: an address up to its path, and its query or its fragment, which is not empty. */
+  private static readonly query = new RegExp(
+    String.raw`(${Redaction.address})([?#](?=[^\s"'<>\x60\\]|${Redaction.addressEscape})${Redaction.run(String.raw`[^\s"'<>\x60\\]`, Redaction.addressEscape)})`,
+    "g",
+  );
+
+  /** Rule 5: an email address. */
+  private static readonly email = new RegExp(
+    String.raw`${Redaction.start(String.raw`\w.%+-`)}[\w.%+-]+(?:@|%40)(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9-])`,
+    "g",
+  );
+
+  /** Rule 6: a UUID. */
+  private static readonly uuid = new RegExp(String.raw`${Redaction.start("A-Za-z0-9")}[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![A-Za-z0-9])`, "g");
+
+  /** Rule 7: the prefix of an ID, and its random part. */
+  private static readonly prefixedId = new RegExp(String.raw`${Redaction.start("A-Za-z0-9")}([A-Za-z]+[_-])(${Redaction.atLeast("[A-Za-z0-9]", 16)})`, "g");
+
+  /** Rule 8: 16 or more hex digits, but not the digits of a number with an exponent, such as `1.7976931348623157e+308`. */
+  private static readonly hex = new RegExp(
+    String.raw`${Redaction.start("A-Za-z0-9")}(?!\d+[eE][+-]?\d+(?![A-Za-z0-9]))${Redaction.atLeast("[0-9A-Fa-f]", 16)}(?![A-Za-z0-9])`,
+    "g",
+  );
+
+  /** Rule 9: an address up to its path, as group 1, or else a long string. A slash in it can be escaped. */
+  private static readonly longString = new RegExp(
+    String.raw`(${Redaction.address})|${Redaction.start(String.raw`\w+/-`)}(?=(?:[\w+/-]|\\+\/){32})${Redaction.run(String.raw`[\w+/-]`, String.raw`\\+\/`)}`,
+    "g",
+  );
+
+  /** In an address: a long run of letters, digits, `+`, `_` and `-`. */
+  private static readonly addressPart = new RegExp(Redaction.start(String.raw`\w+-`) + Redaction.atLeast(String.raw`[\w+-]`, 32), "g");
+
+  /** In a path or a name: a long part between `/`, `_` and `-`. */
+  private static readonly namePart = new RegExp(Redaction.atLeast("[A-Za-z0-9+]", 32), "g");
+
+  /** Before a JSON number: the start of the text, or `:`, `,` or `[`, and then white space, also escaped (`\n`), and a minus sign. */
+  private static readonly beforeNumber = /(?<=(?:^|[:,[])\s*(?:\\+[nrt]\s*)*-?)/y;
+
+  /** After a JSON number: white space, also escaped (`\n`), and then `,`, `}`, `]` or the end of the text. */
+  private static readonly afterNumber = /\s*(?:\\+[nrt]\s*)*(?:[,}\]]|$)/y;
+
+  /** For each kind, the number of each value that has a placeholder. */
+  private readonly numbers: Readonly<Record<PlaceholderKind, Map<string, number>>> = {
+    secret: new Map(),
+    jwt: new Map(),
+    email: new Map(),
+    uuid: new Map(),
+    id: new Map(),
+    hex: new Map(),
+  };
+
+  /** The text with each token and each ID replaced with its placeholder. */
+  text(value: string): string {
+    return value
+      .replaceAll(Redaction.secretKey, (match, quote: string, key: string, colon: string, secret: string) =>
+        secret === "" ? match : `${quote}"${key}${quote}"${colon}${quote}"${this.placeholder("secret", Redaction.unescaped(secret))}${quote}"`,
+      )
+      .replaceAll(Redaction.jwt, (token) => this.placeholder("jwt", token))
+      .replaceAll(Redaction.bearer, (_match, bearer: string, token: string) => bearer + this.placeholder("secret", Redaction.unescaped(token)))
+      .replaceAll(Redaction.query, (_match, address: string, rest: string) => (rest.startsWith("?") ? `${address}?<query>` : address))
+      .replaceAll(Redaction.email, (email) => this.placeholder("email", email.toLowerCase().replace("%40", "@")))
+      .replaceAll(Redaction.uuid, (uuid) => this.placeholder("uuid", uuid.toLowerCase()))
+      .replaceAll(Redaction.prefixedId, (_match, prefix: string, random: string) => prefix + this.placeholder("id", random))
+      .replaceAll(Redaction.hex, (digits, offset: number, text: string) =>
+        Redaction.isJsonNumber(digits, offset, text) ? digits : this.placeholder("hex", digits.toLowerCase()),
+      )
+      .replaceAll(Redaction.longString, (match, address: string | undefined) =>
+        address === undefined ? this.longString(match) : match.replaceAll(Redaction.addressPart, (part) => this.longString(part)),
+      );
+  }
+
+  /**
+   * Rule 9 for one string of 32 or more of `[A-Za-z0-9+/_-]`: its
+   * placeholder when it has a letter and a digit. A path or a name, with no
+   * capital letter and with `/`, `_` or `-`, keeps its parts, and only a
+   * long part with a letter and a digit becomes a placeholder.
+   */
+  private longString(text: string): string {
+    const value = Redaction.unescaped(text);
+    if (value.length < 32 || !/[A-Za-z]/.test(value) || !/\d/.test(value)) return text;
+    if (!/[A-Z]/.test(value) && /[/_-]/.test(value)) return text.replaceAll(Redaction.namePart, (part) => this.longString(part));
+    return this.placeholder("secret", value);
+  }
+
+  /** The placeholder of the value: the same for the same value, and the next number for a new value. */
+  private placeholder(kind: PlaceholderKind, value: string): string {
+    const values = this.numbers[kind];
+    const number = values.get(value) ?? values.size + 1;
+    values.set(value, number);
+    return `<${kind}-${number}>`;
+  }
+
+  /**
+   * The start of a value whose characters are `chars`. The character before
+   * is not one of `chars` and not a backslash, unless it ends an escape of
+   * JSON: the `n` of `\n`, or the last digit of `\u00e9`. After a backslash,
+   * a value can start with a character that no escape of JSON uses, as after
+   * the escaped backslash in `C:\\0123…`.
+   */
+  private static start(chars: string): string {
+    return String.raw`(?:(?<!\\|[${chars}](?<!\\[bfnrt]|\\u[0-9A-Fa-f]{4}))|(?<=\\)(?![bfnrtu"\\/]))`;
+  }
+
+  /**
+   * Zero or more characters of the class `chars` and escapes, as
+   * `chars*(?:escape chars*)*`. The engine of regular expressions reads a
+   * run of `chars` in one step, and keeps state only for each escape. With
+   * one alternative for each character, `(?:chars|escape)*`, a value of some
+   * MiB fills the stack of the engine: V8 throws a RangeError, and the engine
+   * of Bun finds no match, so the value would stay. In Bun, a value with
+   * about 200,000 escapes or more still stays, for example a secret of
+   * 400 KiB of `a\"`. V8, which the app uses, does not have this limit at
+   * these sizes.
+   */
+  private static run(chars: string, escape: string): string {
+    return `${chars}*(?:${escape}${chars}*)*`;
+  }
+
+  /**
+   * `count` or more characters of the class `chars`, as `chars{count}chars*`.
+   * On a run of some MiB, V8 throws a RangeError for `chars{count,}`, but not
+   * for this form.
+   */
+  private static atLeast(chars: string, count: number): string {
+    return `${chars}{${count}}${chars}*`;
+  }
+
+  /** The value with no backslash, so that its JSON forms at each depth, for example `a\/b` and `a\\\/b`, get one placeholder. */
+  private static unescaped(value: string): string {
+    return value.replaceAll("\\", "");
+  }
+
+  /**
+   * True when these digits are a part of a JSON number, so that a
+   * placeholder would break the JSON: the fraction of a number, the whole
+   * part before a fraction, or a whole number between `:`, `,` or `[` and
+   * `,`, `}` or `]`. Rule 8 finds no number with an exponent.
+   */
+  private static isJsonNumber(digits: string, offset: number, text: string): boolean {
+    if (!/^\d+$/.test(digits)) return false;
+    const end = offset + digits.length;
+    if (/\d\.$/.test(text.slice(Math.max(0, offset - 2), offset)) || /^\.\d/.test(text.slice(end, end + 2))) return true;
+    return Redaction.matchesAt(Redaction.beforeNumber, text, offset) && Redaction.matchesAt(Redaction.afterNumber, text, end);
+  }
+
+  /** True when the sticky pattern matches the text at the index. */
+  private static matchesAt(pattern: RegExp, text: string, index: number): boolean {
+    pattern.lastIndex = index;
+    return pattern.test(text);
+  }
+}
