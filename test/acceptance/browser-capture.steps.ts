@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { After, Given, Then, When, World, setDefaultTimeout, setWorldConstructor } from "@cucumber/cucumber";
 import type { Page } from "playwright";
 import type { LogLine } from "../fixtures/event-log-file.ts";
-import { LucidioAppDriver } from "../fixtures/lucidio-app-driver.ts";
+import { LucidioAppDriver, type AppOptions } from "../fixtures/lucidio-app-driver.ts";
 import type { AnswerDelivery, AnswerOptions } from "../fixtures/test-site/chat-backend.ts";
 import type { ChatChange } from "../fixtures/test-site/chat-form.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
@@ -20,6 +23,12 @@ export class BrowserCaptureWorld extends World {
   lines?: LogLine[];
   /** The answer that the AI product sends now. It resolves when the AI product has ended the answer. */
   answering?: Promise<string>;
+  /** The text of the last complete answer of the AI product. */
+  lastAnswer?: string;
+  /** The folder of the traffic recordings of the app, when a step asked the app to record the traffic. The scenario deletes it at its end. */
+  trafficFolder?: string;
+  /** How the driver starts the app. A step can set it before the app starts. */
+  private appOptions: AppOptions = {};
   /** How the AI product sends its answers. A step can set it before the AI product starts. */
   private delivery: AnswerDelivery = "conversation-stream";
   /** How the AI product uploads files. A step can set it before the AI product starts. */
@@ -41,10 +50,20 @@ export class BrowserCaptureWorld extends World {
     return this.site;
   }
 
-  /** Starts the AI product and the app. */
+  /** Starts the AI product and the app, with the options of the app that the steps before set. */
   async start(options?: TestSiteOptions): Promise<void> {
     const site = await this.startSite(options);
-    this.app = await LucidioAppDriver.start(site.url);
+    this.app = await LucidioAppDriver.start(site.url, this.appOptions);
+  }
+
+  /**
+   * The next start of the app records the traffic in a new temporary folder
+   * (plan, item 12). The folder and its files go at the end of the scenario,
+   * as the data folder of the app does.
+   */
+  async recordTraffic(): Promise<void> {
+    this.trafficFolder ??= await mkdtemp(join(tmpdir(), "lucidio-traffic-test-"));
+    this.appOptions = { ...this.appOptions, trafficRecord: this.trafficFolder };
   }
 
   /**
@@ -108,6 +127,7 @@ export class BrowserCaptureWorld extends World {
   /** The AI product answers the prompt with the complete answer `text`. Resolves when the page shows it. */
   async answer(text: string, options?: AnswerOptions): Promise<void> {
     await this.runningSite.answer(text, options);
+    this.lastAnswer = text;
     await this.waitForAnswer(text);
   }
 
@@ -323,6 +343,10 @@ Then("the event log has no {word} line", async function (this: BrowserCaptureWor
 });
 
 After(async function (this: BrowserCaptureWorld) {
-  await this.app?.close();
-  await this.site?.close();
+  try {
+    await this.app?.close();
+    await this.site?.close();
+  } finally {
+    if (this.trafficFolder !== undefined) await rm(this.trafficFolder, { recursive: true, force: true });
+  }
 });

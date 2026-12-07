@@ -22,6 +22,12 @@ export interface PageState {
 export interface AppOptions {
   /** False to start the app with the capture off, with `LUCIDIO_CAPTURE=off`. The default is true. */
   readonly capture?: boolean;
+  /**
+   * A folder. The app records the traffic in a new file in this folder, with
+   * `LUCIDIO_TRAFFIC_RECORD` (plan, item 12). The default is no recording.
+   * The driver does not make or delete the folder.
+   */
+  readonly trafficRecord?: string;
 }
 
 /**
@@ -43,10 +49,11 @@ export class LucidioAppDriver {
   private static readonly scriptTimeout = 1000;
   /**
    * The variables of the person who runs the tests that the app does not get.
-   * Thus the app uses the default file of the event log, and captures unless
-   * the options turn the capture off.
+   * Thus the app uses the default file of the event log, captures unless the
+   * options turn the capture off, and records the traffic only when the
+   * options give a folder.
    */
-  private static readonly droppedVariables: ReadonlySet<string> = new Set(["LUCIDIO_EVENT_LOG", "LUCIDIO_CAPTURE"]);
+  private static readonly droppedVariables: ReadonlySet<string> = new Set(["LUCIDIO_EVENT_LOG", "LUCIDIO_CAPTURE", "LUCIDIO_TRAFFIC_RECORD"]);
   /** The longest wait for the capture to read the page again after a stop, in ms. */
   private static readonly captureTimeout = 10_000;
   /** The number of last lines of the error output of the app that the driver keeps. */
@@ -311,6 +318,7 @@ export class LucidioAppDriver {
         LUCIDIO_DATA_DIR: dataFolder,
         LUCIDIO_WINDOW: process.env.LUCIDIO_WINDOW || "background",
         ...(options.capture === false ? { LUCIDIO_CAPTURE: "off" } : {}),
+        ...(options.trafficRecord === undefined ? {} : { LUCIDIO_TRAFFIC_RECORD: options.trafficRecord }),
       },
       timeout: LucidioAppDriver.startTimeout,
     });

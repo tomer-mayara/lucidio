@@ -2,7 +2,7 @@
 
 AI security harness · Product and engineering · 6 December 2026 · Version 14
 
-**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The [coverage matrix](coverage-matrix.md) gives the detail and the sources. The facts about what ChatGPT's site sends come from the [browser capture spike](../tracks/browser-capture/lucidio-app-browser-capture.md). It read chatgpt.com from 30 November to 5 December 2026, with a personal account. It did not test ChatGPT Enterprise, WRITER, connectors or skill events.
+**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The [coverage matrix](coverage-matrix.md) gives the detail and the sources. The facts about what ChatGPT's site sends come from the [browser capture spike](../tracks/browser-capture/lucidio-app-browser-capture.md). It read chatgpt.com from 30 November to 6 December 2026, with a personal account. It did not test ChatGPT Enterprise, WRITER, connectors or skill events.
 
 ## Table of contents
 

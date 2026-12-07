@@ -131,7 +131,7 @@ export class CaptureSession {
   constructor(
     private readonly window: VendorWindow,
     private readonly tap: NetworkTap,
-    /** The event log of the reader. The session closes it at quit. */
+    /** The event log of the reader, or the traffic file of the recorder (plan, item 12). The session closes it at quit. */
     private readonly log: Pick<EventLog, "close">,
     /** Writes a console error. */
     private readonly reportError: (message: string, error?: unknown) => void,
@@ -197,7 +197,7 @@ export class CaptureSession {
     try {
       await this.log.close();
     } catch (error) {
-      this.reportError("Lucidio could not close the event log.", error);
+      this.reportError("Lucidio could not close the event log or the traffic file.", error);
     }
   }
 

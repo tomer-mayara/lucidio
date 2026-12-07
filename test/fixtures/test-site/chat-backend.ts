@@ -121,8 +121,8 @@ export class ChatBackend {
   static readonly stopPath = "/backend-api/stop_conversation";
   /** The JSON body of the response to a stop request. */
   static readonly stopResponse = { status: "ok", last_message_id: null };
-  /** The resume token in each answer stream. ChatGPT sends a real token here. */
-  private static readonly resumeToken = "FAKE.RESUME.TOKEN";
+  /** The resume token in each answer stream. It is fake. ChatGPT sends a real token here. */
+  static readonly resumeToken = "FAKE.RESUME.TOKEN";
   /** The pause between two events of an answer stream, so that the answer comes in pieces. */
   private static readonly eventPause = 5;
   private static readonly doneEvent = "data: [DONE]\n\n";

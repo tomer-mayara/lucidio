@@ -160,3 +160,6 @@ vite.config.ts.timestamp-*
 
 # Network traffic samples (HAR) can contain tokens and personal data.
 *.har
+
+# Traffic recordings (plan, item 12) can contain test data. Delete them after you write the test samples.
+traffic-*.jsonl
