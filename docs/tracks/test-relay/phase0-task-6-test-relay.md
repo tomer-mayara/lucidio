@@ -1,6 +1,6 @@
 # Phase 0 task 6: tool calls through a test relay
 
-Plan · 7 December 2026 · Version 7 · The owner accepted decisions D1 to D8 on 6 December 2026. Items 1 to 5 are done. For D2, the owner chose Fly.io on 7 December 2026, and moved to Render on the same day. Item 6 is in progress.
+Plan · 7 December 2026 · Version 7 · The owner accepted decisions D1 to D8 on 6 December 2026. Items 1 to 6 are done. For D2, the owner chose Fly.io on 7 December 2026, and moved to Render on the same day.
 
 ## Goal
 
@@ -261,7 +261,7 @@ Do one scenario at a time. The manager reviews the change after each item. `bun 
 | 3 | The data rules (rule 8). | The records have no token, no header value and no location | Done, 7 December 2026. See "Result of items 2 and 3". |
 | 4 | No laptop and a wrong link key (rules 3 and 4). Item 1 built rule 2 and the answer 503. Item 4 adds the console lines of rule 4, the limit of 120 seconds, and the two scenarios. It also makes the parts ready for the cloud host: a limit of 1 MiB for a body (HTTP 413), a limit on the size of a WebSocket message and of the bytes that `WebSocketConnection` keeps (close code 1009), the JSON-RPC error -32603 when the tool server fails, and a message every 30 seconds on the link. | The relay returns an error when no laptop is linked; A laptop with a wrong link key gets no calls | Done, 7 December 2026. See "Result of items 4 and 5". |
 | 5 | Keyed placeholders (rule 10, decision D6). It changes other files than items 2 to 4, thus a second worker can do it at the same time. | The call record and the traffic file give one ID the same placeholder | Done, 7 December 2026. See "Result of items 4 and 5". |
-| 6 | Put the relay on the cloud host (D2). The owner sets the link key there. A dry run: the test client calls the relay on the host, from the laptop. | — | In progress. See "Item 6: the relay on Render". |
+| 6 | Put the relay on the cloud host (D2). The owner sets the link key there. A dry run: the test client calls the relay on the host, from the laptop. | — | Done. See "Item 6: the relay on Render". |
 | 7 | The live run in ChatGPT. See below. | — | Not started |
 | 8 | Write the result in this plan. Write test samples, with fake values, into `test/fixtures/chatgpt-mcp/`. Update the facts in the coverage matrix and the brief. Then delete the call record and the traffic file. | — | Not started |
 | 9 | WRITER, when a WRITER workspace with an Org Admin or an IT Admin is available. The same relay. The call record only: the app's window has no WRITER sign-in hosts yet (item 12, decision 6). | — | Later |
@@ -371,7 +371,20 @@ On 7 December 2026, the owner chose Fly.io first. The trial of Fly.io stops a ma
 7. Stop the laptop part. Run the dry run. Each request must get 503.
 8. Read the logs of Render and the call record. No body in the logs, and no header value. The owner searches the call records and the logs of Render for the key. Then the owner suspends the service.
 
-**The dry run on Render.** Not started.
+**The dry run on Render (7 December 2026).**
+
+- Steps 1 and 2 are done. Render can clone the private repository. With the owner's approval, Claude pushed the branch `claude/test-relay-item-6` (commit `ab2da33`). The owner made a new key in the terminal.
+- Step 3 passed on the second deploy. Claude made the Blueprint with the Render MCP, and the owner applied it in the dashboard. Render made the service `lucidio-test-relay-ksr8` (free, `virginia`). The first deploy failed: the key did not get to the service, and the relay stopped with "TEST_RELAY_LINK_KEY is missing" (rule 9). The owner then set the key on the page "Environment" of the service, and the second deploy started. The first deploy, with the build, took 40 seconds. The second took 21 seconds.
+- With no laptop part, the 29 requests got 503. At the test client, the first request took 232 ms. The 20 lookups took 101.2 ms (median), 164.6 ms (90th percentile) and 178.1 ms (maximum).
+- Steps 4 and 5 passed. The link through the proxy of Render (`wss://lucidio-test-relay-ksr8.onrender.com/link`) opened at once. All 29 requests got 200 or 202. The call record has 1 link line (`opened`), 29 request lines, 29 reply lines and 29 timing lines.
+- `addedMs` for the 20 lookups between the two writes: 69.6 ms (median), 87.3 ms (90th percentile) and 153.2 ms (maximum). `toolMs` was 0.1 ms (median). The time of the 20 lookups at the test client: 169.0 ms (median), 248.9 ms (90th percentile) and 321.3 ms (maximum).
+- The proxy of Render is behind Cloudflare. It adds these header names to each request: `host`, `cdn-loop`, `cf-connecting-ip`, `cf-ipcountry`, `cf-ray`, `cf-visitor`, `render-proxy-ttl`, `rndr-id`, `true-client-ip`, `x-forwarded-for`, `x-forwarded-proto` and `x-request-start`. The call record keeps only the names, not the values. `cf-ipcountry` is a location value: the call record must never keep its value.
+- Step 6 failed: the link did not stay open. The last request was at 21:53:21 UTC. The link closed at 22:08:30, 15 minutes and 9 seconds later. Render spun down the service: the instance that accepted the link wrote no other line, and Render lists no event for it. At 22:13:51, the first request of the step 6 run started a new instance, and took 12.6 seconds. The 29 requests got 503, because the laptop part had stopped when the link closed. Thus the pings of the relay and the pongs of the laptop part do not keep a free service of Render up (F20).
+- The relay wrote no `closed` line and no stop line at the spin-down, but it stops at `SIGTERM`. Thus Render stopped the instance with no `SIGTERM`, or the last lines did not get to the logs. We do not know which.
+- A change for item 7: an HTTP request to `/link` gets 426 from the relay, and does not go to the laptop part. Thus a `GET /link` every 5 minutes from the laptop keeps the service up, and adds no line to the call record. It adds one line to the relay log for each request.
+- Step 6 passed on the second try, with this change. The laptop part linked at 22:19:02. The dry run of step 5 passed again (29 of 29). Then, for 20 minutes and 30 seconds, the only requests were 4 `GET /link`, one every 5 minutes. Each got 426 in less than 0.3 seconds. At 22:39:41, the dry run passed (29 of 29), on the same link: 1 link line, and no `closed` line. Thus a `GET /link` every 5 minutes keeps a free service of Render up. Item 7 uses it.
+- Step 7 passed: with no laptop part, the 29 requests got 503. But the close of the link got to the relay late. The laptop part stopped at 22:42:14 (it waits 2 seconds for the close answer of the relay). The relay wrote `link 1 closed` at 22:42:58, 44 seconds later. The first request (22:42:15) went on the link, and got 503 only when the relay saw the close: after 42.5 seconds. The next 28 requests got 503 in less than 3 ms. Thus, through the proxy of Render, the relay sees the close of the laptop part about 45 seconds late. In this time, a request waits. Item 7, step 13: write down the time of the first call after the laptop part stops.
+- Step 8 passed. The relay log has no body, no header name or value, no token and no key. The owner searched the call records, the repository and the logs of Render for the key, and found nothing. Thus item 6 is done.
 
 **First try: Fly.io (7 December 2026).** The owner made the app `lucidio` in the owner's personal organization, with Fly.io Launch, in the region `iad` (F15 to F19). The file `deploy/test-relay/fly.toml` had one machine `shared-cpu-1x` with 256 MB, `internal_port = 8080` and `auto_stop_machines = "off"`. It was removed when the owner moved to Render. The steps were the same, with `flyctl`, and with the key as a Fly.io secret from stdin. Launch also pushed the branch `flyio-new-files`, which this item does not use.
 
@@ -394,7 +407,7 @@ The owner signs in, and makes the admin changes in ChatGPT. Claude can use the a
 **Before the calls**
 
 1. In a terminal, make the run key (D6). Keep the link key only in the terminal and in the cloud host.
-2. Start the relay on the host. Start the laptop part with `LUCIDIO_CALL_RECORD` set to a folder outside the repository.
+2. Start the relay on the host. Start the laptop part with `LUCIDIO_CALL_RECORD` set to a folder outside the repository. In a second terminal, send a `GET /link` to the relay every 5 minutes until step 14. Without it, Render spins the service down, and the link closes (item 6, step 6).
 3. Start the app with `LUCIDIO_TRAFFIC_RECORD` set to a folder outside the repository, and a new data folder. The owner signs in to the test workspace (D1).
 4. As an admin, add the custom MCP server: the relay's address with `/mcp`, with no authentication. Check that ChatGPT shows the three tools. Write down what the page shows for the marks. Write down if "Use dynamic tools" is on.
 5. Set the plugin permission of the test app to "Allow read actions".
@@ -455,7 +468,8 @@ The owner accepted each recommendation on 6 December 2026. The other options sta
 | The traffic recorder of item 12 has had no live run on chatgpt.com. | Step 15 checks its file too. |
 | The clocks of the relay and the laptop do not agree. | Each time difference uses one clock (rule 7). |
 | The laptop part stops when the link closes. It does not link again. | The person starts it again. Each start writes a new call record. The relay sends a WebSocket ping every 30 seconds on the link, so that a proxy of the cloud host does not close an idle link (item 4). Item 6 checks it on the cloud host. |
-| Render spins down the free service after 15 minutes with no inbound traffic (F20), or restarts it at any time. The link then closes, and the laptop part stops. | Step 6 of item 6 checks if the pings keep the service up. If not, change item 7 before the live run, for example with a request every few minutes. Each start of the laptop part writes a new call record. |
+| Render spins down the free service after 15 minutes with no inbound traffic (F20), or restarts it at any time. The link then closes, and the laptop part stops. | Item 6 showed that the pings do not keep the service up, but a `GET /link` every 5 minutes does. Item 7 sends it (step 2). Each start of the laptop part writes a new call record. |
+| Through the proxy of Render, the relay sees a stopped laptop part about 45 seconds late (item 6, step 7). A request in this time waits. | Item 7, step 13 writes down the time. A later change: the relay closes a link that sends no pong. |
 | A Render API key can read the link key (F24). | Agents never read the environment variables of the relay service (rule 3 of item 6). The key is for tests only, and each host gets a new key. |
 | The test MCP server is not the MCP proxy of the product. | The result gives the time of the path, not of the proxy checks. Build item 4 measures its checks. |
 
