@@ -266,9 +266,10 @@ test("when nothing listens at the address, each request gets the error code of t
 
   assert.equal(output.passed, false, "The dry run passed with no relay");
   const statuses = requestLines(output).map(({ status }) => status);
+  // "failed" also has the form of an error code, but it is the fallback when the runtime gives no code.
   assert.ok(
-    statuses.every((status) => /^[A-Za-z][A-Za-z0-9_]*$/.test(status)),
-    `A request with no reply has a status that is not an error code: ${statuses.join(" ")}`,
+    statuses.every((status) => /^[A-Za-z][A-Za-z0-9_]*$/.test(status) && status !== "failed"),
+    `A request with no reply has a status that is not an error code of the runtime: ${statuses.join(" ")}`,
   );
   assertLines(output, lookups, statuses, 0);
   assert.match(output.lines.at(-1) ?? "", / the 1 lookup_record call between /);

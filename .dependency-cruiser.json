@@ -70,11 +70,11 @@
       "to": { "dependencyTypesNot": ["core"], "pathNot": "^(src/test-relay/(relay|link)/|src/shared/)" }
     },
     {
-      "name": "shared-uses-no-project-folder",
-      "comment": "Each component can use the files in src/shared/. Thus these files import no other folder of the project.",
+      "name": "shared-uses-only-node-and-shared",
+      "comment": "Each component can use the files in src/shared/. Thus these files import no other folder of the project. The image of the test relay has src/shared/ and no node_modules/ (plan of Phase 0 task 6, item 6). Thus these files also import no package: only the modules of Node.",
       "severity": "error",
       "from": { "path": "^src/shared/" },
-      "to": { "path": "^src/", "pathNot": "^src/shared/" }
+      "to": { "dependencyTypesNot": ["core"], "pathNot": "^src/shared/" }
     }
   ],
   "options": {
