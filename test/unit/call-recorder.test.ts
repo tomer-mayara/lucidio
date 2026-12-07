@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Redaction } from "../../src/lucidio-app/traffic-record/redaction.ts";
+import { BodyRedaction } from "../../src/test-relay/call-record/body-redaction.ts";
 import { CallRecorder, type LaptopMoment } from "../../src/test-relay/call-record/call-recorder.ts";
 import type { RequestMessage, TimingMessage } from "../../src/test-relay/link/link-messages.ts";
 import { RecordingCallSink } from "../fixtures/test-relay/recording-call-sink.ts";
@@ -28,7 +30,7 @@ const timing: TimingMessage = { type: "timing", id: 3, relayIn: "2026-12-06T14:0
 
 function recording() {
   const sink = new RecordingCallSink();
-  return { sink, recorder: new CallRecorder(sink) };
+  return { sink, recorder: new CallRecorder(sink, new BodyRedaction(new Redaction())) };
 }
 
 test("writes a link line with the time and the event, for each event of the link", () => {
@@ -45,7 +47,7 @@ test("writes a link line with the time and the event, for each event of the link
   ]);
 });
 
-test("writes a request line and then a reply line for each call, with the times of the laptop and the bodies as they came", () => {
+test("writes a request line and then a reply line for each call, with the times of the laptop, and the bodies with no ID and no location as they came", () => {
   const { sink, recorder } = recording();
 
   recorder.call({ request: toolCall, reading, reply, laptopIn, laptopOut });
@@ -65,6 +67,24 @@ test("writes a request line and then a reply line for each call, with the times 
     },
     { kind: "reply", id: 3, laptopOut: "2026-12-06T14:05:20.601Z", status: 200, body: reply.body },
   ]);
+});
+
+test("gives each request body and each reply body to the data rules, with one redaction for the whole call record", () => {
+  const { sink, recorder } = recording();
+  const session = "11111111-2222-4333-8444-555555555555";
+  const meta = { "openai/session": session, "openai/userLocation": { city: "Lisbon" } };
+  const request = { ...toolCall, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { _meta: meta } }) };
+  const echo = { ...reply, body: `{"jsonrpc":"2.0","id":2,"result":{"text":"The session ${session}"}}` };
+
+  recorder.call({ request, reading, reply: echo, laptopIn, laptopOut });
+  recorder.call({ request: { ...request, id: 4 }, reading, reply: echo, laptopIn, laptopOut });
+
+  const redactedRequest = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { _meta: { "openai/session": "<uuid-1>", "openai/userLocation": { city: "<removed>" } } } });
+  const redactedReply = '{"jsonrpc":"2.0","id":2,"result":{"text":"The session <uuid-1>"}}';
+  assert.deepEqual(
+    sink.lines.map((line) => ("body" in line ? line.body : undefined)),
+    [redactedRequest, redactedReply, redactedRequest, redactedReply],
+  );
 });
 
 test("a request line has a method only when the body has one, and a tool only when the request names one", () => {

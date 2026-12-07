@@ -38,7 +38,11 @@ export interface RequestLine {
   readonly method?: string;
   /** The tool of a `tools/call`, when the body names one. */
   readonly tool?: string;
-  /** The body as the relay sent it. */
+  /**
+   * The body after the data rules of rule 8: the location has only the names
+   * of its fields, and the IDs and the tokens have placeholders. See
+   * `BodyRedaction`.
+   */
   readonly body: string;
 }
 
@@ -49,6 +53,7 @@ export interface ReplyLine {
   /** When the laptop part sent the reply. */
   readonly laptopOut: string;
   readonly status: number;
+  /** The body of the reply after the data rules of rule 8, as in the request line. */
   readonly body: string;
 }
 

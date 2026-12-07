@@ -60,6 +60,9 @@ export class McpRequests {
 
   private static readonly clientInfo = { name: "lucidio-test-client", version: "1.0.0" };
 
+  /** The `_meta` fields of a tool call whose values the data rules of the call record change (plan, rule 8). */
+  private static readonly changedMeta: readonly string[] = ["openai/userLocation", "openai/subject", "openai/session", "openai/organization"];
+
   /** The JSON-RPC ID of the next request. */
   private nextId = 1;
 
@@ -98,6 +101,17 @@ export class McpRequests {
       headerNames: Object.keys(request.headers).map((name) => name.toLowerCase()),
       body: request.body,
     };
+  }
+
+  /**
+   * The JSON of a request body, to compare a body in the call record with the
+   * body that the client sent. The data rules of the call record change the
+   * values of the location, the subject, the session and the organization in
+   * `_meta` (plan, rule 8). Thus each of these fields has the value `true`
+   * here, at each depth. Each other part of the body stays.
+   */
+  static comparable(body: string): unknown {
+    return JSON.parse(body, (name: string, value: unknown) => (McpRequests.changedMeta.includes(name) ? true : value));
   }
 
   /** The `_meta` fields of a tool call of ChatGPT (plan, fact F9). */

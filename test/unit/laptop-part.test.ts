@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Redaction } from "../../src/lucidio-app/traffic-record/redaction.ts";
+import { BodyRedaction } from "../../src/test-relay/call-record/body-redaction.ts";
 import { CallRecorder, type LaptopMoment } from "../../src/test-relay/call-record/call-recorder.ts";
 import { LaptopPart } from "../../src/test-relay/laptop/laptop-part.ts";
 import type { LinkReply } from "../../src/test-relay/laptop/relay-link.ts";
@@ -39,7 +41,7 @@ const laptopOut: LaptopMoment = { time: new Date("2026-12-06T14:05:20.103Z"), cl
 function laptopPart(clock: FakeClock) {
   const server = new FakeToolServer();
   const sink = new RecordingCallSink();
-  return { server, sink, part: new LaptopPart(server, new CallRecorder(sink), clock) };
+  return { server, sink, part: new LaptopPart(server, new CallRecorder(sink, new BodyRedaction(new Redaction())), clock) };
 }
 
 test("answers each request with the tool server, and sends the reply of the server on the link", () => {

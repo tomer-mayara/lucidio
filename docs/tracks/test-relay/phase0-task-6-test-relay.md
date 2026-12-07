@@ -1,6 +1,6 @@
 # Phase 0 task 6: tool calls through a test relay
 
-Plan · 7 December 2026 · Version 3 · The owner accepted decisions D1 to D8 on 6 December 2026. Item 1 is done.
+Plan · 7 December 2026 · Version 4 · The owner accepted decisions D1 to D8 on 6 December 2026. Items 1 to 3 are done.
 
 ## Goal
 
@@ -88,7 +88,7 @@ sequenceDiagram
 | `relay/` | A cloud host (decision D2) | `TestRelay` receives each HTTP request to `/mcp`, and each other path. It sends the request to the linked laptop, and returns the reply. It accepts one laptop link at `/link`. It keeps no body after the reply. |
 | `laptop/` | The laptop | `RelayLink` opens the WebSocket to the relay and keeps it open. `CallRecordFile` writes the call record. |
 | `tool-server/` | The laptop | `TestToolServer` answers MCP requests, in the versions 2025-11-25 and 2026-07-28. `TestRecords` holds the test records in memory. No input or output. |
-| `call-record/` | The laptop | `CallRecorder` makes the lines of the call record, and replaces the IDs with `Redaction` from item 12. No input or output. |
+| `call-record/` | The laptop | `CallRecorder` makes the lines of the call record. `BodyRedaction` applies the data rules (rule 8) to each body, with `Redaction` from item 12. No input or output. |
 | `link/` | Both | The types of the messages on the link. |
 | `src/shared/web-socket-connection.ts` | Both | The server side of a WebSocket, with no package. It moves here from `test/fixtures/test-site/web-socket.ts`. The test site and the relay use it. |
 
@@ -118,10 +118,10 @@ Two entry points start the parts: `relay-main.ts` and `laptop-main.ts`.
    | Tool | What it does | Marks |
    |---|---|---|
    | `lookup_record` | Gives the title and the status of a record | `readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false` |
-   | `update_record_status` | Sets the status of a record. Gives the old and the new status. | `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint: false` |
-   | `archive_record` | Sets the status "archived". A write with a wrong mark, to find out if the mark removes the question. | `readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false` |
+   | `update_record_status` | Sets the status of a record to `open` or `closed`. Gives the old and the new status. | `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint: false` |
+   | `archive_record` | Sets the status `archived`. Gives the old and the new status. A write with a wrong mark, to find out if the mark removes the question. | `readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false` |
 
-   Each result has `structuredContent` and the same data as JSON text in `content`. The input and output schemas are JSON Schema in `tool-server/`.
+   Each result has `structuredContent` and the same data as JSON text in `content`. The result of a write has `recordId`, `oldStatus` and `newStatus`. A write that does not change the status is not an error. An unknown record, or an input that the input schema refuses, gives a result with `isError` and a short text. The input and output schemas are JSON Schema in `tool-server/`.
 7. **The call record.** `LUCIDIO_CALL_RECORD=<folder>` names the folder. At each start, the laptop part writes a new file `calls-<start time>.jsonl` in it, with mode `0600`. If the folder does not exist, it makes it with mode `0700`. One JSON object for each line:
 
    | Line | When | Fields |
@@ -135,8 +135,9 @@ Two entry points start the parts: `relay-main.ts` and `laptop-main.ts`.
 8. **Data rules.** These apply to each file and each console line:
    - No header value, no cookie and no token. The relay sends only the names of the headers. Thus the record does not show the value of `MCP-Protocol-Version`: the version is in the body.
    - No link key and no placeholder key.
-   - `Redaction` of item 12 replaces the tokens and the IDs in each body, also the `_meta` IDs (F9).
+   - `Redaction` of item 12 replaces the tokens and the IDs in each body, also the `_meta` IDs (F9). The values of `openai/subject`, `openai/session` and `openai/organization` always get a placeholder. When `Redaction` does not find such a value, for example a short ID, the value gets `<meta-id-N>`.
    - `openai/userLocation` keeps only the names of its fields. Each value becomes `<removed>`. `Redaction` does not find a city name.
+   - When one of these rules changes a value in a JSON body, the laptop part writes the JSON again. Then the white space of the body is lost. Else the body stays as it came.
    - Test workspace, test prompts and test records only. After a person writes the result, that person deletes the files (item 8).
 9. **Settings.** The relay reads `PORT`, `HOST` and `TEST_RELAY_LINK_KEY`. `HOST` is the IP address that the relay listens on. The default is `127.0.0.1`. A cloud host usually needs `0.0.0.0`. The laptop part reads `TEST_RELAY_URL`, `TEST_RELAY_LINK_KEY` and `LUCIDIO_CALL_RECORD`. `TEST_RELAY_URL` must use `wss`, except for a relay on the same computer, because the link key goes on the link. A link key has at least 32 characters. A missing or wrong value stops the start, with a console message and exit code 1. The owner sets the link key by hand, in the cloud host and in the terminal of the laptop part. It is never in a file of the repository.
 10. **Keyed placeholders (decision D6).** `Redaction` gets a port that names the placeholders. The default port numbers them, as now. `KeyedPlaceholderNames` in `src/shared/` names a placeholder with the HMAC-SHA-256 of the value and a run key, cut to 12 hex digits, for example `<uuid-k3f9a2c1d4e5b>`. The development setting `LUCIDIO_PLACEHOLDER_KEY` (64 hex digits) gives the run key to the app's traffic recorder and to the laptop part. Then the same ID has the same placeholder in the traffic file and in the call record. The key is only in memory, and is lost at the end of the run. A packaged app ignores the setting. The person makes the key in the terminal at the start of the run, for example with `openssl rand -hex 32`. The person never writes it to a file.
@@ -246,8 +247,8 @@ Do one scenario at a time. The manager reviews the change after each item. `bun 
 |---|---|---|---|
 | 0 | The owner decides D1 to D8. | — | Done, 6 December 2026. Before items 6 and 7, the owner makes the Business workspace (D1) and the account of the cloud host (D2). |
 | 1 | Write the feature file, the dependency rules, the component map and the knip entries. Move `WebSocketConnection` to `src/shared/`, and keep the test site green. Build the relay, the link, the tool server with `lookup_record` in both MCP versions, and the call record (rules 1, 2, 5, 6, 7 and 9). | A read call through the test relay is recorded with its contents and its times | Done, 7 December 2026. See "Result of item 1". |
-| 2 | Add `update_record_status` and `archive_record`. | A write call changes only the memory of the laptop part | Not started |
-| 3 | The data rules (rule 8). | The records have no token, no header value and no location | Not started |
+| 2 | Add `update_record_status` and `archive_record`. | A write call changes only the memory of the laptop part | Done, 7 December 2026. See "Result of items 2 and 3". |
+| 3 | The data rules (rule 8). | The records have no token, no header value and no location | Done, 7 December 2026. See "Result of items 2 and 3". |
 | 4 | No laptop and a wrong link key (rules 3 and 4). Item 1 built rule 2 and the answer 503. Item 4 adds the console lines of rule 4, the limit of 120 seconds, and the two scenarios. It also makes the parts ready for the cloud host: a limit of 1 MiB for a body (HTTP 413), a limit on the size of a WebSocket message and of the bytes that `WebSocketConnection` keeps (close code 1009), the JSON-RPC error -32603 when the tool server fails, and a message every 30 seconds on the link. | The relay returns an error when no laptop is linked; A laptop with a wrong link key gets no calls | Not started |
 | 5 | Keyed placeholders (rule 10, decision D6). It changes other files than items 2 to 4, thus a second worker can do it at the same time. | The call record and the traffic file give one ID the same placeholder | Not started |
 | 6 | Put the relay on the cloud host (D2). The owner sets the link key there. A dry run: the test client calls the relay on the host, from the laptop. | — | Not started |
@@ -266,6 +267,24 @@ Done on 7 December 2026. `bun run check` passes with Node 26.13.1 and Bun 1.4.4.
 - **Limits that stay.** A reply of HTTP 405 has no `Allow` header, because the tool server gives no reply headers. The tool server does not compare the headers with the body. It refuses a JSON-RPC batch, as MCP 2025-06-18 and later do.
 - **Review of PR #34.** The relay now hears a link only until its first message or the time limit, and destroys a refused link after a short time. `WebSocketConnection` reads the first data of a connection only after `accept()` has returned. The relay answers 503 at once when no laptop is linked, and answers the open requests with 503 when it stops.
 - **To do in item 4.** The relay has no limit on the size of a body or of a WebSocket message. When the tool server fails, the laptop part stops, and the relay then answers 503.
+
+### Result of items 2 and 3
+
+Done on 7 December 2026. `bun run check` passes with Node 26.13.1 and Bun 1.4.4. It runs 452 tests in Node, 452 in Bun, 88 in Electron, and 33 scenarios.
+
+- **Built.** The tools `update_record_status` and `archive_record` (rule 6), and the data rules of rule 8 for each body of the call record. Scenarios 2 and 3 run. Scenarios 4 to 6 keep the tag `@wip`.
+- **Decisions in the work.**
+  - `update_record_status` accepts only the status `open` or `closed`. It can also set an archived record back to `open`.
+  - A scenario with no step for the MCP version uses 2026-07-28.
+  - A restart of the laptop part in a scenario waits for the `opened` line of the new file of the call record.
+  - An empty `_meta` ID stays empty.
+  - `BodyRedaction` searches the JSON with a list, not with recursion: a body with 10,000 levels fills the stack of Node.
+- **Limits that stay.**
+  - `Redaction` does not change the fields `path`, `method` and `tool` of a request line.
+  - A `_meta` ID in another place of the body gets a placeholder only when `Redaction` finds it.
+  - The rules do not find a location or an ID in a body that is not JSON. They also do not find them in JSON text in a string of the body.
+  - In Bun, `JSON.stringify` fails at about 100,000 levels after a rule changed a value. The laptop part runs on Node.
+- **To do in item 5.** The placeholders `<meta-id-N>` have numbers. Item 5 gives them keyed names too.
 
 ### Item 7: the live run
 

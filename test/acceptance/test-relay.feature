@@ -23,7 +23,6 @@ Feature: Tool calls through the test relay
       | 2025-11-25 |
       | 2026-07-28 |
 
-  @wip
   Scenario: A write call changes only the memory of the laptop part
     Given the test relay runs, and the laptop part is linked to it
     When the test client calls "update_record_status" for the record "R-1" with the status "closed"
@@ -31,7 +30,6 @@ Feature: Tool calls through the test relay
     And a call of "lookup_record" for the record "R-1" gives the status "closed"
     And after a restart of the laptop part, "lookup_record" for the record "R-1" gives the status "open"
 
-  @wip
   Scenario: The records have no token, no header value and no location
     Given the test relay runs, and the laptop part is linked to it with a test link key
     When the test client calls "lookup_record" with a test bearer token, the location "Lisbon" and a conversation ID
