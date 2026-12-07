@@ -71,6 +71,13 @@ test("the value after Bearer becomes a secret placeholder, also with an escaped 
   assert.equal(redacted("Bearer tokens are short."), "Bearer tokens are short.");
 });
 
+test("the value after Bearer in any mix of capital letters is replaced, also after an escaped backslash, and a word that ends in bearer stays", () => {
+  assert.equal(redacted("BEARER abcdefgh123456 and bEaReR abcdefgh123456"), "BEARER <secret-1> and bEaReR <secret-1>");
+  assert.equal(redacted(String.raw`{"v":"C:\\Bearer abcdefgh123456"}`), String.raw`{"v":"C:\\Bearer <secret-1>"}`);
+  const kept = String.raw`{"v":"C:\\Nbearer abcdefgh123456 Xbearer abcdefgh123456"}`;
+  assert.equal(redacted(kept), kept);
+});
+
 test("a JSON web token becomes a jwt placeholder, also after Bearer and after an escaped line feed", () => {
   assert.equal(
     redacted(String.raw`{"value":"${jwt}","header":"Bearer ${jwt}","text":"line\n${jwt}"}`),
@@ -181,6 +188,26 @@ test("a value right after an escape such as \\n, \\t, \\\\ or \\u00e9 is replace
 
   assert.equal(result, String.raw`{"text":"line\n<hex-1> caf\u00e9<email-1>\t<secret-1> C:\\<hex-2>"}`);
   parseJson(result);
+});
+
+test("a value that starts with u after an escaped backslash is replaced when the u does not start a \\u escape, at each depth of JSON", () => {
+  for (const depth of [0, 1, 2]) {
+    const result = redacted(nested({ path: String.raw`C:\user@example.com C:\user-0123456789abcdefXYZ` }, depth));
+
+    assert.equal(result, nested({ path: String.raw`C:\<email-1> C:\user-<id-1>` }, depth), `depth ${depth}`);
+  }
+});
+
+test("after an escaped backslash, a value that starts with b, f, n, r or t, or with u and four hex digits, is checked from the next character", () => {
+  for (const depth of [0, 1, 2]) {
+    const value = String.raw`C:\bob@example.com C:\f1111111-2222-3333-4444-555555555555 C:\u0123456789abcdef0123`;
+
+    assert.equal(
+      redacted(nested({ path: value }, depth)),
+      nested({ path: String.raw`C:\b<email-1> C:\f1111111-2222-3333-4444-555555555555 C:\u0123<hex-1>` }, depth),
+      `depth ${depth}`,
+    );
+  }
 });
 
 test("a value of 4 MiB is replaced in full: a secret under a key that names a secret, the value after Bearer, a query and a long string, also in JSON form", () => {

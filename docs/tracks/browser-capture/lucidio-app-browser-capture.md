@@ -229,7 +229,7 @@ Phase 0 tasks 14 and 15 of the [product brief](../../brief/product-brief.md) rea
 
 Item 0 used a HAR file from Chrome. A HAR file has the headers and the cookies, so a person removed them by hand. The traffic recorder uses the tap of the capture, which never gives a header, a cookie or a query. The recorder replaces the tokens and the IDs before it writes a line. Thus no raw traffic goes to the disk.
 
-**Decisions for the owner.** The owner accepted these decisions on 6 December 2026. The review of the work added the key words `access` and `private` with `key`, and `api-key` (decision 4).
+**Decisions for the owner.** The owner accepted these decisions on 6 December 2026. The review of the work added the key words `access` and `private` with `key`, and `api-key` (decision 4). The review of the pull request made the wording of decisions 3 and 5 agree with the code, and added the limit of the escaped backslash (decision 4).
 
 1. **The setting.** The development setting `LUCIDIO_TRAFFIC_RECORD` names a folder (rule 17). At each start, the app writes a new file `traffic-<start time>.jsonl` in that folder, with mode `0600`. If the folder does not exist, the app makes it, with mode `0700`. An empty value or no variable turns the recorder off. With `LUCIDIO_CAPTURE=off`, the start stops with code 1, because the recorder needs the tap. A packaged app ignores the variable.
 2. **The recorder takes the place of the reader.** With the setting, the tap gives its events to `TrafficRecorder`, not to `ChatGptReader`. The app writes no event log, and sends no request of its own (rule 18). Thus the file has only the traffic of the page. The test samples become fixtures. Then the unit tests of `ChatGptReader` show the lines that the event log gets. The other option is to record and capture at the same time. It needs a new reader that divides the events of the tap between two readers. Phase 0 does not need it.
@@ -238,8 +238,8 @@ Item 0 used a HAR file from Chrome. A HAR file has the headers and the cookies, 
    - **Other hosts**, for example the storage host of the uploads and the host of the static files: each request and its response, with no body.
    - **The sign-in hosts in `main.ts`:** no line. The body of a sign-in request can have a password.
    - **`GET /api/auth/session`:** a line with no body. Its body has the sign-in token of the page.
-   - **Static files.** The recorder asks for no body of an address that ends in the type of a static file, for example `.js`, `.css`, `.woff2` or `.png`. It writes a response body only when its media type is `application/json`, a type that ends in `+json`, `text/event-stream` or `text/plain`. For another media type, the line has only the size of the body.
-   - **The size.** The recorder cuts a body of more than 1 MiB after it replaces the values, and the line has `truncated: true`.
+   - **Static files.** The recorder asks for no response body of an address that ends in the type of a static file, for example `.js`, `.css`, `.woff2` or `.png`. It reads the request body, as for the other addresses of the AI product. It writes a response body only when its media type is `application/json`, a type that ends in `+json`, `text/event-stream` or `text/plain`. For another media type, the line has only the size of the body.
+   - **The size.** The recorder cuts a body or a frame of more than 1 MiB after it replaces the values, and the line has `truncated: true`.
    - **What the tap never gives:** the headers, the cookies and the query of an address. Also the frames that the page sends, and the body of an HTTP error (400 to 599). The recorder reads no body of a request to another host. Thus it keeps no file that the page uploads to the storage host. When a fact of Phase 0 can be only in these parts, the result of the task must say so.
 4. **The values that the recorder replaces.** The same value gets the same placeholder in one file, so a person can follow an ID from one request to the next. The recorder keeps the values only in memory.
 
@@ -255,16 +255,16 @@ Item 0 used a HAR file from Chrome. A HAR file has the headers and the cookies, 
    | 16 or more hex digits | `<hex-1>` |
    | Another string of 32 or more letters, digits, `+`, `/`, `_` or `-`, with at least one letter and one digit | `<secret-1>` |
 
-   The rules apply to the bodies, the frames and the path of each address. They also apply to the JSON form of a value, for example an address with `\/`. They cannot find a name, a phone number or a postal address in a text. An address with no origin, for example `/path?sig=…`, keeps its query, and only the rules of the IDs, the hex digits and the long strings apply to it. A short value of another key, for example `x-auth`, stays. Thus the rule of the brief stays: test accounts, test prompts and test files only.
+   The rules apply to the bodies, the frames and the path of each address. They also apply to the JSON form of a value, for example an address with `\/`. They cannot find a name, a phone number or a postal address in a text. An address with no origin, for example `/path?sig=…`, keeps its query, and only the rules of the IDs, the hex digits and the long strings apply to it. A short value of another key, for example `x-auth`, stays. After an escaped backslash, as in `C:\\bob@example.com`, the rules cannot know if `\b` is an escape. They read `b`, `f`, `n`, `r` or `t`, or `u` and four hex digits, as the end of an escape, and check the value from the next character. For example, this address becomes `C:\\b<email-1>`, and a UUID that starts with `f` stays. Thus the rule of the brief stays: test accounts, test prompts and test files only.
 5. **The lines.** The file has one JSON object for each line, in the order of the events. `id` is the browser's ID of the request or of the WebSocket. It is not an ID of the AI product.
 
    | Line | When | Fields |
    |---|---|---|
-   | `request` | The browser sends the request | `time`, `id`, `method`, `url`, and `body` when the recorder reads it |
+   | `request` | The browser sends the request | `time`, `id`, `method`, `url`, and `body` and `truncated` when the recorder reads the body |
    | `response` | The request ends | `time` of the status, `endTime`, `id`, `status`, `contentType`, `bytes`, and `body` and `truncated` when the recorder reads the body. When the request fails after the status, the line also has `errorText`, and `body` has the data so far. |
    | `failed` | The request fails before the status | `time`, `id`, `errorText` |
    | `lost` | The tap cannot get a body | `time`, `id`, `body`: `request` or `response` |
-   | `frame` | The page receives a text frame | `time`, `id` of the WebSocket, `data` |
+   | `frame` | The page receives a text frame | `time`, `id` of the WebSocket, `data`, and `truncated` when the recorder cut the frame |
    | `capture-stopped` | The tap stops (rule 14) | `time`, `cause`. Before this line, the recorder writes each open response with the data so far and `errorText: "capture stopped"`. |
 
 6. **WRITER.** Not in item 12. The window keeps only the AI product and the ChatGPT sign-in hosts (rule 15). WRITER needs its own sign-in hosts. A later item adds them when a WRITER test workspace is available.
@@ -299,6 +299,9 @@ Item 0 used a HAR file from Chrome. A HAR file has the headers and the cookies, 
   - The test page reads `/api/auth/session` with a synchronous request. For it, the tap gave an empty body and no `lost` event. The recorder reads no body of this request (decision 3), so this does not change the result.
   - The browser's `OPTIONS` request before an upload to another origin gets a line with no body.
   - Some IDs of the browser's requests have 32 hex digits. The recorder does not replace the `id` of a line, because it is not an ID of the AI product (decision 5).
+- **The review of the pull request.** It found two values that the redaction did not replace. New unit tests failed before the fixes:
+  - A value after an escaped backslash that starts with `u`, as in `C:\\user@example.com`. A `u` now starts an escape only with four hex digits after it.
+  - `Bearer` after an escaped backslash, as in `C:\\Bearer …`. The `i` flag of the pattern also applied to the escape letters of the start of a value. The pattern now has no `i` flag.
 - **Not done.** A recording of chatgpt.com. It needs a test workspace with connectors and skills (tasks 14 and 15).
 
 ### Item 10: the four constraints

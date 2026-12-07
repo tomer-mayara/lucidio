@@ -40,6 +40,12 @@ type PlaceholderKind = "secret" | "jwt" | "email" | "uuid" | "id" | "hex";
  * placeholder has no quote and no backslash. Thus a redacted JSON text still
  * parses.
  *
+ * After an escaped backslash, as in `C:\\bob@example.com`, the rules cannot
+ * know if `\b` is an escape. They read `b`, `f`, `n`, `r` or `t`, or `u` and
+ * four hex digits, as the end of an escape, and check the value from the
+ * next character. For example, this address becomes `C:\\b<email-1>`, and a
+ * UUID that starts with `f` stays. See `start()`.
+ *
  * The time of the redaction grows only with the length of the text, also for
  * a value of some MiB: see `run()` and `atLeast()`.
  *
@@ -72,10 +78,15 @@ export class Redaction {
   /** Rule 2: a JSON web token: `eyJ`, and two dots or more. */
   private static readonly jwt = new RegExp(String.raw`${Redaction.start(String.raw`\w-`)}eyJ[\w-]*\.[\w-]*\.[\w.-]*`, "g");
 
-  /** Rule 3: `Bearer`, and the value after it, of 8 characters or more. A slash in it can be escaped. */
+  /**
+   * Rule 3: `Bearer`, and the value after it, of 8 characters or more. A
+   * slash in it can be escaped. The pattern has no `i` flag, because the
+   * flag would also apply to `start()`: then a value would not start after
+   * an escaped backslash, as in `C:\\Bearer …`.
+   */
   private static readonly bearer = new RegExp(
-    String.raw`${Redaction.start("A-Za-z0-9")}(bearer\s+)((?=(?:[\w.~+/-]|\\+\/){8})${Redaction.run(String.raw`[\w.~+/-]`, String.raw`\\+\/`)}=*)`,
-    "gi",
+    String.raw`${Redaction.start("A-Za-z0-9")}([Bb][Ee][Aa][Rr][Ee][Rr]\s+)((?=(?:[\w.~+/-]|\\+\/){8})${Redaction.run(String.raw`[\w.~+/-]`, String.raw`\\+\/`)}=*)`,
+    "g",
   );
 
   /** Rule 4: an address up to its path, and its query or its fragment, which is not empty. */
@@ -175,11 +186,17 @@ export class Redaction {
    * The start of a value whose characters are `chars`. The character before
    * is not one of `chars` and not a backslash, unless it ends an escape of
    * JSON: the `n` of `\n`, or the last digit of `\u00e9`. After a backslash,
-   * a value can start with a character that no escape of JSON uses, as after
-   * the escaped backslash in `C:\\0123…`.
+   * a value can start when it does not start an escape of JSON, as after the
+   * escaped backslash in `C:\\0123…` or `C:\\user@…`. A `u` starts an escape
+   * only with four hex digits after it. A value that starts with `b`, `f`,
+   * `n`, `r` or `t`, or with `u` and four hex digits, does not start after a
+   * backslash: in JSON in a JSON string, `\\n` can be the escape of a line
+   * feed. Then a value can start at the next character.
+   *
+   * Use no `i` flag with this pattern: it would apply to the escape letters.
    */
   private static start(chars: string): string {
-    return String.raw`(?:(?<!\\|[${chars}](?<!\\[bfnrt]|\\u[0-9A-Fa-f]{4}))|(?<=\\)(?![bfnrtu"\\/]))`;
+    return String.raw`(?:(?<!\\|[${chars}](?<!\\[bfnrt]|\\u[0-9A-Fa-f]{4}))|(?<=\\)(?![bfnrt"\\/]|u[0-9A-Fa-f]{4}))`;
   }
 
   /**
