@@ -68,8 +68,10 @@ interface OpenRequest {
  * Rule 2: the laptop part opens a WebSocket at `/link`. Its first message is
  * `hello`, with the link key. The relay compares the key in constant time.
  * A wrong key, another first message, or no key in 5 seconds closes the link
- * with the code 1008. After the correct key, the relay sends `linked`, and
- * then sends the requests on this link. A new link with the correct key
+ * with the code 1008. The time limit refuses only an open link: a link that
+ * closes before its first message has only the console line `closed`. After
+ * the correct key, the relay sends `linked`, and then sends the requests on
+ * this link. A new link with the correct key
  * replaces the old link: the relay closes the old link with the code 1000.
  * The relay reads only the first message of a new link. It ignores each
  * message of a link that it refused, and destroys that link when the
@@ -98,6 +100,12 @@ interface OpenRequest {
  *   1 MiB can be a little more than 2 MiB on the link: for example, a
  *   JSON-RPC ID of quotes is escaped in the reply, and again in the link
  *   message.
+ * - A message in more than 1024 frames also closes the link with the code
+ *   1009. A frame that breaks RFC 6455 closes the link with the code 1002
+ *   (see `WebSocketConnection`). When the laptop part does not close the link
+ *   in 1 second after the close frame, `WebSocketConnection` destroys the
+ *   link. Then the open requests of the link and each new request get
+ *   HTTP 503.
  * - Every 30 seconds, the relay sends a ping on the link of the laptop part.
  *   Thus a proxy of the cloud host does not close a link with no calls.
  */
@@ -257,7 +265,8 @@ export class TestRelay {
     this.links.set(connection, link);
     // The timer does not keep the process running.
     setTimeout(() => {
-      if (link.state === "waiting" && !this.stopping) this.refuse(connection, link);
+      // A link that closed is not in `links`, and has its line `closed`. Thus the relay does not refuse it.
+      if (this.links.get(connection)?.state === "waiting" && !this.stopping) this.refuse(connection, link);
     }, this.limits.keyLimitMs).unref();
   }
 

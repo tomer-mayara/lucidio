@@ -20,6 +20,8 @@ const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const toolsList = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}';
 /** The body of the answer HTTP 503 (plan, rule 3). */
 const notConnected = { jsonrpc: "2.0", id: null, error: { code: -32000, message: "The laptop is not connected." } };
+/** The largest message from a laptop part, in bytes: 4 MiB (plan, item 4). */
+const linkMessageBytes = 4 * 1024 * 1024;
 
 /** The limits of a relay in a test, and the console that keeps its lines. Each limit that the test does not give has its default. */
 type TestRelayOptions = Partial<Pick<RelayOptions, "keyLimitMs" | "replyLimitMs" | "bodyLimitBytes" | "pingIntervalMs" | "console">>;
@@ -462,6 +464,31 @@ test("writes a console line at each event of a link: accepted, replaced, refused
   assert.equal((await first.closed).code, 1000);
 });
 
+test("writes only the line closed for a link that closes before its first message, also for a link that closes with the code 1009, after the time limit of the key", async (t) => {
+  const relayConsole = new RecordingConsole();
+  const relay = await startRelay(t, { keyLimitMs: 500, console: relayConsole });
+  const quiet = await FakeLaptop.open(relay.address);
+  quiet.close();
+  await quiet.closed;
+  const tooBig = await openRawLink(t, relay);
+  tooBig.sendHeader(linkMessageBytes + 1);
+  assert.equal(await tooBig.closeCode(), 1009);
+  await waitForLinkEvents(relayConsole, [
+    [1, "closed"],
+    [2, "closed"],
+  ]);
+
+  // The time limit of this link ends after the time limits of the first two links.
+  const waiting = await openRawLink(t, relay);
+  assert.equal(await waiting.closeCode(), 1008);
+
+  assert.deepEqual(linkEvents(relayConsole), [
+    [1, "closed"],
+    [2, "closed"],
+    [3, "refused"],
+  ]);
+});
+
 test("answers HTTP 504 with a JSON-RPC error when the laptop gives no reply in the limit, and drops a late reply", async (t) => {
   const relayConsole = new RecordingConsole();
   const { relay, laptop, responding, id } = await startWaitingPost(t, { replyLimitMs: 100, console: relayConsole });
@@ -551,6 +578,20 @@ test("closes the link with the code 1009 when the laptop sends a message over 4 
 
   assert.equal((await laptop.closed).code, 1009);
   assert.equal((await responding).status, 503);
+});
+
+test("answers HTTP 503 soon after the link of the laptop closes with the code 1009, also when the laptop keeps its side of the TCP connection open", async (t) => {
+  const relay = await startRelay(t, { replyLimitMs: 3000 });
+  const laptop = await openRawLink(t, relay, { firstTexts: [LinkMessagesFor.hello(linkKey)], allowHalfOpen: true });
+  await laptop.text(0);
+
+  laptop.sendHeader(linkMessageBytes + 1);
+  assert.equal(await laptop.closeCode(), 1009);
+  await laptop.ended;
+
+  // When the relay keeps the link, the request gets HTTP 504 at the limit of the reply.
+  const response = await post(relay);
+  assert.deepEqual([response.status, await response.json()], [503, notConnected]);
 });
 
 /** The texts of first messages of a laptop part. */

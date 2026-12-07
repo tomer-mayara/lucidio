@@ -16,8 +16,9 @@ export interface RawClientOptions {
  * package. The WebSocket of the runtime cannot do these things that this
  * client does. This client sends text messages in the same TCP write as the
  * upgrade request. It can send after the close frame of the server. It can
- * send a message in parts, and the header of a frame with no payload. It
- * counts the pings of the server.
+ * send a message in parts, a frame with each opcode, and the header of a
+ * frame with no payload. Thus it can also send frames that break RFC 6455.
+ * It counts the pings of the server.
  *
  * The client masks each frame that it sends, with each payload length. It
  * reads only frames from the server with a payload of 125 bytes or less, and
@@ -107,9 +108,21 @@ export class RawWebSocketClient {
     this.write(Buffer.concat(parts.map((part, index) => RawWebSocketClient.frame(index === 0 ? text : continuation, Buffer.from(part, "utf8"), index === parts.length - 1))));
   }
 
-  /** Sends only the header and the mask of a text frame whose payload has `length` bytes. The payload does not come. */
-  sendHeader(length: number): void {
-    this.write(RawWebSocketClient.header(RawWebSocketClient.opcode.text, length, true));
+  /**
+   * Sends one masked frame with this opcode and this payload. When `final`
+   * is false, the frame does not have the bit of the last frame.
+   */
+  sendFrame(opcode: number, payload: string, final = true): void {
+    this.write(RawWebSocketClient.frame(opcode, Buffer.from(payload, "utf8"), final));
+  }
+
+  /**
+   * Sends only the header and the mask of a last frame whose payload has
+   * `length` bytes: a text frame, or a frame with this opcode. The payload
+   * does not come.
+   */
+  sendHeader(length: number, opcode: number = RawWebSocketClient.opcode.text): void {
+    this.write(RawWebSocketClient.header(opcode, length, true));
   }
 
   /** Closes the TCP connection at once. */

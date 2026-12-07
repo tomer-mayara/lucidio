@@ -109,7 +109,7 @@ Two entry points start the parts: `relay-main.ts` and `laptop-main.ts`.
 ### Rules
 
 1. **The relay.** `TestRelay` accepts each method and each path. It gives each HTTP request a number, and sends the laptop the method, the path, the names of the headers and the body. It never sends or keeps a header value. It holds the body in memory only until the reply goes out. It returns the laptop's status, media type and body. Then it sends the laptop its own times of the request: when it came, and when the reply went out.
-2. **The link.** The laptop opens a WebSocket to `/link`. Its first message has the link key. The key is never in the address, because host logs keep addresses. The relay compares the key in constant time. A wrong key, or no key in 5 seconds, closes the link with the code 1008. After the correct key, the relay sends the message `linked`. Thus the laptop part writes the link line `opened` only after the check of the key. The relay accepts one link: a new correct link replaces the old link.
+2. **The link.** The laptop opens a WebSocket to `/link`. Its first message has the link key. The key is never in the address, because host logs keep addresses. The relay compares the key in constant time. A wrong key, or no key in 5 seconds, closes the link with the code 1008. A link that closes before its first message is not refused. After the correct key, the relay sends the message `linked`. Thus the laptop part writes the link line `opened` only after the check of the key. The relay accepts one link: a new correct link replaces the old link.
 3. **No laptop.** When no laptop is linked, the relay answers each request with HTTP 503 and a JSON-RPC error: "The laptop is not connected." When the laptop gives no reply in 120 seconds, the relay answers with HTTP 504 and a JSON-RPC error. This is the limit of OpenAI's tunnel (F11). The docs give no limit for a public address (F12). A body over 1 MiB gets HTTP 413 and does not go to the laptop. When the test tool server fails, the laptop part answers HTTP 500 with the JSON-RPC error -32603, and does not stop.
 4. **The relay's console.** One line at each link event, and one line for each request: the time, the request number, the HTTP method, the path, the status and the duration. The path is `/mcp`, `/link` or `other`. No body, no header value and no ID. A refused request has the status 503. Thus the console counts the refused calls. The forms are `<time> request <number> <method> <path> <status> <ms> ms` and `<time> link <number> <event>`, with the events `accepted`, `replaced`, `refused` and `closed`.
 5. **The MCP versions.** An `initialize` request selects the legacy behavior. The server accepts the versions 2025-03-26, 2025-06-18 and 2025-11-25, and answers with the version that the client asks. For another version, it answers with 2025-11-25. It sends no session ID. A request with the modern `_meta` fields gets the 2026-07-28 behavior. `server/discover` gives both versions. A POST with only a notification gets 202 with no body. GET and DELETE get 405. Another path gets 404. A method that the server does not know gets the JSON-RPC error -32601. Each of these goes to the call record, so the record shows what the AI product tried.
@@ -289,12 +289,12 @@ Done on 7 December 2026. `bun run check` passes with Node 26.13.1 and Bun 1.4.4.
 
 ### Result of items 4 and 5
 
-Done on 7 December 2026. Two workers did the items at the same time, in two worktrees. `bun run check` passes on the combined change with Node 26.13.1 and Bun 1.4.4. It runs 493 tests in Node, 493 in Bun, 88 in Electron, and 36 scenarios. All six scenarios of the feature file run. No scenario has the tag `@wip`.
+Done on 7 December 2026. Two workers did the items at the same time, in two worktrees. `bun run check` passes on the combined change with Node 26.13.1 and Bun 1.4.4. It runs 498 tests in Node, 498 in Bun, 88 in Electron, and 36 scenarios. All six scenarios of the feature file run. No scenario has the tag `@wip`.
 
 - **Built in item 4.**
   - The console lines of rule 4. `relay-main.ts` gives the console of the process to `TestRelay` through a port.
   - HTTP 504 after 120 seconds with no reply, and HTTP 413 for a body over 1 MiB. The relay reads no more of a body at the limit.
-  - `WebSocketConnection` has a limit on the size of a message and of the bytes that it keeps. Over the limit, it closes the connection with the code 1009. The relay sets 4 MiB for the link. The reply to a request of 1 MiB can be a little more than 2 MiB on the link, because the link escapes the reply again.
+  - `WebSocketConnection` has a limit on the size of a message and of the bytes that it keeps, and a limit of 1024 frames for a message. Over a limit, it closes the connection with the code 1009. The relay sets 4 MiB for the link. The reply to a request of 1 MiB can be a little more than 2 MiB on the link, because the link escapes the reply again.
   - The relay sends a WebSocket ping every 30 seconds on the link of the laptop part. Tests show that the WebSocket client of Node and of Bun answers it.
   - When the test tool server fails, the laptop part answers HTTP 500 with the JSON-RPC error -32603. It writes the call to the call record, and does not stop.
 - **Built in item 5.**
@@ -312,6 +312,11 @@ Done on 7 December 2026. Two workers did the items at the same time, in two work
   - The ping has not been tried through the proxy of a cloud host. Item 6 does this.
   - A keyed name has 12 hex digits (48 bits). Two values can get the same name, but the chance in one run is very small.
   - A person who has the key can test a value that they guess. The key stays only in memory.
+- **Review of PR #36.**
+  - `WebSocketConnection` closes with the code 1002 at a frame that breaks RFC 6455. Examples are a reserved opcode, a control frame in parts or with more than 125 bytes, and a frame out of the sequence of a message.
+  - After a close with the code 1009 or 1002, it destroys the TCP connection in 1 second if the client keeps its side open. Thus a failed link of the laptop part goes away, and new requests get HTTP 503, not 504.
+  - The relay does not refuse a link that closed before its first message.
+  - The README names `LUCIDIO_PLACEHOLDER_KEY`.
 
 ### Item 7: the live run
 
