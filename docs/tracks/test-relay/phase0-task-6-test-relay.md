@@ -270,7 +270,7 @@ Done on 7 December 2026. `bun run check` passes with Node 26.13.1 and Bun 1.4.4.
 
 ### Result of items 2 and 3
 
-Done on 7 December 2026. `bun run check` passes with Node 26.13.1 and Bun 1.4.4. It runs 452 tests in Node, 452 in Bun, 88 in Electron, and 33 scenarios.
+Done on 7 December 2026. `bun run check` passes with Node 26.13.1 and Bun 1.4.4. It runs 453 tests in Node, 453 in Bun, 88 in Electron, and 33 scenarios.
 
 - **Built.** The tools `update_record_status` and `archive_record` (rule 6), and the data rules of rule 8 for each body of the call record. Scenarios 2 and 3 run. Scenarios 4 to 6 keep the tag `@wip`.
 - **Decisions in the work.**
@@ -285,6 +285,7 @@ Done on 7 December 2026. `bun run check` passes with Node 26.13.1 and Bun 1.4.4.
   - The rules do not find a location or an ID in a body that is not JSON. They also do not find them in JSON text in a string of the body.
   - In Bun, `JSON.stringify` fails at about 100,000 levels after a rule changed a value. The laptop part runs on Node.
 - **To do in item 5.** The placeholders `<meta-id-N>` have numbers. Item 5 gives them keyed names too.
+- **Review of PR #35.** A `_meta` ID of 16 or more digits now gets the same `<hex-N>` as in the other places of the body. Before, it got `<meta-id-N>`, because `Redaction` read the value alone as a JSON number.
 
 ### Item 7: the live run
 

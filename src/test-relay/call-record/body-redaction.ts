@@ -27,7 +27,7 @@ interface Visit {
  *    `openai/session` or `openai/organization` (fact F9), at each depth,
  *    gets a placeholder. When `Redaction` changes the value, the value gets
  *    the result of `Redaction`. Thus a UUID gets the same `<uuid-N>` as in
- *    each other place. When `Redaction` does not change the value, the value
+ *    each other place, and 16 or more digits get the same `<hex-N>`. When `Redaction` does not change the value, the value
  *    gets `<meta-id-N>`. The same value gets the same number, and a new value
  *    gets the next number, from 1. An empty string stays.
  * 3. Only when rule 1 or 2 changed a value, `JSON.stringify` writes the body
@@ -96,11 +96,22 @@ export class BodyRedaction {
     return BodyRedaction.isContainer(value) && !Array.isArray(value) ? undefined : BodyRedaction.removed;
   }
 
-  /** Rule 2 for the value of a member: its placeholder, or undefined when the rule does not apply. */
+  /**
+   * Rule 2 for the value of a member: its placeholder, or undefined when the
+   * rule does not apply. `Redaction` gets the value as a JSON string, with its
+   * quotes, as it gets the value in a body. Alone, 16 or more digits look
+   * like a JSON number, and `Redaction` keeps a number. In quotes, they get
+   * `<hex-N>`, as in each other string of the body.
+   */
   private metaIdValue(name: string, value: unknown): string | undefined {
     if (!BodyRedaction.metaIds.has(name) || typeof value !== "string" || value === "") return undefined;
-    const redacted = this.redaction.text(value);
-    if (redacted !== value) return redacted;
+    const encoded = JSON.stringify(value);
+    const redacted = this.redaction.text(encoded);
+    if (redacted !== encoded) {
+      // A redacted JSON text still parses, and a placeholder has no quote (see `Redaction`).
+      const parsed: unknown = JSON.parse(redacted);
+      if (typeof parsed === "string") return parsed;
+    }
     const number = this.numbers.get(value) ?? this.numbers.size + 1;
     this.numbers.set(value, number);
     return `<meta-id-${number}>`;

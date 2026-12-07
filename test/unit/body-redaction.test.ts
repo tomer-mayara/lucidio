@@ -56,6 +56,17 @@ test("a subject, a session or an organization in which the redaction finds an ID
   assert.equal(later, JSON.stringify({ text: "The conversation <uuid-1>" }));
 });
 
+test("an ID of 16 or more digits gets the same placeholder <hex-N> as the same digits in a string in another place of the body", () => {
+  // Alone, such digits look like a JSON number to the redaction, which keeps a number. In a body, they are in a string.
+  for (const digits of ["1234567890123456", "-1234567890123456"]) {
+    const placeholder = digits.startsWith("-") ? "-<hex-1>" : "<hex-1>";
+
+    const body = newRules().body(JSON.stringify({ _meta: { "openai/subject": digits }, other: digits }));
+
+    assert.equal(body, JSON.stringify({ _meta: { "openai/subject": placeholder }, other: placeholder }), digits);
+  }
+});
+
 test("an ID in which the redaction finds nothing gets <meta-id-N>: the same for the same value in each body, and numbered from 1", () => {
   const rules = newRules();
 
