@@ -5,3 +5,4 @@ boundaries: .dependency-cruiser.json
 components:
   - src/lucidio-app/component.yaml
   - src/test-relay/component.yaml
+  - src/macos-release/component.yaml

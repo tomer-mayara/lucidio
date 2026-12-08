@@ -17,7 +17,7 @@ Use Bun 1.4.4 and Node.js 26.13.1. With nvm, run `nvm use` from the repository r
 
 `bun run app` builds the Lucidio app and starts it with ChatGPT. `bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md) describes the app. App icons live in [assets/icons](assets/icons/README.md).
 
-The app writes its event log to the folder `event-log/` in its data folder. On macOS, this is `~/Library/Application Support/Lucidio/event-log/`. The folder is the send buffer: it has small line files, and a run file for each start of the app. The app sends the lines to the OTEL address of the [policy file](docs/spec/policy-file.md), and deletes the lines that OTEL accepted. The [log structure](docs/spec/log-structure.md#the-files) tells you how to read them.
+The app writes its event log to the folder `event-log/` in its data folder. On macOS, the data folder is `~/Library/Application Support/Lucidio/`. An app that is not packaged, for example with `bun run app`, will use `~/Library/Application Support/Lucidio Development/` by default. Thus it does not share the sign-in, the send buffer or the single-instance lock with the installed app (rule 7 of the [macOS plan](docs/tracks/phase1/macos-installer/macos-installer-and-signed-versions.md)). This change comes in work item 3 of that plan. The event log folder is the send buffer: it has small line files, and a run file for each start of the app. The app sends the lines to the OTEL address of the [policy file](docs/spec/policy-file.md), and deletes the lines that OTEL accepted. The [log structure](docs/spec/log-structure.md#the-files) tells you how to read them.
 
 Only one app at a time can use a data folder. When a second app starts with the same data folder, it writes an error to the console and stops with exit code 1.
 
@@ -34,10 +34,23 @@ When the app is not packaged, for example with `bun run app`, ten environment va
 - `LUCIDIO_POLICY_CHECK_MS=<milliseconds>` sets the time between two checks of the policy file. The default is 60000. A value that is not a whole number from 1 to 2147483647 stops the start of the app with exit code 1.
 - `LUCIDIO_OTEL_RETRY_MS=<milliseconds>` sets the longest wait before the app sends the records to OTEL again, after OTEL did not accept them. The default is 300000 (5 minutes). A value that is not a whole number from 1 to 2147483647 stops the start of the app with exit code 1.
 
+A packaged app ignores these variables. It will also refuse each command-line argument: it writes the reason to the console and stops with exit code 1. It ignores only one argument of the form `-psn_<digits>_<digits>`, which macOS can give when Finder starts an app. Thus no program can start it with a debug switch. An app that is not packaged accepts arguments. The refusal comes in work item 3 of the macOS plan (rule 4).
+
 ## Run the checks
 
-- `bun run test` builds with SWC, compiles the contracts, and runs the tests in `test/` with Node, Bun, Electron and Cucumber. `bun run test:electron` runs only the tests that need Electron.
+- `bun run test` builds with SWC, compiles the contracts, and runs the tests in `test/` with Node, Bun, Electron and Cucumber. `bun run test:electron` runs only the tests that need Electron. Cucumber does not run the scenarios with the tag `@wip` or `@macos`. The `@macos` scenarios run on a Mac: `bun run test:macos` (work item 4 of the macOS plan) runs the scenarios with `@macos-app`, and the owner does the `@manual` scenarios by hand.
 - `bun run check` runs the tests, tsrs, Oxlint, ESLint, dependency-cruiser, Knip and jscpd. GitHub Actions runs this command on pull requests.
 - `bun run habits` runs Habit Hooks locally. With `uv` and `jq` on your path, install it with `uv tool install 'habit-hooks[typescript]==1.3.1'`.
 
 The tests use Ajv 8 and `ajv-formats` to check event log lines against the JSON Schema. `better-sqlite3` is for future database work. To generate OpenAPI 3.1 and JSON Schema from a TypeSpec file, pass its path to `bun run generate`.
+
+## Package the app for macOS
+
+The [macOS plan](docs/tracks/phase1/macos-installer/macos-installer-and-signed-versions.md) adds these commands. None of them exists yet. Each comes in its work item:
+
+- `bun run package:mac` makes the app on a Mac, with no Apple account (work item 2). From work item 4, it also signs the app ad hoc, and makes the package `Lucidio-<version>.pkg` with no signature.
+- `bun run test:macos`, only on a Mac, makes the app and the package in a temporary folder, runs the release checks that need no Apple service, and runs the scenarios with the tag `@macos-app` (work item 4). It never uses `sudo`, never installs a package, and does not touch the installed app or its data. `bun run check` does not run it.
+- `bun run download-page` makes the download page from `releases.json` (work item 6). The [macOS install document](docs/spec/macos-install.md#the-list-of-versions) gives the form of `releases.json`.
+- `bun run release:mac` signs the app and the package with the Developer ID identities of Lucidio's team, and sends them to Apple for notarization (work item 7, stage B). Only the owner runs it, in the owner's own terminal on the owner's Mac. Agents never run it.
+
+The [macOS install document](docs/spec/macos-install.md) tells IT how to install, check, go back and remove the app.

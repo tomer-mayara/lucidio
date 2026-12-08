@@ -20,7 +20,7 @@
     "test:node": "node --test 'dist/test/**/*.test.js'",
     "test:bun": "bun test",
     "test:electron": "electron dist/test/electron-test-runner.js",
-    "test:acceptance": "cucumber-js --tags 'not @wip' --import 'dist/test/acceptance/**/*.steps.js' 'test/acceptance/**/*.feature'",
+    "test:acceptance": "cucumber-js --tags 'not @wip and not @macos' --import 'dist/test/acceptance/**/*.steps.js' 'test/acceptance/**/*.feature'",
     "test": "bun run build && bun run contracts && bun run test:node && bun run test:bun && bun run test:electron && bun run test:acceptance",
     "lint": "oxlint --deny-warnings src test && eslint --max-warnings 0 src test",
     "boundaries": "depcruise --config .dependency-cruiser.json src test",
@@ -28,7 +28,7 @@
     "duplication": "jscpd",
     "habits": "habit-hooks --all",
     "check": "bun run test && bun run typecheck && bun run lint && bun run boundaries && bun run unused && bun run duplication",
-    "contracts": "bun run generate contracts/lucidio-app/capture-record.tsp --emit @typespec/json-schema && bun run generate contracts/lucidio-app/policy-file.tsp --emit @typespec/json-schema"
+    "contracts": "bun run generate contracts/lucidio-app/capture-record.tsp --emit @typespec/json-schema && bun run generate contracts/lucidio-app/policy-file.tsp --emit @typespec/json-schema && bun run generate contracts/macos-release/release-list.tsp --emit @typespec/json-schema"
   },
   "devDependencies": {
     "@cucumber/cucumber": "13.3.0",

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Policy } from "../../src/lucidio-app/policy/policy.ts";
 import { ContractSchema } from "../fixtures/contract-schema.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
+import { SpecDocument } from "../fixtures/spec-document.ts";
 
 // The JSON Schema of the contract and `Policy`, which reads the file in the
 // app, must agree (plan of the policy file and the OTEL records, "Tests and
@@ -47,9 +48,8 @@ function fixtureFiles(folder: string): [name: string, file: unknown][] {
 }
 
 test("each JSON example of the policy file document matches the JSON Schema, and the app can use it", () => {
-  const document = readFileSync(RepositoryFolder.path("docs", "spec", "policy-file.md"), "utf8");
   // Each block is one policy file, on more than one line.
-  const examples = [...document.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((match) => match[1] ?? "");
+  const examples = SpecDocument.jsonBlocks("policy-file.md");
 
   assert.ok(examples.length > 0, "The document has no JSON example");
   for (const example of examples) assertUsable(JSON.parse(example), example);

@@ -8,9 +8,9 @@
     },
     {
       "name": "production-uses-no-dev-packages-except-electron",
-      "comment": "Development packages, for example Playwright, stay in tests. Electron is a development package because the installer bundles it.",
+      "comment": "Development packages, for example Playwright, stay in tests. Electron is a development package because the installer bundles it. The release tool in src/macos-release/ runs on the build Mac, not in the app. Its own rule macos-release-uses-only-its-dev-packages tells which development packages it can use.",
       "severity": "error",
-      "from": { "path": "^src/" },
+      "from": { "path": "^src/", "pathNot": "^src/macos-release/" },
       "to": { "dependencyTypes": ["npm-dev"], "pathNot": "node_modules/electron/" }
     },
     {
@@ -75,6 +75,62 @@
       "severity": "error",
       "from": { "path": "^src/test-relay/(relay/|link/|relay-main[.]ts$)" },
       "to": { "dependencyTypesNot": ["core"], "pathNot": "^(src/test-relay/(relay|link)/|src/shared/)" }
+    },
+    {
+      "name": "macos-release-is-separate",
+      "comment": "The release tool makes the package and the download page. It runs in Bun or Node on a Mac, not in the app. Thus it does not import the app or the test relay. The rule app-and-test-relay-use-no-macos-release is the other direction (macOS plan, \"Parts\").",
+      "severity": "error",
+      "from": { "path": "^src/macos-release/" },
+      "to": { "path": "^src/(lucidio-app|test-relay)/" }
+    },
+    {
+      "name": "app-and-test-relay-use-no-macos-release",
+      "comment": "The app and the test relay do not import the release tool. Thus the packaged app has no code of the release tool.",
+      "severity": "error",
+      "from": { "path": "^src/(lucidio-app|test-relay)/" },
+      "to": { "path": "^src/macos-release/" }
+    },
+    {
+      "name": "macos-release-uses-only-its-dev-packages",
+      "comment": "The release tool can use the packaging packages of decisions I1 and I17: @electron/packager, @electron/fuses, @electron/osx-sign and @electron/asar. It uses no other development package, also not Electron.",
+      "severity": "error",
+      "from": { "path": "^src/macos-release/" },
+      "to": { "dependencyTypes": ["npm-dev"], "pathNot": "node_modules/@electron/(packager|fuses|osx-sign|asar)/" }
+    },
+    {
+      "name": "electron-packager-only-in-app-packager",
+      "comment": "Only the wrapper class AppPackager imports @electron/packager (coding principles, \"Interface\"). The path finds the installed package in node_modules/, and also the name of the package when dependency-cruiser cannot find the package.",
+      "severity": "error",
+      "from": { "pathNot": "^src/macos-release/app-packager[.]ts$" },
+      "to": { "path": "(^|node_modules/)@electron/packager(/|$)" }
+    },
+    {
+      "name": "electron-fuses-only-in-app-fuses",
+      "comment": "Only the wrapper class AppFuses imports @electron/fuses (coding principles, \"Interface\"). The path finds the installed package in node_modules/, and also the name of the package when dependency-cruiser cannot find the package.",
+      "severity": "error",
+      "from": { "pathNot": "^src/macos-release/app-fuses[.]ts$" },
+      "to": { "path": "(^|node_modules/)@electron/fuses(/|$)" }
+    },
+    {
+      "name": "electron-osx-sign-only-in-code-signer",
+      "comment": "Only the wrapper class CodeSigner imports @electron/osx-sign (coding principles, \"Interface\"). The path finds the installed package in node_modules/, and also the name of the package when dependency-cruiser cannot find the package.",
+      "severity": "error",
+      "from": { "pathNot": "^src/macos-release/code-signer[.]ts$" },
+      "to": { "path": "(^|node_modules/)@electron/osx-sign(/|$)" }
+    },
+    {
+      "name": "electron-asar-only-in-asar-archive",
+      "comment": "Only the wrapper class AsarArchive imports @electron/asar (coding principles, \"Interface\"). The path finds the installed package in node_modules/, and also the name of the package when dependency-cruiser cannot find the package.",
+      "severity": "error",
+      "from": { "pathNot": "^src/macos-release/asar-archive[.]ts$" },
+      "to": { "path": "(^|node_modules/)@electron/asar(/|$)" }
+    },
+    {
+      "name": "macos-release-runs-processes-only-in-command-runner",
+      "comment": "Only the class CommandRunner starts a process. The other classes of the release tool run the Apple tools through it, so that their tests can use a fake command runner.",
+      "severity": "error",
+      "from": { "path": "^src/macos-release/", "pathNot": "^src/macos-release/command-runner[.]ts$" },
+      "to": { "dependencyTypes": ["core"], "path": "^(node:)?child_process$" }
     },
     {
       "name": "shared-uses-only-node-and-shared",
