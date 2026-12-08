@@ -19,7 +19,7 @@ We compared this list with the code and the plans on 7 December 2026. Sections 1
 | 6. Build item 3: the policy file, the checks and the records | Partly. The local log gives the person, the model and the tool calls that the page receives |
 | 7. The phase 1 tests | 0 of 10 passed |
 | 8. The first pilot | Not started |
-| 9. Phase 1.25: the detections | Not started |
+| 9. Phase 1.25: the detections | Partly. The desk research of the DLP library spike is done. Its test on the laptop is for later |
 | 10. Phase 1.5: WRITER | Not started |
 
 ## 1. The browser capture spike
@@ -160,7 +160,11 @@ Source: [Pilot mode](../../brief/product-brief.md#pilot-mode).
 
 Source: [Phase 1.25](../../brief/product-brief.md#phase-125-detections) and [Detections](../../brief/product-brief.md#detections). It is build item 5 in the browser. It needs build item 3 and open decision 9. Each detection makes a record in the `detections` field of the event's line, and does not block.
 
-- [ ] The spike: select a well-known library for secret detection and DLP. It runs in the app, sends no text out, and does not check if a key is live.
+- [ ] The spike: select a well-known library for secret detection and DLP. It runs in the app, sends no text out, and does not check if a key is live. Plan: [DLP library spike](dlp-library/dlp-library-spike.md).
+  - [x] The desk research and a proposal: secretlint and our own rules for secrets, and our own rules with libphonenumber-js, validator and stdnum for personal data.
+  - [ ] The test on the laptop. The owner said "not now" on 7 December 2026. It needs a new yes, because it installs packages.
+  - [ ] The decision on the rules and the libraries.
+  - [ ] A second test, after that decision: a local model for names, addresses and health data. It needs its own yes to install.
 - [ ] Secrets and personal data in all text of a record: prompts, pasted text, answers, and the tool inputs and results that the page receives. The record has a masked form of each.
 - [ ] A bulk upload, or an unusual volume. The app keeps counts for each day for 30 days, with no text. The fixed limits of the policy apply for the first 2 weeks, and then the person's baseline.
 - [ ] A model or an action that the policy does not permit: a would-block result of checks 2 to 4.

@@ -439,7 +439,7 @@ Phase 1.25 adds the detections in the browser (build item 5), in observe mode. I
 
 - **The detections:** the four browser detections in "Detections". They find secrets and personal data in the text, and a bulk upload or an unusual volume. They also find a model or an action that the policy does not permit, and suspicious tool calls by the agent, after the event.
 - **From phase 1.25, a record never contains a secret or personal data that a detection finds.** It contains a masked form. In phase 1, the text goes as it is.
-- **Before phase 1.25:** a spike selects the library for secrets and personal data. See "Detections".
+- **Before phase 1.25:** a spike selects the library for secrets and personal data. See "Detections" and the [DLP library spike](../tracks/phase1/dlp-library/dlp-library-spike.md).
 - **The numbers:** the first pilot gives the data to set the limits of open decision 9.
 - **The admin finds incorrect detections in the records.** The mark in the admin screen comes in phase 2.
 
@@ -1031,6 +1031,7 @@ On 7 December 2026, the product owner put the work in phases. A deep review of t
 - [Browser capture spike](../tracks/phase1/browser-capture/lucidio-app-browser-capture.md): the plan of the first app code, and what it found on chatgpt.com.
 - [Log structure](../spec/log-structure.md): the lines that the app writes today.
 - [Phase 1 checklist](../tracks/phase1/checklist.md): each item of phase 1, and its status.
+- [DLP library spike](../tracks/phase1/dlp-library/dlp-library-spike.md): the selection of the library for secrets and personal data, for phase 1.25.
 - [Phase 0 task 6](../tracks/phase0/test-relay/phase0-task-6-test-relay.md): the test relay for phase 2. Items 1 to 6 are done.
 - First brief: "AI security harness product brief", PDF, 28 November 2026.
 
