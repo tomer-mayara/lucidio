@@ -1,5 +1,5 @@
 import type { PolicyResult } from "../audit-log/capture-record.ts";
-import { type ModelRule, PolicyFileCheck, type OtelSettings, type Product } from "./policy-file-check.ts";
+import { type ModelRule, PolicyFileCheck, type OtelSettings, type Product, type RecordSettings } from "./policy-file-check.ts";
 
 /**
  * The result of `Policy.read()`: the policy, or the errors of the document.
@@ -27,6 +27,13 @@ export class Policy {
     private readonly id: string,
     /** The model rule of each AI product that has one. */
     private readonly modelRules: ReadonlyMap<Product, ModelRule>,
+    /**
+     * The settings of `records`, with the default value of each field that
+     * the file does not have: the text (rule 7) and the size limit of the
+     * send buffer (rule 9). `main.ts` gives the size limit to the event log
+     * as a value, because the audit log does not use the policy.
+     */
+    readonly records: RecordSettings,
     otel: OtelSettings,
   ) {
     this.#otel = otel;
@@ -50,7 +57,7 @@ export class Policy {
   static read(document: unknown): PolicyReading {
     const check = new PolicyFileCheck();
     const fields = check.read(document);
-    return fields === undefined ? { errors: check.errors } : { policy: new Policy(fields.id, fields.modelRules, fields.otel) };
+    return fields === undefined ? { errors: check.errors } : { policy: new Policy(fields.id, fields.modelRules, fields.records, fields.otel) };
   }
 
   /**

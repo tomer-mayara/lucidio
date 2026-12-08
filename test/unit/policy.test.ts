@@ -92,6 +92,22 @@ test("gives no headers when the file has none, and keeps the case of each header
   assert.deepEqual(headers, { "X-Scope-OrgID": "finance", authorization: key });
 });
 
+test("gives the record settings of the file, for the event log and for the text check", () => {
+  const records = policyOf({ ...file, records: { text: false, localLimitMiB: 7 } }).records;
+
+  assert.deepEqual(records, { text: false, localLimitMiB: 7 });
+});
+
+test("gives the default record settings when the file has no records, or a records object with no field: text on and 100 MiB", () => {
+  const { records: _records, ...noRecords } = file;
+
+  for (const document of [noRecords, { ...file, records: {} }]) {
+    assert.deepEqual(policyOf(document).records, { text: true, localLimitMiB: 100 }, JSON.stringify(document));
+  }
+  assert.deepEqual(policyOf({ ...file, records: { text: false } }).records, { text: false, localLimitMiB: 100 });
+  assert.deepEqual(policyOf({ ...file, records: { localLimitMiB: 1024 } }).records, { text: true, localLimitMiB: 1024 });
+});
+
 test("the OTEL values do not change when the document changes after the read", () => {
   const headers: Record<string, string> = { Authorization: key };
   const document = withHeaders(headers);

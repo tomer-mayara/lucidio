@@ -23,12 +23,21 @@ export interface OtelSettings {
   readonly headers: Readonly<Record<string, string>>;
 }
 
+/** The settings of `records`, with the default value of each field that the file does not have. */
+export interface RecordSettings {
+  /** `false` removes the text from the records (rule 7). The default is `true` (open decision 10). */
+  readonly text: boolean;
+  /** The size limit of the send buffer, from 1 to 1024 MiB (rule 9). The default is 100 (P6). */
+  readonly localLimitMiB: number;
+}
+
 /** The fields of a policy file that the app uses. */
 interface PolicyFields {
   /** The `id` of the policy file. */
   readonly id: string;
   /** The model rule of each AI product that has one. */
   readonly modelRules: ReadonlyMap<Product, ModelRule>;
+  readonly records: RecordSettings;
   readonly otel: OtelSettings;
 }
 
@@ -67,10 +76,10 @@ export class PolicyFileCheck {
     const formatVersion = file.field("formatVersion");
     if (formatVersion !== undefined && formatVersion !== 1) this.refuse("formatVersion", "must be 1");
     const id = this.policyName("id", file.field("id"));
-    this.records(file.field("records"));
+    const records = this.records(file.field("records"));
     const otel = this.otel(file.field("otel"));
     const modelRules = this.rules(file.field("rules"));
-    return this.found.length === 0 && id !== undefined && modelRules !== undefined && otel !== undefined ? { id, modelRules, otel } : undefined;
+    return this.found.length === 0 && id !== undefined && modelRules !== undefined && otel !== undefined ? { id, modelRules, records, otel } : undefined;
   }
 
   /** Adds an error: the field, and the rule that the value breaks. The field "" is the whole file. */
@@ -105,16 +114,25 @@ export class PolicyFileCheck {
     return undefined;
   }
 
-  /** Checks the optional `records`. The app uses its settings from later work items. */
-  private records(value: unknown): void {
-    if (value === undefined) return;
+  /**
+   * The settings of the optional `records`, with the default value of each
+   * field that is absent. When a field has an error, the value is the default,
+   * and `read()` gives no fields.
+   */
+  private records(value: unknown): RecordSettings {
+    const defaults: RecordSettings = { text: true, localLimitMiB: 100 };
+    if (value === undefined) return defaults;
     const records = this.object("records", value, ["text", "localLimitMiB"], []);
     const text = records?.field("text");
-    if (text !== undefined && typeof text !== "boolean") this.refuse("records.text", "must be true or false");
     const limit = records?.field("localLimitMiB");
-    if (limit !== undefined && !(typeof limit === "number" && Number.isInteger(limit) && limit >= 1 && limit <= 1024)) {
-      this.refuse("records.localLimitMiB", "must be a whole number from 1 to 1024");
-    }
+    const validText = text === undefined || typeof text === "boolean";
+    const validLimit = limit === undefined || (typeof limit === "number" && Number.isInteger(limit) && limit >= 1 && limit <= 1024);
+    if (!validText) this.refuse("records.text", "must be true or false");
+    if (!validLimit) this.refuse("records.localLimitMiB", "must be a whole number from 1 to 1024");
+    return {
+      text: typeof text === "boolean" ? text : defaults.text,
+      localLimitMiB: validLimit && typeof limit === "number" ? limit : defaults.localLimitMiB,
+    };
   }
 
   /**
