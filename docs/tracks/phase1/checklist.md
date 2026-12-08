@@ -14,7 +14,7 @@ We compared this list with the code and the plans on 7 December 2026. Sections 1
 | 1. The browser capture spike | Done |
 | 2. The Enterprise test workspace | Not started. We ask Charles |
 | 3. Phase 0 tasks for phase 1 | 0 of 11 done. Task 11 is partly done |
-| 4. Open decisions for phases 1 to 1.5 | 6 of 9 closed. 16 is partly closed |
+| 4. Open decisions for phases 1 to 1.5 | 6 of 9 closed. 9 and 16 are partly closed |
 | 5. Build item 1: the macOS installer and signed versions | Not started. The app runs in development only |
 | 6. Build item 3: the policy file, the checks and the records | Partly. The local log gives the person, the model and the tool calls that the page receives |
 | 7. The phase 1 tests | 0 of 10 passed |
@@ -75,9 +75,9 @@ Source: [Open decisions](../../brief/product-brief.md#open-decisions). The decis
 - [x] 13: the security team of a pilot customer can read the source code of the app under a non-disclosure agreement. Closed on 7 December 2026.
 - [x] 17: WRITER comes in phase 1.5, with the app only. Closed on 7 December 2026.
 - [x] 18: one policy file for each group, in a system folder that only an admin can change. MDM puts it on the laptops. Closed on 7 December 2026.
-- [ ] 9: the limits and the definitions of the detections, before phase 1.25. The actions that need approval come from Phase 0 task 2, before build item 3.
+- [ ] 9: the detections. Partly: the methods are decided (a library from a spike, a baseline for each person, two rules for suspicious tool calls). Not done: the numbers, from the data of the first pilot, and the actions that need approval, from Phase 0 task 2.
 - [ ] 14: the numbers of the tests. We keep the proposals, and Charles confirms them in Phase 0 task 2.
-- [ ] 16: the contract of the new records. Partly: the field `source` is decided, with the values `browser` and `mcp-proxy`. Not done: the IDs of a skill, and how often the app records the list of skills (after task 15). Also the workspace field (after task 11), and WRITER as an AI product (before phase 1.5).
+- [ ] 16: the contract of the new records. Partly decided: the `source`, `policy` and `workspace` fields, and the `skill` and `approval` line types. Also the list of skills one time in each session, and the OTEL format. Not done: the IDs of a skill (after task 15) and the fields of an approval line (after task 5). Also WRITER as an AI product (before phase 1.5).
 
 ## 5. Build item 1: the app for macOS
 
@@ -97,18 +97,19 @@ In observe mode, the checks read the traffic and do not hold it. The decision is
 
 The policy file (open decision 18). This part needs no workspace:
 
-- [ ] The app reads the policy file of the laptop's group from a system folder that only an admin can change. The file gives the rules of the group, the address and the key of the company's OTEL, and if the records have the text.
+- [ ] The app reads the policy file of the laptop's group from a system folder that only an admin can change. The file gives the rules of the group and the company's workspaces. It also gives the address and the key of the company's OTEL, and if the records have the text. From phase 1.25, it also gives the limits of the detections.
 
 The records. This part needs no workspace:
 
 - [ ] Each record has the field `source`, with the value `browser`.
-- [ ] The app sends the records to the company's OTEL over OTLP/HTTP. The local log file is the send buffer. The app tries again when the laptop is offline, and deletes a line when OTEL accepts it. The file has a size limit.
+- [ ] The line of each event has a `policy` field: the decision (`permit` or `would-block`) and the rule.
+- [ ] The app sends the records to the company's OTEL over OTLP/HTTP. Each line is one log record, with the line as its body, and the line type, the person and the AI product as attributes. The local log file is the send buffer. The app tries again when the laptop is offline, and deletes a line when OTEL accepts it. The file has a size limit.
 - [ ] By default, a record has the facts and the text. The policy can turn off the text. Until phase 1.25, the text goes as it is, also a secret in a prompt.
 
 Check 1, the person:
 
 - [x] Each line has the account email (section 1).
-- [ ] Each record names the workspace of the account. It says when the account is not in the company workspace. This needs Phase 0 task 11 and open decision 16.
+- [ ] Each line has a `workspace` field, with the ID that the page sends. A line from a workspace that is not in the policy file says so. This needs Phase 0 task 11.
 
 Check 2, the model:
 
@@ -121,11 +122,11 @@ Check 3, the action, after the event:
 
 Check 4, the approval:
 
-- [ ] The app records each approval question, the action that it names and the person's answer. The record says what the policy would decide. This needs Phase 0 task 5.
+- [ ] An `approval` line for each approval question: the question, the action that it names and the answer (approved, refused or none). This needs Phase 0 task 5. The policy decision on this line waits for the approval list from Charles (Phase 0 task 2).
 
 Skills:
 
-- [ ] Skill records: the list of installed skills when the page loads it, and each install, upload, edit, removal and use. Also the agent's choice of a skill, if Phase 0 task 15 shows it.
+- [ ] A `skill` line for each skill event, with the action `list`, `install`, `upload`, `edit`, `remove`, `use` or `agent-select`. The full list one time in each session, and after that only the changes. The agent's choice needs Phase 0 task 15 to show it.
 
 Each check:
 
@@ -157,14 +158,17 @@ Source: [Pilot mode](../../brief/product-brief.md#pilot-mode).
 
 ## 9. Phase 1.25: the detections
 
-Source: [Phase 1.25](../../brief/product-brief.md#phase-125-detections) and [Detections](../../brief/product-brief.md#detections). It is build item 5 in the browser. It needs build item 3 and open decision 9. Each detection makes a record and does not block.
+Source: [Phase 1.25](../../brief/product-brief.md#phase-125-detections) and [Detections](../../brief/product-brief.md#detections). It is build item 5 in the browser. It needs build item 3 and open decision 9. Each detection makes a record in the `detections` field of the event's line, and does not block.
 
-- [ ] A credential or a secret in a prompt. From phase 1.25, the record has a masked form of the secret.
-- [ ] A bulk upload, or an unusual volume.
-- [ ] A model or an action that the policy does not permit.
-- [ ] Suspicious tool calls by the agent, after the event, for the tool calls that the page receives.
+- [ ] The spike: select a well-known library for secret detection and DLP. It runs in the app, sends no text out, and does not check if a key is live.
+- [ ] Secrets and personal data in all text of a record: prompts, pasted text, answers, and the tool inputs and results that the page receives. The record has a masked form of each.
+- [ ] A bulk upload, or an unusual volume. The app keeps counts for each day for 30 days, with no text. The fixed limits of the policy apply for the first 2 weeks, and then the person's baseline.
+- [ ] A model or an action that the policy does not permit: a would-block result of checks 2 to 4.
+- [ ] Suspicious tool calls, after the event. Rule 1: in one turn, the agent reads content that other people can write, and then calls a write or send tool. Rule 2: a tool input has a secret or a long encoded string.
+- [ ] Open decision 9: the numbers, from the data of the first pilot.
 - [ ] The admin finds the incorrect detections in the records. The mark in the admin screen is for phase 2.
-- [ ] Test "Input": a test credential has a masked form in the record, and the record says that the policy would block it.
+- [ ] Test "Input": a test credential and a test card number have a masked form in the record. The record says that the policy would block the request.
+- [ ] Test "Suspicious tool call": the agent reads a test page with hidden instructions and then calls a write tool. The record has the detection.
 - [ ] Test "Incorrect detections": we count them in one week of normal use.
 
 ## 10. Phase 1.5: WRITER

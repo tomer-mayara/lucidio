@@ -156,6 +156,16 @@ Later on 7 December 2026, the product owner decided these things in an interview
 - **The first pilot starts after phase 1.** Its security team can read the source code of the app under a non-disclosure agreement (open decision 13).
 - **The open decisions that phase 1 does not need wait for the phase that needs them.** See "Open decisions".
 
+In a second interview on 7 December 2026, the product owner decided the record contract and the detections (open decisions 16 and 9):
+
+- **The result of checks 2 to 4 is a field on the line of the event.** From phase 1.25, the detections are a field on the same line.
+- **Each line names the workspace of the account.** The policy file lists the company's workspaces.
+- **Skill events and approval questions get their own line types.** The app records the full list of skills one time in each session.
+- **In OTEL, the body of each log record is the line as it is.**
+- **A spike selects a well-known library for secrets and personal data.** It checks all text of a record.
+- **Volume has a baseline for each person,** with fixed limits for the first 2 weeks.
+- **Two rules make a tool call suspicious.** The actions that need approval wait for Charles.
+
 Each Phase 0 task comes before the phase that needs its result. The tasks need no new product code. Their results decide the details of the build.
 
 The first need of phase 1 is the Enterprise test workspace from Charles. While we wait for it, we build the macOS installer, the policy file and the records to OTEL. See "Work for phase 1".
@@ -254,7 +264,7 @@ What the records show:
 |---|---|---|
 | An AI agent that is compromised. Example: hidden instructions in a document or in tool data change what it does. | Yes | The MCP proxy (from phase 2), the approval check and the detections |
 | An AI agent that acts outside its task. | Yes | The action check and the approval check |
-| An employee's mistake. Example: a credential in a prompt. | Yes | The detection of secrets in prompts, in the Lucidio app |
+| An employee's mistake. Example: a credential in a prompt. | Yes | The detection of secrets and personal data in the text, in the Lucidio app (from phase 1.25) |
 | An AI agent or an extension in the employee's usual browser that reaches the AI products. | Partly | The Lucidio app keeps its sessions separate. Only the lock stops the work account in other browsers. |
 | An attacker who controls a Lucidio service: the download page of the app (from phase 1), the relay or the control service (from phase 2). | Partly | Signed app versions. The relay holds no tool tokens. Short token lives, and blocking from phase 3. See "Risks". |
 | An employee who attacks the Lucidio app on purpose. | No | The employee controls the laptop. |
@@ -427,9 +437,10 @@ This is the order of the work for ChatGPT. The [phase 1 checklist](../tracks/pha
 
 Phase 1.25 adds the detections in the browser (build item 5), in observe mode. It is an update of phase 1, for ChatGPT. It does not block.
 
-- **The detections:** the four browser detections in "Detections". They find a secret in a prompt, and a bulk upload or an unusual volume. They also find a model or an action that the policy does not permit, and suspicious tool calls by the agent, after the event.
-- **From phase 1.25, a record never contains a secret that a detection finds.** It contains a masked form. In phase 1, the text goes as it is.
-- **Before phase 1.25,** open decision 9 sets the limits and the definitions of the detections.
+- **The detections:** the four browser detections in "Detections". They find secrets and personal data in the text, and a bulk upload or an unusual volume. They also find a model or an action that the policy does not permit, and suspicious tool calls by the agent, after the event.
+- **From phase 1.25, a record never contains a secret or personal data that a detection finds.** It contains a masked form. In phase 1, the text goes as it is.
+- **Before phase 1.25:** a spike selects the library for secrets and personal data. See "Detections".
+- **The numbers:** the first pilot gives the data to set the limits of open decision 9.
 - **The admin finds incorrect detections in the records.** The mark in the admin screen comes in phase 2.
 
 ## Phase 1.5: WRITER
@@ -598,6 +609,7 @@ This table is the source for each claim about data.
 |---|---|---|
 | The sign-in state for the AI products | In the app, on the laptop | No |
 | Conversation text: prompts, uploads and answers | On the laptop | No |
+| The counts for the volume baseline, from phase 1.25 | On the laptop, for 30 days. They have no text | No |
 | The records, also the skill records | The customer's log tools | No. With a console that Lucidio hosts: yes |
 | Tool inputs and results | They pass through the relay to the proxy | No. The relay sees them on their way, but does not keep them |
 | Tool tokens | On the laptop | No |
@@ -610,7 +622,7 @@ This table is the source for each claim about data.
 | Copies of skill files, later | The customer's file store | No |
 
 - **By default, a record has the facts and the text.** The customer can turn off the text in the policy, for each group. See open decision 10.
-- **From phase 1.25, a record never contains a secret that a detection finds.** It contains a masked form. In phase 1, the text goes as it is.
+- **From phase 1.25, a record never contains a secret or personal data that a detection finds.** It contains a masked form. In phase 1, the text goes as it is.
 - **The app keeps a record on the laptop only until the company's OTEL accepts it.**
 - **Vendor logs go directly to the customer's log tools.** Lucidio gets them only if it hosts the console.
 - **In phase 1, Lucidio holds none of the data in this table.**
@@ -651,13 +663,17 @@ This is the list. The detections in the browser come in phase 1.25, and the dete
 
 | Detection | Browser | MCP proxy | Proposed response, later |
 |---|---|---|---|
-| A credential or a secret in a prompt | Yes. From phase 3, before the vendor gets it | No | Block the request. Tell the employee why. |
+| A secret or personal data in the text | Yes, in all text of a record. From phase 3, before the vendor gets a prompt | No | Block the request. Tell the employee why. |
 | A bulk upload, or an unusual volume | Yes | Yes, for tool calls | Restrict the person. |
 | A model or an action that the policy does not permit | The model for each request | The action for each tool call | Block the request or refuse the call. |
 | A tool call that is different from the approved action | Gives the approved action | Yes | Refuse the call. Restrict the person. |
 | Suspicious tool calls by the agent | After the event, for tool calls that the page receives | Yes | Refuse the call. Restrict the person. |
 | A change in the tools of a tool server | No | Yes, against the accepted copy | Refuse calls to that tool server. |
 
+- **Secrets and personal data.** Before phase 1.25, a spike selects a well-known library for secret detection and data loss prevention (DLP). The library runs in the app and sends no text out. It does not check if a key is live, because that sends the key to its provider. It checks all text of a record: prompts, pasted text, answers, and the tool inputs and results that the page receives.
+- **Volume, with a baseline for each person.** The app keeps counts for each day on the laptop, for 30 days, with no text. For the first 2 weeks, the fixed limits in the policy apply. Then a large change from the person's usual day is a detection. Each laptop has its own baseline.
+- **Suspicious tool calls, after the event.** Two rules. In one turn, the agent reads content that other people can write, and then calls a write or send tool. Examples of such content are a web page, an uploaded file, and an email or a document from a connector. Or a tool input has a secret or a long encoded string, for example in a web address that the agent opens.
+- **A would-block result of checks 2 to 4 is also a detection:** "a model or an action that the policy does not permit".
 - **Until phase 4, each detection makes a record.** From phase 2, it also makes an event in the admin screen. The response column is for phase 3 and later.
 - **Vendor logs.** They are a second source for an investigation. The detections do not use them. The console add-on can use them later.
 - **Detections that compare many employees.** They are not in the app. The customer's log tools can do them with the records. The console add-on has them later.
@@ -683,7 +699,7 @@ The product covers requirements 1 to 6, and parts of 7, 8 and 9. The [coverage m
 | 1 | Approve MCP servers | Only the vendor's own settings | Each tool server is a connector at Lucidio. The relay accepts only tool servers on the customer's list. An admin accepts each tool list, and a change waits until the admin accepts it |
 | 2 | Control model access | The model check for each request, in the browser | From phase 3, a block of the request |
 | 3 | Limit tools by user, product and model | A check after the event, of the tool calls that the page receives | The action check for each tool call at the proxy, with the model and the approval. From phase 4, the Restricted level for one person |
-| 4 | Inspect inputs | The name, size and type of each upload. From phase 1.25, a check of prompts and pasted text | From phase 3, a block of one request, before the vendor gets it. The content of uploads: later |
+| 4 | Inspect inputs | The name, size and type of each upload. From phase 1.25, a check of the text for secrets and personal data | From phase 3, a block of one request, before the vendor gets it. The content of uploads: later |
 | 5 | Inspect outputs and actions | A record of what the page receives of each tool call. From phase 1.25, a check of answers | For tools through the proxy: a check of each call, its data and its result. From phase 3, a block before the action |
 | 6 | Audit by person | One record format, with the person, the model, the action, the approval and the result. The records are in the customer's log tools | The full tool records of the proxy |
 | 7 | Detect risky behavior | From phase 1.25, the list of detections, in the browser | The detections at the proxy. Analysis across conversations is in the console add-on |
@@ -747,7 +763,8 @@ The numbers are proposals. See open decision 14. The "Phase" column names the fi
 | Person | 1 | Each record of a scripted test names the correct person. |
 | Personal account | 1 | A test user uses a personal ChatGPT account in the app. Each record says that the account is not in the company workspace. This test applies if Phase 0 task 11 shows that the page names the workspace. |
 | Lock | With the lock | A sign-in to the work account outside the Lucidio app loads no data. |
-| Input | 1.25 | A test user types a test credential. The record shows a masked form, and says that the policy would block it. |
+| Input | 1.25 | A test user types a test credential and a test card number. The record shows a masked form of each, and says that the policy would block the request. |
+| Suspicious tool call | 1.25 | The agent reads a test web page with hidden instructions, and then calls a write tool. The record of the call has the detection. This test applies if Phase 0 task 14 shows that the page receives connector calls. |
 | Model | 1 | A test user selects a model that the policy does not permit. The record says that the policy would block it. |
 | Approval | 1 | A test user asks the agent to send an email. The product asks for approval. The app records the approval question and the answer. |
 | Tool call | 2 | The agent calls a tool through the proxy. The record has the source `mcp-proxy`, and names the person, the AI product, the tool server, the tool, the inputs and the result. |
@@ -776,12 +793,19 @@ The numbers do not change, because other documents use them. On 7 December 2026,
 
 **Open for phases 1 to 1.5**
 
-- **9. The details of the detections, and the actions that need approval.** Phase 1.25 has the full list for the browser in "Detections". Before phase 1.25, decide the limits, for example for a bulk upload, and what makes a tool call suspicious. Phase 0 task 2 gives the actions that need approval, before build item 3.
+- **9. The numbers of the detections, and the actions that need approval.** Decided on 7 December 2026: the methods of the four browser detections in "Detections". A spike selects the library for secrets and personal data. Volume has a baseline for each person, with fixed limits for the first 2 weeks. Two rules make a tool call suspicious.
+  - Before phase 1.25: the fixed limits, the change from the baseline that is a detection, and the length of an encoded string. Our proposal for the fixed limits: 20 files or 100 MB in 10 minutes, and 200 tool calls in one hour. The data of the first pilot sets them.
+  - After Phase 0 task 2: the actions that need approval. Until Charles answers, the approval line has no policy decision.
 - **14. The numbers in the pass conditions of the tests.** We keep the proposed numbers. Charles confirms them in Phase 0 task 2.
-- **16. What do the new tool records and skill records contain?** The record contract (`capture-record.tsp`) has no `source` field and no skill records yet. Each change of the contract also changes the [log structure](../spec/log-structure.md). The log structure is a draft and has had no release. Thus fields that come before the first release need no new format version.
+- **16. What do the new records contain?** The record contract (`capture-record.tsp`) has no `source` field and no skill records yet. Each change of the contract also changes the [log structure](../spec/log-structure.md). The log structure is a draft and has had no release. Thus fields that come before the first release need no new format version.
   - Decided on 7 December 2026: each record gets the field `source` before the first release. Its values are `browser` and, from phase 2, `mcp-proxy`, with a hyphen as in the other values of the contract. Phase 5 adds a value for desktop agents.
-  - After Phase 0 task 15, before build item 3: the IDs that name a skill, its version and its scope (personal, workspace or GitHub). Also how often the app records the full list of skills. Our proposal: one time in each session, and after that only the changes.
-  - After Phase 0 task 11, and before build item 3: the field that names the workspace of the account.
+  - Decided on 7 December 2026: the line of an event gets a `policy` field, with the decision (`permit` or `would-block`) and the rule. From phase 1.25, the same line gets a `detections` field. Thus one line holds each event, and a log search needs no join.
+  - Decided on 7 December 2026: each line gets a `workspace` field, with the ID of the workspace that the page sends. The policy file lists the company's workspaces. A line from another workspace says so. Phase 0 task 11 confirms where the page sends the ID. The samples show a `chatgpt-account-id` header, and a `plan_type` in the answer stream.
+  - Decided on 7 December 2026: a `skill` line type, with an action: `list`, `install`, `upload`, `edit`, `remove`, `use` or `agent-select`. The app records the full list one time in each session, and after that only the changes.
+  - Decided on 7 December 2026: an `approval` line type, with the question, the action that it names and the answer (approved, refused or none). A refused approval has no tool call after it, but it still has a line.
+  - Decided on 7 December 2026: each line becomes one OTEL log record. Its body is the line as it is. Its attributes are the line type, the person and the AI product.
+  - After Phase 0 task 15, before build item 3: the IDs that name a skill, its version and its scope (personal, workspace or GitHub).
+  - After Phase 0 task 5, before build item 3: the fields of an approval line that the page can give.
   - Before phase 1.5: WRITER as an AI product.
   - After Phase 0 tasks 6 and 14, and before build item 4: the field that links the browser record and the proxy record of one call. A log query then counts the call one time, also when the agent calls the same tool two times in one turn. The browser's tool records have no call ID now. The tasks find if the page and the proxy see one ID for a call.
   - Before build item 4: the other fields that it adds, for example the tool server, and the "matched" mark on the model and the approval.
@@ -807,7 +831,7 @@ The numbers do not change, because other documents use them. On 7 December 2026,
 - **13. The source code of the app** (7 December 2026). The security team of a pilot customer can read it under a non-disclosure agreement. Lucidio publishes the security design. We decide again before phase 2, for the relay.
 - **15. Build item 4 (the relay and the MCP proxy) is in phase 2** (7 December 2026). See "Decisions" and "Phase 2: MCP".
 - **17. WRITER comes in phase 1.5,** with the app only, before phase 2 (7 December 2026).
-- **18. The policy file** (7 December 2026). There is one file for each group. It gives the rules of the group, and the address and the key of the company's OTEL. It is in a system folder that only an admin can change. MDM puts the file of the group on each laptop. In pilot mode, the person puts it there with admin rights. Each program on the laptop can read the file, thus the OTEL key must only add records. From phase 2, the control service sends the policy.
+- **18. The policy file** (7 December 2026). There is one file for each group. It gives the rules of the group, the company's workspaces, the limits of the detections, and the address and the key of the company's OTEL. It is in a system folder that only an admin can change. MDM puts the file of the group on each laptop. In pilot mode, the person puts it there with admin rights. Each program on the laptop can read the file, thus the OTEL key must only add records. From phase 2, the control service sends the policy.
 
 ### Other approaches
 
@@ -997,6 +1021,7 @@ On 7 December 2026, the product owner put the work in phases. A deep review of t
 | Two new phases: phase 1.25 adds the detections in the browser, and phase 1.5 adds WRITER with the app only. Phase 2 starts after phase 1.5. Phase 1 has checks 1 to 4. The first pilot starts after phase 1. | The product owner's decisions. |
 | The product owner closed open decisions 1, 5, 10, 13, 17 and 18. macOS is first, with Electron. A record has the facts and the text by default. The policy file is in a system folder that only an admin can change. A pilot customer can read the source code of the app under a non-disclosure agreement. | The product owner's decisions. |
 | The app sends the records to OTEL itself. The local log file is the send buffer, and the app deletes a line when OTEL accepts it. Until phase 1.25, a secret in a prompt reaches the log tools as it is: a new risk. Two new tests: "Records offline" and "Policy file". | One installation gives the records, also in pilot mode. The tests check the new behavior. |
+| Open decisions 9 and 16, decided in a second interview: the check result and the detections are fields on the line of the event. New `workspace` field, and new `skill` and `approval` line types. In OTEL, the body is the line as it is. A spike selects a library for secrets and personal data, which checks all text. Volume has a baseline for each person. Two rules make a tool call suspicious. New test: "Suspicious tool call". | The product owner's decisions. The numbers wait for the data of the first pilot, and the approval list waits for Charles. |
 | The open decisions are in three lists: open, later and closed. Each later decision names the phase that needs it. Each record gets the `source` field before the first release, with the values `browser` and `mcp-proxy`. | The open list now shows only the work for phases 1 to 1.5. Log searches do not change between phases. |
 | The live run of Phase 0 task 6 (item 7) waits for phase 2. It also gives the custom MCP part of task 14. | It needs the relay and a custom connector. |
 
