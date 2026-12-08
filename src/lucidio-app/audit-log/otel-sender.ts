@@ -221,8 +221,9 @@ export class OtelSender {
       const result = await this.send(destination, { ...file, lines });
       if (this.state === "ended") return;
       // A new policy came during the request: try again at once with it, also after a stop or no answer.
-      if (policies !== this.policies && result.kind !== "accepted") continue;
-      if (!this.accept(result, file, lines, destination)) return;
+      const samePolicy = policies === this.policies;
+      if (!samePolicy && result.kind !== "accepted") continue;
+      if (!this.accept(result, file, lines, destination, samePolicy)) return;
     }
   }
 
@@ -249,11 +250,15 @@ export class OtelSender {
     }
   }
 
-  /** Does what the result of the request of `lines`, the first lines of `file`, tells. Returns true when the sender can send again at once. */
-  private accept(result: ExportResult, file: BufferedFile, lines: readonly string[], destination: OtelDestination): boolean {
+  /**
+   * Does what the result of the request of `lines`, the first lines of
+   * `file`, tells. `samePolicy` is false when a new policy came during the
+   * request. Returns true when the sender can send again at once.
+   */
+  private accept(result: ExportResult, file: BufferedFile, lines: readonly string[], destination: OtelDestination, samePolicy: boolean): boolean {
     switch (result.kind) {
       case "accepted":
-        return this.accepted(file, lines, result.refusedRecords, destination);
+        return this.accepted(file, lines, result.refusedRecords, destination, samePolicy);
       case "try-again":
         this.failures += 1;
         this.wait(this.waitMs(result.retryAfterMs));
@@ -266,11 +271,17 @@ export class OtelSender {
     }
   }
 
-  /** OTEL accepted the request: deletes its lines, and writes a gap line for the records that OTEL refused in a partial success. */
-  private accepted(file: BufferedFile, lines: readonly string[], refusedRecords: number, destination: OtelDestination): boolean {
+  /**
+   * OTEL accepted the request: deletes its lines, and writes a gap line for
+   * the records that OTEL refused in a partial success. When a new policy
+   * came during the request, OTEL at the old address accepted it. Then OTEL
+   * at the new address must still accept a request before a single refused
+   * line can go away.
+   */
+  private accepted(file: BufferedFile, lines: readonly string[], refusedRecords: number, destination: OtelDestination, samePolicy: boolean): boolean {
     if (!this.removeLines(file, lines.length)) return false;
     this.failures = 0;
-    this.acceptedWithPolicy = true;
+    if (samePolicy) this.acceptedWithPolicy = true;
     this.refusedLines = 0;
     return refusedRecords === 0 || this.writeRefusedGap(refusedRecords, lines, destination);
   }

@@ -424,6 +424,19 @@ test("after a new policy, OTEL must accept a request again before a single line 
   await assertKeptAndStopped(parts, 413, "otel-2.example.com");
 });
 
+test("an old address that accepts a request after a new policy came does not count: OTEL at the new address must accept a request first", async () => {
+  const parts = await setUpHeldRequest();
+  parts.sender.use(nextDestination);
+  parts.transport.release();
+  await FakeClock.settle();
+  assert.deepEqual(parts.buffer.removed, ["file-1"], "The lines that the old address accepted did not go");
+  parts.transport.refuseLines(seqLines(1));
+
+  await sendFile(parts.buffer, seqLines(1));
+
+  await assertKeptAndStopped(parts, 400, "otel-2.example.com");
+});
+
 test("at most 10 lines go away since OTEL last accepted a request: the sender keeps the next line that OTEL refuses, and stops", async () => {
   const { buffer, transport, errors } = await setUpAccepted();
   const refused = seqLines(...range(1, 11));
