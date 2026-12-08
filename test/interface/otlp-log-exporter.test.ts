@@ -151,8 +151,18 @@ test("a line that is not a JSON object of the event log goes as it is, with no t
   );
 });
 
+// In the JSON form of protobuf, null is the default value of each field: a null partialSuccess is the same as no partialSuccess.
 test("200 with an empty body, or a JSON object with no refused records, is a full success", async () => {
-  const bodies = ["", "  \n", "{}", '{"partialSuccess":{}}', '{"partialSuccess":{"rejectedLogRecords":0}}', '{"partialSuccess":{"rejectedLogRecords":"0","errorMessage":""}}'];
+  const bodies = [
+    "",
+    "  \n",
+    "{}",
+    '{"partialSuccess":{}}',
+    '{"partialSuccess":null}',
+    '{"partialSuccess":{"rejectedLogRecords":0}}',
+    '{"partialSuccess":{"rejectedLogRecords":null}}',
+    '{"partialSuccess":{"rejectedLogRecords":"0","errorMessage":""}}',
+  ];
 
   for (const body of bodies) {
     assert.deepEqual(await resultOf(FakeLogTransport.answer(200, body)), { kind: "accepted", refusedRecords: 0 }, body);

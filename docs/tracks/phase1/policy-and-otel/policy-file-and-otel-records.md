@@ -1,6 +1,6 @@
 # Policy file and records to OTEL
 
-Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1, 2 and 3 are done. Item 4 is next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
+Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 4 are done. Items 5 and 6 are next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
 
@@ -257,7 +257,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
     - The app writes no `refused-by-otel` gap line when each line of the refused request is a `refused-by-otel` gap line. It writes one console error. Thus a refused gap line cannot start a loop of new gap lines.
     - A gap line about refused lines is in the run that got the answer. It can be in a later run than the lines that it counts (rule 10).
-    - The transport is `ses.fetch()` of a session of its own, which is not on the disk. It has no cookies of the AI product. Chromium's network stack reads the system proxy settings (O12). The transport does not follow a redirect, because a redirect can send the lines and the headers of the policy to another host. Item 4 checks how `ses.fetch()` does this, with `redirect: "error"` or `"manual"`.
+    - The transport is `ses.fetch()` of a session of its own, which is not on the disk. It has no cookies of the AI product. Chromium's network stack reads the system proxy settings (O12). The transport does not follow a redirect, because a redirect can send the lines and the headers of the policy to another host. Item 4 checked this on 8 December 2026 with Electron 45.5.0. `ses.fetch()` rejects each redirect (301, 302, 303, 307 and 308) with `redirect: "error"` and with `"manual"`, and the target of the redirect gets no request. The transport uses `redirect: "error"`. It also uses `credentials: "omit"`, because the default sends the cookies of the session.
     - **Quit.** When the app quits, it stops `PolicyFileSource` and `OtelSender` before it closes the event log. It stops the request in progress, and does not wait for the network. The file of that request stays in the buffer, and the app sends it at the next start. Thus OTEL can get those lines two times. After the event log closes, `OtelSender` writes no gap line.
 
 12. **Data rules.**
@@ -568,9 +568,9 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 | 1 | Write the feature file, the two contracts, the dependency rules, the component map and the two customer documents. Add `source` to each line, and move the `seq` counter to `RecordSequence`. The scenarios of the spike must still pass. Done on 7 December 2026. See "Result of item 1". | None new. Each scenario of the spike checks `source` through the schema. | — |
 | 2 | The send buffer: `BufferedEventLog` in the place of `LocalFileEventLog`, and the fixture that reads the folder (rule 8, with no sending). Done on 8 December 2026. See "Result of items 2 and 3". | None new | Item 3 |
 | 3 | The policy file and check 2: `Policy`, `PolicyFileSource`, `ObserveModePolicy` with the `policy` field, `LUCIDIO_POLICY_FILE` (rules 1 to 4, 6 and 13). Done on 8 December 2026. See "Result of items 2 and 3". | The prompt line says what the policy would decide for the model. Then: the app keeps its policy when the new policy file is not correct. | Item 2 |
-| 4 | Records to OTEL: `OtlpLogExporter`, `OtelSender`, `ElectronLogTransport`, the test receiver (rules 10 to 12). | The app sends each line to the company's OTEL. Then: the app keeps the lines while OTEL cannot be reached. Then: without a policy file, the app keeps the lines (rule 5). | — |
+| 4 | Records to OTEL: `OtlpLogExporter`, `OtelSender`, `ElectronLogTransport`, the test receiver (rules 10 to 12). Done on 8 December 2026. See "Result of item 4". | The app sends each line to the company's OTEL. Then: the app keeps the lines while OTEL cannot be reached. Then: without a policy file, the app keeps the lines (rule 5). | — |
 | 5 | Text off (rule 7). | The policy turns off the text of the records | Item 6 |
-| 6 | The size limit and the refused lines (rules 9 and 11). | The app keeps the earlier lines when the send buffer is full | Item 5 |
+| 6 | The size limit and the refused lines (rules 9 and 11). The single-instance lock (see "Risks"). | The app keeps the earlier lines when the send buffer is full | Item 5 |
 | 7 | The manual check with the OpenTelemetry Collector. The owner said yes on 7 December 2026 (P11). A script in `test/manual/` starts the app's exporter against the Collector, and the Collector writes what it got. | — | — |
 | 8 | The live check on the owner's Mac, by hand. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. | — | — |
 
@@ -608,6 +608,37 @@ Deviations and notes for the next items:
 - The last step of the scenario "The app keeps its policy" checks only `policyId`. The model of the test page is `auto`, so the decision is `would-block`.
 - The manager decided three open questions of the worker. `Policy` refuses a header value with a character that is not a tab or visible ASCII. It refuses an address with a user name or a password. `PolicyFileSource` refuses a file larger than 1 MiB. The follow-up commit bf9f808 adds them. The JSON Schema now also checks the header values, with the scalar `HeaderValue`. A macOS ACL is a new risk (see "Risks").
 
+### Result of item 4
+
+Done on 8 December 2026. One worker built the item in its own worktree. The manager reviewed it, merged it, and added one fix.
+
+- **The parts.** `OtlpLogExporter` makes one OTLP/HTTP request in JSON with gzip from the lines of one file (rule 10), and reads the answer (rule 11). `OtelSender` sends the oldest closed file first, one request at a time, and deletes the file when OTEL accepts it. Each 5 seconds, when it has nothing else to send, it asks the event log to close the open file. `ElectronLogTransport` uses `ses.fetch()` of the session `lucidio-otel`, which is only in memory. `Policy.otel` gives the address and the headers as plain values, and `main.ts` gives them to the sender. At quit, `main.ts` stops `PolicyFileSource` and `OtelSender`, and then closes the event log.
+- **The send buffer.** `BufferedEventLog` closes the open file when the sender asks, and gives the oldest closed file with only its complete lines. It deletes the run file of an earlier run with its last line file. At the start, it deletes the run file of each earlier run that has no line file.
+- **The redirect check.** See rule 11: `ses.fetch()` in Electron 45.5.0 rejects each redirect with `"error"` and with `"manual"`. The check also showed that the default credentials of `ses.fetch()` send the cookies of the session. Thus the transport uses `credentials: "omit"`.
+- **A new development setting.** `LUCIDIO_OTEL_RETRY_MS` sets the longest wait before the sender tries again (rule 13). The test driver sets 500 ms.
+- **The test receiver.** `test/fixtures/otel-receiver.ts` checks each request against O1 to O9, keeps the records, and can answer with each status of rule 11. To stop answering, it closes each connection.
+- **Scenarios.** Three more scenarios run: "The app sends each line to the company's OTEL", "The app keeps the lines while OTEL cannot be reached", and "Without a policy file, the app keeps the lines". The worker ran the feature three more times, with no failure.
+- **The fix of the manager.** In the JSON form of protobuf, `null` is the default value of each field. Thus a 200 with `"partialSuccess": null` is now a full success. Before the fix, the sender sent the accepted lines again and again.
+- **Documents.** The log structure has the deletion in "The files", and a new section "Records in OTEL" with "Find lost lines". The draft note of `docs/spec/policy-file.md` says that the app sends the records.
+- **Checks.** `bun run check` passed with Node 26.13.1 and Bun 1.4.4: 646 Node tests, 646 Bun tests, 95 Electron tests, and 43 acceptance scenarios with 466 steps. Typecheck, lint, boundaries (219 modules), knip and jscpd (0 clones) passed. No dependency rule changed.
+
+Decisions of the worker, which the manager accepted:
+
+- Until item 6, a 200 with refused records deletes the file, and writes one console error with the count, but no gap line. A 400 or a 413 keeps the file, and stops the sender as after 401. The log structure says this. Item 6 changes both.
+- The sender ignores `net.isOnline()` for an address on the laptop (`localhost`, `127.0.0.1` or `[::1]`). Thus the scenarios do not depend on the network of the CI runner. Nobody tested `net.isOnline()` on Ubuntu with xvfb.
+- The random part of a wait only makes the wait shorter, so a wait is never more than 5 minutes. The wait of `Retry-After` is from 1 second to the longest wait, with no random part.
+- The sender tries again, as after a lost connection, after these answers: another 2xx, a 3xx, a 200 that is not an answer of OTLP, or a `partialSuccess` that is not correct.
+- When a new policy comes during a request, the answer to the old policy does not stop the sender. It sends again at once, with the new policy.
+- When the sender cannot read or delete a file of the buffer, it stops until the next policy. The console error names only the error code, because the message of the error has the path.
+- The run file of an earlier run can be missing or not correct. Then the sender takes the run ID from the name of the line file, and sends no `service.version`.
+- The scope of each record has the version of the app that wrote the lines. The `User-Agent` has the version of the app that sends them.
+- A part of a line after a crash does not go to OTEL. It goes away with its file. It can leave a hole in `seq` that no gap line explains. The lines that the reader held in memory at the crash are also lost, as before item 4. "Find lost lines" in the log structure says this.
+
+Notes for the next items:
+
+- Item 6 adds the split after 400 and 413, the gap line `refused-by-otel`, and the size limit. It also adds a single-instance lock (see "Risks").
+- An open question for the owner: should the app tell the log tool about a crash, for example with a gap line at the next start? The app cannot count the lines that it held in memory. Thus such a line could have no `lostLines`.
+
 ## Decisions for the owner
 
 The owner accepted each recommendation on 7 December 2026. The other options stay here as a record.
@@ -640,6 +671,7 @@ The owner accepted each recommendation on 7 December 2026. The other options sta
 | A laptop with no policy file sends nothing, and the admin sees no records from it. Phase 1 has no admin screen. | MDM shows which laptops have the file. The `service.instance.id` of each laptop shows in the log tool when it sends. |
 | The send buffer uses up to 1 GiB of the laptop's disk. | The default is 100 MiB. |
 | A macOS access control list (ACL) can let an account write to an item that has the owner `root` and the mode `755` or `644`. `PolicyFileSource` checks only the owner and the mode bits. | Only `root` can add an ACL to these items. Thus a rogue agent cannot add one without `sudo` (M2). Item 8 looks at the ACLs on the owner's Mac (`ls -le`). Build item 1 decides if the installer or the app must check them. |
+| Two instances of the app use the same data folder. The sender of one instance takes the line files of the other instance as the files of an earlier run. It can send the open file of the other instance, and delete it while the other instance writes to it. Then lines go. The app has no single-instance lock. | macOS opens one instance of an app from the Finder or the Dock, but not when the program starts directly. Item 6 adds a single-instance lock, because it changes `main.ts` and the send buffer. |
 | `/Applications` is writable by the group `admin` (M1). Thus an admin employee can replace the app without `sudo`. | Not in this plan: build item 1 must look at it (signed versions, and how MDM installs the app). |
 
 ## Sources

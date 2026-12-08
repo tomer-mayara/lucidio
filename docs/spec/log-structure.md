@@ -366,6 +366,7 @@ The requests:
 - The request is JSON (`Content-Type: application/json`) with gzip (`Content-Encoding: gzip`). It has the headers of the policy file, and `User-Agent: Lucidio/<version>`.
 - The app sends one request at a time, the oldest line file first. Thus your log tool gets the lines in the order of the files. The line files of an earlier run go first, with the resource of that run.
 - When your log tool does not answer, or tells the app to try again, the app keeps the line file and sends it again later. It does not follow a redirect, because a redirect can send the lines and the headers to another host.
+- Your log tool can accept a request, but refuse some of its records (a partial success). Then the app deletes the line file, because it must not send the request again. This version of the app writes one error in its console, with the count. It does not write a `refused-by-otel` gap line yet.
 - When your log tool refuses a request, for example because the key is not correct, the app keeps the line file and stops sending. The app writes one error in its console. It sends again when the policy file changes, or when the app starts again.
 - No header value of the policy file goes to a line or to the console of the app. An error in the console names only the status and the host of the address. It does not name the path or the query, because they can have a key.
 

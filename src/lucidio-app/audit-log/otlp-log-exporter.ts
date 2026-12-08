@@ -148,7 +148,8 @@ export class OtlpLogExporter {
     }
     if (!OtlpLogExporter.isObject(value)) return OtlpLogExporter.tryAgain;
     const partialSuccess = OtlpLogExporter.field(value, "partialSuccess");
-    if (partialSuccess === undefined) return { kind: "accepted", refusedRecords: 0 };
+    // In the JSON form of protobuf, null is the default value of each field: here, no partial success.
+    if (partialSuccess === undefined || partialSuccess === null) return { kind: "accepted", refusedRecords: 0 };
     if (!OtlpLogExporter.isObject(partialSuccess)) return OtlpLogExporter.tryAgain;
     const refused = OtlpLogExporter.count(OtlpLogExporter.field(partialSuccess, "rejectedLogRecords") ?? 0);
     return refused === undefined ? OtlpLogExporter.tryAgain : { kind: "accepted", refusedRecords: Number(refused < lineCount ? refused : lineCount) };
