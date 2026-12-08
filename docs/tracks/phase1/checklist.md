@@ -16,7 +16,7 @@ We compared this list with the code and the plans on 7 December 2026. Sections 1
 | 3. Phase 0 tasks for phase 1 | 0 of 11 done. Task 11 is partly done |
 | 4. Open decisions for phases 1 to 1.5 | 6 of 9 closed. 9 and 16 are partly closed |
 | 5. Build item 1: the macOS installer and signed versions | Not started. The app runs in development only |
-| 6. Build item 3: the policy file, the checks and the records | Partly. The local log gives the person, the model and the tool calls that the page receives |
+| 6. Build item 3: the policy file, the checks and the records | Partly. The local log gives the person, the model and the tool calls that the page receives. The owner accepted the plan for the parts that need no workspace. Its work has not started |
 | 7. The phase 1 tests | 0 of 10 passed |
 | 8. The first pilot | Not started |
 | 9. Phase 1.25: the detections | Partly. The desk research of the DLP library spike is done. Its test on the laptop is for later |
@@ -94,6 +94,8 @@ Source: [Build order](../../brief/product-brief.md#build-order) and [Updates of 
 Source: [Build order](../../brief/product-brief.md#build-order), [How each check works](../../brief/product-brief.md#how-each-check-works) and [Observe mode](../../brief/product-brief.md#observe-mode). It needs build item 1, Phase 0 tasks 5, 11, 14 and 15, and open decision 16.
 
 In observe mode, the checks read the traffic and do not hold it. The decision is always "permit". The record says what the policy would decide.
+
+Plan for the parts that need no workspace: [Policy file and records to OTEL](policy-and-otel/policy-file-and-otel-records.md). It also puts check 2 in that part. The owner accepted its decisions P1 to P11 on 7 December 2026. No work item is done yet.
 
 The policy file (open decision 18). This part needs no workspace:
 
