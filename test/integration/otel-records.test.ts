@@ -6,6 +6,7 @@ import { type AppRun, BufferedEventLog } from "../../src/lucidio-app/audit-log/b
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { OtelSender } from "../../src/lucidio-app/audit-log/otel-sender.ts";
 import { OtlpLogExporter } from "../../src/lucidio-app/audit-log/otlp-log-exporter.ts";
+import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 import { ObserveModePolicy } from "../../src/lucidio-app/policy/observe-mode-policy.ts";
 import { Policy } from "../../src/lucidio-app/policy/policy.ts";
 import { EventLogFile } from "../fixtures/event-log-file.ts";
@@ -33,6 +34,13 @@ function exchange(prompt: number, text: string): CaptureRecord[] {
   ];
 }
 
+/** A prompt line and a response line, with the next two seqs of the counter of the app, as the reader gives them. */
+function nextExchange(sequence: RecordSequence, text: string): CaptureRecord[] {
+  const prompt = sequence.next();
+  sequence.next();
+  return exchange(prompt, text);
+}
+
 /** The policy of the group, which sends to the receiver with the key. With `records`, the policy file has these record settings. */
 function groupPolicy(receiver: OtelReceiver, records?: { readonly text: boolean }): Policy {
   const reading = Policy.read({
@@ -49,7 +57,8 @@ function groupPolicy(receiver: OtelReceiver, records?: { readonly text: boolean 
 /** The parts of the app for `run`, in a new folder, with a new receiver. They stop when the test ends. */
 async function startApp(t: TestContext, folder = TemporaryFolder.create(t)) {
   const receiver = await OtelReceiver.start();
-  const log = BufferedEventLog.open(folder, run);
+  const sequence = new RecordSequence();
+  const log = BufferedEventLog.open(folder, run, sequence);
   const errors: string[] = [];
   const sender = new OtelSender(log, new OtlpLogExporter(new FetchLogTransport(), run.appVersion), (message) => errors.push(message), { sendIntervalMs: 20, longestWaitMs: 50 });
   const policy = new ObserveModePolicy(log);
@@ -59,7 +68,7 @@ async function startApp(t: TestContext, folder = TemporaryFolder.create(t)) {
     await log.close();
     await receiver.close();
   });
-  return { folder, receiver, log, sender, policy, errors };
+  return { folder, receiver, log, sequence, sender, policy, errors };
 }
 
 /** Waits until the send buffer has no line file: only run files stay. */
@@ -126,7 +135,7 @@ test("when the policy turns off the text, the text goes neither to the send buff
 
 test("the lines of an earlier run go first, with the resource of their own run, and then the run file of that run goes", async (t) => {
   const folder = TemporaryFolder.create(t);
-  const earlier = BufferedEventLog.open(folder, earlierRun);
+  const earlier = BufferedEventLog.open(folder, earlierRun, new RecordSequence());
   for (const line of exchange(1, "Earlier")) earlier.write(line);
   await earlier.close();
   const { receiver, sender, policy } = await startApp(t, folder);
@@ -175,4 +184,51 @@ test("while OTEL cannot be reached, the lines stay; when it answers again, each 
     [1, 2, 3, 4, 5, 6],
   );
   assert.equal(records.length, 6);
+});
+
+test("after 400, the halves of the file go in order; a single line that OTEL still refuses goes away with a gap line refused-by-otel, which OTEL gets", async (t) => {
+  const { folder, receiver, log, sequence, sender, policy, errors } = await startApp(t);
+  const current = groupPolicy(receiver);
+  policy.use(current);
+  for (const line of [...nextExchange(sequence, "One"), ...nextExchange(sequence, "Two")]) policy.write(line);
+  log.closeOpenFile();
+  const refused = OtelReceiver.json(400, "{}");
+  // OTEL refuses the file of 4 lines, accepts its first half, refuses its second half, and then the line with seq 3.
+  receiver.answerNext(refused, OtelReceiver.accepted, refused, refused);
+
+  sender.use(current.otel);
+  sender.start();
+
+  const records = await receiver.waitForRecords(4);
+  await waitForEmptyBuffer(folder);
+  assert.deepEqual(
+    receiver.requests.map((request) => [request.status, request.records.length]),
+    [
+      [400, 4],
+      [200, 2],
+      [400, 2],
+      [400, 1],
+      [200, 1],
+      [200, 1],
+    ],
+  );
+  const lines = records.map((record) => JSON.parse(record.body ?? "") as Record<string, unknown>);
+  assert.deepEqual(
+    lines.map((line) => line["seq"]),
+    [1, 2, 4, 5],
+  );
+  const { time, ...gap } = lines[3] ?? {};
+  assert.ok(typeof time === "string" && !Number.isNaN(Date.parse(time)), "The gap line has no time");
+  assert.deepEqual(gap, {
+    formatVersion: 1,
+    seq: 5,
+    product: "chatgpt",
+    source: "browser",
+    user: "alex@example.com",
+    type: "gap",
+    reason: "refused-by-otel",
+    message: "OTEL refused the lines. The app does not send them again.",
+    lostLines: 1,
+  });
+  assert.deepEqual(errors, []);
 });

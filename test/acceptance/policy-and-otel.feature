@@ -60,7 +60,6 @@ Feature: Policy file and records to OTEL
       | has a field that the app does not know |
       | other accounts can change              |
 
-  @wip
   Scenario: The app keeps the earlier lines when the send buffer is full, and records the lines that it lost
     Given the policy file of the group sets a send buffer of 1 MiB
     And the test receiver does not answer

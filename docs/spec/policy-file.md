@@ -2,7 +2,7 @@
 
 Draft · Format version 1 · 7 December 2026
 
-**This document is a draft. This version of the Lucidio app reads the policy file, adds the policy decision to each prompt line, removes the text of the records when `records.text` is `false`, and sends the records to the OTEL address of the file. It does not use `records.localLimitMiB` yet.**
+**This document is a draft. This version of the Lucidio app reads the policy file, adds the policy decision to each prompt line, removes the text of the records when `records.text` is `false`, keeps the lines on the laptop in the limit `records.localLimitMiB`, and sends the records to the OTEL address of the file.**
 
 This document tells the security admin how to write the policy file of the Lucidio app. The app runs on the employee's laptop. It shows the AI products of your company in its own browser, and it records what it sees. The policy file tells the app which rules to check, what the records contain, and where to send them.
 

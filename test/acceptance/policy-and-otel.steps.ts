@@ -29,6 +29,10 @@ interface PolicyWorld extends BrowserCaptureWorld {
   records?: OtlpRecord[];
   /** The turn of the employee when the policy turns off the text: the prompt, the web search, the scratch pad and the answer. */
   turn?: TextOffTurn;
+  /** The large prompts that the employee sent to fill the send buffer, in their order. */
+  largePrompts?: string[];
+  /** The number of complete lines in the send buffer when the last line of the employee was there. */
+  bufferedLines?: number;
 }
 
 /**
@@ -449,6 +453,80 @@ Then("the prompt line still has the model", function (this: PolicyWorld) {
   const prompt = foundRecords(this).find(({ line }) => line.string("type") === "prompt")?.line;
   assert.ok(prompt, "The test receiver got no prompt line");
   assert.equal(prompt.string("model"), ChatPage.models[0]);
+});
+
+/** The bytes of 1 MiB. */
+const mebibyte = 1024 * 1024;
+/** The characters of the text of each large prompt, after its number. */
+const largePromptText = "Expense report row. ".repeat(15_000);
+
+/** The number of a large prompt, from the start of its text. */
+function largePromptNumber(text: string | undefined): number | undefined {
+  const number = /^Prompt (\d+):/.exec(text ?? "")?.[1];
+  return number === undefined ? undefined : Number(number);
+}
+
+Given("the policy file of the group sets a send buffer of {int} MiB", async function (this: PolicyWorld, limit: number) {
+  this.receiver = await OtelReceiver.start();
+  this.usePolicyFile({ ...ScenarioPolicy.sendingTo(this.receiver.logsEndpoint), records: { localLimitMiB: limit } });
+});
+
+// Each prompt has 300 000 characters of text. Thus the lines of the first three prompts and their answers fit in 1 MiB, and the fourth prompt line does not.
+When("the employee sends prompts with more text than {int} MiB", async function (this: PolicyWorld, limit: number) {
+  const prompts: string[] = [];
+  for (let number = 1; prompts.join("").length <= limit * mebibyte; number += 1) {
+    const prompt = `Prompt ${number}: ${largePromptText}`;
+    await this.sendPrompt(prompt);
+    await this.answer(`The answer to prompt ${number}`);
+    prompts.push(prompt);
+  }
+  this.largePrompts = prompts;
+});
+
+Then("the send buffer has no more than {int} MiB", async function (this: PolicyWorld, limit: number) {
+  const eventLog = this.runningApp.eventLog;
+  const lastAnswer = this.lastAnswer;
+  await eventLog.waitForLines("response line of the last answer", [(line) => line.type === "response" && line.text === lastAnswer]);
+  this.bufferedLines = (await eventLog.lines()).length;
+  const bytes = Buffer.byteLength(await eventLog.text());
+  assert.ok(bytes <= limit * mebibyte, `The send buffer has ${bytes} bytes`);
+});
+
+// The employee sent a prompt line and a response line for each prompt. Each line that is not at the receiver is a line that the app lost.
+Then(
+  "the test receiver gets the first lines, and a gap line {string} with the number of lines that the app lost",
+  async function (this: PolicyWorld, reason: string) {
+    const receiver = runningReceiver(this);
+    assert.ok(this.bufferedLines !== undefined && this.largePrompts !== undefined, "The employee sent no large prompts");
+    this.records = await receiver.waitForRecords(this.bufferedLines);
+    assert.deepEqual(receiver.problems, [], "A request breaks a rule of OTLP");
+    const lines = foundRecords(this).map(({ line }) => line);
+    const gaps = lines.filter((line) => line.string("type") === "gap");
+    const kept = lines.filter((line) => line.string("type") === "prompt").map((line) => largePromptNumber(line.string("text")));
+    const sent = this.largePrompts.map((prompt) => largePromptNumber(prompt));
+    // The app keeps the earlier lines: the first prompts, in their order.
+    assert.ok(kept.length > 0 && kept.length < sent.length, `The receiver has the prompts ${kept.join(", ")} of ${sent.length}`);
+    assert.deepEqual(kept, sent.slice(0, kept.length));
+    const lost = 2 * sent.length - (lines.length - gaps.length);
+    assert.deepEqual(
+      gaps.map((gap) => [gap.string("reason"), gap.number("lostLines")]),
+      [[reason, lost]],
+    );
+  },
+);
+
+// Rule 9: the gap line counts the lines that the app lost, and no line comes after a hole in seq before its gap line.
+Then("the lost lines and the gap line explain each hole in seq", function (this: PolicyWorld) {
+  const lines = foundRecords(this).map(({ line }) => line);
+  const seqs = lines.map((line) => line.number("seq") ?? 0);
+  const holes = Array.from({ length: Math.max(...seqs) }, (_, index) => index + 1).filter((seq) => !seqs.includes(seq));
+  for (const hole of holes) {
+    const next = lines.find((line) => (line.number("seq") ?? 0) > hole);
+    assert.equal(next?.string("type"), "gap", `The first line after the hole at seq ${hole} is not a gap line`);
+  }
+  const lostLines = lines.reduce((sum, line) => sum + (line.string("type") === "gap" ? (line.number("lostLines") ?? 0) : 0), 0);
+  assert.ok(holes.length > 0, "The seq of the lines has no hole");
+  assert.equal(lostLines, holes.length, `The gap lines count ${lostLines} lines, and seq has ${holes.length} holes`);
 });
 
 After(async function (this: PolicyWorld) {
