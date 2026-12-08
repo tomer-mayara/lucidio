@@ -348,9 +348,9 @@ export class LucidioAppDriver {
     }
   }
 
-  /** The default file of the event log, in the data folder. */
+  /** The default folder of the event log, the send buffer, in the data folder. */
   private static eventLogPath(dataFolder: string): string {
-    return join(dataFolder, "event-log.jsonl");
+    return join(dataFolder, "event-log");
   }
 
   /** The environment of the test, with no variable of `droppedVariables`. */

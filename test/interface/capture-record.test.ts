@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
-import { LocalFileEventLog } from "../../src/lucidio-app/audit-log/event-log-local-file.ts";
 import { ContractSchema } from "../fixtures/contract-schema.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
-import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 
 const schema = ContractSchema.load("CaptureRecord.json");
 const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "alex@example.com" } as const;
@@ -104,52 +101,11 @@ const records: readonly CaptureRecord[] = [
   { ...base, time: "2026-12-01T14:21:00.000Z", seq: 42, type: "gap", reason: "refused-by-otel", message: "OTEL refused some lines.", lostLines: 1 },
 ];
 
-test("writes each record as one line of JSON that matches the JSON Schema of the contract", (t) => {
-  const path = join(TemporaryFolder.create(t), "event-log.jsonl");
-  const log = LocalFileEventLog.open(path);
-  t.after(() => log.close());
-
-  for (const record of records) log.write(record);
-
-  const text = readFileSync(path, "utf8");
-  assert.ok(text.endsWith("\n"), "The last line has no line end");
-  const lines = text.slice(0, -1).split("\n");
-  assert.deepEqual(
-    lines.map((line) => JSON.parse(line)),
-    records,
-  );
-  for (const line of lines) assert.equal(schema.errors(JSON.parse(line)), undefined, line);
-});
-
-test("makes the file with mode 0600, and the folders that are missing", (t) => {
-  const path = join(TemporaryFolder.create(t), "Lucidio", "event-log.jsonl");
-
-  const log = LocalFileEventLog.open(path);
-  t.after(() => log.close());
-
-  assert.equal(statSync(path).mode & 0o777, 0o600);
-});
-
-test("adds the lines at the end of the file", (t) => {
-  const path = join(TemporaryFolder.create(t), "event-log.jsonl");
-  const earlier = `${JSON.stringify(records[0])}\n`;
-  writeFileSync(path, earlier);
-  const log = LocalFileEventLog.open(path);
-  t.after(() => log.close());
-
-  log.write(records[1]);
-
-  assert.equal(readFileSync(path, "utf8"), `${earlier}${JSON.stringify(records[1])}\n`);
-});
-
-test("writes nothing after it is closed", async (t) => {
-  const path = join(TemporaryFolder.create(t), "event-log.jsonl");
-  const log = LocalFileEventLog.open(path);
-  await log.close();
-
-  assert.throws(() => log.write(records[0]), /closed/);
-  await log.close();
-  assert.equal(readFileSync(path, "utf8"), "");
+test("each line type, with each field of the contract, matches the JSON Schema as a line of JSON", () => {
+  for (const record of records) {
+    const line = JSON.stringify(record);
+    assert.equal(schema.errors(JSON.parse(line)), undefined, line);
+  }
 });
 
 test("the JSON Schema refuses a null value, a field that the contract does not have, and a time with no milliseconds", () => {

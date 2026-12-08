@@ -11,8 +11,8 @@ type Environment = Readonly<Record<string, string | undefined>>;
  * - `LUCIDIO_PRODUCT_URL`: the address of the AI product. The default is ChatGPT.
  * - `LUCIDIO_DATA_DIR`: the data folder of the app. The default is the usual
  *   folder of the app.
- * - `LUCIDIO_EVENT_LOG`: the file of the event log. The default is
- *   `event-log.jsonl` in the data folder.
+ * - `LUCIDIO_EVENT_LOG`: the folder of the event log, which is the send
+ *   buffer. The default is `event-log/` in the data folder.
  * - `LUCIDIO_CAPTURE`: `off` turns the capture off, and `on` keeps it on. The
  *   default is on. Another value stops the start of the app.
  * - `LUCIDIO_TRAFFIC_RECORD`: a folder. The app records the traffic of the
@@ -40,8 +40,8 @@ export class LaunchSettings {
     readonly productUrl: URL,
     /** An absolute path, or undefined for the usual data folder. */
     readonly dataFolder: string | undefined,
-    /** An absolute path, or undefined for the usual file in the data folder. */
-    readonly eventLogFile: string | undefined,
+    /** An absolute path, or undefined for the usual folder in the data folder. */
+    readonly eventLogFolder: string | undefined,
     /** False when the app does not capture: no debugger, no own request and no event log (plan, rule 17). */
     readonly capture: boolean,
     /**

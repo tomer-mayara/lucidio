@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { app } from "electron";
+import { BufferedEventLog } from "../audit-log/buffered-event-log.ts";
 import type { EventLog } from "../audit-log/event-log.ts";
-import { LocalFileEventLog } from "../audit-log/event-log-local-file.ts";
 import { RecordSequence } from "../audit-log/record-sequence.ts";
 import { ChatGptReader } from "../capture/chatgpt/chatgpt-reader.ts";
 import type { NetworkReader } from "../capture/network-event.ts";
@@ -98,7 +99,9 @@ const ownRequestPaths = ["/backend-api/flora/subagent/thread/turns"];
  */
 function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
   try {
-    const eventLog = LocalFileEventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), LocalFileEventLog.fileName));
+    // Each start of the app is a new run of the send buffer, with a new random run ID.
+    const run = { id: randomUUID(), start: new Date(), appVersion: app.getVersion() };
+    const eventLog = BufferedEventLog.open(settings.eventLogFolder ?? join(app.getPath("userData"), BufferedEventLog.folderName), run);
     const sequence = new RecordSequence();
     const { webContents } = vendorWindow;
     const requests = new SignedInRequests(webContents.debugger, webContents.session, { product: settings.productUrl, paths: ownRequestPaths });

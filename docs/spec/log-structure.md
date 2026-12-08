@@ -6,7 +6,7 @@ This document tells you how to read the event log of the Lucidio app. The app ru
 
 ## Contents
 
-- [The file](#the-file)
+- [The files](#the-files)
 - [Rules for all lines](#rules-for-all-lines)
 - [Fields on each line](#fields-on-each-line)
 - [Line types](#line-types)
@@ -24,20 +24,24 @@ This document tells you how to read the event log of the Lucidio app. The app ru
 - [Limits of format version 1](#limits-of-format-version-1)
 - [The exact definition](#the-exact-definition)
 
-## The file
+## The files
 
-- The file is `~/Library/Application Support/Lucidio/event-log.jsonl` on the employee's Mac.
-- Only the employee's macOS account can read and write the file.
-- The format is [JSON Lines](https://jsonlines.org/), in UTF-8. Each line is one JSON object.
-- The app adds lines at the end of the file. It does not change or remove lines. In format version 1, the file only grows.
-- The employee can change or delete the file. Do not use it as proof against the employee.
+- The event log is the folder `~/Library/Application Support/Lucidio/event-log/` on the employee's Mac. The folder has line files and run files.
+- Only the employee's macOS account can open the folder, and read and write its files.
+- A line file has the lines. Its name ends with `.jsonl`. The format is [JSON Lines](https://jsonlines.org/), in UTF-8. Each line is one JSON object.
+- The app writes each line at once at the end of the open line file. Thus the line stays in the file also when the app stops after a crash.
+- The app closes the open line file when the file has 1 MiB or 1000 lines. Then it writes the next line to a new line file. A line that does not fit in the open file also goes to a new line file. Thus a line file has 1 MiB or less, or one line that is larger than 1 MiB.
+- Each start of the app is a run, with a new random run ID. Each run has a run file. Its name ends with `.run.json`. It has one JSON object, with the run ID (`runId`), the start time (`start`) and the version of the app (`appVersion`).
+- The name of each file starts with the start time of its run, in UTC, and the run ID. The time has `-` in the place of each `:`. The name of a line file then has the number of the file in its run, with nine digits. Example: `2026-12-01T14-02-55.120Z_5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10_000000001.jsonl`. When you sort the names, the line files are in the order that the app wrote them.
+- The app does not change a line after it writes it. It does not remove lines or files. It does not change the files of an earlier run.
+- The employee can change or delete the files. Do not use them as proof against the employee.
 
 A later version of the app can also send the lines to your log tools through OpenTelemetry (OTEL).
 
 ## Rules for all lines
 
 1. **One event, one line.** Each line has one type. For example, a prompt and its answer are two lines.
-2. **Sort by `time`, and then by `seq`.** This gives the order of the events. The order of the lines in the file can be different. For example, the prompt line of a new conversation waits until the AI product gives the conversation its ID.
+2. **Sort by `time`, and then by `seq`.** This gives the order of the events. The order of the lines in the files can be different. For example, the prompt line of a new conversation waits until the AI product gives the conversation its ID.
 3. **Link the lines.**
    - All lines of one conversation have the same `threadId`.
    - A prompt line and its attachment line have the same `messageId`.

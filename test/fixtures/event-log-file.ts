@@ -1,4 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { ContractSchema } from "./contract-schema.ts";
 import { Poll } from "./poll.ts";
 
@@ -11,47 +12,48 @@ export interface LogLine {
 }
 
 /**
- * Reads the event log of the app, in a test. Each complete line must match
- * the JSON Schema of the contract, so each scenario that reads the log also
- * checks the contract.
+ * Reads the event log of the app, in a test. The event log is the send
+ * buffer: a folder with the line files of each start of the app, and a run
+ * file for each start. The names of the line files sort in the order of the
+ * lines (plan of the policy file and the OTEL records, rule 8). Each complete
+ * line must match the JSON Schema of the contract, so each scenario that
+ * reads the log also checks the contract.
  */
 export class EventLogFile {
   /** The JSON Schema of a line. Undefined until the first line, so that a test that reads no line needs no schema. */
   private static schema: ContractSchema | undefined;
 
-  constructor(private readonly path: string) {}
+  constructor(
+    /** The folder of the event log. */
+    private readonly folder: string,
+  ) {}
 
-  /** The text of the log, also of a line that is not complete. Empty when the app has not made the file yet. */
+  /**
+   * The text of the line files, one after the other in the order of their
+   * names, also of a line that is not complete. Empty when the app has not
+   * made the folder yet.
+   */
   async text(): Promise<string> {
-    try {
-      return await readFile(this.path, "utf8");
-    } catch (error) {
-      if (EventLogFile.isMissingFile(error)) return "";
-      throw error;
-    }
+    return (await this.fileTexts()).join("");
   }
 
-  /** True when the app made the file of the log, also when the file is empty. */
-  async exists(): Promise<boolean> {
-    try {
-      await stat(this.path);
-      return true;
-    } catch (error) {
-      if (EventLogFile.isMissingFile(error)) return false;
-      throw error;
-    }
+  /** True when the app made the folder of the log, also when the folder has no line file. */
+  exists(): Promise<boolean> {
+    return EventLogFile.orMissing(
+      stat(this.folder).then(() => true),
+      false,
+    );
   }
 
   /**
    * The complete lines of the log, sorted by time and then by seq. Empty when
-   * the app has not made the file yet. A line with no line end yet is not
+   * the app has not made the folder yet. A line with no line end yet is not
    * complete, because the app can still write it. Rejects when a complete
    * line does not match the JSON Schema of the contract.
    */
   async lines(): Promise<LogLine[]> {
-    const text = await this.text();
-    const complete = text.slice(0, text.lastIndexOf("\n") + 1);
-    const lines = complete.split("\n").filter((line) => line !== "");
+    const complete = (await this.fileTexts()).map((text) => text.slice(0, text.lastIndexOf("\n") + 1));
+    const lines = complete.flatMap((text) => text.split("\n")).filter((line) => line !== "");
     return lines.map((line) => EventLogFile.parse(line)).sort(EventLogFile.compare);
   }
 
@@ -107,6 +109,27 @@ export class EventLogFile {
   private static compare(first: LogLine, second: LogLine): number {
     if (first.time !== second.time) return first.time < second.time ? -1 : 1;
     return first.seq - second.seq;
+  }
+
+  /**
+   * The text of each line file of the folder, in the order of the names.
+   * Empty when the app has not made the folder yet. A file that goes away
+   * before the read has no text.
+   */
+  private async fileTexts(): Promise<string[]> {
+    const names = await EventLogFile.orMissing(readdir(this.folder), []);
+    const lineFiles = names.filter((name) => name.endsWith(".jsonl")).sort();
+    return Promise.all(lineFiles.map((name) => EventLogFile.orMissing(readFile(join(this.folder, name), "utf8"), "")));
+  }
+
+  /** The result of `read`, or `missing` when the file or the folder does not exist. */
+  private static async orMissing<T>(read: Promise<T>, missing: T): Promise<T> {
+    try {
+      return await read;
+    } catch (error) {
+      if (EventLogFile.isMissingFile(error)) return missing;
+      throw error;
+    }
   }
 
   private static isMissingFile(error: unknown): boolean {

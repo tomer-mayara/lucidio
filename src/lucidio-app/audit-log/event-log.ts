@@ -2,8 +2,8 @@ import type { CaptureRecord, RecordSink } from "./capture-record.ts";
 
 /**
  * The parent of each event log. An event log sends the lines to one place,
- * for example a local file (`LocalFileEventLog`). A later log sends them to
- * the customer's OTEL collector.
+ * for example the send buffer, a local folder of small files
+ * (`BufferedEventLog`).
  *
  * Each event log follows these rules:
  *
