@@ -9,6 +9,8 @@ export interface RawClientOptions {
   readonly firstTexts?: readonly string[];
   /** True: the client keeps its side of the TCP connection open when the server closes its side. Thus the client can continue to send. */
   readonly allowHalfOpen?: boolean;
+  /** True: the client answers each ping of the server with a pong, until `stopPongs()`. */
+  readonly answerPings?: boolean;
 }
 
 /**
@@ -18,7 +20,8 @@ export interface RawClientOptions {
  * upgrade request. It can send after the close frame of the server. It can
  * send a message in parts, a frame with each opcode, and the header of a
  * frame with no payload. Thus it can also send frames that break RFC 6455.
- * It counts the pings of the server.
+ * It counts the pings of the server, and answers them only when the test
+ * asks for it.
  *
  * The client masks each frame that it sends, with each payload length. It
  * reads only frames from the server with a payload of 125 bytes or less, and
@@ -30,7 +33,7 @@ export class RawWebSocketClient {
   /** The bit of the first byte that marks the last frame of a message. */
   private static readonly finalBit = 0x80;
   /** The frame types of RFC 6455, section 5.2, that the client sends or reads. */
-  private static readonly opcode = { continuation: 0x0, text: 0x1, close: 0x8, ping: 0x9 } as const;
+  private static readonly opcode = { continuation: 0x0, text: 0x1, close: 0x8, ping: 0x9, pong: 0xa } as const;
   /** The bit of the second byte that marks a masked frame. */
   private static readonly maskBit = 0x80;
 
@@ -47,7 +50,11 @@ export class RawWebSocketClient {
   /** The bytes from the server that the client has not read yet. */
   private received = Buffer.alloc(0);
 
-  private constructor(private readonly socket: Socket) {
+  private constructor(
+    private readonly socket: Socket,
+    /** True while the client answers each ping with a pong. */
+    private answerPings: boolean,
+  ) {
     socket.on("data", (data: Buffer) => this.receive(data));
     // A write after the server destroyed its socket gives an error, for example a reset. Then the connection closes.
     socket.on("error", () => socket.destroy());
@@ -60,9 +67,9 @@ export class RawWebSocketClient {
    * Resolves after the response 101 of the server. Rejects after another
    * response.
    */
-  static async open(address: URL, { firstTexts = [], allowHalfOpen = false }: RawClientOptions = {}): Promise<RawWebSocketClient> {
+  static async open(address: URL, { firstTexts = [], allowHalfOpen = false, answerPings = false }: RawClientOptions = {}): Promise<RawWebSocketClient> {
     const socket = connect({ host: address.hostname, port: Number(address.port), allowHalfOpen });
-    const client = new RawWebSocketClient(socket);
+    const client = new RawWebSocketClient(socket, answerPings);
     await once(socket, "connect");
     socket.write(Buffer.concat([RawWebSocketClient.upgradeRequest(address), ...firstTexts.map((text) => RawWebSocketClient.textFrame(text))]));
     const status = await Poll.until(`response to the upgrade request to ${address.href}`, () => client.status);
@@ -78,7 +85,7 @@ export class RawWebSocketClient {
     return !this.socket.destroyed;
   }
 
-  /** The number of ping frames from the server. The client does not answer them. */
+  /** The number of ping frames from the server. The client answers them only with the option `answerPings`. */
   get pings(): number {
     return this.pingCount;
   }
@@ -125,6 +132,29 @@ export class RawWebSocketClient {
     this.write(RawWebSocketClient.header(opcode, length, true));
   }
 
+  /**
+   * Sends a close frame with this status code. The client does not close
+   * its side of the TCP connection, and can continue to send.
+   */
+  sendClose(code: number): void {
+    const payload = Buffer.alloc(2);
+    payload.writeUInt16BE(code);
+    this.write(RawWebSocketClient.frame(RawWebSocketClient.opcode.close, payload, true));
+  }
+
+  /**
+   * Closes the side of the client of the TCP connection, with no close
+   * frame. The client can still read, when it has the option `allowHalfOpen`.
+   */
+  halfClose(): void {
+    this.socket.end();
+  }
+
+  /** From now, the client does not answer a ping. */
+  stopPongs(): void {
+    this.answerPings = false;
+  }
+
   /** Closes the TCP connection at once. */
   destroy(): void {
     this.socket.destroy();
@@ -157,8 +187,14 @@ export class RawWebSocketClient {
       const opcode = first & 0x0f;
       if (opcode === RawWebSocketClient.opcode.text) this.texts.push(payload.toString("utf8"));
       else if (opcode === RawWebSocketClient.opcode.close && payload.length >= 2) this.code = payload.readUInt16BE(0);
-      else if (opcode === RawWebSocketClient.opcode.ping) this.pingCount += 1;
+      else if (opcode === RawWebSocketClient.opcode.ping) this.readPing(payload);
     }
+  }
+
+  /** Counts a ping of the server, and answers it with a pong with the same payload, when the client answers pings (RFC 6455, section 5.5.3). */
+  private readPing(payload: Buffer): void {
+    this.pingCount += 1;
+    if (this.answerPings) this.write(RawWebSocketClient.frame(RawWebSocketClient.opcode.pong, payload, true));
   }
 
   /** Writes the bytes, when the TCP connection is open. */

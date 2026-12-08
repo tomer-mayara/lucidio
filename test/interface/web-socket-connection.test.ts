@@ -30,6 +30,8 @@ class SocketServer {
   readonly connections: WebSocketConnection[] = [];
   /** Each connection that closed, in the order of the close. */
   readonly closedConnections: WebSocketConnection[] = [];
+  /** The server calls this function with each connection, immediately after `accept()` gives it. */
+  afterAccept: (connection: WebSocketConnection) => void = () => undefined;
   /** The bytes from the clients after the upgrade, in their order. */
   private readonly bytes: Buffer[] = [];
 
@@ -90,6 +92,7 @@ class SocketServer {
     );
     if (connection === undefined) return;
     this.connections.push(connection);
+    this.afterAccept(connection);
     // The connection reads the data after accept() returns. This listener also gets each chunk.
     this.bytes.push(head);
     socket.on("data", (data: Buffer) => this.bytes.push(data));
@@ -226,6 +229,71 @@ test("close() sends a close frame with the status code, and then closes the conn
   assert.deepEqual(client.texts, []);
 });
 
+test("after the close frame of the client, reads no frame, and closes the TCP connection at once, also when the client keeps its side open", async (t) => {
+  const server = await SocketServer.start(t);
+  const client = await openRawClient(t, server);
+  const connection = await server.connection(0);
+
+  client.sendClose(4000);
+  client.sendText("after the close frame of the client");
+
+  assert.equal(await client.closeCode(), 4000);
+  // Less than the 1 second of the timer: the connection closes when its close frame has gone, and does not wait for the client.
+  assert.equal(await Poll.until("the close of the connection", () => server.closedConnections[0], 500), connection);
+  assert.equal(connection.open, false);
+  assert.deepEqual(server.texts, []);
+});
+
+test("after close(), reads the messages of the client until its close frame, and then closes the TCP connection at once", async (t) => {
+  const server = await SocketServer.start(t);
+  const client = await openRawClient(t, server);
+  const connection = await server.connection(0);
+
+  connection.close(1001);
+  assert.equal(await client.closeCode(), 1001);
+  client.sendText("before the close frame of the client");
+  client.sendClose(1001);
+
+  // Less than the 1 second of the timer after close().
+  assert.equal(await Poll.until("the close of the connection", () => server.closedConnections[0], 500), connection);
+  assert.deepEqual(server.texts, ["before the close frame of the client"]);
+});
+
+test("closes the TCP connection at once when the client closes its side with no close frame", async (t) => {
+  const server = await SocketServer.start(t);
+  const client = await openRawClient(t, server);
+  const connection = await server.connection(0);
+
+  client.halfClose();
+
+  assert.equal(await Poll.until("the close of the connection", () => server.closedConnections[0], 500), connection);
+  assert.equal(connection.open, false);
+});
+
+test("pongDue becomes false at each data of the client after ping(), also a text message", async (t) => {
+  const server = await SocketServer.start(t);
+  const client = await openRawClient(t, server);
+  const connection = await server.connection(0);
+
+  connection.ping();
+  client.sendText("a reply that came before the pong");
+
+  await Poll.until("the text message", () => server.received[0]);
+  assert.deepEqual([connection.pongDue, connection.answersPings], [false, false]);
+});
+
+test("pongDue stays true after a ping() immediately after accept(), when the client sends no data: the empty first data of the connection is not an answer", async (t) => {
+  const server = await SocketServer.start(t);
+  server.afterAccept = (connection) => connection.ping();
+  const client = await openRawClient(t, server);
+  const connection = await server.connection(0);
+
+  // The raw client sends no data after the upgrade request. Thus the first data of the connection is empty.
+  await Poll.until("the ping on the raw client", () => (client.pings === 1 ? true : undefined));
+
+  assert.deepEqual([connection.answersPings, connection.pongDue], [false, true]);
+});
+
 test("gives each connection to onClose once, when it closes: after the close of the client, after close() and after destroy()", async (t) => {
   const server = await SocketServer.start(t);
   const clients = await Promise.all([1, 2, 3].map(() => WebSocketClient.open(server.socketUrl)));
@@ -259,6 +327,26 @@ test("ping() sends a ping frame, and the WebSocket client of the runtime answers
   assert.deepEqual([...(await server.bytesFromClients(2))], [0x8a, 0x80]);
   assert.deepEqual(server.texts, []);
   assert.equal(connection.open, true);
+});
+
+test("pongDue is true after ping() until the pong of the client, and answersPings is true after the first pong", async (t) => {
+  const { server, connection } = await openRuntimeClient(t);
+  const silentClient = await openRawClient(t, server);
+  const silent = await server.connection(1);
+  assert.deepEqual([connection.answersPings, connection.pongDue, silent.answersPings, silent.pongDue], [false, false, false, false]);
+
+  connection.ping();
+  silent.ping();
+
+  assert.deepEqual([connection.pongDue, silent.pongDue], [true, true]);
+  await Poll.until("the pong of the WebSocket client of the runtime", () => (connection.pongDue ? undefined : true));
+  assert.equal(connection.answersPings, true);
+  connection.ping();
+  assert.deepEqual([connection.answersPings, connection.pongDue], [true, true]);
+  await Poll.until("the second pong", () => (connection.pongDue ? undefined : true));
+  // The raw client got the ping, and does not answer it.
+  await Poll.until("the ping on the raw client", () => (silentClient.pings === 1 ? true : undefined));
+  assert.deepEqual([silent.answersPings, silent.pongDue], [false, true]);
 });
 
 test("gives a message of the limit, and closes with the code 1009 at a longer message, which onText does not get", async (t) => {
@@ -336,7 +424,7 @@ test("gives a message in 1024 frames, and closes with the code 1009 when a messa
   assert.deepEqual(server.texts, ["p".repeat(1024)]);
 });
 
-test("destroys the connection about 1 second after a close with the code 1009 or 1002 when the client keeps its side open, but not after close()", async (t) => {
+test("destroys the connection about 1 second after a close frame of the server when the client sends no close frame and keeps its side open: after a close with the code 1009 or 1002, and after close()", async (t) => {
   const server = await SocketServer.start(t, 1000);
   const tooBigClient = await openRawClient(t, server);
   const brokenClient = await openRawClient(t, server);
@@ -353,11 +441,9 @@ test("destroys the connection about 1 second after a close with the code 1009 or
   await Promise.all(clients.map((client) => client.ended));
   assert.deepEqual(server.closedConnections, [], "The server did not wait for the clients to close");
 
-  await Poll.until("end of the two connections that failed", () => (server.closedConnections.length >= 2 ? true : undefined), 3000);
+  await Poll.until("end of the three connections", () => (server.closedConnections.length >= 3 ? true : undefined), 3000);
   assert.ok(performance.now() - start >= 900, "The server did not wait about 1 second");
-  assert.deepEqual(new Set(server.closedConnections), new Set(failed));
-  // close() came before the failures. Thus a timer of close() would end its connection first.
-  assert.equal(closed.open, true);
+  assert.deepEqual(new Set(server.closedConnections), new Set([...failed, closed]));
 });
 
 test("has a limit of 16 MiB when the server gives none: it gives a message of 3 MiB, and closes with the code 1009 at a longer frame header", async (t) => {

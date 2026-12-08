@@ -72,11 +72,27 @@ function linkEvents(relayConsole: RecordingConsole): (string | number)[][] {
   });
 }
 
-/** Waits until the console has these link events, in this order, and no other link event. */
-function waitForLinkEvents(relayConsole: RecordingConsole, expected: (string | number)[][]): Promise<true> {
-  return Poll.until(`the link events ${JSON.stringify(expected)} in the console of the relay`, () =>
-    JSON.stringify(linkEvents(relayConsole)) === JSON.stringify(expected) ? true : undefined,
+/** Waits until the console has these link events, in this order, and no other link event. `timeout` is in ms: see `Poll.until()`. */
+function waitForLinkEvents(relayConsole: RecordingConsole, expected: (string | number)[][], timeout?: number): Promise<true> {
+  return Poll.until(
+    `the link events ${JSON.stringify(expected)} in the console of the relay`,
+    () => (JSON.stringify(linkEvents(relayConsole)) === JSON.stringify(expected) ? true : undefined),
+    timeout,
   );
+}
+
+/** Waits until the relay closes link 1, its only link, in `timeout` ms. Then checks that a new request gets HTTP 503 (plan, rule 3). */
+async function expectLinkClosed(relay: TestRelay, relayConsole: RecordingConsole, timeout?: number): Promise<void> {
+  await waitForLinkEvents(
+    relayConsole,
+    [
+      [1, "accepted"],
+      [1, "closed"],
+    ],
+    timeout,
+  );
+  const response = await post(relay);
+  assert.deepEqual([response.status, await response.json()], [503, notConnected]);
 }
 
 /** Sends a POST to `/mcp` with node:http. The client can write the body in parts, and the relay can answer before the body is complete. */
@@ -547,8 +563,9 @@ test("answers HTTP 413 with a JSON-RPC error to a body over the limit, and does 
   );
 });
 
-test("sends a ping on the link of the laptop at each interval, and no ping on a link that has not given its key", async (t) => {
-  const relay = await startRelay(t, { pingIntervalMs: 20 });
+test("sends a ping on the link of the laptop at each interval, keeps the link of a laptop that never answered a ping, and sends no ping on a link that has not given its key", async (t) => {
+  const relayConsole = new RecordingConsole();
+  const relay = await startRelay(t, { pingIntervalMs: 20, console: relayConsole });
   const waiting = await openRawLink(t, relay);
   const laptop = await openRawLink(t, relay, { firstTexts: [LinkMessagesFor.hello(linkKey)] });
   await laptop.text(0);
@@ -556,6 +573,33 @@ test("sends a ping on the link of the laptop at each interval, and no ping on a 
   await Poll.until("three pings on the link of the laptop", () => (laptop.pings >= 3 ? true : undefined));
 
   assert.equal(waiting.pings, 0);
+  // A proxy can drop the pongs. Thus the relay does not close a link that never answered a ping.
+  assert.deepEqual(linkEvents(relayConsole), [[2, "accepted"]]);
+});
+
+test("keeps the link of a laptop that answers each ping", async (t) => {
+  const relayConsole = new RecordingConsole();
+  const relay = await startRelay(t, { pingIntervalMs: 250, console: relayConsole });
+  // The WebSocket client of the runtime answers each ping.
+  const laptop = await linkLaptop(t, relay);
+
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+
+  assert.equal(await answeredStatus(relay, laptop), 200);
+  assert.deepEqual(linkEvents(relayConsole), [[1, "accepted"]]);
+});
+
+test("destroys the link of a laptop that answered the pings, and then does not answer a ping before the next ping, and answers HTTP 503 to the next request", async (t) => {
+  const relayConsole = new RecordingConsole();
+  const relay = await startRelay(t, { pingIntervalMs: 50, console: relayConsole });
+  const laptop = await openRawLink(t, relay, { firstTexts: [LinkMessagesFor.hello(linkKey)], answerPings: true });
+  await laptop.text(0);
+  await Poll.until("two pings on the link of the laptop", () => (laptop.pings >= 2 ? true : undefined));
+
+  // The link breaks with no close frame, for example when the laptop sleeps.
+  laptop.stopPongs();
+
+  await expectLinkClosed(relay, relayConsole);
 });
 
 // A request of 1 MiB can give a reply of a little more than 2 MiB on the link: a JSON-RPC ID of
@@ -592,6 +636,39 @@ test("answers HTTP 503 soon after the link of the laptop closes with the code 10
   // When the relay keeps the link, the request gets HTTP 504 at the limit of the reply.
   const response = await post(relay);
   assert.deepEqual([response.status, await response.json()], [503, notConnected]);
+});
+
+test("answers HTTP 503 at once to a request after the close frame of the laptop, also when the laptop keeps its side of the TCP connection open", async (t) => {
+  const relayConsole = new RecordingConsole();
+  const relay = await startRelay(t, { replyLimitMs: 5000, console: relayConsole });
+  const laptop = await openRawLink(t, relay, { firstTexts: [LinkMessagesFor.hello(linkKey)], allowHalfOpen: true });
+  await laptop.text(0);
+
+  laptop.sendClose(1000);
+  assert.equal(await laptop.closeCode(), 1000);
+  const start = performance.now();
+  const response = await post(relay);
+
+  // When the relay keeps the link until the laptop closes its side, the request gets HTTP 504 at the limit of the reply.
+  assert.deepEqual([response.status, await response.json()], [503, notConnected]);
+  assert.ok(performance.now() - start < 500, "The request waited for the close of the link");
+  await waitForLinkEvents(relayConsole, [
+    [1, "accepted"],
+    [1, "closed"],
+  ]);
+});
+
+test("forgets the link at once when the laptop closes its side of the TCP connection with no close frame, and answers HTTP 503 to the next request", async (t) => {
+  const relayConsole = new RecordingConsole();
+  const relay = await startRelay(t, { console: relayConsole });
+  const laptop = await openRawLink(t, relay, { firstTexts: [LinkMessagesFor.hello(linkKey)], allowHalfOpen: true });
+  await laptop.text(0);
+
+  // For example, the laptop part stopped, and the proxy keeps its side open.
+  laptop.halfClose();
+
+  // Less than the 1 second of a timer of `WebSocketConnection`.
+  await expectLinkClosed(relay, relayConsole, 500);
 });
 
 /** The texts of first messages of a laptop part. */
