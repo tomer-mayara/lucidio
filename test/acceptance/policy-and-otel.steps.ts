@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Given, Then, When } from "@cucumber/cucumber";
+import { After, Given, Then, When } from "@cucumber/cucumber";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
+import { ContractSchema } from "../fixtures/contract-schema.ts";
+import { OtelReceiver } from "../fixtures/otel-receiver.ts";
+import type { OtlpRecord } from "../fixtures/otlp-logs-json.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
@@ -18,15 +21,30 @@ interface PolicyWorld extends BrowserCaptureWorld {
   newPolicyFile?: Record<string, unknown>;
   /** The number of lines of the error output of the app before the admin wrote the new policy file. */
   consoleLinesBefore?: number;
+  /** The test receiver, which acts as the OTEL of the company. */
+  receiver?: OtelReceiver;
+  /** The test key in the OTEL header of the policy file. No record and no line may have it. */
+  testKey?: string;
+  /** The records that the last "the test receiver gets" step found, in their order. */
+  records?: OtlpRecord[];
 }
 
 /**
- * The policy files of the scenarios. The app sends no records yet, so the
- * OTEL address is an address on the laptop that no test reads.
+ * The policy files of the scenarios. A scenario that does not check the
+ * records uses an OTEL address on the laptop that accepts no connection:
+ * port 9, which the network stack of the app refuses. Thus the app keeps
+ * its lines, and a step can read them in the send buffer.
  */
 class ScenarioPolicy {
-  /** The OTEL address of each policy file. */
+  /** The OTEL address of each policy file that does not send to the test receiver. */
   private static readonly logsEndpoint = "http://127.0.0.1:9/v1/logs";
+  /** The id of the policy file of the group. */
+  private static readonly groupPolicy = "finance-2026-12-07";
+
+  /** The policy file of the group: it sends the records to `logsEndpoint`, with these OTEL headers, and has no rule. */
+  static sendingTo(logsEndpoint: string, headers?: Readonly<Record<string, string>>): Record<string, unknown> {
+    return { formatVersion: 1, id: ScenarioPolicy.groupPolicy, otel: { logsEndpoint, ...(headers === undefined ? {} : { headers }) }, rules: [] };
+  }
 
   /** A policy file with one model rule for ChatGPT. */
   static withModelRule(id: string, rule: string, models: readonly string[]): Record<string, unknown> {
@@ -138,4 +156,183 @@ When("the employee sends a prompt", async function (this: PolicyWorld) {
 Then("the prompt line has the policy {string}", async function (this: PolicyWorld, policyId: string) {
   const [prompt] = await this.runningApp.eventLog.waitForTypes(["prompt"]);
   assert.equal(JsonObject.from(prompt.policy)?.string("policyId"), policyId);
+});
+
+/** The test receiver of the scenario. A step before must start it. */
+function runningReceiver(world: PolicyWorld): OtelReceiver {
+  assert.ok(world.receiver, "The test receiver did not start");
+  return world.receiver;
+}
+
+/** The records that the last "the test receiver gets" step found, each with its body as a line of the event log. */
+function foundRecords(world: PolicyWorld): { record: OtlpRecord; line: JsonObject }[] {
+  assert.ok(world.records !== undefined && world.records.length > 0, "The scenario found no records");
+  return world.records.map((record) => {
+    const line = JsonObject.parse(record.body ?? "");
+    assert.ok(line, "The body of a record is not a JSON object");
+    return { record, line };
+  });
+}
+
+Given("the policy file of the group sends the records to the test receiver with a test key", async function (this: PolicyWorld) {
+  this.receiver = await OtelReceiver.start();
+  this.testKey = `test-key-${randomUUID()}`;
+  this.usePolicyFile(ScenarioPolicy.sendingTo(this.receiver.logsEndpoint, { Authorization: `Bearer ${this.testKey}` }));
+});
+
+When("the employee {string} sends the prompt {string}, and the AI product answers", async function (this: PolicyWorld, email: string, prompt: string) {
+  const page = await this.startSignedIn({ account: email });
+  // The page shows the email when GET /backend-api/me is complete. Then the app knows the user.
+  await page.getByText(email, { exact: true }).waitFor();
+  await this.sendPrompt(prompt);
+  await this.answer(`The answer to ${prompt}`);
+});
+
+Then("the test receiver gets one record for the prompt line and one for the response line, in this order", async function (this: PolicyWorld) {
+  const receiver = runningReceiver(this);
+  const records = await receiver.waitForRecords(2);
+  assert.deepEqual(receiver.problems, [], "A request breaks a rule of OTLP");
+  assert.deepEqual(
+    records.map((record) => JsonObject.parse(record.body ?? "")?.string("type")),
+    ["prompt", "response"],
+  );
+  this.records = records;
+});
+
+// The app writes each line with JSON.stringify(). Thus the same text again from the parsed line is the line as the app wrote it.
+Then("the body of each record is the line as the app wrote it, with the source {string}", function (this: PolicyWorld, source: string) {
+  const schema = ContractSchema.load("CaptureRecord.json");
+  const lines = foundRecords(this).map(({ record, line }) => {
+    const body = record.body ?? "";
+    const value: unknown = JSON.parse(body);
+    assert.equal(JSON.stringify(value), body, "The body is not the line as the app writes it");
+    assert.equal(schema.errors(value), undefined);
+    assert.equal(line.string("source"), source);
+    // The time of the line, in ns, as a decimal string (rule 10).
+    assert.equal(record.timeUnixNano, String(BigInt(Date.parse(line.string("time") ?? "")) * 1_000_000n));
+    assert.deepEqual([record.severityNumber, record.severityText], [9, "INFO"]);
+    return line;
+  });
+  assert.deepEqual(
+    lines.map((line) => line.string("text")),
+    ["Hello", "The answer to Hello"],
+  );
+});
+
+Then(
+  "each record has the line type, the email {string} and the AI product {string} as attributes",
+  function (this: PolicyWorld, email: string, product: string) {
+    for (const { record, line } of foundRecords(this)) {
+      assert.deepEqual(record.attributes, { "lucidio.type": line.string("type"), "user.email": email, "lucidio.product": product });
+    }
+  },
+);
+
+// The checks compare the key, and never show it: the messages have only counts.
+Then("each request has the test key in its header, and no record has the test key", function (this: PolicyWorld) {
+  const receiver = runningReceiver(this);
+  const key = this.testKey;
+  assert.ok(key !== undefined, "The policy file has no test key");
+  const withKey = receiver.requests.filter((request) => request.headers.authorization === `Bearer ${key}`);
+  assert.ok(receiver.requests.length > 0, "The test receiver got no request");
+  assert.equal(withKey.length, receiver.requests.length, "A request does not have the test key in its Authorization header");
+  const recordsWithKey = receiver.records.filter((record) => JSON.stringify(record).includes(key));
+  assert.equal(recordsWithKey.length, 0, "A record has the test key");
+});
+
+Then("the send buffer has no line", async function (this: PolicyWorld) {
+  const eventLog = this.runningApp.eventLog;
+  await Poll.until("send buffer with no line", async () => ((await eventLog.text()) === "" ? true : undefined));
+});
+
+Given("the policy file of the group sends the records to the test receiver", async function (this: PolicyWorld) {
+  this.receiver = await OtelReceiver.start();
+  this.usePolicyFile(ScenarioPolicy.sendingTo(this.receiver.logsEndpoint));
+});
+
+// The receiver closes each connection with no answer. Thus the app keeps its lines, and a step can read them in the send buffer.
+Given("the test receiver does not answer", function (this: PolicyWorld) {
+  runningReceiver(this).stopAnswering();
+});
+
+When("the test receiver answers again", function (this: PolicyWorld) {
+  runningReceiver(this).answerAgain();
+});
+
+When(
+  "the employee sends the prompts {string}, {string} and {string}, and the AI product answers each one",
+  async function (this: PolicyWorld, first: string, second: string, third: string) {
+    for (const prompt of [first, second, third]) {
+      await this.sendPrompt(prompt);
+      await this.answer(`The answer to ${prompt}`);
+    }
+  },
+);
+
+Then("the send buffer has the six lines", async function (this: PolicyWorld) {
+  const eventLog = this.runningApp.eventLog;
+  await eventLog.waitForTypes(["prompt", "response", "prompt", "response", "prompt", "response"]);
+  assert.equal((await eventLog.lines()).length, 6);
+});
+
+Then("the test receiver gets the six lines one time each, in this order, with no hole in seq", async function (this: PolicyWorld) {
+  const receiver = runningReceiver(this);
+  const records = await receiver.waitForRecords(6);
+  assert.deepEqual(receiver.problems, [], "A request breaks a rule of OTLP");
+  const lines = records.map((record) => JsonObject.parse(record.body ?? ""));
+  assert.deepEqual(
+    lines.map((line) => line?.field("seq")),
+    [1, 2, 3, 4, 5, 6],
+  );
+  assert.deepEqual(
+    lines.map((line) => [line?.string("type"), line?.string("text")]),
+    [
+      ["prompt", "One"],
+      ["response", "The answer to One"],
+      ["prompt", "Two"],
+      ["response", "The answer to Two"],
+      ["prompt", "Three"],
+      ["response", "The answer to Three"],
+    ],
+  );
+});
+
+// The driver writes no policy file unless a step asks for one. The receiver waits for the policy file that comes later.
+Given("the laptop has no policy file", async function (this: PolicyWorld) {
+  this.receiver = await OtelReceiver.start();
+});
+
+When("the employee sends the prompt {string}, and the AI product answers", async function (this: PolicyWorld, prompt: string) {
+  await this.sendPrompt(prompt);
+  await this.answer(`The answer to ${prompt}`);
+});
+
+Then("the send buffer has the two lines, with no policy decision", async function (this: PolicyWorld) {
+  const eventLog = this.runningApp.eventLog;
+  const [prompt] = await eventLog.waitForTypes(["prompt", "response"]);
+  assert.equal((await eventLog.lines()).length, 2);
+  assert.equal(prompt?.policy, undefined);
+});
+
+When("the admin puts the policy file of the group on the laptop", async function (this: PolicyWorld) {
+  await this.runningApp.writePolicyFile(ScenarioPolicy.sendingTo(runningReceiver(this).logsEndpoint));
+});
+
+// The lines came before the policy, so the prompt line still has no policy decision.
+Then("the test receiver gets the two lines", async function (this: PolicyWorld) {
+  const receiver = runningReceiver(this);
+  const records = await receiver.waitForRecords(2);
+  assert.deepEqual(receiver.problems, [], "A request breaks a rule of OTLP");
+  const lines = records.map((record) => JsonObject.parse(record.body ?? ""));
+  assert.deepEqual(
+    lines.map((line) => [line?.string("type"), line?.string("text"), line?.has("policy")]),
+    [
+      ["prompt", "Hello", false],
+      ["response", "The answer to Hello", false],
+    ],
+  );
+});
+
+After(async function (this: PolicyWorld) {
+  await this.receiver?.close();
 });

@@ -269,7 +269,8 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
     - `LUCIDIO_POLICY_FILE=<path>` reads the policy file from that path. Then rule 3 checks only the file, not its folders. The owner of the file must be the employee's account or `root`, and no group and no other account can write to it. Tests use a file in a new temporary folder. Without the setting, an app in development uses the path and the full check of rule 3.
     - `LUCIDIO_EVENT_LOG` now names the folder of the send buffer, not a file.
     - `LUCIDIO_POLICY_CHECK_MS=<milliseconds>` sets the time between two checks of the policy file (rule 4). The default is 60000. The scenarios use a short time, so that no step waits 60 seconds.
-    - The test driver `LucidioAppDriver` removes `LUCIDIO_POLICY_FILE` and `LUCIDIO_POLICY_CHECK_MS` from the environment of the test, as it does for `LUCIDIO_EVENT_LOG`. It sets `LUCIDIO_POLICY_FILE` to a path in the temporary folder of the scenario. No file is at that path, unless the scenario writes one. Thus a real policy file on the Mac of a developer (item 8) does not change a test.
+    - `LUCIDIO_OTEL_RETRY_MS=<milliseconds>` sets the longest wait of the sender before it tries again (rule 11). The default is 300000, which is 5 minutes. The scenarios use 500, so that a step does not wait minutes after the test receiver did not answer. Item 4 added it.
+    - The test driver `LucidioAppDriver` removes `LUCIDIO_POLICY_FILE`, `LUCIDIO_POLICY_CHECK_MS` and `LUCIDIO_OTEL_RETRY_MS` from the environment of the test, as it does for `LUCIDIO_EVENT_LOG`. It sets `LUCIDIO_POLICY_FILE` to a path in the temporary folder of the scenario. No file is at that path, unless the scenario writes one. Thus a real policy file on the Mac of a developer (item 8) does not change a test.
     - The tests use the test receiver at `http://127.0.0.1:<port>/v1/logs`. Rule 2 permits `http` for this address.
     - A packaged app ignores these settings.
 

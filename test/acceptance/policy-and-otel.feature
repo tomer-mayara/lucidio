@@ -12,7 +12,6 @@ Feature: Policy file and records to OTEL
   The wip tag marks a scenario that is not implemented yet. CI does not run
   it. Remove the tag when you start to implement the scenario.
 
-  @wip
   Scenario: The app sends each line to the company's OTEL, and deletes the lines that OTEL accepted
     Given the policy file of the group sends the records to the test receiver with a test key
     When the employee "alex@example.com" sends the prompt "Hello", and the AI product answers
@@ -22,7 +21,6 @@ Feature: Policy file and records to OTEL
     And each request has the test key in its header, and no record has the test key
     And the send buffer has no line
 
-  @wip
   Scenario: The app keeps the lines while OTEL cannot be reached, and sends them later
     Given the policy file of the group sends the records to the test receiver
     And the test receiver does not answer
@@ -73,7 +71,6 @@ Feature: Policy file and records to OTEL
     Then the test receiver gets the first lines, and a gap line "log-full" with the number of lines that the app lost
     And the lost lines and the gap line explain each hole in seq
 
-  @wip
   Scenario: Without a policy file, the app keeps the lines and sends them when the file comes
     Given the laptop has no policy file
     When the employee sends the prompt "Hello", and the AI product answers

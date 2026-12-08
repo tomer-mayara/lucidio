@@ -29,6 +29,7 @@ function assertDefaultSettings(settings: LaunchSettings): void {
   assert.equal(settings.backgroundWindow, false);
   assert.equal(settings.policyFile, undefined);
   assert.equal(settings.policyCheckMs, 60_000);
+  assert.equal(settings.otelRetryMs, 300_000);
 }
 
 test("a packaged app ignores the development settings, and always captures", () => {
@@ -72,6 +73,7 @@ test("in development, an empty or missing setting gives the default", () => {
       LUCIDIO_WINDOW: "",
       LUCIDIO_POLICY_FILE: "",
       LUCIDIO_POLICY_CHECK_MS: "",
+      LUCIDIO_OTEL_RETRY_MS: "",
     },
   ]) {
     assertDefaultSettings(LaunchSettings.read(false, environment));
@@ -189,15 +191,25 @@ test("a relative policy file starts at the working folder", () => {
   assert.equal(LaunchSettings.read(false, { LUCIDIO_POLICY_FILE: "policies/policy.json" }).policyFile, resolve("policies/policy.json"));
 });
 
-test("the check time of the policy file must be a whole number of milliseconds from 1 to 2147483647", () => {
-  for (const value of ["0", "-1", "1.5", "1e3", "60s", " 100", "100 ", "0x10", "abc", "2147483648", "99999999999999999999"]) {
-    assert.throws(() => LaunchSettings.read(false, { LUCIDIO_POLICY_CHECK_MS: value }), /LUCIDIO_POLICY_CHECK_MS/, `The value "${value}" did not stop the start`);
-  }
-  for (const value of ["1", "60000", "2147483647"]) assert.equal(LaunchSettings.read(false, { LUCIDIO_POLICY_CHECK_MS: value }).policyCheckMs, Number(value));
+test("in development, LUCIDIO_OTEL_RETRY_MS sets the longest wait before the sender tries again to send to OTEL", () => {
+  assert.equal(LaunchSettings.read(false, { LUCIDIO_OTEL_RETRY_MS: "500" }).otelRetryMs, 500);
 });
 
-test("a packaged app ignores the policy settings: it reads the policy file of the system each 60 seconds, also with wrong values", () => {
+test("the check time of the policy file and the longest wait of the sender must be a whole number of milliseconds from 1 to 2147483647", () => {
+  const times = [
+    ["LUCIDIO_POLICY_CHECK_MS", (settings: LaunchSettings) => settings.policyCheckMs],
+    ["LUCIDIO_OTEL_RETRY_MS", (settings: LaunchSettings) => settings.otelRetryMs],
+  ] as const;
+  for (const [name, time] of times) {
+    for (const value of ["0", "-1", "1.5", "1e3", "60s", " 100", "100 ", "0x10", "abc", "2147483648", "99999999999999999999"]) {
+      assert.throws(() => LaunchSettings.read(false, { [name]: value }), new RegExp(name), `The value "${value}" of ${name} did not stop the start`);
+    }
+    for (const value of ["1", "60000", "2147483647"]) assert.equal(time(LaunchSettings.read(false, { [name]: value })), Number(value), name);
+  }
+});
+
+test("a packaged app ignores the policy and OTEL settings: it reads the policy file of the system each 60 seconds, and waits up to 5 minutes, also with wrong values", () => {
   for (const value of ["250", "0", "banana"]) {
-    assertDefaultSettings(LaunchSettings.read(true, { LUCIDIO_POLICY_FILE: "/tmp/lucidio-policy/policy.json", LUCIDIO_POLICY_CHECK_MS: value }));
+    assertDefaultSettings(LaunchSettings.read(true, { LUCIDIO_POLICY_FILE: "/tmp/lucidio-policy/policy.json", LUCIDIO_POLICY_CHECK_MS: value, LUCIDIO_OTEL_RETRY_MS: value }));
   }
 });
