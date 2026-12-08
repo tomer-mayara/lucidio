@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { WebSocketConnection } from "../../src/shared/web-socket-connection.ts";
 import { Poll } from "../fixtures/poll.ts";
-import { RawWebSocketClient, type RawClientOptions } from "../fixtures/raw-web-socket-client.ts";
+import { RawWebSocketClient } from "../fixtures/raw-web-socket-client.ts";
 import { LocalServer } from "../fixtures/test-site/local-server.ts";
 import { WebSocketClient } from "../fixtures/web-socket-client.ts";
 
@@ -30,6 +30,8 @@ class SocketServer {
   readonly connections: WebSocketConnection[] = [];
   /** Each connection that closed, in the order of the close. */
   readonly closedConnections: WebSocketConnection[] = [];
+  /** The server calls this function with each connection, immediately after `accept()` gives it. */
+  afterAccept: (connection: WebSocketConnection) => void = () => undefined;
   /** The bytes from the clients after the upgrade, in their order. */
   private readonly bytes: Buffer[] = [];
 
@@ -90,6 +92,7 @@ class SocketServer {
     );
     if (connection === undefined) return;
     this.connections.push(connection);
+    this.afterAccept(connection);
     // The connection reads the data after accept() returns. This listener also gets each chunk.
     this.bytes.push(head);
     socket.on("data", (data: Buffer) => this.bytes.push(data));
@@ -104,8 +107,8 @@ const protocolError = 1002;
 const opcode = { continuation: 0x0, text: 0x1, reservedData: 0x3, ping: 0x9, reservedControl: 0xb } as const;
 
 /** Opens a raw WebSocket client to the server, which can send after the close frame of the server. It closes when the test ends. */
-async function openRawClient(t: TestContext, server: SocketServer, options: RawClientOptions = {}): Promise<RawWebSocketClient> {
-  const client = await RawWebSocketClient.open(server.socketUrl, { allowHalfOpen: true, ...options });
+async function openRawClient(t: TestContext, server: SocketServer): Promise<RawWebSocketClient> {
+  const client = await RawWebSocketClient.open(server.socketUrl, { allowHalfOpen: true });
   t.after(() => client.destroy());
   return client;
 }
@@ -277,6 +280,18 @@ test("pongDue becomes false at each data of the client after ping(), also a text
 
   await Poll.until("the text message", () => server.received[0]);
   assert.deepEqual([connection.pongDue, connection.answersPings], [false, false]);
+});
+
+test("pongDue stays true after a ping() immediately after accept(), when the client sends no data: the empty first data of the connection is not an answer", async (t) => {
+  const server = await SocketServer.start(t);
+  server.afterAccept = (connection) => connection.ping();
+  const client = await openRawClient(t, server);
+  const connection = await server.connection(0);
+
+  // The raw client sends no data after the upgrade request. Thus the first data of the connection is empty.
+  await Poll.until("the ping on the raw client", () => (client.pings === 1 ? true : undefined));
+
+  assert.deepEqual([connection.answersPings, connection.pongDue], [false, true]);
 });
 
 test("gives each connection to onClose once, when it closes: after the close of the client, after close() and after destroy()", async (t) => {

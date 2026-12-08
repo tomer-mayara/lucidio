@@ -231,6 +231,8 @@ export class WebSocketConnection {
   }
 
   private receive(data: Buffer): void {
+    // The first data of a connection is often empty. Data with no bytes is not an answer to a ping.
+    if (data.length === 0) return;
     this.pongWaited = false;
     if (this.dropping) return;
     this.received = Buffer.concat([this.received, data]);
@@ -364,10 +366,11 @@ export class WebSocketConnection {
    * the TCP connection does not close in 1 second, destroys it.
    */
   private endSide(): void {
-    if (this.socket.writableEnded) return;
+    if (this.socket.destroyed || this.socket.writableEnded) return;
     this.socket.end();
-    // A client that keeps its side open, or a connection that broke, cannot keep the connection. The timer does not keep the process running.
-    setTimeout(() => this.destroy(), WebSocketConnection.closeWaitMs).unref();
+    // A client that keeps its side open, or a connection that broke, cannot keep the connection. The timer does not keep the process running, and it stops when the TCP connection closes.
+    const timer = setTimeout(() => this.destroy(), WebSocketConnection.closeWaitMs).unref();
+    this.socket.once("close", () => clearTimeout(timer));
   }
 
   /**
