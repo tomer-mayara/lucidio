@@ -22,7 +22,7 @@ export interface RecordBase {
 }
 
 /** The result of the checks of the policy, on the line of the event. */
-interface PolicyResult {
+export interface PolicyResult {
   /** What the policy would decide. This version of the app permits the request in each case. */
   readonly decision: "permit" | "would-block";
   /** The `id` of the rule that gave the decision. Absent when no rule applies. */

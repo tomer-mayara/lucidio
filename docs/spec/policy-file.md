@@ -2,7 +2,7 @@
 
 Draft · Format version 1 · 7 December 2026
 
-**This document is a draft. This version of the Lucidio app does not read the policy file yet.**
+**This document is a draft. This version of the Lucidio app reads the policy file, and adds the policy decision to each prompt line. It does not send the records to OTEL yet, and it does not use the `records` fields yet.**
 
 This document tells the security admin how to write the policy file of the Lucidio app. The app runs on the employee's laptop. It shows the AI products of your company in its own browser, and it records what it sees. The policy file tells the app which rules to check, what the records contain, and where to send them.
 
@@ -48,7 +48,7 @@ Give the folder `/Library/Application Support/Lucidio` the owner `root` and the 
 | `records.text` | boolean | Optional | `false` removes the text from the records. The default is `true`. See [Text in the records](#text-in-the-records). |
 | `records.localLimitMiB` | number | Optional | The size limit, in MiB, of the lines that the laptop keeps until your log tool accepts them. A whole number from 1 to 1024. The default is 100. When the lines reach the limit, the app keeps the earlier lines, and does not keep the new lines. Then it writes a gap line with the reason `log-full`, which tells how many lines it did not keep. |
 | `otel.logsEndpoint` | string | Always | The full address of the OTLP/HTTP logs endpoint of your OpenTelemetry (OTEL) collector or log tool, for example `https://otel.example.com/v1/logs`. The app uses the address as it is, and adds no path. It must be `https`. Only an address on the laptop itself (`localhost`, `127.0.0.1` or `[::1]`) can be `http`, for a collector that runs on the laptop. |
-| `otel.headers` | object | Optional | The headers of each request to the logs endpoint, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`, in each case of the letters. It also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name, and a value with a line break. See [The key](#the-key). |
+| `otel.headers` | object | Optional | The headers of each request to the logs endpoint, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`, in each case of the letters. It also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name, and a value with CR, LF or NUL. See [The key](#the-key). |
 | `rules` | array | Always | The rules of the group. It can be empty. In this format version, each rule is a model rule. See [Model rules](#model-rules). |
 
 The app refuses a file with a field that this document does not name.
