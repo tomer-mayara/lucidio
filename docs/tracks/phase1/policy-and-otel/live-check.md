@@ -30,7 +30,7 @@ In terminal 1:
 node dist/test/manual/otel-collector-live.js
 ```
 
-The Collector listens at `http://127.0.0.1:4318/v1/logs`. It accepts only the header `Authorization: Bearer test-key-live-check`. This is a placeholder key for a Collector on the laptop, not a secret. For each record, terminal 1 shows the type, `seq`, the model and the policy decision, but never a text or an email. Keep it open until step 11.
+The Collector listens at `http://127.0.0.1:4318/v1/logs`. It accepts only the header `Authorization: Bearer test-key-live-check`. This is a placeholder key for a Collector on the laptop, not a secret. The helper does not show it: it is in the policy file of step 2. For each record, terminal 1 shows the type, `seq`, the model and the policy decision, but never a text or an email. Keep it open until step 11.
 
 ## 2. Write the policy file as `root`
 
@@ -173,7 +173,7 @@ After 5 minutes, resume the Collector:
 docker unpause lucidio-collector-live
 ```
 
-Expected: in 5 minutes or less, terminal 1 shows the lines of the three prompts and their answers, in their order.
+Expected: in 5 minutes or less, terminal 1 shows the lines of the three prompts and their answers, in their order. Some lines can show two times. A paused Collector does not refuse a request: it holds it. The app stops each request after 30 seconds and sends the lines again later. After the resume, the Collector also keeps the lines of the requests that it held.
 
 ## 9. The laptop is offline for 5 minutes
 
@@ -199,7 +199,7 @@ Write the file again, with `"id": "live-check-c"`, `"records": { "text": false }
 
 1. Quit the app with Command-Q, in its window.
 2. Wait 10 seconds. Then press Control-C in terminal 1. The helper writes the summary, and removes the Collector and its records.
-3. Expected in the summary: no hole in `seq` that no gap line explains. Write down each hole that it shows.
+3. Expected in the summary: no hole in `seq` that no gap line explains. Lines that came two times are expected only from step 8. Write down each hole, and each line that came two times.
 
 ## 13. Send the result to the manager
 

@@ -237,11 +237,11 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
     - The request is JSON (`application/json`) with gzip (O1, O2, O4), and has the headers of the policy and `User-Agent: Lucidio/<version>` (O8). If Phase 0 task 1 shows that the log tool accepts only binary protobuf, we add it then (O1).
     - One request has the lines of one file of the buffer, thus at most 1 MiB of lines before gzip. A single line can be larger. It then goes alone.
-    - The log tools can find lost lines: for each `service.instance.id`, `seq` goes from 1 with no hole, except where a gap line with `lostLines` explains the hole. There are two exceptions. When OTEL refuses lines of an earlier run, the `refused-by-otel` gap line is in the run that got the answer (rule 11). Thus a hole in one run can have its gap line in a later run. And the log tools can get a line two times, with the same `service.instance.id` and `seq` (rule 11, the quit). `docs/spec/log-structure.md` gives this check and these exceptions (item 4).
+    - The log tools can find lost lines: for each `service.instance.id`, `seq` goes from 1 with no hole, except where a gap line with `lostLines` explains the hole. There are two exceptions. When OTEL refuses lines of an earlier run, the `refused-by-otel` gap line is in the run that got the answer (rule 11). Thus a hole in one run can have its gap line in a later run. And the log tools can get a line two times, with the same `service.instance.id` and `seq` (rule 11: the quit, and an answer after the time limit). `docs/spec/log-structure.md` gives this check and these exceptions (item 4).
 
 11. **Send, wait and try again (P10).**
     - The sender sends when a file closes, and at most each 5 seconds. It sends one request at a time, the oldest file first. Thus the log tool gets the lines in order.
-    - Each request has a time limit of 30 seconds.
+    - Each request has a time limit of 30 seconds. A log tool can keep the lines of a request, but answer after the limit. Then the app sends the lines again, and the log tool gets them two times (rule 10). Item 8 found this with a paused Collector.
     - The answers:
 
       | Answer | What the app does |
@@ -572,7 +572,7 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 | 5 | Text off (rule 7). Done on 8 December 2026. See "Result of items 5 and 6". | The policy turns off the text of the records | Item 6 |
 | 6 | The size limit and the refused lines (rules 9 and 11). The single-instance lock (see "Risks"). Done on 8 December 2026. See "Result of items 5 and 6". | The app keeps the earlier lines when the send buffer is full | Item 5 |
 | 7 | The manual check with the OpenTelemetry Collector. The owner said yes on 7 December 2026 (P11). A script in `test/manual/` starts the app's exporter against the Collector, and the Collector writes what it got. Done on 8 December 2026. See "Result of item 7". | — | — |
-| 8 | The live check on the owner's Mac, by hand. The steps are in [Item 8: the live check](live-check.md). The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. | — | — |
+| 8 | The live check on the owner's Mac, by hand. The steps are in [Item 8: the live check](live-check.md). The helper `test/manual/otel-collector-live.ts` runs the local Collector of the check, and shows each record with no text of the conversations. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. | — | — |
 
 Items 2 and 3 change different files, except `main.ts` and `launch-settings.ts`. The manager merges those two files. Items 5 and 6 are the same.
 
