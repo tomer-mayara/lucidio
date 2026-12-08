@@ -36,7 +36,8 @@ This document tells you how to read the event log of the Lucidio app. The app ru
 - Each start of the app is a run, with a new random run ID. Each run has a run file. Its name ends with `.run.json`. It has one JSON object, with the run ID (`runId`), the start time (`start`) and the version of the app (`appVersion`).
 - The name of each file starts with the start time of its run, in UTC, and the run ID. The time has `-` in the place of each `:`. The name of a line file then has the number of the file in its run, with nine digits. Example: `2026-12-01T14-02-55.120Z_5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10_000000001.jsonl`. When you sort the names, the line files are in the order that the app wrote them.
 - The app does not change a line after it writes it.
-- The app sends the lines to your log tool through OpenTelemetry (OTEL). When your log tool accepts the lines of a line file, the app deletes that file. Thus the folder keeps only the lines that your log tool did not accept yet. With no policy file, the app sends no line and deletes no line.
+- The app sends the lines to your log tool through OpenTelemetry (OTEL). When your log tool accepts the lines of a line file, the app deletes that file. When your log tool accepts only the first lines of a line file, the app writes the other lines, in their order, to a new file that takes the place of the line file. Thus the folder keeps only the lines that your log tool did not accept yet. With no policy file, the app sends no line and deletes no line.
+- The folder has a size limit: `records.localLimitMiB` of the [policy file](policy-file.md), or 100 MiB with no policy file. The limit counts the line files of each run. When a line does not fit in the limit, the app does not write it. It keeps the lines that it has, because they are the earlier lines. Then it writes a `log-full` gap line with the count of the lines that it did not keep: just before the next line that fits, or when the app quits. The app keeps space for this gap line in the limit. When a new policy file makes the limit smaller than the lines in the folder, the app deletes no line. It writes no line until your log tool has accepted enough lines.
 - When the app deletes the last line file of an earlier run, it also deletes the run file of that run. At the start, it deletes the run file of each earlier run that has no line file. It keeps the run file of the current run.
 - The employee can change or delete the files. Do not use them as proof against the employee.
 
@@ -296,6 +297,18 @@ The page crashed. The app loaded the page again, and the next lines show when it
 {"formatVersion":1,"time":"2026-12-01T14:11:02.540Z","seq":48,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"gap","reason":"capture-stopped","message":"The page crashed."}
 ```
 
+The folder of the event log was full, and the app did not keep three lines. The gap line comes just before the next line that the app kept. Its `seq` is the next `seq` when the app wrote it, so it can be higher than the `seq` of the next line. Its `product`, `source` and `user` are those of the last line that the app did not keep:
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:12:30.118Z","seq":55,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"gap","reason":"log-full","message":"The send buffer on the laptop was full. The app did not keep the next lines.","lostLines":3}
+```
+
+Your log tool refused two lines. The gap line has the `product`, the `source` and the `user` of the last line of the refused request:
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:13:05.007Z","seq":57,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"gap","reason":"refused-by-otel","message":"OTEL refused the lines. The app does not send them again.","lostLines":2}
+```
+
 ## How to read a conversation
 
 Select the lines with its `threadId`, and sort them by `time` and then by `seq`.
@@ -366,8 +379,10 @@ The requests:
 - The request is JSON (`Content-Type: application/json`) with gzip (`Content-Encoding: gzip`). It has the headers of the policy file, and `User-Agent: Lucidio/<version>`.
 - The app sends one request at a time, the oldest line file first. Thus your log tool gets the lines in the order of the files. The line files of an earlier run go first, with the resource of that run.
 - When your log tool does not answer, or tells the app to try again, the app keeps the line file and sends it again later. It does not follow a redirect, because a redirect can send the lines and the headers to another host.
-- Your log tool can accept a request, but refuse some of its records (a partial success). Then the app deletes the line file, because it must not send the request again. This version of the app writes one error in its console, with the count. It does not write a `refused-by-otel` gap line yet.
-- When your log tool refuses a request, for example because the key is not correct, the app keeps the line file and stops sending. The app writes one error in its console. It sends again when the policy file changes, or when the app starts again.
+- Your log tool can accept a request, but refuse some of its records (a partial success). Then the app deletes the lines of the request, because it must not send the request again. It writes a `refused-by-otel` gap line with the count of the refused records, but not more than the number of lines in the request.
+- When your log tool refuses a request with the status 400 or 413, the app does not send that request again. It cuts the lines of the request in two halves, and sends each half as a new request, the first half first. When your log tool accepts a half, the app deletes the lines of that half. A single line that your log tool still refuses goes away, with a `refused-by-otel` gap line with `lostLines` 1. But only when two conditions are true. First, your log tool accepted a request after the current policy file came. Second, fewer than 10 lines went away since your log tool last accepted a request. Else the app keeps the line and stops sending, as after a wrong key. Thus a log tool that refuses each request cannot empty the folder.
+- When each line of a refused request is a `refused-by-otel` gap line, the app writes no new gap line. It writes one error in its console. Thus a refused gap line cannot start a loop of new gap lines.
+- When your log tool refuses a request with another status, for example because the key is not correct, the app keeps the line file and stops sending. The app writes one error in its console. It sends again when the policy file changes, or when the app starts again.
 - No header value of the policy file goes to a line or to the console of the app. An error in the console names only the status and the host of the address. It does not name the path or the query, because they can have a key.
 
 ### Find lost lines
