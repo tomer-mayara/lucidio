@@ -156,6 +156,25 @@ test("the logs endpoint must have a host: the uri format accepts an address with
   );
 });
 
+test("the logs endpoint must have no user name or password, because they put a secret in the address", () => {
+  const addresses = [
+    "https://records:placeholder-password@otel.example.com/v1/logs",
+    "https://records@otel.example.com/v1/logs",
+    "https://:placeholder-password@otel.example.com/v1/logs",
+    "https://@otel.example.com/v1/logs",
+    "https://records%40example.com:placeholder%3Apassword@otel.example.com/v1/logs",
+    "http://records:placeholder-password@127.0.0.1:4318/v1/logs",
+  ];
+  assertErrors(
+    addresses.map((logsEndpoint) => withOtel({ logsEndpoint })),
+    ["otel.logsEndpoint must have no user name or password"],
+  );
+  // An "@" after the host is not a user name.
+  for (const logsEndpoint of ["https://otel.example.com/v1/logs/@records", "https://otel.example.com/v1/logs?owner=records@example.com"]) {
+    policyOf(withOtel({ logsEndpoint }));
+  }
+});
+
 test("the logs endpoint must be https, except for an address on the laptop: localhost, 127.0.0.1 or [::1]", () => {
   const remote = ["http://otel.example.com/v1/logs", "http://10.0.0.1:4318/v1/logs", "http://localhost.example.com/v1/logs", "http://127.0.0.1.example.com/", "http://[::2]/v1/logs"];
   assertErrors(
@@ -199,12 +218,16 @@ test("the app refuses a header name that is not a valid HTTP header name", () =>
   policyOf(withHeaders({ "X-Api_Key.1!#$%&'*+^`|~": "value" }));
 });
 
-test("the app refuses a header value with CR, LF or NUL, and accepts a tab and an empty value", () => {
+test("the app refuses a header value with a character that is not a tab, a space or a visible ASCII character, and accepts an empty value", () => {
+  // Control characters, DEL, the first character after ASCII, a no-break space, a letter with an accent, a line separator and a character outside the BMP.
+  const values = ["Bearer a\rb", "Bearer a\nb", "Bearer a\r\nX-Other: b", "Bearer a\u0000b", "Bearer a\u000bb", "Bearer a\u007fb", "Bearer a\u0080b", "Bearer a b", "Bearer kéy", "Bearer a b", "Bearer a\u{1f511}b"];
   assertErrors(
-    ["Bearer a\rb", "Bearer a\nb", "Bearer a\r\nX-Other: b", "Bearer a\u0000b"].map((value) => withHeaders({ Authorization: value })),
-    ["otel.headers has a value with CR, LF or NUL"],
+    values.map((value) => withHeaders({ Authorization: value })),
+    ["otel.headers has a value with a character that is not a tab, a space or a visible ASCII character"],
   );
-  policyOf(withHeaders({ Authorization: "Bearer\ta", "X-Empty": "" }));
+  // The tab, the space, and each visible ASCII character: U+0009 and U+0020 to U+007E.
+  const visible = String.fromCodePoint(...Array.from({ length: 0x7e - 0x20 + 1 }, (_, index) => 0x20 + index));
+  policyOf(withHeaders({ Authorization: `Bearer\t${visible}`, "X-Empty": "" }));
 });
 
 test("the rules must be a list of model rules, each with an id, the AI product and one model or more", () => {

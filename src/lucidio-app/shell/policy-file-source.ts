@@ -11,6 +11,8 @@ export interface PathFacts {
   readonly owner: number;
   /** The permission bits, for example 0o644. */
   readonly mode: number;
+  /** The size in bytes. */
+  readonly size: number;
 }
 
 /** A file that the source opened to read it. */
@@ -59,7 +61,7 @@ class NodeFileSystem implements PolicyFileSystem {
 
   private static facts(stats: Stats): PathFacts {
     const kind = stats.isSymbolicLink() ? "link" : stats.isDirectory() ? "folder" : stats.isFile() ? "file" : "other";
-    return { kind, owner: stats.uid, mode: stats.mode & 0o7777 };
+    return { kind, owner: stats.uid, mode: stats.mode & 0o7777, size: stats.size };
   }
 }
 
@@ -80,6 +82,8 @@ type CheckResult = { readonly text: string; readonly policy: Policy } | { readon
  *   `LUCIDIO_POLICY_FILE`, the source checks only the file: its owner is the
  *   employee's account or root, and no group and no other account can write
  *   to it.
+ * - **1 MiB at most.** Before it reads the open file, the source checks its
+ *   size, and refuses a file larger than 1 MiB.
  * - **A check at the start, and again each time of the setting** (60
  *   seconds by default). Each check does all of the owner check again and
  *   reads the file, because a change of a mode changes no text and no time.
@@ -96,6 +100,8 @@ type CheckResult = { readonly text: string; readonly policy: Policy } | { readon
 export class PolicyFileSource {
   /** The path of the policy file on each Mac (P3). */
   static readonly systemPath = "/Library/Application Support/Lucidio/policy.json";
+  /** The size of the largest policy file that the source reads, in bytes: 1 MiB. A policy file is much smaller. */
+  private static readonly largestFile = 1024 * 1024;
 
   private readonly followers: ((policy: Policy) => void)[] = [];
   /** The policy of the last usable file, and its text. */
@@ -209,12 +215,13 @@ export class PolicyFileSource {
     return undefined;
   }
 
-  /** The problem of the open file, or undefined when the app can read it. */
+  /** The problem of the open file, or undefined when the app can read it. The source checks it before it reads the file. */
   private fileProblem(facts: PathFacts): string | undefined {
     if (facts.kind !== "file") return "the file is not a regular file";
     if (this.fullCheck && facts.owner !== 0) return "the owner of the file is not root";
     if (!this.fullCheck && facts.owner !== 0 && facts.owner !== this.files.account) return "the owner of the file is not root or the account of the app";
     if (PolicyFileSource.othersCanWrite(facts)) return "a group or other accounts can write to the file";
+    if (facts.size > PolicyFileSource.largestFile) return "the file is larger than 1 MiB";
     return undefined;
   }
 

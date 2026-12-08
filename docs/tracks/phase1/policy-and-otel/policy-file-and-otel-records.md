@@ -168,15 +168,15 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
    | `id` | Always | The name of this policy, 1 to 64 letters, digits, `.`, `_` or `-`. Each policy result has it (rule 6). The admin changes it when the admin changes the file. |
    | `records.text` | Optional | `false` removes the text from the records (rule 7). The default is `true` (open decision 10). |
    | `records.localLimitMiB` | Optional | The size limit of the send buffer, from 1 to 1024 MiB. The default is 100 (P6). |
-   | `otel.logsEndpoint` | Always | The full address of the logs endpoint. The app uses it as it is, and adds no path (O8). It must be `https`. Only an address on the laptop itself (`localhost`, `127.0.0.1` or `[::1]`) can be `http`, for a collector that runs on the laptop. |
-   | `otel.headers` | Optional | The headers of each request, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`. The comparison ignores the case of the letters, as HTTP does. The app also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name, and a value with CR, LF or NUL. |
+   | `otel.logsEndpoint` | Always | The full address of the logs endpoint. The app uses it as it is, and adds no path (O8). It must be `https`. Only an address on the laptop itself (`localhost`, `127.0.0.1` or `[::1]`) can be `http`, for a collector that runs on the laptop. The app refuses an address with a user name or a password, because then a secret is in the address. |
+   | `otel.headers` | Optional | The headers of each request, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`. The comparison ignores the case of the letters, as HTTP does. The app also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name. A value can have only tabs, spaces and visible ASCII characters (U+0009, and U+0020 to U+007E). |
    | `rules` | Always | The rules of the group. Can be empty. In this plan, each rule is a model rule: an `id`, a `product` (`chatgpt`) and the `models` that the group can use. At most one model rule for each product. Each rule `id` is unique in the file. |
 
    The key goes in a header. Each program on the laptop can read the file, so the key must only add records (brief, open decision 18). `docs/spec/policy-file.md` says this.
 
    Later versions add the company's workspaces (after task 11), the action and approval rules (after tasks 2, 5 and 14) and the limits of the detections (phase 1.25). The file has no release, so these need no new `formatVersion`.
 
-3. **Only a file that the employee cannot change.** The path is `/Library/Application Support/Lucidio/policy.json` (P3). The app uses the file only when these conditions are true for the file and for each folder in its path, up to `/`: the owner is `root`, and no group and no other account can write to it. The app opens the file one time, and checks the owner and the mode of the open file. Thus the file cannot change between the check and the read. A symbolic link in the path is refused. With M1, a program that runs as the employee cannot change the file, also when the employee is in the group `admin` (M2). The app never writes to the file.
+3. **Only a file that the employee cannot change.** The path is `/Library/Application Support/Lucidio/policy.json` (P3). The app uses the file only when these conditions are true for the file and for each folder in its path, up to `/`: the owner is `root`, and no group and no other account can write to it. The app opens the file one time, and checks the owner and the mode of the open file. Thus the file cannot change between the check and the read. A symbolic link in the path is refused. The app reads no file that is larger than 1 MiB. With M1, a program that runs as the employee cannot change the file, also when the employee is in the group `admin` (M2). The app never writes to the file.
 
 4. **The app reads the file at the start, and again each 60 seconds.** At each check, the app does all of rule 3 again and reads the file. A change of the mode of the file or of a folder changes no content and no `mtime`. Thus the app does not compare times: it checks all again. The file is small, so this costs almost nothing. MDM can replace the file at any time. A new file that the app can use takes the place of the old policy at once. A new file that the app cannot use (it is missing, or has an error, or fails rule 3) does not change the policy: the app keeps the last policy that it read. Then it writes one console error each time that the result of the check changes. The error names the field and the rule, never a value of the file. The app does not keep a copy of the policy on the disk. The lines in the send buffer go to the OTEL address of the policy at the time of the send. A new text setting changes only the lines that come after it (rule 7).
 
@@ -388,8 +388,12 @@ model OtelSettings {
   logsEndpoint: string;
 
   /** The headers of each request, for example the key. */
-  headers?: Record<string>;
+  headers?: Record<HeaderValue>;
 }
+
+/** A header value: only tabs, spaces and visible ASCII characters. */
+@pattern("^[\\t\\x20-\\x7E]*$")
+scalar HeaderValue extends string;
 
 /** The models that the group can use in one AI product (check 2). */
 model ModelRule {
@@ -402,11 +406,12 @@ model ModelRule {
 }
 ```
 
-The schema cannot check five rules. `Policy` checks them, and its unit tests cover each one:
+The schema cannot check six rules. `Policy` checks them, and its unit tests cover each one:
 
 - a host in the address, because the `uri` format accepts `https://` with no host,
+- no user name or password in the address,
 - `http` only for an address on the laptop,
-- the refused header names and values,
+- the refused header names,
 - one model rule for each product,
 - a unique `id` for each rule.
 
@@ -588,7 +593,7 @@ Done on 8 December 2026. Two workers built the items at the same time, each in i
 
 - **Item 2, the send buffer.** `BufferedEventLog` takes the place of `LocalFileEventLog`. It writes each line at once to the open line file of the folder `event-log/`, and closes the file at 1 MiB or 1000 lines. A line larger than 1 MiB is alone in its file. The names are `<start of the run>_<run ID>_<number>.jsonl`, so they sort in the order of the lines. The run file `<start of the run>_<run ID>.run.json` has the run ID, the start time and the app version. `LUCIDIO_EVENT_LOG` names the folder. The test fixture `EventLogFile` reads all line files in the order of their names. The section "The file" of the log structure is now "The files".
 - **Item 3, the policy file and check 2.** `Policy` checks each rule of the contract by hand, because the app has no Ajv when it runs. It also checks the rules that the schema cannot check. `ObserveModePolicy` adds the `policy` field to each prompt line. `PolicyFileSource` does rules 3 to 5, with a port for the file system. Its interface tests use real files for the development check, and a fake file system for the full check. `LUCIDIO_POLICY_FILE` and `LUCIDIO_POLICY_CHECK_MS` are new. The test driver sets the policy file to `policy.json` in the data folder of the scenario, and checks each 100 ms. Two scenarios now run: "The prompt line says what the policy would decide for the model", and "The app keeps its policy when the new policy file is not correct". The test site has the models `gpt-6-2` and `gpt-6-pro`.
-- **Checks of the merged change.** `bun run check` passed with Node 26.13.1 and Bun 1.4.4: 584 Node tests, 584 Bun tests, 88 Electron tests, and 40 acceptance scenarios with 395 steps. Typecheck, lint, boundaries (204 modules), knip and jscpd (0 clones) passed. A temporary import broke `lucidio-app-policy-is-pure`, and `bun run boundaries` failed as it must.
+- **Checks of the merged change.** `bun run check` passed with Node 26.13.1 and Bun 1.4.4: 584 Node tests, 584 Bun tests, 88 Electron tests, and 40 acceptance scenarios with 395 steps. After the follow-up commit bf9f808: 588 Node tests and 588 Bun tests, and the same Electron and acceptance results. Typecheck, lint, boundaries (204 modules), knip and jscpd (0 clones) passed. A temporary import broke `lucidio-app-policy-is-pure`, and `bun run boundaries` failed as it must.
 
 Deviations and notes for the next items:
 
@@ -600,7 +605,7 @@ Deviations and notes for the next items:
 - `PolicyFileSource` starts with the capture. Thus with the capture off, or during a traffic recording, the app reads no policy file. These modes write no line.
 - An error about an unknown field or a header does not name it. The name comes from the file, and it can have data (rule 12).
 - The last step of the scenario "The app keeps its policy" checks only `policyId`. The model of the test page is `auto`, so the decision is `would-block`.
-- The manager decided three open questions of the worker. `Policy` refuses a header value with a character that is not a tab or visible ASCII. It refuses an address with a user name or a password. `PolicyFileSource` refuses a file larger than 1 MiB. A follow-up commit adds them. A macOS ACL is a new risk (see "Risks").
+- The manager decided three open questions of the worker. `Policy` refuses a header value with a character that is not a tab or visible ASCII. It refuses an address with a user name or a password. `PolicyFileSource` refuses a file larger than 1 MiB. The follow-up commit bf9f808 adds them. The JSON Schema now also checks the header values, with the scalar `HeaderValue`. A macOS ACL is a new risk (see "Risks").
 
 ## Decisions for the owner
 

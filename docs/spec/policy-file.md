@@ -23,6 +23,7 @@ This document tells the security admin how to write the policy file of the Lucid
 - Write one policy file for each group of employees.
 - MDM puts the file of the group on each laptop of the group. In pilot mode, the person puts the file on the laptop with admin rights. Each laptop has one policy file.
 - The format is JSON, in UTF-8. The file is one JSON object.
+- The size of the file must be 1 MiB or less. The app cannot use a larger file.
 - The app never writes to the file.
 - The app reads the file at the start, and again each 60 seconds. A new file that the app can use takes the place of the old policy at once. When the app cannot use a new file, it keeps the last policy that it read, and writes an error in its console.
 
@@ -47,8 +48,8 @@ Give the folder `/Library/Application Support/Lucidio` the owner `root` and the 
 | `id` | string | Always | The name of this policy: 1 to 64 letters, digits, `.`, `_` or `-`. Each policy decision on a line has it, as `policyId`. Change it each time that you change the file. Then the lines tell you which version of the policy decided. |
 | `records.text` | boolean | Optional | `false` removes the text from the records. The default is `true`. See [Text in the records](#text-in-the-records). |
 | `records.localLimitMiB` | number | Optional | The size limit, in MiB, of the lines that the laptop keeps until your log tool accepts them. A whole number from 1 to 1024. The default is 100. When the lines reach the limit, the app keeps the earlier lines, and does not keep the new lines. Then it writes a gap line with the reason `log-full`, which tells how many lines it did not keep. |
-| `otel.logsEndpoint` | string | Always | The full address of the OTLP/HTTP logs endpoint of your OpenTelemetry (OTEL) collector or log tool, for example `https://otel.example.com/v1/logs`. The app uses the address as it is, and adds no path. It must be `https`. Only an address on the laptop itself (`localhost`, `127.0.0.1` or `[::1]`) can be `http`, for a collector that runs on the laptop. |
-| `otel.headers` | object | Optional | The headers of each request to the logs endpoint, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`, in each case of the letters. It also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name, and a value with CR, LF or NUL. See [The key](#the-key). |
+| `otel.logsEndpoint` | string | Always | The full address of the OTLP/HTTP logs endpoint of your OpenTelemetry (OTEL) collector or log tool, for example `https://otel.example.com/v1/logs`. The app uses the address as it is, and adds no path. It must be `https`. Only an address on the laptop itself (`localhost`, `127.0.0.1` or `[::1]`) can be `http`, for a collector that runs on the laptop. The app refuses an address with a user name or a password (`user:password@`), because then the secret is in the address. Put the key in `otel.headers`. |
+| `otel.headers` | object | Optional | The headers of each request to the logs endpoint, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`, in each case of the letters. It also refuses two names that differ only in case, and a name that is not a valid HTTP header name. A value can have only tabs, spaces and visible ASCII characters (U+0009, and U+0020 to U+007E). See [The key](#the-key). |
 | `rules` | array | Always | The rules of the group. It can be empty. In this format version, each rule is a model rule. See [Model rules](#model-rules). |
 
 The app refuses a file with a field that this document does not name.
@@ -137,8 +138,9 @@ The [log structure](log-structure.md) shows the result of the policy on the line
 The JSON Schema `PolicyFile.json` defines each field. Lucidio makes it from its contract, `policy-file.tsp`. The schema cannot check some rules, so the app checks them:
 
 - a host in the address. The schema accepts `https://` with no host,
+- no user name or password in the address,
 - `http` only for an address on the laptop itself,
-- the header names and values that the app refuses,
+- the header names that the app refuses,
 - one model rule for each AI product, or none,
 - a unique `id` for each rule.
 

@@ -2,8 +2,10 @@ import { dirname } from "node:path";
 import type { OpenedFile, PathFacts, PolicyFileSystem } from "../../src/lucidio-app/shell/policy-file-source.ts";
 
 /** An item of the fake file system: its facts, and the text of a file. */
-interface FakeItem extends PathFacts {
+interface FakeItem extends Omit<PathFacts, "size"> {
   readonly text?: string;
+  /** The size that the facts give. The default is the size of the text in UTF-8. */
+  readonly size?: number;
 }
 
 /**
@@ -27,6 +29,8 @@ export class FakePolicyFileSystem implements PolicyFileSystem {
   readonly openCalls: string[] = [];
   /** The number of files that are open now. */
   openFiles = 0;
+  /** The number of `read()` calls of the open files. */
+  reads = 0;
   private readonly items = new Map<string, FakeItem>();
 
   /**
@@ -64,27 +68,35 @@ export class FakePolicyFileSystem implements PolicyFileSystem {
 
   lstat(path: string): PathFacts {
     this.lstatCalls.push(path);
-    const { kind, owner, mode } = this.item(path);
-    return { kind, owner, mode };
+    return FakePolicyFileSystem.facts(this.item(path));
   }
 
   /** Opens the item, as `open(2)` with `O_NOFOLLOW`: a symbolic link gives `ELOOP`, and a folder opens. */
   open(path: string): OpenedFile {
     this.openCalls.push(path);
-    const { kind, owner, mode, text } = this.item(path);
-    if (kind === "link") throw FakePolicyFileSystem.error("ELOOP");
+    const item = this.item(path);
+    if (item.kind === "link") throw FakePolicyFileSystem.error("ELOOP");
     this.openFiles += 1;
     // The open file keeps its facts and its text, also when a test changes the item later.
-    const bytes = new TextEncoder().encode(text ?? "");
+    const facts = FakePolicyFileSystem.facts(item);
+    const bytes = new TextEncoder().encode(item.text ?? "");
     let open = true;
     return {
-      facts: () => ({ kind, owner, mode }),
-      read: () => bytes,
+      facts: () => facts,
+      read: () => {
+        this.reads += 1;
+        return bytes;
+      },
       close: () => {
         if (open) this.openFiles -= 1;
         open = false;
       },
     };
+  }
+
+  /** The facts of the item. */
+  private static facts({ kind, owner, mode, text, size }: FakeItem): PathFacts {
+    return { kind, owner, mode, size: size ?? new TextEncoder().encode(text ?? "").length };
   }
 
   private item(path: string): FakeItem {

@@ -92,6 +92,13 @@ test("the JSON Schema and the app refuse a logs endpoint that is not an http or 
   assertRefused({ ...policy, otel: { ...policy.otel, headers: { Authorization: 1 } } });
 });
 
+test("the JSON Schema and the app refuse a header value with a character that is not a tab, a space or a visible ASCII character", () => {
+  for (const value of ["Bearer a\r\nX-Other: b", "Bearer a\u0000b", "Bearer a\u007fb", "Bearer a b", "Bearer kéy", "Bearer a\u{1f511}b"]) {
+    assertRefused({ ...policy, otel: { ...policy.otel, headers: { Authorization: value } } }, JSON.stringify(value));
+  }
+  assertUsable({ ...policy, otel: { ...policy.otel, headers: { Authorization: "Bearer\t<a key> ~!", "X-Empty": "" } } });
+});
+
 test("the JSON Schema and the app refuse a model rule with no models, an empty model, or another AI product", () => {
   for (const changed of [{ ...rule, models: [] }, { ...rule, models: [""] }, { ...rule, product: "claude" }]) {
     assertRefused({ ...policy, rules: [changed] }, JSON.stringify(changed));
@@ -108,10 +115,10 @@ test("the JSON Schema and the app refuse each policy file in the folder refused"
 
 /** The error of `Policy` for each file that only the app refuses: each breaks one rule that the JSON Schema cannot check. */
 const appErrors: Readonly<Record<string, string>> = {
+  "address-with-a-user-name-and-password.json": "otel.logsEndpoint must have no user name or password",
   "address-with-no-host.json": "otel.logsEndpoint must have a host",
   "header-name-that-is-not-valid.json": "otel.headers has a name that is not a valid HTTP header name",
   "header-that-the-app-sets.json": "otel.headers has a name that the app sets itself: Content-Type, Content-Encoding, Content-Length, Host or User-Agent",
-  "header-value-with-a-line-break.json": "otel.headers has a value with CR, LF or NUL",
   "http-to-another-host.json": "otel.logsEndpoint must be https, except for an address on the laptop: localhost, 127.0.0.1 or [::1]",
   "two-header-names-that-differ-only-in-case.json": "otel.headers has two names that differ only in case",
   "two-model-rules-for-chatgpt.json": "rules must have at most one model rule for each AI product",
