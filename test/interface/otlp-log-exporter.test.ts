@@ -277,26 +277,29 @@ test("the test receiver accepts the request: it breaks no rule of OTLP, and the 
   assert.ok(receiver.requests[0]?.headers.authorization === key, "The request does not have the header value of the policy");
 });
 
-test("through the network, the exporter reads a partial success, a Retry-After, an HTML page and a redirect, which the transport does not follow", async (t) => {
+test("through the network, the exporter reads a partial success, a Retry-After, an HTML page, a body of more than 64 KiB and a redirect, which the transport does not follow", async (t) => {
   const { receiver, send } = await startReceiver(t);
   receiver.answerNext(
     OtelReceiver.json(200, '{"partialSuccess":{"rejectedLogRecords":"1","errorMessage":"too old"}}'),
     { status: 503, headers: { "Retry-After": "3" } },
     { status: 200, headers: { "Content-Type": "text/html" }, body: "<html>Sign in</html>" },
+    // A full success if the transport read all of it: the limit makes it an answer that is not OTLP.
+    OtelReceiver.json(200, `${" ".repeat(64 * 1024)}{}`),
     { status: 307, headers: { Location: receiver.addressOf("/moved") } },
   );
 
   const results = [];
-  for (let index = 0; index < 4; index += 1) results.push(await send(batchOf(promptLine)));
+  for (let index = 0; index < 5; index += 1) results.push(await send(batchOf(promptLine)));
 
   assert.deepEqual(results, [
     { kind: "accepted", refusedRecords: 1 },
     { kind: "try-again", retryAfterMs: 3000 },
     { kind: "try-again", retryAfterMs: undefined },
     { kind: "try-again", retryAfterMs: undefined },
+    { kind: "try-again", retryAfterMs: undefined },
   ]);
   assert.deepEqual(
     receiver.requests.map((request) => request.target),
-    ["/v1/logs", "/v1/logs", "/v1/logs", "/v1/logs"],
+    ["/v1/logs", "/v1/logs", "/v1/logs", "/v1/logs", "/v1/logs"],
   );
 });

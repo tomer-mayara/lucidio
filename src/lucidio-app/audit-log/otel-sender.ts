@@ -88,7 +88,9 @@ class SystemClock implements SenderClock {
  *   lines. A single line that OTEL still refuses goes away with a gap line
  *   `refused-by-otel` only when OTEL accepted a request after the current
  *   policy came, and fewer than 10 lines went away since OTEL last accepted
- *   a request. Else the sender keeps the line, and stops as after 401. When
+ *   a request. Else the sender keeps the line, and stops as after 401. A
+ *   partial success that refuses each record is not an accepted request
+ *   for this rule. When
  *   each refused line is a gap line `refused-by-otel`, the sender writes no
  *   gap line, but one console error. Thus a refused gap line starts no loop.
  * - **Quit.** `stop()` stops the request in progress at once, and does not
@@ -276,13 +278,18 @@ export class OtelSender {
    * the records that OTEL refused in a partial success. When a new policy
    * came during the request, OTEL at the old address accepted it. Then OTEL
    * at the new address must still accept a request before a single refused
-   * line can go away.
+   * line can go away. A partial success that refuses each record of the
+   * request is not an accepted request for rule 11: OTEL kept no record, so
+   * a single refused line still cannot go away, and the count of the lines
+   * that went away does not start again.
    */
   private accepted(file: BufferedFile, lines: readonly string[], refusedRecords: number, destination: OtelDestination, samePolicy: boolean): boolean {
     if (!this.removeLines(file, lines.length)) return false;
     this.failures = 0;
-    if (samePolicy) this.acceptedWithPolicy = true;
-    this.refusedLines = 0;
+    if (refusedRecords < lines.length) {
+      if (samePolicy) this.acceptedWithPolicy = true;
+      this.refusedLines = 0;
+    }
     return refusedRecords === 0 || this.writeRefusedGap(refusedRecords, lines, destination);
   }
 

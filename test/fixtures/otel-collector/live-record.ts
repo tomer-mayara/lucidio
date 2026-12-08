@@ -12,6 +12,7 @@ export interface RecordFacts {
   readonly run?: string;
   /** The `service.version` of the resource. */
   readonly appVersion?: string;
+  /** The `seq` of the line: a whole number from 1, because the seq of a run starts at 1. */
   readonly seq?: number;
   readonly type?: string;
   /** The severity of the record, for example `INFO`. */
@@ -91,7 +92,7 @@ export class LiveRecord {
       // A run that is not a short name is not a run: the summary cannot check its seq.
       run: run !== undefined && LiveRecord.shortName.test(run) ? run : undefined,
       appVersion: LiveRecord.name(record.resource["service.version"]),
-      seq: LiveRecord.count(field("seq")),
+      seq: LiveRecord.seq(field("seq")),
       type: LiveRecord.name(field("type")),
       severity: LiveRecord.name(record.severityText) ?? LiveRecord.count(record.severityNumber)?.toString(),
       model: LiveRecord.name(field("model")),
@@ -168,6 +169,12 @@ export class LiveRecord {
   /** A whole number from 0, or undefined. */
   private static count(value: unknown): number | undefined {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  }
+
+  /** A seq of the log: a whole number from 1, or undefined. */
+  private static seq(value: unknown): number | undefined {
+    const seq = LiveRecord.count(value);
+    return seq !== undefined && seq >= 1 ? seq : undefined;
   }
 
   /** The time of the line when it has the form of a time in UTC, else undefined. */

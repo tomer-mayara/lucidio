@@ -218,6 +218,25 @@ test("find lost lines: a line that came two times, with the same run and seq, an
   assert.deepEqual(findLostLines(summary), ["  Find lost lines: seq 1 to 6, 2 holes: 1 to 2. Holes with no gap line: 2. Lines that came two times or more: 2 (seq 4, 5)."]);
 });
 
+test("find lost lines: a very large seq gives one range of holes, from the sorted seqs, with no list of each hole", () => {
+  const summary = new LiveSummary();
+  const add = (seq: number): void => summary.add(LiveRecord.of(record({ ...base(seq), type: "prompt", threadId: "t1", text: "Hello" })));
+  for (const seq of [Number.MAX_SAFE_INTEGER, 3, 1]) add(seq);
+
+  assert.deepEqual(findLostLines(summary), [
+    "  Find lost lines: seq 1 to 9007199254740991, 9007199254740988 holes: 2, 4 to 9007199254740990. Holes with no gap line: 9007199254740988. Lines that came two times or more: 0.",
+  ]);
+});
+
+test("a seq of 0 is not a seq of the log, which starts at 1: the record has no seq", () => {
+  const line = { ...base(0), type: "prompt", threadId: "t1", text: "Hello" };
+  const summary = new LiveSummary();
+  summary.add(LiveRecord.of(record(line)));
+
+  assert.match(shown(line), /  seq \?  /);
+  assert.equal(summary.lines()[0], "Summary: 1 record of 1 run. A run is the start of its service.instance.id. 1 record has no run or no seq, so find lost lines cannot use them.");
+});
+
 test("a summary with no record says so", () => {
   assert.deepEqual(new LiveSummary().lines(), ["Summary: the Collector got no record."]);
 });
