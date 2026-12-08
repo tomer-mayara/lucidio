@@ -64,8 +64,11 @@ import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
 export class ChatPage {
   /** The label of the model selector. */
   static readonly modelLabel = "Model";
-  /** The models that the employee can select. The first one is the default. */
-  static readonly models = ["auto", "model-a", "model-b"] as const;
+  /**
+   * The models that the employee can select. The first one is the default.
+   * The scenarios of the policy file use the IDs "gpt-6-2" and "gpt-6-pro".
+   */
+  static readonly models = ["auto", "model-a", "model-b", "gpt-6-2", "gpt-6-pro"] as const;
   /** The label of the prompt box. */
   static readonly promptLabel = "Prompt";
   /** The label of the check box that turns on web search for the next prompt. */

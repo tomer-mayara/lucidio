@@ -32,7 +32,6 @@ Feature: Policy file and records to OTEL
     Then the test receiver gets the six lines one time each, in this order, with no hole in seq
     And the send buffer has no line
 
-  @wip
   Scenario Outline: The prompt line says what the policy would decide for the model
     Given the policy "finance-2026-12-07" permits only the model "gpt-6-2" in ChatGPT, in the rule "finance-chatgpt-models"
     When the employee sends a prompt with the model "<model>"
@@ -52,7 +51,6 @@ Feature: Policy file and records to OTEL
     And each line that had text says that the policy removed the text
     And the prompt line still has the model
 
-  @wip
   Scenario Outline: The app keeps its policy when the new policy file is not correct
     Given the app uses the policy "finance-2026-12-07"
     When the admin replaces the policy file with a file that <problem>

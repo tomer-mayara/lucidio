@@ -1,0 +1,17 @@
+{
+  "formatVersion": 1,
+  "id": "finance-2026-12-07",
+  "records": {
+    "text": false,
+    "localLimitMiB": 100
+  },
+  "rules": [
+    {
+      "id": "finance-chatgpt-models",
+      "product": "chatgpt",
+      "models": [
+        "gpt-6-2"
+      ]
+    }
+  ]
+}

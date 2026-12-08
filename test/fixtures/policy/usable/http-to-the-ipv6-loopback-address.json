@@ -1,0 +1,22 @@
+{
+  "formatVersion": 1,
+  "id": "finance-2026-12-07",
+  "records": {
+    "text": false,
+    "localLimitMiB": 100
+  },
+  "otel": {
+    "logsEndpoint": "http://[::1]:4318/v1/logs"
+  },
+  "rules": [
+    {
+      "id": "finance-chatgpt-models",
+      "product": "chatgpt",
+      "models": [
+        "gpt-6-2",
+        "gpt-6-2-mini",
+        "GPT-6-2"
+      ]
+    }
+  ]
+}

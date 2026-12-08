@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -35,12 +35,25 @@ export interface AppOptions {
    * key: the placeholders have numbers.
    */
   readonly placeholderKey?: string;
+  /**
+   * The policy file, as a JSON value, that the driver writes before the
+   * first start of the app: see `writePolicyFile()`. The default is no
+   * file. A restart does not write it again.
+   */
+  readonly policyFile?: unknown;
 }
 
 /**
  * Starts the built Lucidio app with Playwright and acts as the employee. Each
  * driver gets a new data folder, with the event log of the app in it. A
  * restart and a quit keep the folder, and close() deletes it.
+ *
+ * The app reads its policy file from `policy.json` in the data folder, with
+ * the development setting `LUCIDIO_POLICY_FILE` (plan of the policy file and
+ * the OTEL records, rule 13). No file is there unless the options or a step
+ * write one. Thus a real policy file on the Mac of a developer does not
+ * change a test. The app checks the file each 100 ms, so that no step waits
+ * 60 seconds.
  *
  * By default, the driver opens the app window in the background with
  * `LUCIDIO_WINDOW=background`, so acceptance tests do not take focus or
@@ -56,22 +69,39 @@ export class LucidioAppDriver {
   private static readonly scriptTimeout = 1000;
   /**
    * The variables of the person who runs the tests that the app does not get.
-   * Thus the app uses the default file of the event log, captures unless the
+   * Thus the app uses the default folder of the event log, captures unless the
    * options turn the capture off, records the traffic only when the options
-   * give a folder, and has keyed placeholders only when the options give a
-   * key.
+   * give a folder, has keyed placeholders only when the options give a key,
+   * and reads the policy file of the driver at the check time of the driver.
    */
-  private static readonly droppedVariables: ReadonlySet<string> = new Set(["LUCIDIO_EVENT_LOG", "LUCIDIO_CAPTURE", "LUCIDIO_TRAFFIC_RECORD", "LUCIDIO_PLACEHOLDER_KEY"]);
+  private static readonly droppedVariables: ReadonlySet<string> = new Set([
+    "LUCIDIO_EVENT_LOG",
+    "LUCIDIO_CAPTURE",
+    "LUCIDIO_TRAFFIC_RECORD",
+    "LUCIDIO_PLACEHOLDER_KEY",
+    "LUCIDIO_POLICY_FILE",
+    "LUCIDIO_POLICY_CHECK_MS",
+  ]);
+  /** The name of the policy file in the data folder. */
+  private static readonly policyFileName = "policy.json";
+  /** The usual mode of a policy file: only its owner can write to it. */
+  private static readonly policyFileMode = 0o644;
+  /** The time between two checks of the policy file, in ms. */
+  private static readonly policyCheckMs = 100;
   /** The longest wait for the capture to read the page again after a stop, in ms. */
   private static readonly captureTimeout = 10_000;
-  /** The number of last lines of the error output of the app that the driver keeps. */
+  /** The number of last lines of the error output of the app that `crashReport()` shows. */
   private static readonly outputLines = 40;
 
   /** The event log that the app writes. */
   readonly eventLog: EventLogFile;
   /** False after a quit, until a restart. */
   private running = true;
-  /** The last lines of the error output of the app, with no lines about the D-Bus of Linux. */
+  /**
+   * Each line of the error output of the app since the driver started it,
+   * also after a restart, with no lines about the D-Bus of Linux. The
+   * console errors of the app go there.
+   */
   private readonly output: string[] = [];
 
   private constructor(
@@ -88,6 +118,7 @@ export class LucidioAppDriver {
   static async start(productUrl: URL, options: AppOptions = {}): Promise<LucidioAppDriver> {
     const dataFolder = await mkdtemp(join(tmpdir(), "lucidio-app-test-"));
     try {
+      if (options.policyFile !== undefined) await LucidioAppDriver.writePolicy(dataFolder, options.policyFile, LucidioAppDriver.policyFileMode);
       const application = await LucidioAppDriver.launch(productUrl, dataFolder, options);
       return new LucidioAppDriver(application, productUrl, dataFolder, options);
     } catch (error) {
@@ -99,6 +130,35 @@ export class LucidioAppDriver {
   /** The page of the AI product, in the vendor view of the app. */
   vendorPage(): Promise<Page> {
     return this.application.firstWindow();
+  }
+
+  /**
+   * Replaces the policy file of the app with `document`, as JSON, as an admin
+   * or MDM replaces it: the new file takes the place of the old file in one
+   * step. Thus the app never reads a part of the file. The new file has the
+   * mode `mode`, as it is, with no change by the umask.
+   */
+  async writePolicyFile(document: unknown, mode = LucidioAppDriver.policyFileMode): Promise<void> {
+    await LucidioAppDriver.writePolicy(this.dataFolder, document, mode);
+  }
+
+  /** The path of the policy file of the app. */
+  get policyFilePath(): string {
+    return LucidioAppDriver.policyPath(this.dataFolder);
+  }
+
+  /** The number of lines that the app wrote to its error output since the driver started it. */
+  get consoleLineCount(): number {
+    return this.output.length;
+  }
+
+  /**
+   * Waits for a line of the error output of the app that matches `match`,
+   * after the first `skip` lines. Resolves with the line. `what` names the
+   * line for the error message.
+   */
+  waitForConsoleLine(what: string, match: (line: string) => boolean, skip = 0): Promise<string> {
+    return Poll.until(what, () => this.output.slice(skip).find(match));
   }
 
   /** The page of the AI product, when it has loaded the start page. */
@@ -164,7 +224,7 @@ export class LucidioAppDriver {
         );
       return `Events after the crash: [${events.join("; ")}]. Pages: [${pages.join("; ")}].`;
     });
-    return `${state} Error output of the app: [${this.output.join(" | ")}].`;
+    return `${state} Error output of the app: [${this.output.slice(-LucidioAppDriver.outputLines).join(" | ")}].`;
   }
 
   /**
@@ -306,14 +366,23 @@ export class LucidioAppDriver {
     }
   }
 
-  /** Keeps the last lines of the error output of the app, for `crashReport()`. */
+  /**
+   * Keeps each line of the error output of the app, for `crashReport()` and
+   * `waitForConsoleLine()`. A line can come in more than one piece of data.
+   */
   private keepOutput(application: ElectronApplication): void {
-    application.process().stderr?.on("data", (chunk: Buffer) => {
-      for (const line of chunk.toString("utf8").split("\n")) {
-        if (line.trim() !== "" && !line.includes("dbus")) this.output.push(line.trim());
-      }
-      this.output.splice(0, Math.max(0, this.output.length - LucidioAppDriver.outputLines));
+    const stderr = application.process().stderr;
+    let start = "";
+    const keep = (line: string): void => {
+      if (line.trim() !== "" && !line.includes("dbus")) this.output.push(line.trim());
+    };
+    stderr?.on("data", (chunk: Buffer) => {
+      const lines = (start + chunk.toString("utf8")).split("\n");
+      // The last part has no line end yet: the next data continues it.
+      start = lines.pop() ?? "";
+      for (const line of lines) keep(line);
     });
+    stderr?.on("end", () => keep(start));
   }
 
   /** Starts the app. Quits it again if it does not use `dataFolder`. */
@@ -328,6 +397,8 @@ export class LucidioAppDriver {
         ...(options.capture === false ? { LUCIDIO_CAPTURE: "off" } : {}),
         ...(options.trafficRecord === undefined ? {} : { LUCIDIO_TRAFFIC_RECORD: options.trafficRecord }),
         ...(options.placeholderKey === undefined ? {} : { LUCIDIO_PLACEHOLDER_KEY: options.placeholderKey }),
+        LUCIDIO_POLICY_FILE: LucidioAppDriver.policyPath(dataFolder),
+        LUCIDIO_POLICY_CHECK_MS: String(LucidioAppDriver.policyCheckMs),
       },
       timeout: LucidioAppDriver.startTimeout,
     });
@@ -351,6 +422,21 @@ export class LucidioAppDriver {
   /** The default folder of the event log, the send buffer, in the data folder. */
   private static eventLogPath(dataFolder: string): string {
     return join(dataFolder, "event-log");
+  }
+
+  /** The policy file of the app, in the data folder. */
+  private static policyPath(dataFolder: string): string {
+    return join(dataFolder, LucidioAppDriver.policyFileName);
+  }
+
+  /** Writes a new policy file next to the policy file of the app, and then renames it to the name of the policy file. */
+  private static async writePolicy(dataFolder: string, document: unknown, mode: number): Promise<void> {
+    const path = LucidioAppDriver.policyPath(dataFolder);
+    const newFile = `${path}.new`;
+    await writeFile(newFile, `${JSON.stringify(document, null, 2)}\n`);
+    // The umask can remove bits from the mode of a new file. chmod() sets the mode as it is.
+    await chmod(newFile, mode);
+    await rename(newFile, path);
   }
 
   /** The environment of the test, with no variable of `droppedVariables`. */

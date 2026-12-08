@@ -14,6 +14,7 @@ on:
       - bun.lock
       - src/lucidio-app/shell/**
       - src/lucidio-app/audit-log/**
+      - src/lucidio-app/policy/**
       - test/electron-test-runner.ts
       - test/interface/**
       - test/acceptance/**

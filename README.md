@@ -19,7 +19,7 @@ Use Bun 1.4.4 and Node.js 26.13.1. With nvm, run `nvm use` from the repository r
 
 The app writes its event log to the folder `event-log/` in its data folder. On macOS, this is `~/Library/Application Support/Lucidio/event-log/`. The folder is the send buffer: it has small line files, and a run file for each start of the app. The [log structure](docs/spec/log-structure.md#the-files) tells you how to read them.
 
-When the app is not packaged, for example with `bun run app`, seven environment variables change how it starts:
+When the app is not packaged, for example with `bun run app`, nine environment variables change how it starts:
 
 - `LUCIDIO_PRODUCT_URL` sets another address for the AI product.
 - `LUCIDIO_DATA_DIR` sets another data folder.
@@ -28,6 +28,8 @@ When the app is not packaged, for example with `bun run app`, seven environment 
 - `LUCIDIO_WINDOW=background` opens the window in the background without taking focus or showing a macOS Dock icon. The acceptance tests use this by default. The value `normal` opens the window as usual. It is the default for `bun run app`, and you can set `LUCIDIO_WINDOW=normal` to debug a scenario visually. Another value stops the start of the app with exit code 1.
 - `LUCIDIO_TRAFFIC_RECORD=<folder>` records the browser traffic in a new file in that folder, in the place of the event log. The app replaces the tokens and the IDs before it writes a line. Use test accounts and test data only, and delete the file after you write the test samples. With `LUCIDIO_CAPTURE=off`, the start of the app stops with exit code 1. See item 12 of the [browser capture plan](docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md).
 - `LUCIDIO_PLACEHOLDER_KEY=<64 hex digits>` gives the placeholders of the traffic file keyed names, so that one ID gets the same placeholder in the traffic file and in the call record of the test relay. Make the key with `openssl rand -hex 32` in the terminal, and never write it to a file. It needs `LUCIDIO_TRAFFIC_RECORD`. Without it, or with a value that is not 64 hex digits, the start of the app stops with exit code 1. See rule 10 of the [test relay plan](docs/tracks/phase0/test-relay/phase0-task-6-test-relay.md).
+- `LUCIDIO_POLICY_FILE=<path>` reads the [policy file](docs/spec/policy-file.md) from that path, in the place of `/Library/Application Support/Lucidio/policy.json`. Then the app checks only the file, not its folders. The owner of the file must be your account or `root`, and no group and no other account can write to it. See rule 13 of the [policy and OTEL plan](docs/tracks/phase1/policy-and-otel/policy-file-and-otel-records.md).
+- `LUCIDIO_POLICY_CHECK_MS=<milliseconds>` sets the time between two checks of the policy file. The default is 60000. A value that is not a whole number from 1 to 2147483647 stops the start of the app with exit code 1.
 
 ## Run the checks
 

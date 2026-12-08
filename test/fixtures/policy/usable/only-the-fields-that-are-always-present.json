@@ -1,0 +1,8 @@
+{
+  "formatVersion": 1,
+  "id": "pilot-2026-12-07",
+  "otel": {
+    "logsEndpoint": "http://localhost:4318/v1/logs"
+  },
+  "rules": []
+}

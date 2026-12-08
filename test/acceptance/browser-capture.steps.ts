@@ -69,6 +69,14 @@ export class BrowserCaptureWorld extends World {
   }
 
   /**
+   * Before the next start of the app, the driver writes this policy file,
+   * as a JSON value (plan of the policy file and the OTEL records, rule 13).
+   */
+  usePolicyFile(document: unknown): void {
+    this.appOptions = { ...this.appOptions, policyFile: document };
+  }
+
+  /**
    * Starts the AI product, with the answers, the uploads, the form of the
    * chat and the refusal of the requests for the work of a subagent that the
    * steps before set.

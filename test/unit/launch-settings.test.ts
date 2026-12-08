@@ -27,6 +27,8 @@ function assertDefaultSettings(settings: LaunchSettings): void {
   assert.equal(settings.trafficRecordFolder, undefined);
   assert.equal(settings.placeholderNames, undefined);
   assert.equal(settings.backgroundWindow, false);
+  assert.equal(settings.policyFile, undefined);
+  assert.equal(settings.policyCheckMs, 60_000);
 }
 
 test("a packaged app ignores the development settings, and always captures", () => {
@@ -68,6 +70,8 @@ test("in development, an empty or missing setting gives the default", () => {
       LUCIDIO_TRAFFIC_RECORD: "",
       LUCIDIO_PLACEHOLDER_KEY: "",
       LUCIDIO_WINDOW: "",
+      LUCIDIO_POLICY_FILE: "",
+      LUCIDIO_POLICY_CHECK_MS: "",
     },
   ]) {
     assertDefaultSettings(LaunchSettings.read(false, environment));
@@ -171,5 +175,29 @@ test("a relative data folder, event log folder or traffic folder starts at the w
 test("the address of the AI product must be an http or https address", () => {
   for (const address of ["not an address", "file:///etc/hosts", "javascript:alert(1)"]) {
     assert.throws(() => LaunchSettings.read(false, { LUCIDIO_PRODUCT_URL: address }), /LUCIDIO_PRODUCT_URL/);
+  }
+});
+
+test("in development, LUCIDIO_POLICY_FILE names the policy file, and LUCIDIO_POLICY_CHECK_MS the time between two checks of it", () => {
+  const settings = LaunchSettings.read(false, { LUCIDIO_POLICY_FILE: "/tmp/lucidio-policy/policy.json", LUCIDIO_POLICY_CHECK_MS: "250" });
+
+  assert.equal(settings.policyFile, "/tmp/lucidio-policy/policy.json");
+  assert.equal(settings.policyCheckMs, 250);
+});
+
+test("a relative policy file starts at the working folder", () => {
+  assert.equal(LaunchSettings.read(false, { LUCIDIO_POLICY_FILE: "policies/policy.json" }).policyFile, resolve("policies/policy.json"));
+});
+
+test("the check time of the policy file must be a whole number of milliseconds from 1 to 2147483647", () => {
+  for (const value of ["0", "-1", "1.5", "1e3", "60s", " 100", "100 ", "0x10", "abc", "2147483648", "99999999999999999999"]) {
+    assert.throws(() => LaunchSettings.read(false, { LUCIDIO_POLICY_CHECK_MS: value }), /LUCIDIO_POLICY_CHECK_MS/, `The value "${value}" did not stop the start`);
+  }
+  for (const value of ["1", "60000", "2147483647"]) assert.equal(LaunchSettings.read(false, { LUCIDIO_POLICY_CHECK_MS: value }).policyCheckMs, Number(value));
+});
+
+test("a packaged app ignores the policy settings: it reads the policy file of the system each 60 seconds, also with wrong values", () => {
+  for (const value of ["250", "0", "banana"]) {
+    assertDefaultSettings(LaunchSettings.read(true, { LUCIDIO_POLICY_FILE: "/tmp/lucidio-policy/policy.json", LUCIDIO_POLICY_CHECK_MS: value }));
   }
 });

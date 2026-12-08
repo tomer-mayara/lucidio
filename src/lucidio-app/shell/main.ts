@@ -6,6 +6,7 @@ import type { EventLog } from "../audit-log/event-log.ts";
 import { RecordSequence } from "../audit-log/record-sequence.ts";
 import { ChatGptReader } from "../capture/chatgpt/chatgpt-reader.ts";
 import type { NetworkReader } from "../capture/network-event.ts";
+import { ObserveModePolicy } from "../policy/observe-mode-policy.ts";
 import { Redaction } from "../traffic-record/redaction.ts";
 import { TrafficRecorder } from "../traffic-record/traffic-recorder.ts";
 import { AppIcon } from "./app-icon.ts";
@@ -13,6 +14,7 @@ import { CaptureSession } from "./capture-session.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { LaunchSettings } from "./launch-settings.ts";
 import { NetworkTap } from "./network-tap.ts";
+import { PolicyFileSource } from "./policy-file-source.ts";
 import { SignedInRequests } from "./signed-in-requests.ts";
 import { TrafficFile } from "./traffic-file.ts";
 import { VendorWindow } from "./vendor-window.ts";
@@ -83,11 +85,12 @@ const trafficFile = settings.trafficRecordFolder === undefined ? undefined : ope
 const ownRequestPaths = ["/backend-api/flora/subagent/thread/turns"];
 
 /**
- * Opens the capture of the page: the event log, the reader, the tap, and the
- * session that keeps the capture on (plan, rule 14). The traffic goes from
- * the tap to the reader, and then to the event log. The event log writes
- * each line immediately. It stays open until the app quits. Returns
- * undefined when the capture cannot open. Then the page still opens.
+ * Opens the capture of the page: the event log, the reader, the policy, the
+ * tap, and the session that keeps the capture on (plan, rule 14). The
+ * traffic goes from the tap to the reader, then to `ObserveModePolicy`, and
+ * then to the event log. The event log writes each line immediately. It
+ * stays open until the app quits. Returns undefined when the capture cannot
+ * open. Then the page still opens.
  *
  * The app opens the capture once at each start. Thus the counter of seq
  * starts at 1 at each start of the app. The reader takes the seq of each
@@ -105,14 +108,34 @@ function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
     const sequence = new RecordSequence();
     const { webContents } = vendorWindow;
     const requests = new SignedInRequests(webContents.debugger, webContents.session, { product: settings.productUrl, paths: ownRequestPaths });
-    const reader = new ChatGptReader(settings.productUrl, eventLog, sequence, requests, (error) => {
+    const policy = new ObserveModePolicy(eventLog);
+    const reader = new ChatGptReader(settings.productUrl, policy, sequence, requests, (error) => {
       console.error("Lucidio could not write a line of a subagent.", error);
     });
-    return captureSession(vendorWindow, reader, eventLog);
+    return captureSession(vendorWindow, reader, followPolicyFile(policy, eventLog));
   } catch (error) {
     console.error("Lucidio could not start the capture.", error);
     return undefined;
   }
+}
+
+/**
+ * Starts to read the policy file (plan of the policy file and the OTEL
+ * records, rules 3, 4, 5 and 13), and gives each new policy to `policy`.
+ * The first check is now, before the capture starts, so that the first
+ * prompt line already has the policy. Returns the output of the capture
+ * session: at quit, it stops the policy file source, and then closes the
+ * event log (rule 11, the quit).
+ */
+function followPolicyFile(policy: ObserveModePolicy, eventLog: Pick<EventLog, "close">): Pick<EventLog, "close"> {
+  const source = PolicyFileSource.start(settings, (message) => console.error(message));
+  source.follow((next) => policy.use(next));
+  return {
+    close: () => {
+      source.stop();
+      return eventLog.close();
+    },
+  };
 }
 
 /**

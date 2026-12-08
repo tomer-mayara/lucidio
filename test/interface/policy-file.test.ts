@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { Policy } from "../../src/lucidio-app/policy/policy.ts";
 import { ContractSchema } from "../fixtures/contract-schema.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
+
+// The JSON Schema of the contract and `Policy`, which reads the file in the
+// app, must agree (plan of the policy file and the OTEL records, "Tests and
+// CI"). `Policy` also refuses a file that breaks a rule that the schema
+// cannot check: see the folder `refused-by-the-app`.
 
 const schema = ContractSchema.load("PolicyFile.json");
 /** A model rule of ChatGPT. */
@@ -15,60 +22,110 @@ const policy = {
   otel: { logsEndpoint: "https://otel.example.com/v1/logs", headers: { Authorization: "Bearer <a key that can only add records>" } },
   rules: [rule],
 };
+/** The policy files of the tests, with one folder for each result. */
+const fixtures = RepositoryFolder.path("test", "fixtures", "policy");
 
-test("each JSON example of the policy file document matches the JSON Schema", () => {
+/** Asserts that the JSON Schema and `Policy` both accept `file`. */
+function assertUsable(file: unknown, name = JSON.stringify(file)): void {
+  assert.equal(schema.errors(file), undefined, `The JSON Schema refuses ${name}`);
+  assert.ok("policy" in Policy.read(file), `Policy refuses ${name}`);
+}
+
+/** Asserts that the JSON Schema and `Policy` both refuse `file`. */
+function assertRefused(file: unknown, name = JSON.stringify(file)): void {
+  assert.notEqual(schema.errors(file), undefined, `The JSON Schema accepts ${name}`);
+  assert.ok("errors" in Policy.read(file), `Policy accepts ${name}`);
+}
+
+/** The policy files in one folder of the fixtures, by file name. */
+function fixtureFiles(folder: string): [name: string, file: unknown][] {
+  const names = readdirSync(join(fixtures, folder))
+    .filter((name) => name.endsWith(".json"))
+    .sort();
+  assert.ok(names.length > 0, `The folder ${folder} has no policy file`);
+  return names.map((name) => [name, JSON.parse(readFileSync(join(fixtures, folder, name), "utf8"))]);
+}
+
+test("each JSON example of the policy file document matches the JSON Schema, and the app can use it", () => {
   const document = readFileSync(RepositoryFolder.path("docs", "spec", "policy-file.md"), "utf8");
   // Each block is one policy file, on more than one line.
   const examples = [...document.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((match) => match[1] ?? "");
 
   assert.ok(examples.length > 0, "The document has no JSON example");
-  for (const example of examples) {
-    const file: unknown = JSON.parse(example);
-    assert.equal(schema.errors(file), undefined, example);
-  }
+  for (const example of examples) assertUsable(JSON.parse(example), example);
 });
 
-test("the JSON Schema accepts a policy file with each field, and one with only the fields that are always present", () => {
-  assert.equal(schema.errors(policy), undefined);
-  assert.equal(schema.errors({ formatVersion: 1, id: "p", otel: { logsEndpoint: "http://127.0.0.1:4318/v1/logs" }, rules: [] }), undefined);
+test("the JSON Schema and the app accept a policy file with each field, and one with only the fields that are always present", () => {
+  assertUsable(policy);
+  assertUsable({ formatVersion: 1, id: "p", otel: { logsEndpoint: "http://127.0.0.1:4318/v1/logs" }, rules: [] });
 });
 
-test("the JSON Schema refuses a field that the contract does not have, another format version, and a file with no otel or no rules", () => {
+test("the JSON Schema and the app refuse a field that the contract does not have, another format version, and a file with no otel or no rules", () => {
   const { otel, rules, ...noOtelNoRules } = policy;
 
   for (const changed of [{ ...policy, workspaces: [] }, { ...policy, formatVersion: 2 }, { ...noOtelNoRules, rules }, { ...noOtelNoRules, otel }]) {
-    assert.notEqual(schema.errors(changed), undefined, JSON.stringify(changed));
+    assertRefused(changed);
   }
-  assert.notEqual(schema.errors({ ...policy, records: { ...policy.records, keep: true } }), undefined);
-  assert.notEqual(schema.errors({ ...policy, otel: { ...otel, protocol: "grpc" } }), undefined);
-  assert.notEqual(schema.errors({ ...policy, rules: [{ ...rule, action: "block" }] }), undefined);
+  assertRefused({ ...policy, records: { ...policy.records, keep: true } });
+  assertRefused({ ...policy, otel: { ...otel, protocol: "grpc" } });
+  assertRefused({ ...policy, rules: [{ ...rule, action: "block" }] });
 });
 
-test("the JSON Schema refuses a policy or rule id that is not 1 to 64 letters, digits, '.', '_' or '-'", () => {
+test("the JSON Schema and the app refuse a policy or rule id that is not 1 to 64 letters, digits, '.', '_' or '-'", () => {
   for (const id of ["", "a".repeat(65), "finance 2026", "finance/2026", "finance\n"]) {
-    assert.notEqual(schema.errors({ ...policy, id }), undefined, `policy ${JSON.stringify(id)}`);
-    assert.notEqual(schema.errors({ ...policy, rules: [{ ...rule, id }] }), undefined, `rule ${JSON.stringify(id)}`);
+    assertRefused({ ...policy, id }, `policy ${JSON.stringify(id)}`);
+    assertRefused({ ...policy, rules: [{ ...rule, id }] }, `rule ${JSON.stringify(id)}`);
   }
-  assert.equal(schema.errors({ ...policy, id: "a".repeat(64) }), undefined);
+  assertUsable({ ...policy, id: "a".repeat(64) });
 });
 
-test("the JSON Schema refuses a text setting that is not a boolean, and a size limit that is not a whole number from 1 to 1024", () => {
-  assert.notEqual(schema.errors({ ...policy, records: { text: "false" } }), undefined);
-  for (const localLimitMiB of [0, 1025, 1.5, "100"]) {
-    assert.notEqual(schema.errors({ ...policy, records: { localLimitMiB } }), undefined, `localLimitMiB ${localLimitMiB}`);
-  }
-  for (const localLimitMiB of [1, 1024]) assert.equal(schema.errors({ ...policy, records: { localLimitMiB } }), undefined, `localLimitMiB ${localLimitMiB}`);
+test("the JSON Schema and the app refuse a text setting that is not a boolean, and a size limit that is not a whole number from 1 to 1024", () => {
+  assertRefused({ ...policy, records: { text: "false" } });
+  for (const localLimitMiB of [0, 1025, 1.5, "100"]) assertRefused({ ...policy, records: { localLimitMiB } }, `localLimitMiB ${localLimitMiB}`);
+  for (const localLimitMiB of [1, 1024]) assertUsable({ ...policy, records: { localLimitMiB } }, `localLimitMiB ${localLimitMiB}`);
 });
 
-test("the JSON Schema refuses a logs endpoint that is not an http or https address, and a header value that is not a text", () => {
+test("the JSON Schema and the app refuse a logs endpoint that is not an http or https address, and a header value that is not a text", () => {
   for (const logsEndpoint of ["otel.example.com/v1/logs", "ftp://otel.example.com/v1/logs", "", "https otel.example.com"]) {
-    assert.notEqual(schema.errors({ ...policy, otel: { logsEndpoint } }), undefined, logsEndpoint);
+    assertRefused({ ...policy, otel: { logsEndpoint } }, logsEndpoint);
   }
-  assert.notEqual(schema.errors({ ...policy, otel: { ...policy.otel, headers: { Authorization: 1 } } }), undefined);
+  assertRefused({ ...policy, otel: { ...policy.otel, headers: { Authorization: 1 } } });
 });
 
-test("the JSON Schema refuses a model rule with no models, an empty model, or another AI product", () => {
+test("the JSON Schema and the app refuse a model rule with no models, an empty model, or another AI product", () => {
   for (const changed of [{ ...rule, models: [] }, { ...rule, models: [""] }, { ...rule, product: "claude" }]) {
-    assert.notEqual(schema.errors({ ...policy, rules: [changed] }), undefined, JSON.stringify(changed));
+    assertRefused({ ...policy, rules: [changed] }, JSON.stringify(changed));
+  }
+});
+
+test("the JSON Schema and the app accept each policy file in the folder usable", () => {
+  for (const [name, file] of fixtureFiles("usable")) assertUsable(file, name);
+});
+
+test("the JSON Schema and the app refuse each policy file in the folder refused", () => {
+  for (const [name, file] of fixtureFiles("refused")) assertRefused(file, name);
+});
+
+/** The error of `Policy` for each file that only the app refuses: each breaks one rule that the JSON Schema cannot check. */
+const appErrors: Readonly<Record<string, string>> = {
+  "address-with-no-host.json": "otel.logsEndpoint must have a host",
+  "header-name-that-is-not-valid.json": "otel.headers has a name that is not a valid HTTP header name",
+  "header-that-the-app-sets.json": "otel.headers has a name that the app sets itself: Content-Type, Content-Encoding, Content-Length, Host or User-Agent",
+  "header-value-with-a-line-break.json": "otel.headers has a value with CR, LF or NUL",
+  "http-to-another-host.json": "otel.logsEndpoint must be https, except for an address on the laptop: localhost, 127.0.0.1 or [::1]",
+  "two-header-names-that-differ-only-in-case.json": "otel.headers has two names that differ only in case",
+  "two-model-rules-for-chatgpt.json": "rules must have at most one model rule for each AI product",
+};
+
+test("the app refuses each policy file in the folder refused-by-the-app, which the JSON Schema accepts, with the rule that the schema cannot check", () => {
+  const files = fixtureFiles("refused-by-the-app");
+
+  assert.deepEqual(
+    files.map(([name]) => name),
+    Object.keys(appErrors).sort(),
+  );
+  for (const [name, file] of files) {
+    assert.equal(schema.errors(file), undefined, `The JSON Schema refuses ${name}`);
+    assert.deepEqual(Policy.read(file), { errors: [appErrors[name]] }, name);
   }
 });
