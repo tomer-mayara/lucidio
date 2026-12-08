@@ -15,7 +15,7 @@ We compared this list with the code and the plans on 7 December 2026. Sections 1
 | 2. The Enterprise test workspace | Not started. We ask Charles |
 | 3. Phase 0 tasks for phase 1 | 0 of 11 done. Task 11 is partly done |
 | 4. Open decisions for phases 1 to 1.5 | 6 of 9 closed. 9 and 16 are partly closed |
-| 5. Build item 1: the macOS installer and signed versions | Not started. The app runs in development only |
+| 5. Build item 1: the macOS installer and signed versions | Planned. The owner accepted the plan on 8 December 2026. The app runs in development only |
 | 6. Build item 3: the policy file, the checks and the records | Partly. The local log gives the person, the model and the tool calls that the page receives. The owner accepted the plan for the parts that need no workspace. Items 1 to 8 of 8 are done |
 | 7. The phase 1 tests | 0 of 10 passed |
 | 8. The first pilot | Not started |
@@ -82,6 +82,8 @@ Source: [Open decisions](../../brief/product-brief.md#open-decisions). The decis
 ## 5. Build item 1: the app for macOS
 
 Source: [Build order](../../brief/product-brief.md#build-order) and [Updates of the app](../../brief/product-brief.md#updates-of-the-app). It needs Phase 0 tasks 1 and 11.
+
+Plan: [The Lucidio app for macOS: installer, signed versions and download page](macos-installer/macos-installer-and-signed-versions.md). On 8 December 2026, the owner decided I8 (no Apple account for now: the app and the package with no Apple signature), I11 (the source stays private, and a public GitHub repository gives the downloads) and I12 (no macOS workflow for now: the tests run on the owner's Mac). The owner accepted the recommendations of the other decisions on the same day. The owner also accepted decision I17, from the review of PR 43. Items 1 to 6 of the plan need no customer and no Apple account. The signed versions wait for the Apple account. The MDM test with the customer's MDM and the first pilot wait for Phase 0 tasks 1 and 11.
 
 - [x] The app with its own browser, in development: `bun run app` (the spike).
 - [ ] A macOS installer that MDM can send. In pilot mode, the person installs it.
