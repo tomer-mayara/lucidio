@@ -1,6 +1,6 @@
 # Policy file and records to OTEL
 
-Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Item 1 is done. Items 2 and 3 are next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
+Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1, 2 and 3 are done. Item 4 is next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
 
@@ -418,7 +418,7 @@ The schema cannot check five rules. `Policy` checks them, and its unit tests cov
 - "prompt": `policy` and `textRemoved`. "response", "thinking", "tool-call" and "tool-response": `textRemoved`. Item 1 writes them with the contract. The app writes `policy` from item 3, and `textRemoved` from item 5.
 - "gap": the reasons `log-full` and `refused-by-otel`, and `lostLines`. Item 1 writes them with the contract. The app writes them from item 6.
 - Each example line gets `"source":"browser"`. Item 1.
-- "The file": the folder `event-log/`, the files, and the deletion of the lines that OTEL accepted (rule 8). "The file only grows" goes. Item 2 writes the folder, and item 4 writes the deletion.
+- "The file", now "The files": the folder `event-log/`, the files, and the deletion of the lines that OTEL accepted (rule 8). "The file only grows" goes. Item 2 wrote the folder, and item 4 writes the deletion.
 - A new section, "Records in OTEL": rule 10, the check for lost lines, and its two exceptions: a gap line in a later run, and a line that comes two times. Item 4.
 - "What the log contains": the text, and the policy that removes it. Item 5.
 
@@ -560,8 +560,8 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 |---|---|---|---|
 | 0 | The owner decides P1 to P11. Done on 7 December 2026: the owner accepted each recommendation. | — | — |
 | 1 | Write the feature file, the two contracts, the dependency rules, the component map and the two customer documents. Add `source` to each line, and move the `seq` counter to `RecordSequence`. The scenarios of the spike must still pass. Done on 7 December 2026. See "Result of item 1". | None new. Each scenario of the spike checks `source` through the schema. | — |
-| 2 | The send buffer: `BufferedEventLog` in the place of `LocalFileEventLog`, and the fixture that reads the folder (rule 8, with no sending). | None new | Item 3 |
-| 3 | The policy file and check 2: `Policy`, `PolicyFileSource`, `ObserveModePolicy` with the `policy` field, `LUCIDIO_POLICY_FILE` (rules 1 to 4, 6 and 13). | The prompt line says what the policy would decide for the model. Then: the app keeps its policy when the new policy file is not correct. | Item 2 |
+| 2 | The send buffer: `BufferedEventLog` in the place of `LocalFileEventLog`, and the fixture that reads the folder (rule 8, with no sending). Done on 8 December 2026. See "Result of items 2 and 3". | None new | Item 3 |
+| 3 | The policy file and check 2: `Policy`, `PolicyFileSource`, `ObserveModePolicy` with the `policy` field, `LUCIDIO_POLICY_FILE` (rules 1 to 4, 6 and 13). Done on 8 December 2026. See "Result of items 2 and 3". | The prompt line says what the policy would decide for the model. Then: the app keeps its policy when the new policy file is not correct. | Item 2 |
 | 4 | Records to OTEL: `OtlpLogExporter`, `OtelSender`, `ElectronLogTransport`, the test receiver (rules 10 to 12). | The app sends each line to the company's OTEL. Then: the app keeps the lines while OTEL cannot be reached. Then: without a policy file, the app keeps the lines (rule 5). | — |
 | 5 | Text off (rule 7). | The policy turns off the text of the records | Item 6 |
 | 6 | The size limit and the refused lines (rules 9 and 11). | The app keeps the earlier lines when the send buffer is full | Item 5 |
@@ -581,6 +581,26 @@ Done on 7 December 2026, on the branch `claude/policy-otel-plan`.
 - **A new rule for `Policy`.** The JSON Schema accepts `https://` with no host, because the `uri` format of Ajv does. Thus `Policy` also checks that the address has a host. Item 3 builds this check and its unit test.
 - **CI.** The first CI run failed in `electron-linux.yml`: that workflow did not run `bun run contracts`, so the acceptance scenarios had no JSON Schema. The workflow now runs it after the build, and runs when `contracts/` or `tspconfig.yaml` changes.
 - **Checks.** `bun run check` passed with Node 26.13.1 and Bun 1.4.4: 527 Node tests, 527 Bun tests, 88 Electron tests, and 36 acceptance scenarios with 365 steps. The 7 new scenarios have the tag `@wip`, so they do not run yet. Both contracts compile with warnings as errors. Typecheck, lint, boundaries, knip and jscpd (0 clones) passed. A temporary import broke each new or changed dependency rule one time, and `bun run boundaries` failed as it must.
+
+### Result of items 2 and 3
+
+Done on 8 December 2026. Two workers built the items at the same time, each in its own worktree. The manager merged them, and did the shared files.
+
+- **Item 2, the send buffer.** `BufferedEventLog` takes the place of `LocalFileEventLog`. It writes each line at once to the open line file of the folder `event-log/`, and closes the file at 1 MiB or 1000 lines. A line larger than 1 MiB is alone in its file. The names are `<start of the run>_<run ID>_<number>.jsonl`, so they sort in the order of the lines. The run file `<start of the run>_<run ID>.run.json` has the run ID, the start time and the app version. `LUCIDIO_EVENT_LOG` names the folder. The test fixture `EventLogFile` reads all line files in the order of their names. The section "The file" of the log structure is now "The files".
+- **Item 3, the policy file and check 2.** `Policy` checks each rule of the contract by hand, because the app has no Ajv when it runs. It also checks the rules that the schema cannot check. `ObserveModePolicy` adds the `policy` field to each prompt line. `PolicyFileSource` does rules 3 to 5, with a port for the file system. Its interface tests use real files for the development check, and a fake file system for the full check. `LUCIDIO_POLICY_FILE` and `LUCIDIO_POLICY_CHECK_MS` are new. The test driver sets the policy file to `policy.json` in the data folder of the scenario, and checks each 100 ms. Two scenarios now run: "The prompt line says what the policy would decide for the model", and "The app keeps its policy when the new policy file is not correct". The test site has the models `gpt-6-2` and `gpt-6-pro`.
+- **Checks of the merged change.** `bun run check` passed with Node 26.13.1 and Bun 1.4.4: 584 Node tests, 584 Bun tests, 88 Electron tests, and 40 acceptance scenarios with 395 steps. Typecheck, lint, boundaries (204 modules), knip and jscpd (0 clones) passed. A temporary import broke `lucidio-app-policy-is-pure`, and `bun run boundaries` failed as it must.
+
+Deviations and notes for the next items:
+
+- The event log does not get `RecordSequence` yet, because item 2 writes no gap line. Item 6 gives it the counter.
+- The app writes the run file at the start, also for a run with no line. Item 4 deletes the run file of an earlier run that has no line file, and keeps the run file of the current run.
+- A crash in the middle of a line can leave a part of a line at the end of a file. The fixture ignores it. The sender of item 4 must also handle it.
+- A folder `event-log/` that exists keeps its mode. The app gives mode 0700 only to a folder that it makes.
+- `Policy` reads `records` and `otel`, but does not keep them yet. Items 4 to 6 use them.
+- `PolicyFileSource` starts with the capture. Thus with the capture off, or during a traffic recording, the app reads no policy file. These modes write no line.
+- An error about an unknown field or a header does not name it. The name comes from the file, and it can have data (rule 12).
+- The last step of the scenario "The app keeps its policy" checks only `policyId`. The model of the test page is `auto`, so the decision is `would-block`.
+- The manager decided three open questions of the worker. `Policy` refuses a header value with a character that is not a tab or visible ASCII. It refuses an address with a user name or a password. `PolicyFileSource` refuses a file larger than 1 MiB. A follow-up commit adds them. A macOS ACL is a new risk (see "Risks").
 
 ## Decisions for the owner
 
@@ -613,6 +633,7 @@ The owner accepted each recommendation on 7 December 2026. The other options sta
 | A secret in a prompt reaches the log tool until phase 1.25 (brief, "Risks"). | The policy can turn off the text (rule 7). |
 | A laptop with no policy file sends nothing, and the admin sees no records from it. Phase 1 has no admin screen. | MDM shows which laptops have the file. The `service.instance.id` of each laptop shows in the log tool when it sends. |
 | The send buffer uses up to 1 GiB of the laptop's disk. | The default is 100 MiB. |
+| A macOS access control list (ACL) can let an account write to an item that has the owner `root` and the mode `755` or `644`. `PolicyFileSource` checks only the owner and the mode bits. | Only `root` can add an ACL to these items. Thus a rogue agent cannot add one without `sudo` (M2). Item 8 looks at the ACLs on the owner's Mac (`ls -le`). Build item 1 decides if the installer or the app must check them. |
 | `/Applications` is writable by the group `admin` (M1). Thus an admin employee can replace the app without `sudo`. | Not in this plan: build item 1 must look at it (signed versions, and how MDM installs the app). |
 
 ## Sources
