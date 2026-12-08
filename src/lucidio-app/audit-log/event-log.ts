@@ -2,8 +2,8 @@ import type { CaptureRecord, RecordSink } from "./capture-record.ts";
 
 /**
  * The parent of each event log. An event log sends the lines to one place,
- * for example a local file (`LocalFileEventLog`). A later log sends them to
- * the customer's OTEL collector.
+ * for example the send buffer, a local folder of small files
+ * (`BufferedEventLog`).
  *
  * Each event log follows these rules:
  *
@@ -18,8 +18,13 @@ export abstract class EventLog implements RecordSink {
 
   /** Sends the record as one line. Throws when `close()` has started. */
   write(record: CaptureRecord): void {
-    if (this.closing !== undefined) throw new Error("The event log is closed.");
+    this.checkOpen();
     this.send(record);
+  }
+
+  /** Throws when `close()` has started. A child calls it before it writes a line of its own. */
+  protected checkOpen(): void {
+    if (this.closing !== undefined) throw new Error("The event log is closed.");
   }
 
   /** Closes the log. A second call gives the result of the first call. */

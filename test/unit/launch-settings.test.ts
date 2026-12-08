@@ -8,7 +8,7 @@ import { TestPlaceholderKey } from "../fixtures/test-placeholder-key.ts";
 const developmentEnvironment = {
   LUCIDIO_PRODUCT_URL: "http://127.0.0.1:8080/",
   LUCIDIO_DATA_DIR: "/tmp/lucidio-data",
-  LUCIDIO_EVENT_LOG: "/tmp/lucidio-logs/event-log.jsonl",
+  LUCIDIO_EVENT_LOG: "/tmp/lucidio-logs/event-log",
   LUCIDIO_CAPTURE: "off",
   LUCIDIO_WINDOW: "background",
 };
@@ -22,11 +22,14 @@ const uuid = "5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10";
 function assertDefaultSettings(settings: LaunchSettings): void {
   assert.equal(settings.productUrl.href, "https://chatgpt.com/");
   assert.equal(settings.dataFolder, undefined);
-  assert.equal(settings.eventLogFile, undefined);
+  assert.equal(settings.eventLogFolder, undefined);
   assert.equal(settings.capture, true);
   assert.equal(settings.trafficRecordFolder, undefined);
   assert.equal(settings.placeholderNames, undefined);
   assert.equal(settings.backgroundWindow, false);
+  assert.equal(settings.policyFile, undefined);
+  assert.equal(settings.policyCheckMs, 60_000);
+  assert.equal(settings.otelRetryMs, 300_000);
 }
 
 test("a packaged app ignores the development settings, and always captures", () => {
@@ -46,12 +49,12 @@ test("a packaged app never records the traffic, and does not stop when LUCIDIO_T
   }
 });
 
-test("in development, the environment sets the AI product, the data folder, the event log, the capture and the window mode", () => {
+test("in development, the environment sets the AI product, the data folder, the folder of the event log, the capture and the window mode", () => {
   const settings = LaunchSettings.read(false, developmentEnvironment);
 
   assert.equal(settings.productUrl.href, "http://127.0.0.1:8080/");
   assert.equal(settings.dataFolder, "/tmp/lucidio-data");
-  assert.equal(settings.eventLogFile, "/tmp/lucidio-logs/event-log.jsonl");
+  assert.equal(settings.eventLogFolder, "/tmp/lucidio-logs/event-log");
   assert.equal(settings.capture, false);
   assert.equal(settings.backgroundWindow, true);
   assert.equal(settings.development, true);
@@ -68,6 +71,9 @@ test("in development, an empty or missing setting gives the default", () => {
       LUCIDIO_TRAFFIC_RECORD: "",
       LUCIDIO_PLACEHOLDER_KEY: "",
       LUCIDIO_WINDOW: "",
+      LUCIDIO_POLICY_FILE: "",
+      LUCIDIO_POLICY_CHECK_MS: "",
+      LUCIDIO_OTEL_RETRY_MS: "",
     },
   ]) {
     assertDefaultSettings(LaunchSettings.read(false, environment));
@@ -160,16 +166,50 @@ test("the window setting must be normal or background", () => {
   }
 });
 
-test("a relative data folder, event log or traffic folder starts at the working folder", () => {
-  const settings = LaunchSettings.read(false, { LUCIDIO_DATA_DIR: "lucidio-data", LUCIDIO_EVENT_LOG: "logs/events.jsonl", LUCIDIO_TRAFFIC_RECORD: "recordings" });
+test("a relative data folder, event log folder or traffic folder starts at the working folder", () => {
+  const settings = LaunchSettings.read(false, { LUCIDIO_DATA_DIR: "lucidio-data", LUCIDIO_EVENT_LOG: "logs/event-log", LUCIDIO_TRAFFIC_RECORD: "recordings" });
 
   assert.equal(settings.dataFolder, resolve("lucidio-data"));
-  assert.equal(settings.eventLogFile, resolve("logs/events.jsonl"));
+  assert.equal(settings.eventLogFolder, resolve("logs/event-log"));
   assert.equal(settings.trafficRecordFolder, resolve("recordings"));
 });
 
 test("the address of the AI product must be an http or https address", () => {
   for (const address of ["not an address", "file:///etc/hosts", "javascript:alert(1)"]) {
     assert.throws(() => LaunchSettings.read(false, { LUCIDIO_PRODUCT_URL: address }), /LUCIDIO_PRODUCT_URL/);
+  }
+});
+
+test("in development, LUCIDIO_POLICY_FILE names the policy file, and LUCIDIO_POLICY_CHECK_MS the time between two checks of it", () => {
+  const settings = LaunchSettings.read(false, { LUCIDIO_POLICY_FILE: "/tmp/lucidio-policy/policy.json", LUCIDIO_POLICY_CHECK_MS: "250" });
+
+  assert.equal(settings.policyFile, "/tmp/lucidio-policy/policy.json");
+  assert.equal(settings.policyCheckMs, 250);
+});
+
+test("a relative policy file starts at the working folder", () => {
+  assert.equal(LaunchSettings.read(false, { LUCIDIO_POLICY_FILE: "policies/policy.json" }).policyFile, resolve("policies/policy.json"));
+});
+
+test("in development, LUCIDIO_OTEL_RETRY_MS sets the longest wait before the sender tries again to send to OTEL", () => {
+  assert.equal(LaunchSettings.read(false, { LUCIDIO_OTEL_RETRY_MS: "500" }).otelRetryMs, 500);
+});
+
+test("the check time of the policy file and the longest wait of the sender must be a whole number of milliseconds from 1 to 2147483647", () => {
+  const times = [
+    ["LUCIDIO_POLICY_CHECK_MS", (settings: LaunchSettings) => settings.policyCheckMs],
+    ["LUCIDIO_OTEL_RETRY_MS", (settings: LaunchSettings) => settings.otelRetryMs],
+  ] as const;
+  for (const [name, time] of times) {
+    for (const value of ["0", "-1", "1.5", "1e3", "60s", " 100", "100 ", "0x10", "abc", "2147483648", "99999999999999999999"]) {
+      assert.throws(() => LaunchSettings.read(false, { [name]: value }), new RegExp(name), `The value "${value}" of ${name} did not stop the start`);
+    }
+    for (const value of ["1", "60000", "2147483647"]) assert.equal(time(LaunchSettings.read(false, { [name]: value })), Number(value), name);
+  }
+});
+
+test("a packaged app ignores the policy and OTEL settings: it reads the policy file of the system each 60 seconds, and waits up to 5 minutes, also with wrong values", () => {
+  for (const value of ["250", "0", "banana"]) {
+    assertDefaultSettings(LaunchSettings.read(true, { LUCIDIO_POLICY_FILE: "/tmp/lucidio-policy/policy.json", LUCIDIO_POLICY_CHECK_MS: value, LUCIDIO_OTEL_RETRY_MS: value }));
   }
 });

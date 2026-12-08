@@ -1,4 +1,4 @@
-import type { CaptureRecord, RecordBase, RecordSink, ThinkingKind } from "../../audit-log/capture-record.ts";
+import type { CaptureRecord, RecordBase, RecordSink, SeqCounter, ThinkingKind } from "../../audit-log/capture-record.ts";
 import { EventStreamParser } from "../event-stream-parser.ts";
 import { JsonObject } from "../json-object.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
@@ -732,22 +732,23 @@ export class ChatGptReader implements NetworkReader {
   /**
    * `product` is the address of the AI product. The reader reads only
    * requests to its origin, and the PUT of an upload to the upload address
-   * that the AI product gives, for example on a storage host. The reader
-   * sends its own requests for the final responses of the subagents through
-   * `requests`.
+   * that the AI product gives, for example on a storage host. Each line
+   * takes its seq from `sequence`, the counter of the app, which the event
+   * log also uses. The reader sends its own requests for the final responses
+   * of the subagents through `requests`.
    *
    * An error in a call to the reader goes to the caller. An error that
    * occurs after the end of the reader's own request goes to `reportError`,
    * for example when `sink` cannot write the line of the result.
    */
-  constructor(product: URL, sink: RecordSink, requests: ProductRequests, reportError: (error: unknown) => void) {
+  constructor(product: URL, sink: RecordSink, sequence: SeqCounter, requests: ProductRequests, reportError: (error: unknown) => void) {
     this.conversationUrl = new URL("/backend-api/f/conversation", product.origin).href;
     this.stopUrl = new URL("/backend-api/stop_conversation", product.origin).href;
     this.accountUrl = new URL("/backend-api/me", product.origin).href;
     this.processUploadUrl = new URL("/backend-api/files/process_upload_stream", product.origin).href;
     this.productOrigin = product.origin;
     this.productHost = product.hostname;
-    this.lines = new LineWriter(sink);
+    this.lines = new LineWriter(sink, sequence);
     this.uploads = new ChatGptUploads(product, this.lines);
     this.subagents = new SubagentResponses(product, requests, this.lines, reportError);
   }

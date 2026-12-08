@@ -15,6 +15,12 @@ enum Product {
   chatgpt: "chatgpt",
 }
 
+/** Where the app saw the event. */
+enum Source {
+  /** The app's browser saw what the page sent and received. */
+  browser: "browser",
+}
+
 /** One line of the event log. The `type` property tells which line it is. */
 union CaptureRecord {
   prompt: Prompt,
@@ -53,8 +59,29 @@ model RecordBase {
   /** The AI product. */
   product: Product;
 
+  /** Where the app saw the event. */
+  source: Source;
+
   /** The email of the employee's account in the AI product, or "unknown". */
   user: Text;
+}
+
+/** What the policy would decide. This version of the app permits the request in each case. */
+enum Decision {
+  permit: "permit",
+  wouldBlock: "would-block",
+}
+
+/** The result of the checks of the policy, on the line of the event. */
+model PolicyResult {
+  ...Record<never>;
+  decision: Decision;
+
+  /** The `id` of the rule that gave the decision. Absent when no rule applies. */
+  rule?: Text;
+
+  /** The `id` of the policy file. */
+  policyId: Text;
 }
 
 /** Text that the employee sent. */
@@ -70,8 +97,14 @@ model Prompt {
   /** The model that the request names. */
   `model`?: Text;
 
-  /** The text. Absent when the employee asks for a new answer to the same prompt. */
+  /** The text. Absent when the employee asks for a new answer to the same prompt, and when the policy removed the text. */
   text?: string;
+
+  /** What the policy would decide. Absent when the app has no policy. */
+  policy?: PolicyResult;
+
+  /** True when the policy removed the text. Then `text` is absent. */
+  textRemoved?: true;
 }
 
 /** The files that one prompt uses. Only for a prompt with one file or more. */
@@ -107,14 +140,17 @@ model Response {
   type: "response";
   threadId: ThreadId;
 
-  /** The text of the answer that the app received. */
-  text: string;
+  /** The text of the answer that the app received. Absent only when the policy removed the text. */
+  text?: string;
 
   /** True when the AI product finished the answer. */
   complete: boolean;
 
   /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
   parentThreadId?: ThreadId;
+
+  /** True when the policy removed the text. Then `text` is absent. */
+  textRemoved?: true;
 }
 
 /** The AI agent calls a tool. */
@@ -127,7 +163,7 @@ model ToolCall {
   /** The name of the tool. */
   tool: Text;
 
-  /** The input of the call. Absent when the AI product does not send it. */
+  /** The input of the call. Absent when the AI product does not send it, and when the policy removed the text. */
   input?: string;
 
   /** The name of the subagent, for example "/root/story_review". Only on the lines of the start and the end of a subagent. */
@@ -135,6 +171,9 @@ model ToolCall {
 
   /** The thread of the subagent. Its lines have this `threadId`. Only on the lines of the start and the end of a subagent. */
   subagentThreadId?: ThreadId;
+
+  /** True when the policy removed the text. Then `input` is absent. */
+  textRemoved?: true;
 }
 
 /** A tool gives its result to the AI agent. */
@@ -147,7 +186,7 @@ model ToolResponse {
   /** The name of the tool. */
   tool: Text;
 
-  /** The result of the tool. */
+  /** The result of the tool. Absent when there is no result, and when the policy removed the text. */
   output?: string;
 
   /** The name of the subagent, for example "/root/story_review". Only on the lines of the start and the end of a subagent. */
@@ -155,6 +194,9 @@ model ToolResponse {
 
   /** The thread of the subagent. Its lines have this `threadId`. Only on the lines of the start and the end of a subagent. */
   subagentThreadId?: ThreadId;
+
+  /** True when the policy removed the text. Then `output` is absent. */
+  textRemoved?: true;
 }
 
 /** What the scratch pad of the AI product shows while it works on an answer. */
@@ -179,8 +221,11 @@ model Thinking {
   /** What the entry is. */
   kind: ThinkingKind;
 
-  /** The text that the page shows. */
-  text: Text;
+  /** The text that the page shows. Absent only when the policy removed the text. */
+  text?: Text;
+
+  /** True when the policy removed the text. Then `text` is absent. */
+  textRemoved?: true;
 }
 
 /** A file that went to the AI product. It has no thread: its attachment line links it by `fileId`. */
@@ -269,6 +314,12 @@ enum GapReason {
 
   /** The AI product does not give the data to the browser, or the app could not ask for it or get it from the browser. */
   notAvailable: "not-available",
+
+  /** The send buffer was full. The app did not keep some lines. */
+  logFull: "log-full",
+
+  /** OTEL refused some lines, and the client must not send them again. */
+  refusedByOtel: "refused-by-otel",
 }
 
 /** Something that the app missed. */
@@ -292,4 +343,8 @@ model Gap {
 
   /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
   parentThreadId?: ThreadId;
+
+  /** How many lines the app lost. Only for the reasons `log-full` and `refused-by-otel`. */
+  @minValue(1)
+  lostLines?: safeint;
 }

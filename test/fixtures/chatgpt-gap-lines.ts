@@ -47,7 +47,7 @@ export class ChatGptGapLines {
   /** The frame with the done message of the topic of the hand-off. */
   static readonly topicDone = ChatGptReaderHarness.topicFrame(handoffTopic, { type: "done" });
 
-  static readonly base = { formatVersion: 1, product: "chatgpt", user: "unknown" } as const;
+  static readonly base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "unknown" } as const;
   /** The prompt line of conversation-follow-up.request.json, with no time and no seq. */
   static readonly followUpPrompt = {
     ...ChatGptGapLines.base,

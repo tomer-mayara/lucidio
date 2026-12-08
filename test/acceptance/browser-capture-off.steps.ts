@@ -110,7 +110,7 @@ class CaptureRun {
     readonly received: Received,
     /** True when a debugger was attached to the page after the answer, before the quit. */
     readonly debuggerAttached: boolean,
-    /** True when the app made the file of the event log, also an empty file. */
+    /** True when the app made the folder of the event log, also a folder with no line. */
     readonly wroteEventLog: boolean,
   ) {}
 
@@ -177,7 +177,7 @@ Then("the AI product received the same requests and WebSocket frames both times,
   });
 });
 
-// The run looked for the file of the event log after the app quit, and before the driver deleted the data folder.
+// The run looked for the folder of the event log after the app quit, and before the driver deleted the data folder.
 Then("the app wrote no event log with the capture off", function (this: CaptureSettingWorld) {
   assert.equal(CaptureRun.of(this, "off").wroteEventLog, false, "The app wrote an event log with the capture off");
 });

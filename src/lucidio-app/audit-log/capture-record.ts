@@ -15,8 +15,20 @@ export interface RecordBase {
   readonly seq: number;
   /** The AI product. */
   readonly product: "chatgpt";
+  /** Where the app saw the event: the app's browser saw what the page sent and received. */
+  readonly source: "browser";
   /** The email of the employee's account in the AI product, or "unknown". */
   readonly user: string;
+}
+
+/** The result of the checks of the policy, on the line of the event. */
+export interface PolicyResult {
+  /** What the policy would decide. This version of the app permits the request in each case. */
+  readonly decision: "permit" | "would-block";
+  /** The `id` of the rule that gave the decision. Absent when no rule applies. */
+  readonly rule?: string;
+  /** The `id` of the policy file. */
+  readonly policyId: string;
 }
 
 /** Text that the employee sent. */
@@ -27,8 +39,12 @@ interface PromptRecord extends RecordBase {
   readonly messageId?: string;
   /** The model that the request names. */
   readonly model?: string;
-  /** The text. Absent when the employee asks for a new answer to the same prompt. */
+  /** The text. Absent when the employee asks for a new answer to the same prompt, and when the policy removed the text. */
   readonly text?: string;
+  /** What the policy would decide. Absent when the app has no policy. */
+  readonly policy?: PolicyResult;
+  /** True when the policy removed the text. Then `text` is absent. */
+  readonly textRemoved?: true;
 }
 
 /** One file of an attachment line. */
@@ -50,12 +66,14 @@ interface AttachmentRecord extends RecordBase {
 interface ResponseRecord extends RecordBase {
   readonly type: "response";
   readonly threadId: string;
-  /** The text of the answer that the app received. */
-  readonly text: string;
+  /** The text of the answer that the app received. Absent only when the policy removed the text. */
+  readonly text?: string;
   /** True when the AI product finished the answer. */
   readonly complete: boolean;
   /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
   readonly parentThreadId?: string;
+  /** True when the policy removed the text. Then `text` is absent. */
+  readonly textRemoved?: true;
 }
 
 /** The AI agent calls a tool. */
@@ -63,11 +81,14 @@ interface ToolCallRecord extends RecordBase {
   readonly type: "tool-call";
   readonly threadId: string;
   readonly tool: string;
+  /** Absent when the AI product does not send it, and when the policy removed the text. */
   readonly input?: string;
   /** The name of the subagent, for example "/root/story_review". Only on the lines of the start and the end of a subagent. */
   readonly subagent?: string;
   /** The thread of the subagent. Only on the lines of the start and the end of a subagent. */
   readonly subagentThreadId?: string;
+  /** True when the policy removed the text. Then `input` is absent. */
+  readonly textRemoved?: true;
 }
 
 /** A tool gives its result to the AI agent. */
@@ -75,11 +96,14 @@ interface ToolResponseRecord extends RecordBase {
   readonly type: "tool-response";
   readonly threadId: string;
   readonly tool: string;
+  /** Absent when there is no result, and when the policy removed the text. */
   readonly output?: string;
   /** The name of the subagent, for example "/root/story_review". Only on the lines of the start and the end of a subagent. */
   readonly subagent?: string;
   /** The thread of the subagent. Only on the lines of the start and the end of a subagent. */
   readonly subagentThreadId?: string;
+  /** True when the policy removed the text. Then `output` is absent. */
+  readonly textRemoved?: true;
 }
 
 /**
@@ -93,8 +117,10 @@ interface ThinkingRecord extends RecordBase {
   readonly type: "thinking";
   readonly threadId: string;
   readonly kind: ThinkingKind;
-  /** The text that the page shows. It has one character or more. */
-  readonly text: string;
+  /** The text that the page shows. It has one character or more. Absent only when the policy removed the text. */
+  readonly text?: string;
+  /** True when the policy removed the text. Then `text` is absent. */
+  readonly textRemoved?: true;
 }
 
 /** A file that went to the AI product. */
@@ -126,7 +152,7 @@ interface ErrorRecord extends RecordBase {
 /** Something that the app missed. */
 interface GapRecord extends RecordBase {
   readonly type: "gap";
-  readonly reason: "unknown-request" | "unreadable-request" | "unreadable-response" | "capture-stopped" | "not-available";
+  readonly reason: "unknown-request" | "unreadable-request" | "unreadable-response" | "capture-stopped" | "not-available" | "log-full" | "refused-by-otel";
   /** For people. It names fields and URL paths, never a value from the traffic. */
   readonly message: string;
   readonly threadId?: string;
@@ -135,6 +161,8 @@ interface GapRecord extends RecordBase {
   readonly fileId?: string;
   /** The thread of the turn that started the subagent. Only on a line in the thread of a subagent. */
   readonly parentThreadId?: string;
+  /** How many lines the app lost, from 1. Only for the reasons "log-full" and "refused-by-otel". */
+  readonly lostLines?: number;
 }
 
 /** One line of the event log. The `type` field tells which line it is. */
@@ -152,4 +180,14 @@ export type CaptureRecord =
 /** Takes the lines that a reader writes, in their order. */
 export interface RecordSink {
   write(record: CaptureRecord): void;
+}
+
+/**
+ * Gives the seq of each line. The reader and the event log take each seq
+ * from one counter, so that seq goes up by one for each line of the app,
+ * also for a gap line of the event log.
+ */
+export interface SeqCounter {
+  /** The seq of the next line: 1 at the first call after the start of the app, and one more at each call after it. */
+  next(): number;
 }

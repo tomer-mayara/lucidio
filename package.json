@@ -28,7 +28,7 @@
     "duplication": "jscpd",
     "habits": "habit-hooks --all",
     "check": "bun run test && bun run typecheck && bun run lint && bun run boundaries && bun run unused && bun run duplication",
-    "contracts": "bun run generate contracts/lucidio-app/capture-record.tsp --emit @typespec/json-schema"
+    "contracts": "bun run generate contracts/lucidio-app/capture-record.tsp --emit @typespec/json-schema && bun run generate contracts/lucidio-app/policy-file.tsp --emit @typespec/json-schema"
   },
   "devDependencies": {
     "@cucumber/cucumber": "13.3.0",

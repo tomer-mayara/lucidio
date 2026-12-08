@@ -1,24 +1,28 @@
-import type { CaptureRecord, RecordBase, RecordSink } from "../../audit-log/capture-record.ts";
+import type { CaptureRecord, RecordBase, RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
 import type { ErrorLinks } from "../request-failure.ts";
 
-/** Gives each line its time, seq and user when its event occurs, and writes the lines. */
+/**
+ * Gives each line its time, seq and user when its event occurs, and writes
+ * the lines. The seq comes from `sequence`, the counter of the app.
+ */
 export class LineWriter {
   private static readonly unknownUser = "unknown";
 
-  private seq = 0;
   private user = LineWriter.unknownUser;
 
-  constructor(private readonly sink: RecordSink) {}
+  constructor(
+    private readonly sink: RecordSink,
+    private readonly sequence: SeqCounter,
+  ) {}
 
   /** The email of the account. An empty email gives "unknown". */
   setUser(email: string): void {
     this.user = email === "" ? LineWriter.unknownUser : email;
   }
 
-  /** The fields of a line whose event occurs now, at `time`. */
+  /** The fields of a line whose event occurs now, at `time`. The line takes the next seq of the counter now. */
   stamp(time: string): RecordBase {
-    this.seq += 1;
-    return { formatVersion: 1, time, seq: this.seq, product: "chatgpt", user: this.user };
+    return { formatVersion: 1, time, seq: this.sequence.next(), product: "chatgpt", source: "browser", user: this.user };
   }
 
   write(record: CaptureRecord): void {

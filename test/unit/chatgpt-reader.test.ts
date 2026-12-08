@@ -19,7 +19,7 @@ const firstTextFrame = handoffFrames.findIndex((frame) => frame.includes("/messa
 const recapFrame = handoffFrames.findIndex((frame) => frame.includes("reasoning_recap"));
 
 /** The fields of each line that the reader writes in these tests. */
-const base = { formatVersion: 1, product: "chatgpt", user: "unknown" } as const;
+const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "unknown" } as const;
 /** The response line of the answer in conversation-handoff.frames.json, with no time and no seq. */
 const handoffAnswer = { ...base, type: "response", threadId, text: "OK", complete: true };
 /** The thinking line of the recap in conversation-handoff.frames.json, with no time and no seq. */
@@ -165,6 +165,7 @@ test("the prompt line of a new conversation waits for the conversation ID from t
       time: sent,
       seq: 1,
       product: "chatgpt",
+      source: "browser",
       user: "unknown",
       type: "prompt",
       threadId,
@@ -186,6 +187,7 @@ test("the prompt line of a next prompt has the conversation ID of the request at
       time: sent,
       seq: 1,
       product: "chatgpt",
+      source: "browser",
       user: "unknown",
       type: "prompt",
       threadId,
@@ -212,6 +214,7 @@ test("the response line joins the patches of the answer, at the time of its firs
     time: times[firstText],
     seq: 2,
     product: "chatgpt",
+    source: "browser",
     user: "unknown",
     type: "response",
     threadId,
@@ -295,6 +298,25 @@ test("seq follows the order of the events, also for a prompt line that waits for
   );
 });
 
+test("each line takes its seq from the counter of the app, so a seq that another part of the app took is on no line of the reader", () => {
+  const harness = new ChatGptReaderHarness();
+  // Another part of the app, for example the event log, takes a seq before the prompt, and one before the first text of the answer.
+  harness.sequence.next();
+  harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+  harness.sequence.next();
+
+  harness.stream("r1", completeAnswer);
+
+  assert.deepEqual(
+    harness.sink.records.map((record) => [record.type, record.seq]),
+    [
+      ["prompt", 2],
+      ["response", 4],
+    ],
+  );
+});
+
 test("the lines never contain the resume token of the answer stream", () => {
   const harness = new ChatGptReaderHarness();
   harness.sendPrompt("r1", newChat);
@@ -370,7 +392,7 @@ test("a web search with its search in metadata gives the queries and a readable 
   assert.equal(lines.length, 11);
   for (const line of lines) assert.match(line, /^\[turn\d+[a-z_]+\d+\] (.+ — )?https?:\/\/\S+$/u);
   const answer = harness.sink.records.find((record) => record.type === "response");
-  const cited = [...(answer?.type === "response" ? answer.text : "").matchAll(/\[cite: ([^\]]+)\]/gu)].flatMap((match) => (match[1] ?? "").split(", "));
+  const cited = [...(answer?.type === "response" ? (answer.text ?? "") : "").matchAll(/\[cite: ([^\]]+)\]/gu)].flatMap((match) => (match[1] ?? "").split(", "));
   assert.ok(cited.length > 0, "The answer has no readable citation");
   for (const reference of cited) assert.ok(lines.some((line) => line.startsWith(`[${reference}]`)), `No result has the reference ${reference}`);
 });
@@ -425,6 +447,7 @@ test("a new conversation whose request ends before the conversation ID has the t
         time: sent,
         seq: 1,
         product: "chatgpt",
+        source: "browser",
         user: "unknown",
         type: "prompt",
         threadId: thread,
@@ -443,7 +466,7 @@ test("a new answer to the same prompt gives a prompt line with no message ID and
   const sent = harness.sendPrompt("r1", "conversation-retry.request.json");
 
   assert.deepEqual(harness.sink.records, [
-    { formatVersion: 1, time: sent, seq: 1, product: "chatgpt", user: "unknown", type: "prompt", threadId, model: "gpt-6-2" },
+    { formatVersion: 1, time: sent, seq: 1, product: "chatgpt", source: "browser", user: "unknown", type: "prompt", threadId, model: "gpt-6-2" },
   ]);
 });
 
@@ -606,6 +629,7 @@ test("a stopped answer after a hand-off gives the same lines: the stop request c
   assert.deepEqual(error, { ...userStopped(stopped, stoppedHandoffThread), seq: 20 });
   assert.ok(response?.type === "response", "The line after the error line is not a response line");
   const { text, ...fields } = response;
+  assert.ok(text !== undefined, "The response line has no text");
   assert.deepEqual(fields, { ...base, time: times[stoppedHandoffFirstText], seq: 19, type: "response", threadId: stoppedHandoffThread, complete: false });
   // All of the text so far: the 1,186 characters of the sample.
   assert.equal(text.length, 1186);
@@ -1041,7 +1065,7 @@ test("code tool calls after a hand-off give lines with the code as the input and
     '{"count": 54, "total_usd": "14076.00", "first_date": "2026-10-01", "last_date": "2026-10-28", "category_totals": {"meals": "3626.00", "software": "3136.00", "office": "3716.00", "travel": "3598.00"}, "test_labeled_rows": 53}\n',
   );
   const response = harness.sink.records[11];
-  assert.deepEqual(response?.type === "response" && [response.complete, response.text.endsWith("with 53 entries labeled as test rows.")], [true, true]);
+  assert.deepEqual(response?.type === "response" && [response.complete, response.text?.endsWith("with 53 entries labeled as test rows.")], [true, true]);
 });
 
 test("the tool line of a new conversation waits for the conversation ID, or gets the thread new: and the message ID when the request ends first", () => {
