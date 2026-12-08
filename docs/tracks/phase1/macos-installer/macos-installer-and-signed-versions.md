@@ -1,6 +1,6 @@
 # The Lucidio app for macOS: installer, signed versions and download page
 
-Plan · 8 December 2026 · Version 4 · On 8 December 2026, the owner decided I8, I11 and I12, and accepted the recommendations of the other decisions. I8: no Apple account for now. I11: the source stays private, and a public GitHub repository gives the downloads. I12: no macOS workflow for now, and the tests run on the owner's Mac. Version 4 has the changes from the review of PR 43. They are in rules 4, 8, 9, 11, 16, 18 and 21, the dependency rules, the facts M9, M10, A18 and G3, and the new decision I17. We built nothing.
+Plan · 8 December 2026 · Version 4 · On 8 December 2026, the owner decided I8, I11 and I12, and accepted the recommendations of the other decisions. I8: no Apple account for now. I11: the source stays private, and a public GitHub repository gives the downloads. I12: no macOS workflow for now, and the tests run on the owner's Mac. Version 4 has the changes from the review of PR 43. They are in rules 4, 8, 9, 11, 16, 18 and 21, the dependency rules, the facts M9, M10, A18 and G3, and the new decision I17, which the owner accepted on the same day. We built nothing.
 
 This plan is build item 1 of phase 1. See "Build order" and "Updates of the app" in the [product brief](../../../brief/product-brief.md#build-order), and section 5 of the [phase 1 checklist](../checklist.md#5-build-item-1-the-app-for-macos).
 
@@ -544,7 +544,7 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 
 ## Decisions for the owner
 
-On 8 December 2026, the owner decided I8, I11 and I12, and accepted each other recommendation. I9 and I14 apply when the owner has an Apple account (stage B). I17 comes from the review of PR 43, and waits for the owner. The other options stay here as a record.
+On 8 December 2026, the owner decided I8, I11 and I12, and accepted each other recommendation. I9 and I14 apply when the owner has an Apple account (stage B). I17 comes from the review of PR 43, and the owner accepted it on 8 December 2026. The other options stay here as a record.
 
 | # | Decision | Recommendation | Other options |
 |---|---|---|---|
@@ -564,7 +564,7 @@ On 8 December 2026, the owner decided I8, I11 and I12, and accepted each other r
 | I14 | Is the app notarized alone too, or only the package? | Waits for I8. Then: both. With the ticket stapled to the app, Gatekeeper can find the ticket with no network (A9). | Only the package. One submission less in each release. |
 | I15 | Which macOS is the minimum? | The minimum of Electron 45, macOS 13 (M6), until Phase 0 task 1 tells the versions of the customer's laptops. | A later version, for example macOS 15. Then the tests need fewer versions. |
 | I16 | What goes to the public repository before stage B? | Nothing. The builds of stage A stay on the owner's Mac. A version of stage A has no genuine check, and Gatekeeper blocks it after a download, so each person must go around Gatekeeper to open it. Note for each public release, also in stage B: anyone can read the app's JavaScript in `app.asar` (answer 5). | Publish the builds of stage A as pre-releases, with the steps to open them, and with an SSH signature (I10). Or make the JavaScript harder to read with the minifier of swc, which the project already has. That does not keep the code secret, and it makes the errors in the console harder to read. |
-| I17 | How does `ReleaseChecks` read `app.asar`? | `@electron/asar` 4.3.4 (MIT), from the Electron project, as a direct development package, with the wrapper class `AsarArchive`. `@electron/packager` already brings it, but `knip` and the dependency rules need it in `package.json`. It is a new package, so it waits for the owner's yes. | Our own reader of the ASAR header. No new package, but our own code for a format that Electron owns and can change. |
+| I17 | How does `ReleaseChecks` read `app.asar`? | **The owner, 8 December 2026: yes.** `@electron/asar` 4.3.4 (MIT), from the Electron project, as a direct development package, with the wrapper class `AsarArchive`. `@electron/packager` already brings it, but `knip` and the dependency rules need it in `package.json`. Work item 2 adds it. | Our own reader of the ASAR header. No new package, but our own code for a format that Electron owns and can change. |
 
 ## Risks
 
