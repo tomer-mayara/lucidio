@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { CollectorCheck } from "../fixtures/otel-collector/collector-check.ts";
 import { CollectorCheckSettings } from "../fixtures/otel-collector/collector-check-settings.ts";
 import { DockerCli } from "../fixtures/otel-collector/docker-command.ts";
+import { ProgramArguments } from "../fixtures/otel-collector/program-arguments.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 
 // The manual check with the OpenTelemetry Collector (plan of the policy file and the OTEL records,
@@ -22,24 +23,13 @@ import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 // each check passed, 1 when a check failed, and 2 after a wrong argument. The check removes its
 // container and its temporary folder, also after a failure and after Ctrl+C. CI does not run it.
 
-/** The settings, or undefined after a wrong argument. Then the reason and the usage go to stderr. */
-function settingsOrUsage(): CollectorCheckSettings | undefined {
-  try {
-    return CollectorCheckSettings.read(process.argv.slice(2));
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    console.error(`${reason}\n${CollectorCheckSettings.usage}`);
-    return undefined;
-  }
-}
-
 /** The version of the app in package.json. */
 function appVersion(): string {
   const manifest: { readonly version?: unknown } = JSON.parse(readFileSync(RepositoryFolder.path("package.json"), "utf8"));
   return String(manifest.version);
 }
 
-const settings = settingsOrUsage();
+const settings = ProgramArguments.read((args) => CollectorCheckSettings.read(args), CollectorCheckSettings.usage);
 if (settings === undefined) {
   process.exitCode = 2;
 } else {
