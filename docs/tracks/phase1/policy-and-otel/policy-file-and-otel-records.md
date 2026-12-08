@@ -1,6 +1,6 @@
 # Policy file and records to OTEL
 
-Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 4 are done. Items 5 and 6 are next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
+Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 6 are done. Items 7 and 8 are next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
 
@@ -267,7 +267,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
 13. **Development settings.** These add to rule 17 of the spike. Only an app that is not packaged reads them.
     - `LUCIDIO_POLICY_FILE=<path>` reads the policy file from that path. Then rule 3 checks only the file, not its folders. The owner of the file must be the employee's account or `root`, and no group and no other account can write to it. Tests use a file in a new temporary folder. Without the setting, an app in development uses the path and the full check of rule 3.
-    - `LUCIDIO_EVENT_LOG` now names the folder of the send buffer, not a file.
+    - `LUCIDIO_EVENT_LOG` now names the folder of the send buffer, not a file. The single-instance lock of item 6 is on the data folder, not on this folder. Thus do not give one folder of the send buffer to two apps with different data folders.
     - `LUCIDIO_POLICY_CHECK_MS=<milliseconds>` sets the time between two checks of the policy file (rule 4). The default is 60000. The scenarios use a short time, so that no step waits 60 seconds.
     - `LUCIDIO_OTEL_RETRY_MS=<milliseconds>` sets the longest wait of the sender before it tries again (rule 11). The default is 300000, which is 5 minutes. The scenarios use 500, so that a step does not wait minutes after the test receiver did not answer. Item 4 added it.
     - The test driver `LucidioAppDriver` removes `LUCIDIO_POLICY_FILE`, `LUCIDIO_POLICY_CHECK_MS` and `LUCIDIO_OTEL_RETRY_MS` from the environment of the test, as it does for `LUCIDIO_EVENT_LOG`. It sets `LUCIDIO_POLICY_FILE` to a path in the temporary folder of the scenario. No file is at that path, unless the scenario writes one. Thus a real policy file on the Mac of a developer (item 8) does not change a test.
@@ -569,8 +569,8 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 | 2 | The send buffer: `BufferedEventLog` in the place of `LocalFileEventLog`, and the fixture that reads the folder (rule 8, with no sending). Done on 8 December 2026. See "Result of items 2 and 3". | None new | Item 3 |
 | 3 | The policy file and check 2: `Policy`, `PolicyFileSource`, `ObserveModePolicy` with the `policy` field, `LUCIDIO_POLICY_FILE` (rules 1 to 4, 6 and 13). Done on 8 December 2026. See "Result of items 2 and 3". | The prompt line says what the policy would decide for the model. Then: the app keeps its policy when the new policy file is not correct. | Item 2 |
 | 4 | Records to OTEL: `OtlpLogExporter`, `OtelSender`, `ElectronLogTransport`, the test receiver (rules 10 to 12). Done on 8 December 2026. See "Result of item 4". | The app sends each line to the company's OTEL. Then: the app keeps the lines while OTEL cannot be reached. Then: without a policy file, the app keeps the lines (rule 5). | — |
-| 5 | Text off (rule 7). | The policy turns off the text of the records | Item 6 |
-| 6 | The size limit and the refused lines (rules 9 and 11). The single-instance lock (see "Risks"). | The app keeps the earlier lines when the send buffer is full | Item 5 |
+| 5 | Text off (rule 7). Done on 8 December 2026. See "Result of items 5 and 6". | The policy turns off the text of the records | Item 6 |
+| 6 | The size limit and the refused lines (rules 9 and 11). The single-instance lock (see "Risks"). Done on 8 December 2026. See "Result of items 5 and 6". | The app keeps the earlier lines when the send buffer is full | Item 5 |
 | 7 | The manual check with the OpenTelemetry Collector. The owner said yes on 7 December 2026 (P11). A script in `test/manual/` starts the app's exporter against the Collector, and the Collector writes what it got. | — | — |
 | 8 | The live check on the owner's Mac, by hand. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. | — | — |
 
@@ -639,6 +639,34 @@ Notes for the next items:
 - Item 6 adds the split after 400 and 413, the gap line `refused-by-otel`, and the size limit. It also adds a single-instance lock (see "Risks").
 - An open question for the owner: should the app tell the log tool about a crash, for example with a gap line at the next start? The app cannot count the lines that it held in memory. Thus such a line could have no `lostLines`.
 
+### Result of items 5 and 6
+
+Done on 8 December 2026. Two workers built the items at the same time, each in its own worktree. Before they started, the manager added `Policy.records`: the text setting and the size limit, with their default values. Thus the workers did not change the same lines. The manager reviewed both items, merged them, and added one fix.
+
+- **Item 5, text off.** When `records.text` is `false`, `ObserveModePolicy` removes the fields of rule 7 before the line goes to the event log. The line of the reader does not change. The scenario "The policy turns off the text of the records" runs. "What the log contains" in the log structure tells what the app removes, with an example.
+- **Item 6, the size limit.** `BufferedEventLog` keeps the lines of all line files of the folder in the limit (rule 9). `main.ts` gives it the limit of each new policy, and the same `RecordSequence` as the reader. It keeps 1024 bytes free for one gap line. It writes the `log-full` gap line just before the next line that fits, or when it closes. The scenario "The app keeps the earlier lines when the send buffer is full" runs.
+- **Item 6, the refused lines.** `OtelSender` does all of rule 11. After a partial success, it deletes the lines of the request and writes a `refused-by-otel` gap line. After 400 or 413, it cuts the lines in two halves and sends the first half first. When OTEL accepts a half, the event log writes the other lines to a new file (`<name>.new`) and renames it over the line file in one step. The limit of 10 lines and the condition about the current policy apply to a single line that OTEL still refuses.
+- **Item 6, the lock.** `main.ts` calls `app.requestSingleInstanceLock()` of Electron just after it sets the data folder. The lock is on the data folder. A second app with the same data folder writes one console error and stops with exit code 1, before it captures or sends. A lock that a crash left does not stop the next start. An Electron test starts the built app two times to check this.
+- **The fix of the manager.** A single refused line can go away only after OTEL accepted a request with the current policy. When a new policy came during a request, the answer of the old address set this condition. Now only an answer to a request of the current policy sets it. A unit test covers it.
+- **Documents.** The log structure has the size limit and the partial files in "The files", an example of each new gap line, and the answers of rule 11 in "Records in OTEL". The manager added a note to "Find lost lines": the `seq` of a `log-full` gap line can be higher than the `seq` of the next line. `docs/spec/policy-file.md` says that the app uses both `records` fields. The README tells about the lock.
+- **Checks.** `bun run check` passed on the merged change with Node 26.13.1 and Bun 1.4.4: 687 Node tests, 687 Bun tests, 97 Electron tests, and 45 acceptance scenarios with 486 steps. Typecheck, lint, boundaries (222 modules), knip and jscpd (0 clones) passed. No dependency rule changed. Each worker ran the feature three more times, and the manager ran it two more times on the merged change, with no failure. The workers made sure that the new tests fail when the lock, the limit in `main.ts`, or the partial delete is removed.
+
+Decisions of the workers, which the manager accepted:
+
+- An empty text also counts as text. Thus its line gets `textRemoved: true`. Else a response line with an empty text would have no `text` and no `textRemoved`, and the contract refuses that.
+- The limit counts the bytes of each line file of the folder, of each run, also the open file and a part of a line after a crash. Run files and `.new` files do not count. The log keeps the count in memory. It counts the folder again at the first line that does not fit, because the employee can delete a file.
+- A gap line `log-full` or `refused-by-otel` always goes to the buffer, also when it does not fit. It tells which lines went.
+- A `log-full` gap line takes its `seq` when the app writes it. Thus its `seq` can be higher than the `seq` of the line after it. The log structure says this.
+- The `refused-by-otel` gap line takes `user` from the last line of the refused request. It takes `product` and `source` as fixed values, because format version 1 has only `chatgpt` and `browser`. A new product or source must change this.
+- A crash after OTEL accepted a half, but before the rename, can send that half again at the next start. This is the same as the quit during a request (rule 10).
+- The test receiver of the scenario of item 5 does not answer until the step has read the send buffer. Else the send buffer can be empty before the check, and the check proves nothing.
+
+Notes for the next items:
+
+- The lock does not cover two apps with different data folders and one `LUCIDIO_EVENT_LOG` folder (rule 13). Only a developer can do this.
+- A second app does not bring the window of the first app to the front. A handler of the event `second-instance` can do this later.
+- The open question about a crash gap line (see "Result of item 4") stays open.
+
 ## Decisions for the owner
 
 The owner accepted each recommendation on 7 December 2026. The other options stay here as a record.
@@ -671,7 +699,7 @@ The owner accepted each recommendation on 7 December 2026. The other options sta
 | A laptop with no policy file sends nothing, and the admin sees no records from it. Phase 1 has no admin screen. | MDM shows which laptops have the file. The `service.instance.id` of each laptop shows in the log tool when it sends. |
 | The send buffer uses up to 1 GiB of the laptop's disk. | The default is 100 MiB. |
 | A macOS access control list (ACL) can let an account write to an item that has the owner `root` and the mode `755` or `644`. `PolicyFileSource` checks only the owner and the mode bits. | Only `root` can add an ACL to these items. Thus a rogue agent cannot add one without `sudo` (M2). Item 8 looks at the ACLs on the owner's Mac (`ls -le`). Build item 1 decides if the installer or the app must check them. |
-| Two instances of the app use the same data folder. The sender of one instance takes the line files of the other instance as the files of an earlier run. It can send the open file of the other instance, and delete it while the other instance writes to it. Then lines go. The app has no single-instance lock. | macOS opens one instance of an app from the Finder or the Dock, but not when the program starts directly. Item 6 adds a single-instance lock, because it changes `main.ts` and the send buffer. |
+| Two instances of the app use the same data folder. The sender of one instance takes the line files of the other instance as the files of an earlier run. It can send the open file of the other instance, and delete it while the other instance writes to it. Then lines go. | macOS opens one instance of an app from the Finder or the Dock, but not when the program starts directly. Item 6 added the single-instance lock of Electron on the data folder. A second app with the same data folder stops before it captures or sends. Only the development setting `LUCIDIO_EVENT_LOG` can give one send buffer to two apps with different data folders (rule 13). |
 | `/Applications` is writable by the group `admin` (M1). Thus an admin employee can replace the app without `sudo`. | Not in this plan: build item 1 must look at it (signed versions, and how MDM installs the app). |
 
 ## Sources

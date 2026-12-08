@@ -16,7 +16,7 @@ We compared this list with the code and the plans on 7 December 2026. Sections 1
 | 3. Phase 0 tasks for phase 1 | 0 of 11 done. Task 11 is partly done |
 | 4. Open decisions for phases 1 to 1.5 | 6 of 9 closed. 9 and 16 are partly closed |
 | 5. Build item 1: the macOS installer and signed versions | Not started. The app runs in development only |
-| 6. Build item 3: the policy file, the checks and the records | Partly. The local log gives the person, the model and the tool calls that the page receives. The owner accepted the plan for the parts that need no workspace. Items 1 to 4 of 8 are done |
+| 6. Build item 3: the policy file, the checks and the records | Partly. The local log gives the person, the model and the tool calls that the page receives. The owner accepted the plan for the parts that need no workspace. Items 1 to 6 of 8 are done |
 | 7. The phase 1 tests | 0 of 10 passed |
 | 8. The first pilot | Not started |
 | 9. Phase 1.25: the detections | Partly. The desk research of the DLP library spike is done. Its test on the laptop is for later |
@@ -95,18 +95,18 @@ Source: [Build order](../../brief/product-brief.md#build-order), [How each check
 
 In observe mode, the checks read the traffic and do not hold it. The decision is always "permit". The record says what the policy would decide.
 
-Plan for the parts that need no workspace: [Policy file and records to OTEL](policy-and-otel/policy-file-and-otel-records.md). It also puts check 2 in that part. The owner accepted its decisions P1 to P11 on 7 December 2026. Items 1 to 4 are done: the contracts, the documents, `source`, the folder of the send buffer, the policy file, check 2 and the records to OTEL. Items 5 and 6, the text setting and the size limit, are next.
+Plan for the parts that need no workspace: [Policy file and records to OTEL](policy-and-otel/policy-file-and-otel-records.md). It also puts check 2 in that part. The owner accepted its decisions P1 to P11 on 7 December 2026. Items 1 to 6 are done: the contracts, the documents, `source`, the folder of the send buffer, the policy file, check 2, the records to OTEL, the text setting, the size limit and the refused lines. Item 7, the manual check with the OpenTelemetry Collector, and item 8, the live check on the owner's Mac, are next.
 
 The policy file (open decision 18). This part needs no workspace:
 
-- [ ] The app reads the policy file of the laptop's group from a system folder that only an admin can change. The file gives the rules of the group and the company's workspaces. It also gives the address and the key of the company's OTEL, and if the records have the text. From phase 1.25, it also gives the limits of the detections. Partly: the app reads the file with the owner check, and uses its model rules and its OTEL address and headers (items 3 and 4 of the plan). Not done: the workspaces (Phase 0 task 11), and the use of the text and size settings (items 5 and 6).
+- [ ] The app reads the policy file of the laptop's group from a system folder that only an admin can change. The file gives the rules of the group and the company's workspaces. It also gives the address and the key of the company's OTEL, and if the records have the text. From phase 1.25, it also gives the limits of the detections. Partly: the app reads the file with the owner check, and uses its model rules, its OTEL address and headers, its text setting and its size limit (items 3 to 6 of the plan). Not done: the workspaces (Phase 0 task 11).
 
 The records. This part needs no workspace:
 
 - [x] Each record has the field `source`, with the value `browser`. Closed on 7 December 2026 (item 1 of the plan).
 - [ ] The line of each event has a `policy` field: the decision (`permit` or `would-block`) and the rule. Partly: each prompt line has it (item 3 of the plan). Tool-call and approval lines get it with checks 3 and 4.
-- [ ] The app sends the records to the company's OTEL over OTLP/HTTP. Each line is one log record, with the line as its body, and the line type, the person and the AI product as attributes. The local log file is the send buffer. The app tries again when the laptop is offline, and deletes a line when OTEL accepts it. The file has a size limit. Partly: the event log is a folder of small files, the send buffer. The app sends each file to the OTEL of the policy, and tries again when OTEL cannot be reached. It deletes the lines that OTEL accepted (items 2 and 4 of the plan). Not done: the size limit and the refused lines (item 6), and a check with a real log tool (item 7 and Phase 0 task 1).
-- [ ] By default, a record has the facts and the text. The policy can turn off the text. Until phase 1.25, the text goes as it is, also a secret in a prompt.
+- [ ] The app sends the records to the company's OTEL over OTLP/HTTP. Each line is one log record, with the line as its body, and the line type, the person and the AI product as attributes. The local log file is the send buffer. The app tries again when the laptop is offline, and deletes a line when OTEL accepts it. The file has a size limit. Partly: the event log is a folder of small files, the send buffer. The app sends each file to the OTEL of the policy, and tries again when OTEL cannot be reached. It deletes the lines that OTEL accepted. It keeps the folder in its size limit, and writes a gap line for the lines that it did not keep or that OTEL refused (items 2, 4 and 6 of the plan). Not done: a check with a real log tool (item 7 and Phase 0 task 1).
+- [x] By default, a record has the facts and the text. The policy can turn off the text. Until phase 1.25, the text goes as it is, also a secret in a prompt. Closed on 8 December 2026 (item 5 of the plan).
 
 Check 1, the person:
 

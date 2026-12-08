@@ -392,6 +392,8 @@ The records of one run have the same `service.instance.id`. In the lines of one 
 - The `refused-by-otel` gap line is in the run that got the answer of your log tool. When the refused lines are from an earlier run, the hole is in the earlier run, and its gap line is in a later run.
 - Your log tool can get a line two times, with the same `service.instance.id` and `seq`. When the app quits during a request, it stops the request, and sends the same line file again at the next start. Your log tool can have the lines already.
 
+The `log-full` gap line comes just before the next line that the app kept, but its `seq` can be higher than the `seq` of that line. Thus compare the holes with the `lostLines` of the gap lines, not with the place of each gap line.
+
 After a crash of the app, the last part of its run can also have holes that no gap line explains. The app loses the lines that it did not write before the crash. If the crash occurred while the app wrote a line, the line file ends with a part of that line. The app does not send the part. It deletes the part with the line file.
 
 ## What the log contains
