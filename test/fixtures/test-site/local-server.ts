@@ -1,11 +1,11 @@
 import { once } from "node:events";
 import type { Server } from "node:http";
 
-/** Starts and stops an HTTP server of the test site. Each server listens on 127.0.0.1, on a free port. */
+/** Starts and stops an HTTP server of the test site. Each server listens on 127.0.0.1, by default on a free port. */
 export class LocalServer {
-  /** Starts the server. Resolves with its address, for example `http://127.0.0.1:53211/`. */
-  static async listen(server: Server): Promise<URL> {
-    server.listen(0, "127.0.0.1");
+  /** Starts the server on the port, or on a free port when the port is 0. Resolves with its address, for example `http://127.0.0.1:53211/`. */
+  static async listen(server: Server, port = 0): Promise<URL> {
+    server.listen(port, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
     if (address === null || typeof address === "string") {

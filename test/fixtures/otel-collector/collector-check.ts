@@ -75,8 +75,6 @@ export class CollectorCheck {
   private static readonly quietMs = 2000;
   /** The time between two looks at the send buffer, in ms. */
   private static readonly lookIntervalMs = 50;
-  /** The time limit of one try of the first answer of the Collector, in ms. */
-  private static readonly tryLimitMs = 2000;
   /** The run starts this time before the check, so that each line has a time in the past. */
   private static readonly runAgeMs = 10 * 60_000;
   private static readonly mebibyte = 1024 * 1024;
@@ -148,7 +146,7 @@ export class CollectorCheck {
   /** Starts the Collector, and waits until it answers. */
   private async startCollector(folder: string): Promise<CollectorContainer> {
     const { docker, timeoutMs, signal } = this.options;
-    const started = CollectorContainer.start({ docker, folder: join(folder, "container"), key: this.key, timeoutMs, signal, answers: (address) => CollectorCheck.answers(address) });
+    const started = CollectorContainer.start({ docker, folder: join(folder, "container"), key: this.key, timeoutMs, signal });
     await this.report.step("start", async () => `the Collector of the image ${CollectorContainer.image} answers at ${(await started).logsEndpoint}.`);
     this.container = await started;
     return this.container;
@@ -356,17 +354,6 @@ export class CollectorCheck {
 
   private hasKey(text: string): boolean {
     return text.includes(this.key) || text.includes(this.wrongKey);
-  }
-
-  /** True when a server answers at the address, with any status. The Collector needs a key in each request, so it answers 401. */
-  private static async answers(address: string): Promise<boolean> {
-    try {
-      const response = await fetch(address, { signal: AbortSignal.timeout(CollectorCheck.tryLimitMs) });
-      await response.arrayBuffer();
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   private static fields(line: string): LineFields {

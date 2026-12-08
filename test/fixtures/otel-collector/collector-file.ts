@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { OtlpLogsJson, type OtlpRecord } from "../otlp-logs-json.ts";
 
 /** What the file of the Collector has. */
@@ -20,13 +21,14 @@ export interface CollectorOutput {
  * reading of OTLP.
  */
 export class CollectorFile {
-  static read(text: string): CollectorOutput {
+  /** Reads the exports of the text. `firstExport` is the number of the first export in the file, for the problems. */
+  static read(text: string, firstExport = 1): CollectorOutput {
     const exports = text.split("\n").filter((line) => line.trim() !== "");
     const records: OtlpRecord[] = [];
     const problems: string[] = [];
     const fields = new Set<string>();
     exports.forEach((line, index) => {
-      const number = index + 1;
+      const number = firstExport + index;
       let json: unknown;
       try {
         json = JSON.parse(line);
@@ -54,5 +56,40 @@ export class CollectorFile {
   private static items(value: unknown, name: string): unknown[] {
     const list: unknown = typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
     return Array.isArray(list) ? list : [];
+  }
+}
+
+/**
+ * Reads the exports that the Collector wrote since the last read, from new
+ * copies of its file (plan of the policy file and the OTEL records, item 8).
+ * The file only grows while the Collector runs. The Collector can be in the
+ * middle of a line, so the tail reads only complete lines. A Collector that
+ * starts again begins a new file: then the tail reads the new file from its
+ * start.
+ */
+export class CollectorFileTail {
+  private static readonly lineEnd = 0x0a;
+
+  /** The bytes of the file that the tail read. */
+  private offset = 0;
+  /** The exports that the tail read. */
+  private exports = 0;
+
+  /** The complete exports of the copy at `path` that the tail did not read yet. */
+  readNew(path: string): CollectorOutput {
+    const bytes = readFileSync(path);
+    // A file that is shorter than the part that the tail read is a new file.
+    if (bytes.length < this.offset) this.restart();
+    const end = Math.max(this.offset, bytes.lastIndexOf(CollectorFileTail.lineEnd) + 1);
+    const output = CollectorFile.read(bytes.subarray(this.offset, end).toString("utf8"), this.exports + 1);
+    this.offset = end;
+    this.exports += output.exports;
+    return output;
+  }
+
+  /** The Collector started again, with a new file: the next read starts at the start of the file. */
+  restart(): void {
+    this.offset = 0;
+    this.exports = 0;
   }
 }
