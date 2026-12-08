@@ -16,6 +16,15 @@ import { TestSite } from "../fixtures/test-site/test-site.ts";
 const secondAppError = "Lucidio did not start. Another Lucidio app uses the same data folder.";
 /** The longest wait for an app to open its capture, in ms. */
 const startTimeout = 30_000;
+/**
+ * The removal of a data folder tries again after `ENOTEMPTY`, at most this
+ * number of times. A kill stops the main process of the app, but the child
+ * processes of Chromium can write to the data folder for a short time after
+ * it. Then the folder has a new file while `rmSync` removes it.
+ */
+const removeTries = 10;
+/** The wait before the first try again, in ms. Node adds this wait to each next wait. */
+const removeDelay = 100;
 
 /**
  * Starts the test site. Gives a function that makes a new data folder, and a
@@ -31,7 +40,7 @@ async function openBench(t: TestContext) {
       await Promise.all(apps.map((app) => app.kill()));
       await site.close();
     } finally {
-      for (const folder of folders) rmSync(folder, { recursive: true, force: true });
+      for (const folder of folders) rmSync(folder, { recursive: true, force: true, maxRetries: removeTries, retryDelay: removeDelay });
     }
   });
   return {
