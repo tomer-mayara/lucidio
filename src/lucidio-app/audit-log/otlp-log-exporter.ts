@@ -116,7 +116,7 @@ export class OtlpLogExporter {
         signal,
       });
     } catch {
-      // No connection, the time limit, the quit, or a redirect that the transport did not follow.
+      // No connection, the time limit, the quit, a redirect that the transport did not follow, or a 200 with a body of more than 64 KiB, which is not an answer of OTLP.
       return OtlpLogExporter.tryAgain;
     }
     return this.read(answer, batch.lines.length);

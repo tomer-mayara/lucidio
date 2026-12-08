@@ -636,6 +636,22 @@ test("when a line does not fit, the log counts the bytes of the folder again: a 
   assert.deepEqual(seqsByFile(folder), [[lineFileName(2), [4]]]);
 });
 
+test("while it counts lost lines, the log counts the bytes of the folder again at most each 5 seconds: a line file that went in another way then gives its space again", (t) => {
+  const { folder, log, sequence, clock } = openLimitedLog(t, 8 * kibibyte);
+  writePrompts(log, sequence, 4, 2 * kibibyte);
+  log.closeOpenFile();
+  rmSync(join(folder, firstFileName));
+
+  clock.now = new Date("2026-12-07T09:40:04.999Z");
+  writePrompts(log, sequence, 1, 2 * kibibyte);
+  assert.deepEqual(seqsByFile(folder), []);
+  clock.now = new Date("2026-12-07T09:40:05.000Z");
+  writePrompts(log, sequence, 1, 2 * kibibyte);
+
+  assert.deepEqual(seqsByFile(folder), [[lineFileName(2), [7, 6]]]);
+  assert.deepEqual(linesInFolder(folder)[0], logFullGap(7, 2, "alex@example.com", "2026-12-07T09:40:05.000Z"));
+});
+
 test("the first lines that remove deletes give their space to the next lines", (t) => {
   const { folder, log, sequence } = openLimitedLog(t, 8 * kibibyte);
   writePrompts(log, sequence, 3, 2 * kibibyte);
@@ -669,16 +685,16 @@ test("writeRefusedGap writes a gap line refused-by-otel with the count, the next
   assert.equal(ContractSchema.load("CaptureRecord.json").errors(gap), undefined);
 });
 
-test("writeRefusedGap: with a last line that is not a line of the log, the gap line has the user unknown", (t) => {
+test("writeRefusedGap: with a last line that is not a line of the log, or that has an empty user, the gap line has the user unknown", (t) => {
   const { folder, log, sequence } = openLimitedLog(t, 100 * kibibyte);
 
-  for (const lastLine of ["{not JSON", "[]", '{"user":7}']) log.writeRefusedGap(1, lastLine);
+  for (const lastLine of ["{not JSON", "[]", '{"user":7}', '{"user":""}']) log.writeRefusedGap(1, lastLine);
 
   assert.deepEqual(
     linesInFolder(folder).map((line) => (line as { user?: unknown }).user),
-    ["unknown", "unknown", "unknown"],
+    ["unknown", "unknown", "unknown", "unknown"],
   );
-  assert.equal(sequence.next(), 4);
+  assert.equal(sequence.next(), 5);
 });
 
 test("a gap line refused-by-otel goes to the buffer also when it is full, just after the gap line log-full", (t) => {

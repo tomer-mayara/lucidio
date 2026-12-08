@@ -464,6 +464,40 @@ test("a request that OTEL accepts starts the count of the lines that went away a
   assert.deepEqual(errors, []);
 });
 
+test("a 200 that refuses each record of the request is not an accepted request: a single line that OTEL then refuses stays, and the sender stops", async () => {
+  const { buffer, transport, clock, errors, sender } = setUp();
+  buffer.addClosedFile(seqLines(1, 2));
+  transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":2}}'));
+  sender.use(destination);
+  sender.start();
+  await FakeClock.settle();
+  transport.refuseLines(seqLines(3));
+
+  await sendFile(buffer, seqLines(3));
+  await clock.advance(3_600_000);
+
+  assert.deepEqual(sentLines(transport), [seqLines(1, 2), seqLines(3)]);
+  assert.deepEqual(buffer.refusedGaps, [{ lostLines: 2, lastLine: '{"seq":2}' }]);
+  assert.deepEqual(buffer.closedLines, [seqLines(3)]);
+  assert.equal(errors.length, 1);
+});
+
+test("a 200 that refuses each record of the request does not start the count of the lines that went away again", async () => {
+  const { buffer, transport, errors } = await setUpAccepted();
+  const refused = seqLines(...range(1, 10));
+  transport.refuseLines(refused);
+  await sendFile(buffer, refused);
+  transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":1}}'));
+  await sendFile(buffer, seqLines(11));
+  transport.refuseLines(seqLines(12));
+
+  await sendFile(buffer, seqLines(12));
+
+  assert.equal(buffer.refusedGaps.length, 11);
+  assert.deepEqual(buffer.closedLines, [seqLines(12)]);
+  assert.equal(errors.length, 1);
+});
+
 test("no gap line for refused gap lines refused-by-otel: they go away with one console error each time, so that they start no loop", async () => {
   const { buffer, transport, errors } = await setUpAccepted();
   transport.refuseLines([refusedGapLine(5)]);

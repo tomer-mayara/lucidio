@@ -31,13 +31,13 @@ function requestTo(receiver: OtelReceiver, signal = new AbortController().signal
   };
 }
 
-test("sends the request with its headers and its body, and gives the status, the Retry-After and the body of the answer", async (t) => {
+test("sends the request with its headers and its body, and gives the status, the Retry-After and the body of a 200", async (t) => {
   const receiver = await startReceiver(t);
-  receiver.answerNext(OtelReceiver.json(429, '{"partialSuccess":{}}', { "Retry-After": "7" }));
+  receiver.answerNext(OtelReceiver.json(200, '{"partialSuccess":{}}', { "Retry-After": "7" }));
 
   const answer = await ElectronLogTransport.create().send(requestTo(receiver));
 
-  assert.deepEqual(answer, { status: 429, retryAfter: "7", body: '{"partialSuccess":{}}' });
+  assert.deepEqual(answer, { status: 200, retryAfter: "7", body: '{"partialSuccess":{}}' });
   const [request] = receiver.requests;
   assert.equal(receiver.requests.length, 1);
   assert.deepEqual(request?.problems, []);
@@ -51,6 +51,15 @@ test("gives an answer with no Retry-After, and an empty body", async (t) => {
   receiver.answerNext({ status: 200 });
 
   assert.deepEqual(await ElectronLogTransport.create().send(requestTo(receiver)), { status: 200, retryAfter: undefined, body: "" });
+});
+
+test("does not read the body of an answer that is not 200, and rejects a 200 with a body of more than 64 KiB", async (t) => {
+  const receiver = await startReceiver(t);
+  receiver.answerNext(OtelReceiver.json(429, '{"partialSuccess":{}}', { "Retry-After": "7" }), OtelReceiver.json(200, `${" ".repeat(64 * 1024)}{}`));
+  const transport = ElectronLogTransport.create();
+
+  assert.deepEqual(await transport.send(requestTo(receiver)), { status: 429, retryAfter: "7", body: "" });
+  await assert.rejects(transport.send(requestTo(receiver)), /65536 bytes/);
 });
 
 test("sends no cookie: not a cookie of the default session, not a cookie of its own session, and not a cookie that an answer sets", async (t) => {

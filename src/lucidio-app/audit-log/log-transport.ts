@@ -20,7 +20,11 @@ export interface LogAnswer {
   readonly status: number;
   /** The value of the `Retry-After` header, or undefined when the answer has none. */
   readonly retryAfter: string | undefined;
-  /** The whole body, as text. It comes from the server: it never goes to a line or to a console message (rule 12). */
+  /**
+   * The body of a 200, as text, of at most 64 KiB. Empty for another status,
+   * because the exporter does not read it. It comes from the server: it
+   * never goes to a line or to a console message (rule 12).
+   */
   readonly body: string;
 }
 
@@ -34,10 +38,12 @@ export interface LogAnswer {
  */
 export interface LogTransport {
   /**
-   * Sends the request, and reads the whole answer. Resolves when the server
-   * answers, also with an error status. Rejects when no answer comes: no
-   * connection, a redirect that the transport did not follow, or the signal
-   * stopped the request.
+   * Sends the request, and reads the answer: the body of a 200, and no body
+   * for another status. Resolves when the server answers, also with an
+   * error status. Rejects when no answer comes: no connection, a redirect
+   * that the transport did not follow, or the signal stopped the request.
+   * Also rejects for a 200 with a body of more than 64 KiB, because that
+   * is not an OTLP answer (rule 11).
    */
   send(request: LogRequest): Promise<LogAnswer>;
   /** False when the transport knows that the laptop is offline. */
@@ -46,8 +52,41 @@ export interface LogTransport {
 
 /** Reads the answer of `fetch` for the exporter. The transport of the app and the transport of the tests read it in the same way. */
 export class FetchAnswer {
-  /** The status, the `Retry-After` header and the whole body of `response`. */
+  /** The most bytes of the body of a 200 that the transport reads. An OTLP answer is much smaller (rule 11). */
+  private static readonly mostBodyBytes = 64 * 1024;
+
+  /**
+   * The status, the `Retry-After` header and the body of `response`. Cancels
+   * the body of a status that is not 200, because the exporter does not read
+   * it. Rejects for a 200 with a body of more than 64 KiB, and cancels it: a
+   * server cannot make the app keep a large body in memory.
+   */
   static async read(response: Response): Promise<LogAnswer> {
-    return { status: response.status, retryAfter: response.headers.get("retry-after") ?? undefined, body: await response.text() };
+    const retryAfter = response.headers.get("retry-after") ?? undefined;
+    if (response.status !== 200) {
+      // A failed cancel changes nothing for the exporter, so the read ignores it.
+      response.body?.cancel().catch(() => undefined);
+      return { status: response.status, retryAfter, body: "" };
+    }
+    return { status: 200, retryAfter, body: await FetchAnswer.text(response.body) };
+  }
+
+  /** The text of `body`, which must have at most 64 KiB. */
+  private static async text(body: ReadableStream<Uint8Array> | null): Promise<string> {
+    if (body === null) return "";
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let text = "";
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) return text + decoder.decode();
+      bytes += part.value.byteLength;
+      if (bytes > FetchAnswer.mostBodyBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`The body of the answer has more than ${FetchAnswer.mostBodyBytes} bytes.`);
+      }
+      text += decoder.decode(part.value, { stream: true });
+    }
   }
 }

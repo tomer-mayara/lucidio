@@ -124,6 +124,8 @@ export class BufferedEventLog extends EventLog {
   static readonly defaultLimit = 100 * 1024 * 1024;
   /** The space of one gap line, in bytes, that the log keeps free in the limit. A gap line with a user of up to about 700 characters fits in it. */
   static readonly gapLineSpace = 1024;
+  /** While the log counts lost lines, it counts the bytes of the folder again at most each 5 seconds, in ms (rule 9). */
+  private static readonly countAgainMs = 5000;
   /** The message of a gap line `log-full`: a fixed text. */
   private static readonly logFullMessage = "The send buffer on the laptop was full. The app did not keep the next lines.";
   /** The message of a gap line `refused-by-otel`: a fixed text, with no value from OTEL. */
@@ -155,6 +157,8 @@ export class BufferedEventLog extends EventLog {
   private limit = BufferedEventLog.defaultLimit;
   /** The lines that did not fit since the last gap line `log-full`, or undefined when no line was lost. */
   private lost: LostLines | undefined;
+  /** The time of the last count of the bytes of the folder after a line that did not fit, in ms since 1970, or undefined before it. */
+  private lastCount: number | undefined;
 
   private constructor(
     private readonly folder: string,
@@ -308,16 +312,27 @@ export class BufferedEventLog extends EventLog {
   /**
    * True when the line fits in the limit: after the gap line `log-full` that
    * must come first, and after the line, the space of one gap line stays
-   * free. For the first line that does not fit, the log counts the bytes of
-   * the folder again first, because a file can go in another way, for
-   * example when the employee deletes it.
+   * free. When the line does not fit, the log counts the bytes of the folder
+   * again first, because a file can go in another way, for example when the
+   * employee deletes it. It counts at once for the first line that does not
+   * fit, and then at most each 5 seconds while it counts lost lines. Thus a
+   * full buffer does not read the folder for each line. A line that cannot
+   * fit in an empty buffer is not a reason to count again.
    */
   private fits(line: Buffer): boolean {
     const needed = this.lostLinesBytes() + line.length + BufferedEventLog.gapLineSpace;
     if (this.bytes + needed <= this.limit) return true;
-    if (this.lost !== undefined) return false;
+    if (needed > this.limit || !this.canCountAgain()) return false;
     this.bytes = BufferedEventLog.lineBytes(this.folder);
+    this.lastCount = this.now().getTime();
     return this.bytes + needed <= this.limit;
+  }
+
+  /** True for the first line that does not fit, and while the log counts lost lines, when the last count of the folder is 5 seconds old or more, or is in the future of the clock. */
+  private canCountAgain(): boolean {
+    if (this.lost === undefined || this.lastCount === undefined) return true;
+    const elapsed = this.now().getTime() - this.lastCount;
+    return elapsed < 0 || elapsed >= BufferedEventLog.countAgainMs;
   }
 
   /** The most bytes of the gap line `log-full` that must come before the next line: with a seq of the most digits. 0 when no line was lost. */
@@ -369,7 +384,9 @@ export class BufferedEventLog extends EventLog {
   /**
    * The product, the user and the source of a line of the buffer, for a gap
    * line that counts it. Format version 1 has one product and one source.
-   * The user is "unknown" when the line has no user.
+   * The user is "unknown" when the line has no user of its own that is a
+   * string with 1 or more characters, because the contract of a gap line
+   * needs a user that is not empty.
    */
   private static originOf(line: string): LineOrigin {
     let value: unknown;
@@ -378,8 +395,8 @@ export class BufferedEventLog extends EventLog {
     } catch {
       value = undefined;
     }
-    const user = typeof value === "object" && value !== null && "user" in value && typeof value.user === "string" ? value.user : "unknown";
-    return { product: "chatgpt", source: "browser", user };
+    const user = typeof value === "object" && value !== null && Object.hasOwn(value, "user") ? (value as { user: unknown }).user : undefined;
+    return { product: "chatgpt", source: "browser", user: typeof user === "string" && user !== "" ? user : "unknown" };
   }
 
   /** Writes the line at the end of the open file, or of a new file when the line does not fit in the open file. Closes the file when it is full. */

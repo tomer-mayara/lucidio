@@ -1,5 +1,11 @@
 import { LiveRecord, type RecordFacts } from "./live-record.ts";
 
+/** The holes in seq of a run: the ranges of seqs from 1 to the highest seq that no record has, and the number of these seqs. */
+interface Holes {
+  readonly ranges: readonly (readonly [first: number, last: number])[];
+  readonly count: number;
+}
+
 /** Counts by name, in the order of the first count of each name. */
 class Tally {
   private readonly counts = new Map<string, number>();
@@ -57,10 +63,9 @@ class RunRecords {
     if (facts.seq !== undefined) this.seqs.set(facts.seq, (this.seqs.get(facts.seq) ?? 0) + 1);
   }
 
-  /** Each seq from 1 to the highest seq that no record has. */
-  holes(): number[] {
-    const highest = Math.max(0, ...this.seqs.keys());
-    return Array.from({ length: highest }, (_, index) => index + 1).filter((seq) => !this.seqs.has(seq));
+  /** The holes in seq from 1 to the highest seq. */
+  holes(): Holes {
+    return RunRecords.holesOf(this.sortedSeqs());
   }
 
   /** The lines of the run in the summary. `laterRuns` is the number of holes that a gap line of a later run explains. */
@@ -90,27 +95,43 @@ class RunRecords {
 
   /** The result of find lost lines of the log structure for the run. */
   private findLostLines(laterRuns: number): string {
-    if (this.seqs.size === 0) return "no record of the run has a seq.";
-    const holes = this.holes();
-    const ownRun = Math.min(holes.length, this.lostLines);
+    const seqs = this.sortedSeqs();
+    const highest = seqs.at(-1);
+    if (highest === undefined) return "no record of the run has a seq.";
+    const holes = RunRecords.holesOf(seqs);
+    const ownRun = Math.min(holes.count, this.lostLines);
     const twice = [...this.seqs.entries()].filter(([, count]) => count > 1).map(([seq]) => seq);
-    const range = `seq 1 to ${Math.max(...this.seqs.keys())}`;
-    const holeText = holes.length === 0 ? `${range}, no hole.` : `${range}, ${holes.length === 1 ? "1 hole" : `${holes.length} holes`}: ${RunRecords.ranges(holes)}.`;
+    const range = `seq 1 to ${highest}`;
+    const rangeTexts = holes.ranges.map(([first, last]) => (first === last ? String(first) : `${first} to ${last}`));
+    const holeText = holes.count === 0 ? `${range}, no hole.` : `${range}, ${holes.count === 1 ? "1 hole" : `${holes.count} holes`}: ${RunRecords.list(rangeTexts)}.`;
     const explained = [ownRun > 0 ? `of this run explain ${ownRun}` : undefined, laterRuns > 0 ? `of a later run ${ownRun > 0 ? "" : "explain "}${laterRuns}` : undefined].filter((part) => part !== undefined);
     const explainedText = explained.length === 0 ? "" : ` The lostLines of the gap lines ${explained.join(", and ")}.`;
     const twiceText = twice.length === 0 ? "0" : `${twice.length} (seq ${RunRecords.list(twice.map(String))})`;
-    return `${holeText}${explainedText} Holes with no gap line: ${holes.length - ownRun - laterRuns}. Lines that came two times or more: ${twiceText}.`;
+    return `${holeText}${explainedText} Holes with no gap line: ${holes.count - ownRun - laterRuns}. Lines that came two times or more: ${twiceText}.`;
   }
 
-  /** The seqs as ranges, for example `4 to 6, 11 to 12, 15`. */
-  private static ranges(seqs: readonly number[]): string {
+  /** The seqs of the records, each one time, from the lowest. */
+  private sortedSeqs(): number[] {
+    return [...this.seqs.keys()].sort((first, second) => first - second);
+  }
+
+  /**
+   * The holes from 1 to the last of `sortedSeqs`, from the steps between
+   * the sorted seqs. Thus a very large seq gives one range, and not a list
+   * of each seq that is not there. Each seq is 1 or more (`LiveRecord`).
+   */
+  private static holesOf(sortedSeqs: readonly number[]): Holes {
     const ranges: [number, number][] = [];
-    for (const seq of seqs) {
-      const last = ranges.at(-1);
-      if (last !== undefined && last[1] === seq - 1) last[1] = seq;
-      else ranges.push([seq, seq]);
+    let count = 0;
+    let previous = 0;
+    for (const seq of sortedSeqs) {
+      if (seq > previous + 1) {
+        ranges.push([previous + 1, seq - 1]);
+        count += seq - 1 - previous;
+      }
+      previous = seq;
     }
-    return RunRecords.list(ranges.map(([first, end]) => (first === end ? String(first) : `${first} to ${end}`)));
+    return { ranges, count };
   }
 
   /** At most 10 items, and then the number of the other items. */
@@ -174,7 +195,7 @@ export class LiveSummary {
    * holes of the run itself.
    */
   private static explainedByLaterRuns(runs: readonly RunRecords[]): number[] {
-    const holes = runs.map((run) => run.holes().length);
+    const holes = runs.map((run) => run.holes().count);
     const open = runs.map((run, index) => Math.max(0, holes[index] - run.lostLines));
     const later = runs.map(() => 0);
     runs.forEach((run, index) => {
