@@ -1,6 +1,6 @@
 # Browser capture spike for the Lucidio app
 
-Plan · 6 December 2026 · Version 18 · Items 0 to 11 done, items 5b and 6b included, with the fixes of the reviews of items 8 and 5b, and of the retro review of item 7. The live run (item 11) did not do step 5. Item 12 is done, with no live recording.
+Plan · 8 December 2026 · Version 19 · Items 0 to 11 done, items 5b and 6b included, with the fixes of the reviews of items 8 and 5b, and of the retro review of item 7. The live run (item 11) did not do step 5. Item 12 is done, with no live recording. Version 19 adds the finding about the late answer of `gpt-6-pro`: the reader is correct.
 
 ## Goal
 
@@ -702,6 +702,44 @@ On 6 December 2026, as the owner asked, Claude did the steps on the owner's Mac,
 - **The workspace (step 5): not done.** The account has only one workspace, "Personal account". Thus the run cannot show how the requests of a company workspace differ. The item 5b sample showed a `chatgpt-account-id` header on the page's requests to `/backend-api/`. Do step 5 with an account that has a company workspace, to find out if this header, or another, tells the workspace.
 - **How the run was done:** a click through the accessibility interface did not open the file dialog. Chromium opens it only after a real click. For the files, and for the steps while the window was on another desktop, Claude used full-screen control, with the owner's approval.
 
+### The late answer of 6 Pro: the finding of 8 December 2026
+
+**The question.** The live check of item 8 of the plan "Policy file and records to OTEL" ([pull request 40](https://github.com/tomer-mayara/lucidio/pull/40)) sent a prompt with `gpt-6-pro`. The thinking line and the response line came about 38 seconds after the prompt line. A screenshot of the page still showed "Thinking". Does the reader write the response line too early, and does the real answer then get no line?
+
+**The answer.** No. The reader writes the lines at the correct time, with the full answer. The model takes more than 30 seconds before its first visible text. The screenshot showed an old picture of the window.
+
+**How Claude checked it.** On 8 December 2026, Claude started the app with `LUCIDIO_TRAFFIC_RECORD` and `LUCIDIO_PRODUCT_URL=https://chatgpt.com/?model=gpt-6-pro&q=Hello`. The page put "Hello" in the prompt box, and Claude clicked Send. Claude did this two times, each time in a new chat. A script in the scratch folder gave each recording to `ChatGptReader`, in the order of the events, and kept the lines. Claude deleted the recordings after the check.
+
+**What the page sends and gets for 6 Pro.** The two runs had the same order of events. The times are from the prompt.
+
+1. `POST /backend-api/f/conversation` with the model `gpt-6-pro`. Its stream has the delta encoding, `resume_conversation_token`, `stream_handoff` and `[DONE]`. The request ends after 13 seconds with `net::ERR_ABORTED`.
+2. The reply to the subscribe command of the topic has the same three items in its `catchups`.
+3. At 13 to 14 seconds, the topic sends a new delta encoding, and the prompt again, as a user message.
+4. Until 30 seconds, the topic sends only `heartbeat` messages. Then it sends a hidden message (`model_editable_context`) and a `thoughts` message with no thoughts.
+5. At 33 and 34.5 seconds, the topic sends the `reasoning_recap` and the answer, within 0.1 seconds. The `server_ste_metadata` item has `server_ttfvt_ms` 33,019 and 34,386: the time to the first visible text, in ms.
+6. About 3.5 seconds later, the topic sends `message_stream_complete`, `[DONE]` and `done`. Then the page reads the conversation with `GET /backend-api/conversations/<id>`.
+
+This is the form of `conversation-handoff.frames.json`, from the live check of 2 December 2026. The reader tests "after a hand-off, …" and the scratch-pad tests use that fixture.
+
+**The lines that the app writes.** Each run gave three lines, with one thread ID and `seq` 1 to 3, and no gap line or error line. The times are from the prompt line.
+
+| Line | `time` | Written | Content |
+|---|---|---|---|
+| `prompt` | 0 | At the `resume_conversation_token` event, which gives the conversation ID of the new chat | "Hello" and `gpt-6-pro` |
+| `thinking`, `recap` | 33.2 s and 34.5 s | When the answer message comes | "Worked for a couple of seconds" and "Worked for a few seconds" |
+| `response` | 33.2 s and 34.6 s | At `message_stream_complete`: 36.9 s and 37.8 s | The full answer, a short greeting of 30 and 31 characters, with `complete: true` |
+
+The recap and the answer come together, so the two lines have almost the same time. The item 8 check also had a thinking line and a response line at the same time. Its 38 seconds is the same wait of 6 Pro. The wait changes from one prompt to the next.
+
+**Why the page showed "Thinking".** In the second run, Claude minimized the window while the page showed "Thinking". After `done`, a screenshot of the minimized window still showed "Thinking". When the window came back on screen, the page showed the answer, with the text of the response line. For an Electron app, the screenshot tool shows a minimized window as it was when it was put away. Thus the most likely cause of the item 8 finding is an old picture of a window that was not on screen.
+
+**Result.**
+
+- The reader needs no change, and no new fixture.
+- No answer comes after the response line. The answer on the page is the answer of the response line.
+- In a live check, do not use a screenshot of a minimized or hidden window to tell what the page shows. Bring the window on screen first, or read the event log.
+- The messages of 6 Pro have poll settings in their metadata: `poll_interval_ms` 10,000 and `poll_on_websocket_inactivity_ms` 30,000. In the two runs, the page did not poll during the answer. See "Risks".
+
 ## Risks
 
 | Risk | Action |
@@ -717,6 +755,7 @@ On 6 December 2026, as the owner asked, Claude did the steps on the owner's Mac,
 | ChatGPT changes its requests. | Gap lines show it (rule 13). Later, the reading rules become signed data, as "Updates of the app" in the brief says. |
 | ChatGPT moves the requests to a worker. The tap does not see them, and no gap shows it. | The live check of item 3 found no worker. The live run checks again. If it occurs, attach to workers with `Target.setAutoAttach`. |
 | The page uses the other way that the hand-off offers, `resume_sse_endpoint`, instead of the WebSocket. The live check did not see it. | The live run of item 3b checks that response lines appear. If the page uses the endpoint, read it as an answer stream. |
+| The page gets a long answer of 6 Pro from a poll, not from the topic. The messages of 6 Pro have `poll_interval_ms` and `poll_on_websocket_inactivity_ms` in their metadata. The reader does not read `GET /backend-api/conversations/<id>`. The catch-up items of the topic come in the first second, so the 60-second limit of rule 13 gives no gap line. Then the answer has no response line and no gap line. | On 8 December 2026, the page did not poll during two short answers (see "The late answer of 6 Pro"). A live check with a long 6 Pro answer, while the WebSocket is down for more than 30 seconds, finds out if the page polls. |
 | ChatGPT's bot checks refuse the app. | Only the `Network` domain, and no page scripts. The live run checks this, because Playwright changes what the page sees in CI. |
 | The page gets only the start and the end of a subagent. The app's own request for the final response can fail, change, or look unusual to ChatGPT. | The owner allowed the request (rule 1). Item 5b keeps it to one request for each subagent, in the form of the page's request, and writes an error line when it fails. In the live check of item 5b, ChatGPT answered each of the three requests. The live run checks again. |
 | The app's own request needs the page's sign-in. A mistake could write the token to the log or to a file, or send it to another host. | See the security review of item 5b. |
