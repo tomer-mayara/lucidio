@@ -12,6 +12,7 @@ import { ObserveModePolicy } from "../policy/observe-mode-policy.ts";
 import { Redaction } from "../traffic-record/redaction.ts";
 import { TrafficRecorder } from "../traffic-record/traffic-recorder.ts";
 import { AppIcon } from "./app-icon.ts";
+import { BundleWatch } from "./bundle-watch.ts";
 import { CaptureSession } from "./capture-session.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { ElectronLogTransport } from "./electron-log-transport.ts";
@@ -45,10 +46,15 @@ function stopStart(error: unknown): never {
   throw error;
 }
 
-/** The settings of this start. A wrong development setting stops the start of the app. */
+/**
+ * The settings of this start. A wrong development setting stops the start of
+ * the app, and so does a command-line argument of a packaged app (macOS plan,
+ * rule 4). The arguments come after the path of the executable. In
+ * development, the first argument is the folder of the app.
+ */
 function readSettings(): LaunchSettings {
   try {
-    return LaunchSettings.read(app.isPackaged, process.env);
+    return LaunchSettings.read(app.isPackaged, process.env, process.argv.slice(1));
   } catch (error) {
     return stopStart(error);
   }
@@ -71,10 +77,12 @@ function openTrafficFile(folder: string): TrafficFile {
   }
 }
 
-// The product name gives the name of the data folder.
+// The name of the app in its menu. The settings give the name of the data folder (macOS plan, rule 7).
 app.setName("Lucidio");
+// A wrong setting, or an argument of a packaged app, stops the start here: before the app opens its data
+// folder or a window, and before it takes the single-instance lock (macOS plan, rule 4).
 const settings = readSettings();
-app.setPath("userData", settings.dataFolder ?? join(app.getPath("appData"), app.getName()));
+app.setPath("userData", settings.dataFolderIn(app.getPath("appData")));
 // Only one app at a time uses a data folder, thus the send buffer in it (plan of the policy file and the
 // OTEL records, "Risks"). The lock of Electron is on the data folder. A lock that a crash left does not
 // stop the next start. A second app with the same data folder stops before it captures or sends.
@@ -190,6 +198,60 @@ function captureSession(vendorWindow: VendorWindow, reader: NetworkReader, outpu
   });
 }
 
+/**
+ * Opens the capture of the page, or in development the traffic recording,
+ * which takes the place of the reader and the event log. Returns undefined
+ * when the capture is off, only in development (plan, rule 17), or when the
+ * capture cannot open. Then the page still opens.
+ */
+function openPageCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
+  if (!settings.capture) {
+    console.warn("Lucidio does not capture, because LUCIDIO_CAPTURE is off. It writes no lines to the event log.");
+    return undefined;
+  }
+  // The traffic recorder needs the capture.
+  return trafficFile === undefined ? openCapture(vendorWindow) : recordTraffic(vendorWindow, trafficFile);
+}
+
+/**
+ * Only in a packaged app: watches the version of the bundle on the disk
+ * (macOS plan, rule 8, decision I7). When IT installs a new version while the
+ * app runs, the app starts the new version. The watch stops when the app
+ * starts to quit. Thus a quit by the person, or by an installer, does not
+ * start the app again.
+ */
+function watchBundle(capture: CaptureSession | undefined): void {
+  const watch = BundleWatch.start({ executable: process.execPath, version: app.getVersion() }, (version) => {
+    startNewVersion(version, capture).catch((error: unknown) => {
+      console.error("Lucidio could not start the new version.", error);
+    });
+  });
+  app.on("before-quit", () => watch.stop());
+}
+
+/**
+ * Starts the new version that IT installed (macOS plan, rule 8). The steps
+ * go in this order:
+ *
+ * 1. The capture stops: the tap, the policy file source and the sender stop,
+ *    and then the event log closes. `app.exit()` sends no `before-quit`, so
+ *    `holdQuit()` does not do this step. With no capture (off in development,
+ *    or a capture that could not open), this step does nothing.
+ * 2. The app releases the single-instance lock, so that the new version gets
+ *    it.
+ * 3. Electron starts the new version when this process ends, with no
+ *    argument (rule 4).
+ * 4. This process ends at once. The page closes with no `beforeunload`
+ *    prompt.
+ */
+async function startNewVersion(version: string, capture: CaptureSession | undefined): Promise<void> {
+  console.warn(`Lucidio ${version} is installed. Lucidio ${app.getVersion()} stops, and starts the new version.`);
+  await capture?.quit();
+  app.releaseSingleInstanceLock();
+  app.relaunch({ args: [] });
+  app.exit(0);
+}
+
 // Do not use a top-level await here. Electron emits "ready" only after this module has run.
 app
   .whenReady()
@@ -207,18 +269,13 @@ app
       presentation: settings.backgroundWindow ? "background" : "normal",
       log: settings.development ? (message) => console.error(message) : undefined,
     });
-    if (settings.capture) {
-      // The traffic recorder needs the capture. In development, it takes the place of the reader and the event log.
-      const capture = trafficFile === undefined ? openCapture(vendorWindow) : recordTraffic(vendorWindow, trafficFile);
-      // The capture stops, and the event log or the traffic file closes, before the app quits.
-      capture?.holdQuit(app);
-      // The capture starts on a blank page, before the AI product loads, so that the tap sees the first requests.
-      await vendorWindow.load(capture === undefined ? undefined : () => capture.start());
-    } else {
-      // Only in development (plan, rule 17). The page loads in the same way, with the empty page first.
-      console.warn("Lucidio does not capture, because LUCIDIO_CAPTURE is off. It writes no lines to the event log.");
-      await vendorWindow.load();
-    }
+    const capture = openPageCapture(vendorWindow);
+    // The capture stops, and the event log or the traffic file closes, before the app quits.
+    capture?.holdQuit(app);
+    if (app.isPackaged) watchBundle(capture);
+    // The capture starts on a blank page, before the AI product loads, so that the tap sees the first requests.
+    // With no capture, the page loads in the same way, with the empty page first.
+    await vendorWindow.load(capture === undefined ? undefined : () => capture.start());
   })
   .catch((error: unknown) => {
     console.error("Lucidio could not open the AI product.", error);
