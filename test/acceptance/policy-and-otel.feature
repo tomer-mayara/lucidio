@@ -41,7 +41,6 @@ Feature: Policy file and records to OTEL
       | gpt-6-2   | permit      |
       | gpt-6-pro | would-block |
 
-  @wip
   Scenario: The policy turns off the text of the records
     Given the policy file of the group turns off the text
     When the employee sends the prompt "My salary is 5000", the AI agent searches the web, and the AI product answers
