@@ -1,6 +1,6 @@
 # Policy file and records to OTEL
 
-Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 8 are done. The owner skipped step 9 of item 8 (the laptop offline). Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
+Plan · 7 December 2026 · Version 4 · The owner accepted the recommendations of P1 to P11 on 7 December 2026, and of P12 on 8 December 2026. Items 1 to 8 are done. The owner skipped step 9 of item 8 (the laptop offline). Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10. Version 4 has decision P12 of 8 December 2026: the sender removes the text from the lines from before a policy that turns off the text. It changes rules 4, 5, 7 and 10, and P8. See [The text of the lines from before the policy](text-of-earlier-lines.md).
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
 
@@ -126,7 +126,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 | `RecordSequence` | `audit-log/` | The counter of `seq`. It moves out of `ChatGptExchange`, so that the reader and the event log use one counter (rule 9). The reader uses it through the port `SeqCounter` in `capture-record.ts`. Thus the rule of `capture/` does not change. | None |
 | `BufferedEventLog` | `audit-log/` | Takes the place of `LocalFileEventLog`. It writes each line to the send buffer, a folder of small files (rule 8). It keeps the size limit (rule 9). | Files |
 | `OtlpLogExporter` | `audit-log/` | The wrapper of the OTLP/HTTP API. It makes one request from a list of lines (rule 10), and reads the answer (rule 11). It sends through the port `LogTransport`. | Through the port |
-| `OtelSender` | `audit-log/` | Takes the oldest file of the buffer, sends it, and deletes it when OTEL accepts it. It waits and tries again (rule 11). It stops when the app quits (rule 11). | Through the buffer and the exporter |
+| `OtelSender` | `audit-log/` | Takes the oldest file of the buffer, sends it, and deletes it when OTEL accepts it. It waits and tries again (rule 11). It stops when the app quits (rule 11). When the policy turns off the text, it removes the text from each line that it sends (rule 7, P12). | Through the buffer and the exporter |
 | `PolicyFileSource` | `shell/` | Reads the policy file, checks its owner and mode (rule 3), and reads it again each 60 seconds (rule 4). | Files |
 | `ElectronLogTransport` | `shell/` | The `LogTransport` of the app: `ses.fetch()` of its own session, with no cookies (rule 11, O12). | Network |
 | `main.ts` | `shell/` | Connects the parts. Gives each new policy to `ObserveModePolicy` and to `OtelSender`. | — |
@@ -178,9 +178,9 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
 3. **Only a file that the employee cannot change.** The path is `/Library/Application Support/Lucidio/policy.json` (P3). The app uses the file only when these conditions are true for the file and for each folder in its path, up to `/`: the owner is `root`, and no group and no other account can write to it. The app opens the file one time, and checks the owner and the mode of the open file. Thus the file cannot change between the check and the read. A symbolic link in the path is refused. The app reads no file that is larger than 1 MiB. With M1, a program that runs as the employee cannot change the file, also when the employee is in the group `admin` (M2). The app never writes to the file.
 
-4. **The app reads the file at the start, and again each 60 seconds.** At each check, the app does all of rule 3 again and reads the file. A change of the mode of the file or of a folder changes no content and no `mtime`. Thus the app does not compare times: it checks all again. The file is small, so this costs almost nothing. MDM can replace the file at any time. A new file that the app can use takes the place of the old policy at once. A new file that the app cannot use (it is missing, or has an error, or fails rule 3) does not change the policy: the app keeps the last policy that it read. Then it writes one console error each time that the result of the check changes. The error names the field and the rule, never a value of the file. The app does not keep a copy of the policy on the disk. The lines in the send buffer go to the OTEL address of the policy at the time of the send. A new text setting changes only the lines that come after it (rule 7).
+4. **The app reads the file at the start, and again each 60 seconds.** At each check, the app does all of rule 3 again and reads the file. A change of the mode of the file or of a folder changes no content and no `mtime`. Thus the app does not compare times: it checks all again. The file is small, so this costs almost nothing. MDM can replace the file at any time. A new file that the app can use takes the place of the old policy at once. A new file that the app cannot use (it is missing, or has an error, or fails rule 3) does not change the policy: the app keeps the last policy that it read. Then it writes one console error each time that the result of the check changes. The error names the field and the rule, never a value of the file. The app does not keep a copy of the policy on the disk. The lines in the send buffer go to the OTEL address of the policy at the time of the send. A new text setting changes the lines that the app writes after it. It also changes each line that the app sends after it: a policy that turns off the text removes the text from the lines that wait in the buffer when the app sends them (rule 7, P12).
 
-5. **No policy file at the start (P8).** The app captures and writes the lines to the send buffer, as usual. The lines have no `policy` field, and keep their text (the default of open decision 10). The app sends nothing, because it has no OTEL address. The size limit is the default. When a policy file comes, the app sends the lines that it kept. The app writes a console error at the start, and each 60 seconds it checks the file again (rule 4).
+5. **No policy file at the start (P8).** The app captures and writes the lines to the send buffer, as usual. The lines have no `policy` field, and keep their text (the default of open decision 10). The app sends nothing, because it has no OTEL address. The size limit is the default. When a policy file comes, the app sends the lines that it kept. When that policy turns off the text, the sender removes the text from these lines when it sends them (rule 7, P12). In the buffer, they keep their text until OTEL accepts them. The app writes a console error at the start, and each 60 seconds it checks the file again (rule 4).
 
 #### The lines
 
@@ -199,6 +199,8 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
    - The check is in `ObserveModePolicy`, after the reader. It holds no line: the reader already holds a prompt line until its thread ID comes. Thus the check adds no delay to the page.
 
 7. **The policy can turn off the text (P7).** When `records.text` is `false`, `ObserveModePolicy` removes these fields before the line goes to the send buffer: `text` of prompt, response and thinking lines, `input` of tool-call lines, and `output` of tool-response lines. A line that lost a field gets `textRemoved: true`. File names, sizes and media types stay, because phase 1 shows them. Error and gap lines have no text from the traffic. Thus the line in the send buffer is the line that OTEL gets, with no text. The text never goes to the disk.
+
+   The sender also removes these fields before each request, when the current policy turns off the text (P12). Thus OTEL gets no text also from a line that the app wrote before the policy: with no policy (rule 5), or with a policy that kept the text (rule 4). The line gets `textRemoved: true` in the same way. A prompt line from before the policy has no `policy` field. The lines in the buffer do not change: they keep their text until OTEL accepts them. Rule 11 counts the lines as before. A request that started before the new policy came has the text setting of the policy before it. The sender always uses the text setting of the current policy. Thus when a new policy keeps the text again, a line that still has its text in the buffer goes with its text.
 
 #### The send buffer
 
@@ -225,7 +227,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
     | OTLP field | Value |
     |---|---|
-    | Body | The line as it is in the send buffer, as a string (`stringValue`), with no line break at the end |
+    | Body | The line as it is in the send buffer, as a string (`stringValue`), with no line break at the end. When the current policy turns off the text, the line with no text (rule 7, P12) |
     | Timestamp (`timeUnixNano`) | The `time` of the line, as a decimal string (O2) |
     | SeverityNumber and SeverityText | `13` and `WARN` for error and gap lines. `9` and `INFO` for the other lines |
     | Attribute `lucidio.type` | The `type` of the line |
@@ -531,7 +533,16 @@ Feature: Policy file and records to OTEL
     Then the send buffer has the two lines, with no policy decision
     When the admin puts the policy file of the group on the laptop
     Then the test receiver gets the two lines
+
+  Scenario: The lines from before the policy file go to OTEL with no text when the policy turns off the text
+    Given the laptop has no policy file
+    When the employee sends the prompt "My salary is 5000", and the AI product answers
+    Then the send buffer has the two lines, with no policy decision
+    When the admin puts a policy file of the group that turns off the text on the laptop
+    Then the test receiver gets the two lines with no text, and each line says that the policy removed the text
 ```
+
+P12 added the last scenario on 8 December 2026.
 
 Unit and interface tests cover the cases that no scenario covers:
 
@@ -542,6 +553,7 @@ Unit and interface tests cover the cases that no scenario covers:
 - the run files, and the lines after a hole in `seq` (rule 9),
 - the owner check of rule 3, with a fake file system,
 - each error of the policy file, also each refused header name in each case of the letters.
+- with a policy that turns off the text, the sender removes the text from each line that waits in the buffer, also from the lines of an earlier policy that kept the text (P12).
 
 ## Tests and CI
 
@@ -725,7 +737,7 @@ Other findings:
 
 ## Decisions for the owner
 
-The owner accepted each recommendation on 7 December 2026. The other options stay here as a record.
+The owner accepted each recommendation of P1 to P11 on 7 December 2026, and of P12 on 8 December 2026. The other options stay here as a record.
 
 | # | Decision | Recommendation | Other options |
 |---|---|---|---|
@@ -736,10 +748,11 @@ The owner accepted each recommendation on 7 December 2026. The other options sta
 | P5 | What form has the send buffer? | A folder of small files (rule 8). The app deletes a whole file when OTEL accepts it. | One file, as the brief says. To delete lines at its start, the app must copy the rest of the file. After a long time offline, this copies much data. |
 | P6 | How large is the send buffer, and what goes when it is full? | 100 MiB by default, from 1 to 1024 MiB in the policy. When it is full, the app keeps the earlier lines, does not keep the new lines, and counts them in a `log-full` gap line. Thus a rogue agent cannot push the earlier evidence out with many events. | Delete the earliest lines. Then the newest events stay, but a flood of events can remove the earlier ones. |
 | P7 | What does "turn off the text" remove? | The text of prompts, answers and the scratch pad, and the input and the output of tools. The line gets `textRemoved: true`. File names stay. | Also remove the file names. A file name can tell much, but phase 1 says that it shows the name of each upload. |
-| P8 | What does the app do with no policy file? | It captures, keeps the lines in the send buffer with their text, and sends them when the file comes (rule 5). If that file turns off the text, the lines from before it still have their text. | It does not capture. Then a laptop with no file records nothing, and no text is on its disk. Or it captures, but removes the text until a policy file comes. |
+| P8 | What does the app do with no policy file? | It captures, keeps the lines in the send buffer with their text, and sends them when the file comes (rule 5). If that file turns off the text, the lines from before it still have their text. P12 changed this on 8 December 2026: the sender removes their text when it sends them. | It does not capture. Then a laptop with no file records nothing, and no text is on its disk. Or it captures, but removes the text until a policy file comes. |
 | P9 | What is the form of the OTEL records? | JSON with gzip. The attributes `lucidio.type`, `user.email` and `lucidio.product`. The resource attributes `service.name`, `service.version` and `service.instance.id` (rule 10). Binary protobuf only if Phase 0 task 1 needs it. | Binary protobuf now: each server must accept it, but we write its encoder ourselves or add a package. Or put the line type in EventName (O9) instead of an attribute. |
 | P10 | When does the app send a request again? | As rule 11: wait and try again after a lost connection, a redirect, a 200 that is not an OTLP answer, and 408, 429, 502, 503 and 504. Stop after 401, 403, 404, 405, 415 and the other 4xx until the policy changes. After 500 and the other 5xx, also stop until the policy changes or the app starts again. After 400 and 413, cut the request in two, and drop only a single line that still fails, at most 10 in a row. The owner accepted a first form on 7 December 2026. The review of PR 40 changed it: 405, 415 and 5xx no longer drop lines. For 5xx, the owner chose to wait for a new policy or a new start of the app, with no try after a time. | Drop the whole request after each error that the specification does not retry (O6). That is simpler, but one bad line loses up to 1000 lines. |
 | P11 | Can we use the OpenTelemetry Collector for a manual check? (Question 4) | Yes. The Docker image `otel/opentelemetry-collector-contrib`, at a fixed version, on the owner's laptop only. No CI change. We do not pull the image before the owner's yes. | No. Then only the test receiver and the live run with the customer's log tool check the records. |
+| P12 | What does the app do with the text of the lines that it wrote before a policy that turns off the text? Added on 8 December 2026. See [The text of the lines from before the policy](text-of-earlier-lines.md). | The sender removes the text when it sends, also from the lines from before the policy (rules 4, 5, 7 and 10). These lines keep their text in the buffer until OTEL accepts them. The owner accepted this on 8 December 2026. | No text while the app has no policy. Or hold the lines with no policy apart. Or both. Or keep P8 as it was. |
 
 ## Risks
 

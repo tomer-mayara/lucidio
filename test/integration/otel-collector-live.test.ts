@@ -98,7 +98,9 @@ function startApp(t: TestContext, port: number): (type: LineType) => void {
   const log = BufferedEventLog.open(TemporaryFolder.create(t), { id: randomUUID(), start: new Date(), appVersion: "0.1.0" }, sequence);
   const exporter = new OtlpLogExporter(new FetchLogTransport(), "0.1.0");
   const sender = new OtelSender(log, exporter, () => undefined, { sendIntervalMs: 20, longestWaitMs: 100 });
-  sender.use({ logsEndpoint: `http://127.0.0.1:${port}/v1/logs`, headers: { Authorization: `Bearer ${LiveCollector.key}` } });
+  // The policy keeps the text, so that the lines go to the Collector with the texts that the helper must never write.
+  const keepsText = true;
+  sender.use({ logsEndpoint: `http://127.0.0.1:${port}/v1/logs`, headers: { Authorization: `Bearer ${LiveCollector.key}` } }, keepsText);
   sender.start();
   t.after(async () => {
     sender.stop();

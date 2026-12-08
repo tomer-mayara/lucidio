@@ -362,7 +362,7 @@ Each line is one OTEL log record:
 
 | OTLP field | Value |
 |---|---|
-| `body` | The line as it is in the line file, as a string (`stringValue`), with no line break at the end. |
+| `body` | The line as it is in the line file, as a string (`stringValue`), with no line break at the end. When the policy file turns off the text, the line with no text (see [What the log contains](#what-the-log-contains)). |
 | `timeUnixNano` | The `time` of the line, in nanoseconds after 1 January 1970 00:00 UTC, as a decimal string. |
 | `severityNumber` and `severityText` | `13` and `"WARN"` for error and gap lines. `9` and `"INFO"` for the other lines. |
 | Attribute `lucidio.type` | The `type` of the line. |
@@ -408,7 +408,9 @@ The [policy file](policy-file.md#text-in-the-records) can turn off the text. Whe
 
 When the app removes one of these fields from a line, also a field with an empty text, the line gets `textRemoved: true`. A line that has none of these fields stays as it is, for example the tool-call line of a ChatGPT web search. The other fields stay, for example the `model` of a prompt, and the names, sizes and media types of files. Error and gap lines have no text from the traffic. Thus they stay as they are. The text does not go to the disk of the laptop or to your log tool.
 
-The value of `records.text` applies to the lines that the app writes after it reads the policy file. The lines that the app wrote before keep their text, also the lines that wait in the folder for your log tool. With no policy file, the lines keep their text.
+When `records.text` is `false`, the app also removes this text from each line before it sends the line to your log tool. This includes the lines that the app wrote before it read the policy file: with no policy file, or with a policy that kept the text. In the folder, these lines keep their text until your log tool accepts them. Your log tool gets them with no text. A line that lost a text has `textRemoved: true`. A prompt line from before the policy file has no `policy` field. With no policy file, the app sends no line.
+
+When a new policy file keeps the text again, the lines that the app wrote with no text stay with no text.
 
 The lines of a prompt with web search, when the policy turns off the text. The tool-call line had no `input`. Thus it has no `textRemoved`:
 

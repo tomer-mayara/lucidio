@@ -1,5 +1,6 @@
 import type { BufferedFile } from "./buffered-event-log.ts";
 import type { ExportResult, LogBatch, OtelDestination, OtlpLogExporter } from "./otlp-log-exporter.ts";
+import { RecordText } from "./record-text.ts";
 
 /** The send buffer, as the sender uses it: `BufferedEventLog`. */
 export interface SendBuffer {
@@ -32,6 +33,14 @@ interface FileParts {
    * lines of each part that OTEL accepted.
    */
   readonly counts: number[];
+}
+
+/** What the sender uses of the current policy, as plain values. */
+interface SenderPolicy {
+  /** The OTEL settings. */
+  readonly destination: OtelDestination;
+  /** The text setting, `records.text`: false when the policy turns off the text (rule 7). */
+  readonly text: boolean;
 }
 
 /** The timers of the sender. A unit test gives a fake clock. */
@@ -74,6 +83,12 @@ class SystemClock implements SenderClock {
  *   goes without a request.
  * - **No policy (rule 5).** It sends nothing, and the lines stay. When a
  *   policy comes, it sends the lines that the buffer kept.
+ * - **No text (P12).** When the current policy turns off the text, it
+ *   removes the text from each line of a request, as rule 7 tells. Thus a
+ *   line from before the policy, or from a policy that kept the text, goes
+ *   with no text. The lines in the buffer do not change, and rule 11 counts
+ *   them as they are. A request keeps the text setting of the policy at its
+ *   start, also when a new policy comes before the answer.
  * - **The answers (rule 11).** See `ExportResult`. Each request has a time
  *   limit of 30 seconds. After no answer, it waits 1, 2, 4 … seconds, up to
  *   5 minutes, each wait with a random part of up to 20 %, or the time of
@@ -115,8 +130,8 @@ export class OtelSender {
   /** The largest random part of a wait: 20 %. */
   private static readonly randomPart = 0.2;
 
-  /** The OTEL settings of the policy, or undefined until the app has a policy. Private with `#`, so that an inspection does not show the headers. */
-  #destination: OtelDestination | undefined;
+  /** The OTEL settings and the text setting of the policy, or undefined until the app has a policy. Private with `#`, so that an inspection does not show the headers. */
+  #policy: SenderPolicy | undefined;
   /** `new` until `start()`, and `ended` after `stop()`. */
   private state: "new" | "running" | "ended" = "new";
   /** True after a stop answer or an error of the buffer, until the next policy. */
@@ -166,13 +181,15 @@ export class OtelSender {
   }
 
   /**
-   * Sends to `destination` from now: the OTEL settings of a new policy. A
-   * new policy ends a stop and a wait: the sender tries again at once, with
-   * the whole oldest file.
+   * Sends to `destination` from now: the OTEL settings of a new policy.
+   * `text` is the text setting of the policy, `records.text`. When it is
+   * false, each next request has no text, also the lines from before the
+   * policy (P12). A new policy ends a stop and a wait: the sender tries
+   * again at once, with the whole oldest file.
    */
-  use(destination: OtelDestination): void {
+  use(destination: OtelDestination, text: boolean): void {
     if (this.state === "ended") return;
-    this.#destination = destination;
+    this.#policy = { destination, text };
     this.policies += 1;
     this.halted = false;
     this.failures = 0;
@@ -192,7 +209,7 @@ export class OtelSender {
 
   /** True when the sender can start a request now: it runs, has a policy, has no stop, and no request or wait is in progress. */
   private get idle(): boolean {
-    return this.state === "running" && !this.halted && this.#destination !== undefined && this.request === undefined && this.cancelWait === undefined;
+    return this.state === "running" && !this.halted && this.#policy !== undefined && this.request === undefined && this.cancelWait === undefined;
   }
 
   /** Each send time: when the sender is idle, it closes the open file, and sends it. */
@@ -206,8 +223,10 @@ export class OtelSender {
   /** Sends the closed files, oldest first, until the buffer has none, or until a try fails. Only one call sends at a time. */
   private async pump(): Promise<void> {
     while (this.idle) {
-      const destination = this.#destination;
-      if (destination === undefined) return;
+      // The settings of the policy at the start of the request. A new policy during the request does not change them.
+      const policy = this.#policy;
+      if (policy === undefined) return;
+      const { destination } = policy;
       if (!this.exporter.canReach(destination)) {
         this.wait(this.sendIntervalMs);
         return;
@@ -220,7 +239,8 @@ export class OtelSender {
       }
       const lines = this.nextLines(file);
       const policies = this.policies;
-      const result = await this.send(destination, { ...file, lines });
+      // When the policy turns off the text, only the request loses it. Rule 11 deletes, cuts and counts the lines of the buffer as they are.
+      const result = await this.send(destination, { ...file, lines: policy.text ? lines : lines.map((line) => RecordText.removedFromLine(line)) });
       if (this.state === "ended") return;
       // A new policy came during the request: try again at once with it, also after a stop or no answer.
       const samePolicy = policies === this.policies;

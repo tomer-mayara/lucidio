@@ -1,4 +1,5 @@
 import type { CaptureRecord, RecordSink } from "../audit-log/capture-record.ts";
+import { RecordText } from "../audit-log/record-text.ts";
 import type { Policy } from "./policy.ts";
 
 /** What the observe mode uses of a policy: check 2, and the text setting of the records (rule 7). */
@@ -17,11 +18,13 @@ export interface ObservedPolicy extends Pick<Policy, "checkModel"> {
  *   for its AI product and its model. No other line type gets it.
  * - When the policy turns off the text (`records.text` is false), each line
  *   loses its text before it goes to the event log. Thus the text never goes
- *   to the disk. See `withoutText()`.
+ *   to the disk. See `RecordText`.
  * - With no policy, each line goes to the event log as it is, with its text
  *   (rule 5).
  * - The app can give it a new policy at any time. The new policy applies
- *   from the next line. It does not change the lines before it.
+ *   from the next line. It does not change the lines in the send buffer.
+ *   But when the new policy turns off the text, the sender removes the text
+ *   from these lines before it sends them (P12).
  *
  * The app does not block: it permits each request, also when the policy
  * would block it.
@@ -52,36 +55,6 @@ export class ObserveModePolicy implements RecordSink {
       return;
     }
     const checked = record.type === "prompt" ? { ...record, policy: policy.checkModel(record.product, record.model) } : record;
-    this.next.write(policy.records.text ? checked : ObserveModePolicy.withoutText(checked));
-  }
-
-  /**
-   * The line with no text from the traffic (rule 7): no `text` of a prompt,
-   * response or thinking line, no `input` of a tool-call line, and no
-   * `output` of a tool-response line. A line that lost such a field gets
-   * `textRemoved: true`, also when the text was empty. A line with no such
-   * field does not change. Other fields stay, for example the model, and the
-   * names, sizes and media types of files. Error and gap lines have no text
-   * from the traffic, so they do not change.
-   */
-  private static withoutText(record: CaptureRecord): CaptureRecord {
-    switch (record.type) {
-      case "prompt":
-      case "response":
-      case "thinking": {
-        const { text, ...line } = record;
-        return text === undefined ? record : { ...line, textRemoved: true };
-      }
-      case "tool-call": {
-        const { input, ...line } = record;
-        return input === undefined ? record : { ...line, textRemoved: true };
-      }
-      case "tool-response": {
-        const { output, ...line } = record;
-        return output === undefined ? record : { ...line, textRemoved: true };
-      }
-      default:
-        return record;
-    }
+    this.next.write(policy.records.text ? checked : RecordText.removedFrom(checked));
   }
 }
