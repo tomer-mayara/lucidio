@@ -24,6 +24,7 @@ This document tells the security admin how to write the policy file of the Lucid
 - MDM puts the file of the group on each laptop of the group. In pilot mode, the person puts the file on the laptop with admin rights. Each laptop has one policy file.
 - The format is JSON, in UTF-8. The file is one JSON object.
 - The app never writes to the file.
+- The app reads the file at the start, and again each 60 seconds. A new file that the app can use takes the place of the old policy at once. When the app cannot use a new file, it keeps the last policy that it read, and writes an error in its console.
 
 ## Where the file is
 
@@ -47,7 +48,7 @@ Give the folder `/Library/Application Support/Lucidio` the owner `root` and the 
 | `records.text` | boolean | Optional | `false` removes the text from the records. The default is `true`. See [Text in the records](#text-in-the-records). |
 | `records.localLimitMiB` | number | Optional | The size limit, in MiB, of the lines that the laptop keeps until your log tool accepts them. A whole number from 1 to 1024. The default is 100. When the lines reach the limit, the app keeps the earlier lines, and does not keep the new lines. Then it writes a gap line with the reason `log-full`, which tells how many lines it did not keep. |
 | `otel.logsEndpoint` | string | Always | The full address of the OTLP/HTTP logs endpoint of your OpenTelemetry (OTEL) collector or log tool, for example `https://otel.example.com/v1/logs`. The app uses the address as it is, and adds no path. It must be `https`. Only an address on the laptop itself (`localhost`, `127.0.0.1` or `[::1]`) can be `http`, for a collector that runs on the laptop. |
-| `otel.headers` | object | Optional | The headers of each request to the logs endpoint, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`. See [The key](#the-key). |
+| `otel.headers` | object | Optional | The headers of each request to the logs endpoint, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`, in each case of the letters. It also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name, and a value with a line break. See [The key](#the-key). |
 | `rules` | array | Always | The rules of the group. It can be empty. In this format version, each rule is a model rule. See [Model rules](#model-rules). |
 
 The app refuses a file with a field that this document does not name.
@@ -137,7 +138,7 @@ The JSON Schema `PolicyFile.json` defines each field. Lucidio makes it from its 
 
 - a host in the address. The schema accepts `https://` with no host,
 - `http` only for an address on the laptop itself,
-- the header names that the app refuses,
+- the header names and values that the app refuses,
 - one model rule for each AI product, or none,
 - a unique `id` for each rule.
 

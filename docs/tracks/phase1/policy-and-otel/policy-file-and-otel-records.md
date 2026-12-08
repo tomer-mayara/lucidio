@@ -1,6 +1,6 @@
 # Policy file and records to OTEL
 
-Plan · 7 December 2026 · Version 2 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Item 1 is done. Items 2 and 3 are next.
+Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Item 1 is done. Items 2 and 3 are next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
 
@@ -123,14 +123,14 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 |---|---|---|---|
 | `Policy` | `policy/` (new) | Reads a policy document from `unknown`, and gives the policy or a list of errors. It has the model rule of check 2. | None |
 | `ObserveModePolicy` | `policy/` | A `RecordSink` between the reader and the event log. It adds the `policy` field to each prompt line (rule 6). It removes the text when the policy turns it off (rule 7). The app can give it a new policy at any time. | None |
-| `RecordSequence` | `audit-log/` | The counter of `seq`. It moves out of `ChatGptExchange`, so that the reader and the event log use one counter (rule 9). | None |
+| `RecordSequence` | `audit-log/` | The counter of `seq`. It moves out of `ChatGptExchange`, so that the reader and the event log use one counter (rule 9). The reader uses it through the port `SeqCounter` in `capture-record.ts`. Thus the rule of `capture/` does not change. | None |
 | `BufferedEventLog` | `audit-log/` | Takes the place of `LocalFileEventLog`. It writes each line to the send buffer, a folder of small files (rule 8). It keeps the size limit (rule 9). | Files |
 | `OtlpLogExporter` | `audit-log/` | The wrapper of the OTLP/HTTP API. It makes one request from a list of lines (rule 10), and reads the answer (rule 11). It sends through the port `LogTransport`. | Through the port |
-| `OtelSender` | `audit-log/` | Takes the oldest file of the buffer, sends it, and deletes it when OTEL accepts it. It waits and tries again (rule 11). | Through the buffer and the exporter |
-| `PolicyFileSource` | `shell/` | Reads the policy file, checks its owner and mode (rule 3), and reads it again when it changes (rule 4). | Files |
+| `OtelSender` | `audit-log/` | Takes the oldest file of the buffer, sends it, and deletes it when OTEL accepts it. It waits and tries again (rule 11). It stops when the app quits (rule 11). | Through the buffer and the exporter |
+| `PolicyFileSource` | `shell/` | Reads the policy file, checks its owner and mode (rule 3), and reads it again each 60 seconds (rule 4). | Files |
 | `ElectronLogTransport` | `shell/` | The `LogTransport` of the app: `ses.fetch()` of its own session, with no cookies (rule 11, O12). | Network |
 | `main.ts` | `shell/` | Connects the parts. Gives each new policy to `ObserveModePolicy` and to `OtelSender`. | — |
-| `ChatGptReader` | `capture/chatgpt/` | Adds `source: "browser"` to each line (rule 5), and takes `seq` from `RecordSequence`. | None |
+| `ChatGptReader` | `capture/chatgpt/` | Adds `source: "browser"` to each line (rule 6), and takes `seq` from `RecordSequence`. | None |
 
 `LocalFileEventLog` goes. The traffic recorder of spike item 12 does not change: it writes no event log.
 
@@ -169,7 +169,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
    | `records.text` | Optional | `false` removes the text from the records (rule 7). The default is `true` (open decision 10). |
    | `records.localLimitMiB` | Optional | The size limit of the send buffer, from 1 to 1024 MiB. The default is 100 (P6). |
    | `otel.logsEndpoint` | Always | The full address of the logs endpoint. The app uses it as it is, and adds no path (O8). It must be `https`. Only an address on the laptop itself (`localhost`, `127.0.0.1` or `[::1]`) can be `http`, for a collector that runs on the laptop. |
-   | `otel.headers` | Optional | The headers of each request, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`. |
+   | `otel.headers` | Optional | The headers of each request, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`. The comparison ignores the case of the letters, as HTTP does. The app also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name, and a value with CR, LF or NUL. |
    | `rules` | Always | The rules of the group. Can be empty. In this plan, each rule is a model rule: an `id`, a `product` (`chatgpt`) and the `models` that the group can use. At most one model rule for each product. Each rule `id` is unique in the file. |
 
    The key goes in a header. Each program on the laptop can read the file, so the key must only add records (brief, open decision 18). `docs/spec/policy-file.md` says this.
@@ -178,7 +178,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
 3. **Only a file that the employee cannot change.** The path is `/Library/Application Support/Lucidio/policy.json` (P3). The app uses the file only when these conditions are true for the file and for each folder in its path, up to `/`: the owner is `root`, and no group and no other account can write to it. The app opens the file one time, and checks the owner and the mode of the open file. Thus the file cannot change between the check and the read. A symbolic link in the path is refused. With M1, a program that runs as the employee cannot change the file, also when the employee is in the group `admin` (M2). The app never writes to the file.
 
-4. **The app reads the file at the start, and again when it changes.** It checks the file each 60 seconds: its inode, size and time of change. MDM can replace the file at any time. A new file that the app can use takes the place of the old policy at once. A new file that the app cannot use (it is missing, or has an error, or fails rule 3) does not change the policy: the app keeps the last policy that it read. Then it writes one console error for each change of the file. The error names the field and the rule, never a value of the file. The app does not keep a copy of the policy on the disk. The lines in the send buffer go to the OTEL address of the policy at the time of the send. A new text setting changes only the lines that come after it (rule 7).
+4. **The app reads the file at the start, and again each 60 seconds.** At each check, the app does all of rule 3 again and reads the file. A change of the mode of the file or of a folder changes no content and no `mtime`. Thus the app does not compare times: it checks all again. The file is small, so this costs almost nothing. MDM can replace the file at any time. A new file that the app can use takes the place of the old policy at once. A new file that the app cannot use (it is missing, or has an error, or fails rule 3) does not change the policy: the app keeps the last policy that it read. Then it writes one console error each time that the result of the check changes. The error names the field and the rule, never a value of the file. The app does not keep a copy of the policy on the disk. The lines in the send buffer go to the OTEL address of the policy at the time of the send. A new text setting changes only the lines that come after it (rule 7).
 
 5. **No policy file at the start (P8).** The app captures and writes the lines to the send buffer, as usual. The lines have no `policy` field, and keep their text (the default of open decision 10). The app sends nothing, because it has no OTEL address. The size limit is the default. When a policy file comes, the app sends the lines that it kept. The app writes a console error at the start, and each 60 seconds it checks the file again (rule 4).
 
@@ -211,10 +211,12 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
    - At the start, the files of an earlier run are lines that OTEL did not accept. The app sends them first, with the resource of their own run (rule 10). Thus a new app version also sends the lines of the version before it (test "Bad update").
 
 9. **The size limit (P6).** The limit is `records.localLimitMiB`, and 100 MiB with no policy.
-   - When a line does not fit in the limit, the app does not write it, and counts it. It keeps the lines that it already has, because they are the earlier evidence.
-   - When the folder has space again, the app writes one gap line with the reason `log-full` and the count in `lostLines`. It keeps space for this line.
+   - When a line does not fit in the limit, the app does not write it, and counts it. It keeps the lines that it already has, because they are the earlier evidence. A line that is larger than the limit never fits, so the app counts it at once.
+   - The app keeps space for one gap line in the limit. Other lines cannot use it. While the count is more than 0, the app writes no line before the gap line. It also counts each next line that does not fit.
+   - The app writes one gap line with the reason `log-full` and the count in `lostLines`. It writes it just before the next line that fits, or when the app quits. Then the count starts again at 0. Thus no line comes after a hole in `seq` before its gap line.
    - The reader gave each line that the app did not keep a `seq`. Thus the `log-full` line explains the holes in `seq`.
    - Each gap line of the event log takes its `seq` from `RecordSequence`, the counter that the reader also uses. The counter starts at 1 at each start of the app, as now.
+   - The other fields of a gap line of the event log (`log-full` and `refused-by-otel`): `product`, `user` and `source` come from the last line that it counts. Thus the app knows them also at the start, before it knows the user. `time` is the time when the app writes the gap line. `message` is a fixed text, with no value from the traffic or from OTEL.
 
 #### Records to OTEL
 
@@ -235,7 +237,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
     - The request is JSON (`application/json`) with gzip (O1, O2, O4), and has the headers of the policy and `User-Agent: Lucidio/<version>` (O8). If Phase 0 task 1 shows that the log tool accepts only binary protobuf, we add it then (O1).
     - One request has the lines of one file of the buffer, thus at most 1 MiB of lines before gzip. A single line can be larger. It then goes alone.
-    - The log tools can find lost lines: for each `service.instance.id`, `seq` goes from 1 with no hole, except where a gap line with `lostLines` explains the hole. `docs/spec/log-structure.md` gives this check.
+    - The log tools can find lost lines: for each `service.instance.id`, `seq` goes from 1 with no hole, except where a gap line with `lostLines` explains the hole. There are two exceptions. When OTEL refuses lines of an earlier run, the `refused-by-otel` gap line is in the run that got the answer (rule 11). Thus a hole in one run can have its gap line in a later run. And the log tools can get a line two times, with the same `service.instance.id` and `seq` (rule 11, the quit). `docs/spec/log-structure.md` gives this check and these exceptions (item 4).
 
 11. **Send, wait and try again (P10).**
     - The sender sends when a file closes, and at most each 5 seconds. It sends one request at a time, the oldest file first. Thus the log tool gets the lines in order.
@@ -244,23 +246,30 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
       | Answer | What the app does |
       |---|---|
-      | 200, no partial success | Deletes the file. |
-      | 200 with a partial success | Deletes the file: the client must not send the request again (O5). Writes a gap line `refused-by-otel` with the count of refused records in `lostLines`. |
+      | 200, and the body is empty or a JSON object with no refused records | Deletes the file. A `partialSuccess` that is absent, is empty, or has `rejectedLogRecords` 0 is a full success. `rejectedLogRecords` is a 64-bit integer, so it can be a number or a decimal string (O2). |
+      | 200, and the body is a JSON object with `rejectedLogRecords` of 1 or more | Deletes the file: the client must not send the request again (O5). Writes a gap line `refused-by-otel`. Its `lostLines` is the count, but not more than the number of lines in the request. |
+      | 200 with another body, for example an HTML page | Keeps the file, and tries again as after a lost connection. A captive portal or a proxy can give such a page. |
+      | A redirect (3xx) | Keeps the file, and tries again as after a lost connection. The transport does not follow a redirect (see below). |
       | No connection, time limit, 408, 429, 502, 503 or 504 | Keeps the file. Tries again after the time of `Retry-After`. With no `Retry-After`, it waits 1, 2, 4 … seconds, up to 5 minutes. Each wait has a random part of up to 20 % (O6). While the transport says that the laptop is offline, the app does not try. `ElectronLogTransport` uses `net.isOnline()` for this (O12). |
-      | 401, 403 or 404 | Keeps the file. The key or the address is wrong. The app stops sending until the policy file changes or the app starts again. One console error. |
-      | 400, 413, or another 4xx or 5xx | Does not send that request again (O6, O7). Cuts the file in two halves and sends each half as a new request. A single line that still gets such an answer goes away, with a gap line `refused-by-otel` and `lostLines: 1`. |
+      | 401, 403, 404, 405, 415, or another 4xx that is not 400, 408, 413 or 429 | Keeps the file. The key, the address or the format is wrong. For example, 415 tells that the server does not accept JSON (O1). The app stops sending until the policy file changes or the app starts again. One console error. |
+      | 500, or another 5xx that is not 502, 503 or 504 | Keeps the file, and stops sending. One console error. The app tries again after 1 hour, when the policy file changes, or when the app starts again. O6 says not to send the request again. We send it again after 1 hour, because the lines are evidence. One request each hour adds almost no load. |
+      | 400 or 413 | Does not send that request again (O6, O7). Cuts the file in two halves, and sends each half as a new request. A single line that still gets 400 or 413 goes away, with a gap line `refused-by-otel` and `lostLines: 1`. But only when two conditions are true: OTEL accepted a request after the current policy came, and fewer than 10 lines went away since OTEL last accepted a request. Else the app keeps the line, and stops sending as after 401. Thus a server that refuses each request cannot empty the buffer. |
 
-    - A gap line about refused lines is in the run that got the answer. It can be in a later run than the lines that it counts.
-    - The transport is `ses.fetch()` of a session of its own, which is not on the disk. It has no cookies of the AI product. Chromium's network stack reads the system proxy settings (O12).
+    - The app writes no `refused-by-otel` gap line when each line of the refused request is a `refused-by-otel` gap line. It writes one console error. Thus a refused gap line cannot start a loop of new gap lines.
+    - A gap line about refused lines is in the run that got the answer. It can be in a later run than the lines that it counts (rule 10).
+    - The transport is `ses.fetch()` of a session of its own, which is not on the disk. It has no cookies of the AI product. Chromium's network stack reads the system proxy settings (O12). The transport does not follow a redirect, because a redirect can send the lines and the headers of the policy to another host. Item 4 checks how `ses.fetch()` does this, with `redirect: "error"` or `"manual"`.
+    - **Quit.** When the app quits, it stops `PolicyFileSource` and `OtelSender` before it closes the event log. It stops the request in progress, and does not wait for the network. The file of that request stays in the buffer, and the app sends it at the next start. Thus OTEL can get those lines two times. After the event log closes, `OtelSender` writes no gap line.
 
 12. **Data rules.**
     - No header value of the policy goes to a line, a gap message, a console message or a file of the buffer. Thus the key goes to none of them.
     - A console message about a request names the status and the host of the address. It never names the path or the query, because an address can have a key in it.
-    - The answer body of OTEL never goes to a line, because the server writes it. The app reads only the count of refused records.
+    - The answer body of OTEL never goes to a line, because the server writes it. The app reads only if the body is a JSON object, and the count of refused records.
 
 13. **Development settings.** These add to rule 17 of the spike. Only an app that is not packaged reads them.
     - `LUCIDIO_POLICY_FILE=<path>` reads the policy file from that path. Then rule 3 checks only the file, not its folders. The owner of the file must be the employee's account or `root`, and no group and no other account can write to it. Tests use a file in a new temporary folder. Without the setting, an app in development uses the path and the full check of rule 3.
     - `LUCIDIO_EVENT_LOG` now names the folder of the send buffer, not a file.
+    - `LUCIDIO_POLICY_CHECK_MS=<milliseconds>` sets the time between two checks of the policy file (rule 4). The default is 60000. The scenarios use a short time, so that no step waits 60 seconds.
+    - The test driver `LucidioAppDriver` removes `LUCIDIO_POLICY_FILE` and `LUCIDIO_POLICY_CHECK_MS` from the environment of the test, as it does for `LUCIDIO_EVENT_LOG`. It sets `LUCIDIO_POLICY_FILE` to a path in the temporary folder of the scenario. No file is at that path, unless the scenario writes one. Thus a real policy file on the Mac of a developer (item 8) does not change a test.
     - The tests use the test receiver at `http://127.0.0.1:<port>/v1/logs`. Rule 2 permits `http` for this address.
     - A packaged app ignores these settings.
 
@@ -393,7 +402,13 @@ model ModelRule {
 }
 ```
 
-The schema cannot check five rules: a host in the address, `http` only for an address on the laptop, the refused header names, one model rule for each product, and unique rule IDs. The `uri` format accepts `https://` with no host. `Policy` checks the five rules, and its unit tests cover each one.
+The schema cannot check five rules. `Policy` checks them, and its unit tests cover each one:
+
+- a host in the address, because the `uri` format accepts `https://` with no host,
+- `http` only for an address on the laptop,
+- the refused header names and values,
+- one model rule for each product,
+- a unique `id` for each rule.
 
 ### The log structure
 
@@ -404,7 +419,7 @@ The schema cannot check five rules: a host in the address, `http` only for an ad
 - "gap": the reasons `log-full` and `refused-by-otel`, and `lostLines`. Item 1 writes them with the contract. The app writes them from item 6.
 - Each example line gets `"source":"browser"`. Item 1.
 - "The file": the folder `event-log/`, the files, and the deletion of the lines that OTEL accepted (rule 8). "The file only grows" goes. Item 2 writes the folder, and item 4 writes the deletion.
-- A new section, "Records in OTEL": rule 10, and the check for lost lines. Item 4.
+- A new section, "Records in OTEL": rule 10, the check for lost lines, and its two exceptions: a gap line in a later run, and a line that comes two times. Item 4.
 - "What the log contains": the text, and the policy that removes it. Item 5.
 
 ## The four constraints
@@ -485,7 +500,8 @@ Feature: Policy file and records to OTEL
   Scenario Outline: The app keeps its policy when the new policy file is not correct
     Given the app uses the policy "finance-2026-12-07"
     When the admin replaces the policy file with a file that <problem>
-    And the employee sends a prompt
+    Then the app writes a console error about the policy file, with no value of the file
+    When the employee sends a prompt
     Then the prompt line has the policy "finance-2026-12-07"
 
     Examples:
@@ -510,7 +526,15 @@ Feature: Policy file and records to OTEL
     Then the test receiver gets the two lines
 ```
 
-Unit and interface tests cover the cases that no scenario covers: each answer of rule 11, the partial success, the split after 400 and 413, `Retry-After`, the run files, the owner check of rule 3 with a fake file system, and each error of the policy file.
+Unit and interface tests cover the cases that no scenario covers:
+
+- each answer of rule 11, also a partial success with a count of 0 or as a string, a 200 with an HTML page, and a redirect,
+- the split after 400 and 413, with its limit of 10 lines,
+- no gap line for a refused gap line,
+- `Retry-After`, and the quit during a request,
+- the run files, and the lines after a hole in `seq` (rule 9),
+- the owner check of rule 3, with a fake file system,
+- each error of the policy file, also each refused header name in each case of the letters.
 
 ## Tests and CI
 
@@ -521,7 +545,7 @@ Unit and interface tests cover the cases that no scenario covers: each answer of
 | Interface | `OtlpLogExporter` | In Node and Bun, with the test receiver and with a fake transport for each answer of rule 11 |
 | Interface | `BufferedEventLog` | In Node and Bun, with a temporary folder: the files, the limit, the run files, a crash between two writes |
 | Interface | `PolicyFileSource` | In Node and Bun, with real files in a temporary folder for the development check, and a fake file system for the full check of rule 3 |
-| Interface | `ElectronLogTransport` | In Electron, with the test receiver: no cookie goes, and the transport gives the status, the `Retry-After` and the body |
+| Interface | `ElectronLogTransport` | In Electron, with the test receiver: no cookie goes, the transport does not follow a redirect, and it gives the status, the `Retry-After` and the body |
 | Unit | `Policy`, `ObserveModePolicy`, `OtelSender`, `RecordSequence`, `LaunchSettings` | In Node and Bun |
 
 The fixtures go to `test/fixtures/`: the test receiver (`otel-receiver.ts`), the policy files (`policy/`), and a fake file system for rule 3. `test/fixtures/event-log-file.ts` reads all files of the send buffer in their order, so that the scenarios of the spike keep their steps.
@@ -541,7 +565,7 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 | 4 | Records to OTEL: `OtlpLogExporter`, `OtelSender`, `ElectronLogTransport`, the test receiver (rules 10 to 12). | The app sends each line to the company's OTEL. Then: the app keeps the lines while OTEL cannot be reached. Then: without a policy file, the app keeps the lines (rule 5). | — |
 | 5 | Text off (rule 7). | The policy turns off the text of the records | Item 6 |
 | 6 | The size limit and the refused lines (rules 9 and 11). | The app keeps the earlier lines when the send buffer is full | Item 5 |
-| 7 | The manual check with the OpenTelemetry Collector, if the owner says yes (P11). A script in `test/manual/` starts the app's exporter against the Collector, and the Collector writes what it got. | — | — |
+| 7 | The manual check with the OpenTelemetry Collector. The owner said yes on 7 December 2026 (P11). A script in `test/manual/` starts the app's exporter against the Collector, and the Collector writes what it got. | — | — |
 | 8 | The live check on the owner's Mac, by hand. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. | — | — |
 
 Items 2 and 3 change different files, except `main.ts` and `launch-settings.ts`. The manager merges those two files. Items 5 and 6 are the same.
@@ -573,7 +597,7 @@ The owner accepted each recommendation on 7 December 2026. The other options sta
 | P7 | What does "turn off the text" remove? | The text of prompts, answers and the scratch pad, and the input and the output of tools. The line gets `textRemoved: true`. File names stay. | Also remove the file names. A file name can tell much, but phase 1 says that it shows the name of each upload. |
 | P8 | What does the app do with no policy file? | It captures, keeps the lines in the send buffer with their text, and sends them when the file comes (rule 5). If that file turns off the text, the lines from before it still have their text. | It does not capture. Then a laptop with no file records nothing, and no text is on its disk. Or it captures, but removes the text until a policy file comes. |
 | P9 | What is the form of the OTEL records? | JSON with gzip. The attributes `lucidio.type`, `user.email` and `lucidio.product`. The resource attributes `service.name`, `service.version` and `service.instance.id` (rule 10). Binary protobuf only if Phase 0 task 1 needs it. | Binary protobuf now: each server must accept it, but we write its encoder ourselves or add a package. Or put the line type in EventName (O9) instead of an attribute. |
-| P10 | When does the app send a request again? | As rule 11: wait and try again after a lost connection and after 408, 429, 502, 503 and 504. Stop after 401, 403 and 404 until the policy changes. After 400, 413 and the other errors, cut the request in two, and drop only a single line that still fails. | Drop the whole request after each error that the specification does not retry (O6). That is simpler, but one bad line loses up to 1000 lines. |
+| P10 | When does the app send a request again? | As rule 11: wait and try again after a lost connection, a redirect, a 200 that is not an OTLP answer, and 408, 429, 502, 503 and 504. Stop after 401, 403, 404, 405, 415 and the other 4xx until the policy changes. After 500 and the other 5xx, stop, and try again after 1 hour. After 400 and 413, cut the request in two, and drop only a single line that still fails, at most 10 in a row. The owner accepted a first form on 7 December 2026. The review of PR 40 changed it: 405, 415 and 5xx no longer drop lines. | Drop the whole request after each error that the specification does not retry (O6). That is simpler, but one bad line loses up to 1000 lines. |
 | P11 | Can we use the OpenTelemetry Collector for a manual check? (Question 4) | Yes. The Docker image `otel/opentelemetry-collector-contrib`, at a fixed version, on the owner's laptop only. No CI change. We do not pull the image before the owner's yes. | No. Then only the test receiver and the live run with the customer's log tool check the records. |
 
 ## Risks

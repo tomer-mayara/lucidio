@@ -56,7 +56,8 @@ Feature: Policy file and records to OTEL
   Scenario Outline: The app keeps its policy when the new policy file is not correct
     Given the app uses the policy "finance-2026-12-07"
     When the admin replaces the policy file with a file that <problem>
-    And the employee sends a prompt
+    Then the app writes a console error about the policy file, with no value of the file
+    When the employee sends a prompt
     Then the prompt line has the policy "finance-2026-12-07"
 
     Examples:

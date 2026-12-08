@@ -57,7 +57,7 @@ model OtelSettings {
   @pattern("^https?://")
   logsEndpoint: string;
 
-  /** The headers of each request, for example the key. The app refuses the names that it sets itself: Content-Type, Content-Encoding, Content-Length, Host and User-Agent. */
+  /** The headers of each request, for example the key. The app refuses the names that it sets itself: Content-Type, Content-Encoding, Content-Length, Host and User-Agent, in each case of the letters. It also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name, and a value with CR, LF or NUL. */
   headers?: Record<string>;
 }
 
