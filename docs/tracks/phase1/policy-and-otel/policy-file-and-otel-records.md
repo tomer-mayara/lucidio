@@ -1,6 +1,6 @@
 # Policy file and records to OTEL
 
-Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 6 are done. Items 7 and 8 are next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
+Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 7 are done. Item 8 is next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
 
@@ -571,7 +571,7 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 | 4 | Records to OTEL: `OtlpLogExporter`, `OtelSender`, `ElectronLogTransport`, the test receiver (rules 10 to 12). Done on 8 December 2026. See "Result of item 4". | The app sends each line to the company's OTEL. Then: the app keeps the lines while OTEL cannot be reached. Then: without a policy file, the app keeps the lines (rule 5). | — |
 | 5 | Text off (rule 7). Done on 8 December 2026. See "Result of items 5 and 6". | The policy turns off the text of the records | Item 6 |
 | 6 | The size limit and the refused lines (rules 9 and 11). The single-instance lock (see "Risks"). Done on 8 December 2026. See "Result of items 5 and 6". | The app keeps the earlier lines when the send buffer is full | Item 5 |
-| 7 | The manual check with the OpenTelemetry Collector. The owner said yes on 7 December 2026 (P11). A script in `test/manual/` starts the app's exporter against the Collector, and the Collector writes what it got. | — | — |
+| 7 | The manual check with the OpenTelemetry Collector. The owner said yes on 7 December 2026 (P11). A script in `test/manual/` starts the app's exporter against the Collector, and the Collector writes what it got. Done on 8 December 2026. See "Result of item 7". | — | — |
 | 8 | The live check on the owner's Mac, by hand. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. | — | — |
 
 Items 2 and 3 change different files, except `main.ts` and `launch-settings.ts`. The manager merges those two files. Items 5 and 6 are the same.
@@ -667,6 +667,30 @@ Notes for the next items:
 - A second app does not bring the window of the first app to the front. A handler of the event `second-instance` can do this later.
 - The open question about a crash gap line (see "Result of item 4") stays open.
 
+### Result of item 7
+
+Done on 8 December 2026. One worker built the check in its own worktree. The manager reviewed it, merged it, and ran it again.
+
+- **The image.** `otel/opentelemetry-collector-contrib:0.166.0`, the latest release on 8 December 2026, pinned by the digest of its index: `sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f`. It is 105 MB to download, and 488 MB on the disk. The check does not pull the image. The comment at the top of the script gives the pull command.
+- **The script.** `test/manual/otel-collector-check.ts`. Run it after `bun run build` with `node dist/test/manual/otel-collector-check.js`. Its logic is in `test/fixtures/otel-collector/`. CI does not run it. The script:
+  - starts the Collector in Docker, on a free port of `127.0.0.1` only, with the `otlp` receiver (HTTP only), the `bearertokenauth` extension and the `file` exporter;
+  - makes a random test key for each run, and gives it only to the environment of the container;
+  - writes 4504 lines of 9 line types to a real `BufferedEventLog`, in 5 line files, with lines of the user `unknown`, and a `log-full` and a `refused-by-otel` gap line;
+  - sends them with the real `OtelSender` and `OtlpLogExporter` through a Node transport;
+  - compares each record that the Collector wrote with rule 10;
+  - sends one request with a wrong key, and checks the 401, the stop of the sender, and the lines that it kept;
+  - removes the container and the temporary folder, also after a failure and after Ctrl+C.
+- **The result.** The 18 checks passed in each run: five runs of the worker, and one run of the manager. The Collector accepted each request in JSON with gzip. It wrote one record for each line, in the order of the send buffer, with the line as the body. It kept `timeUnixNano` as a decimal string, the severity, the three attributes, the resource and the scope, and added no field. It answered the wrong key with 401, and the sender stopped and kept the lines. The check found no error in the app, and the app did not change.
+- **Differences from the test receiver.** The Collector answers a success with `{"partialSuccess":{}}`, and the test receiver with `{}`. The exporter takes both as a full success. The Collector answers a wrong or missing key with 401 and a JSON body with `code` 16. It checks the key before the method, so a GET with no key gets 401. It does not batch: each request is one export.
+- **What the check did not cover.** The Collector never answers with refused records. Thus the partial success with a count above 0 is tested only with the test receiver. The check uses a Node transport, not `ElectronLogTransport`. Item 8 sends through the real app. The worker tested the check only with Colima, not with Docker Desktop.
+- **Checks.** `bun run check` passed on the merged change with Node 26.13.1 and Bun 1.4.4: 723 Node tests, 723 Bun tests, 97 Electron tests, and 45 acceptance scenarios with 486 steps. Typecheck, lint, boundaries (240 modules), knip and jscpd (0 clones) passed. No dependency rule changed. The new unit and integration tests need no Docker. The worker stopped three runs with Ctrl+C at different times, and each run removed its container and its temporary folder.
+
+Decisions of the worker, which the manager accepted:
+
+- The files go into the container with `docker cp --archive`, not with a mount, because Colima shares only the home folder. The output comes out with `docker cp` after `docker stop`.
+- The sender of the check sends each 100 ms, and waits at most 2 seconds, so that a run takes about 3 seconds.
+- A test with a fake Collector runs the whole check in `bun run check`, with no Docker. It adds about 5 seconds to the Node tests and to the Bun tests.
+
 ## Decisions for the owner
 
 The owner accepted each recommendation on 7 December 2026. The other options stay here as a record.
@@ -689,7 +713,7 @@ The owner accepted each recommendation on 7 December 2026. The other options sta
 
 | Risk | Action |
 |---|---|
-| The test receiver and the app share an error in our reading of OTLP. | The manual check with the Collector (P11), and the live run with the customer's log tool (Phase 0 task 1). |
+| The test receiver and the app share an error in our reading of OTLP. | The manual check with the Collector (P11), and the live run with the customer's log tool (Phase 0 task 1). Item 7 found no such error with the Collector 0.166.0. It could not check a partial success with refused records, because the Collector does not send one. |
 | The customer's log tool does not accept JSON, or not from laptops (O1). | Phase 0 task 1 asks it. Binary protobuf, or a second record format, as the brief says. |
 | A corporate gateway inspects TLS with its own certificate. The docs do not say which certificate store `net` uses (O12). | The live run in the customer's network (Phase 0 tasks 1 and 8). |
 | Each program on the laptop can read the OTEL key in the policy file, and send false records. | A key that can only add records (open decision 18). `docs/spec/policy-file.md` says this. |
