@@ -119,6 +119,7 @@ Built on 8 December 2026, on the branch `claude/happy-spence-fcd9a6`.
 - `lucidio-app-policy-is-pure` in [`.dependency-cruiser.json`](../../../../.dependency-cruiser.json) also lets `policy/` import `audit-log/record-text.ts`. A temporary import of `audit-log/record-sequence.ts` from `policy/` made `bun run boundaries` fail, as it must.
 - Red first: the new scenario failed at its last step. The 7 tests of `test/unit/record-text.test.ts` failed with no module. The 4 new tests of the sender with the text off failed, because the lines went with their text. Then all passed.
 - The new tests of the sender cover cases 1 and 3, and the cut after 400 with the text off: the halves and the gap line `refused-by-otel` do not change.
+- The review of PR 45 added two checks. First, the compiler checks the table of text fields of `RecordText` against `CaptureRecord`. A missing line type, a wrong text field, a renamed field in the contract, and a text field with no `textRemoved` each give a type error. We tried each of these four errors one time. Second, the new scenario and an interface test check each line with no text against `CaptureRecord.json`. The scenario also checks that the prompt line has no `policy` field.
 - `bun run check` passed with Node 26.13.1 and Bun 1.4.4: 778 Node tests, 778 Bun tests, 98 Electron tests, 46 scenarios with 495 steps, the type check, the lint, the dependency rules, `knip` and `jscpd`.
 
 ## Decision for the owner

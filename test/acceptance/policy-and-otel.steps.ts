@@ -384,14 +384,17 @@ When("the admin puts a policy file of the group that turns off the text on the l
   await this.runningApp.writePolicyFile(ScenarioPolicy.withoutText(runningReceiver(this).logsEndpoint));
 });
 
-// The lines came before the policy. The policy turns off the text, so OTEL must not get their text.
+// The lines came before the policy. The policy turns off the text, so OTEL must not get their text. The prompt line still has no policy decision.
+// The sender removes the text after the event log wrote the line, so the step checks the body of each record against the line contract.
 Then("the test receiver gets the two lines with no text, and each line says that the policy removed the text", async function (this: PolicyWorld) {
   const lines = await receivedLines(this, 2);
+  const schema = ContractSchema.load("CaptureRecord.json");
+  for (const record of runningReceiver(this).records) assert.equal(schema.errors(JSON.parse(record.body ?? "")), undefined, record.body);
   assert.deepEqual(
-    lines.map((line) => [line?.string("type"), line?.has("text"), line?.field("textRemoved")]),
+    lines.map((line) => [line?.string("type"), line?.has("text"), line?.field("textRemoved"), line?.has("policy")]),
     [
-      ["prompt", false, true],
-      ["response", false, true],
+      ["prompt", false, true, false],
+      ["response", false, true, false],
     ],
   );
   const withSalary = runningReceiver(this).records.filter((record) => JSON.stringify(record).includes("5000"));

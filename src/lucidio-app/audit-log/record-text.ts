@@ -1,5 +1,39 @@
 import type { CaptureRecord } from "./capture-record.ts";
 
+/** A field of a line that can have text from the traffic. */
+type TextField = "text" | "input" | "output";
+
+/**
+ * The text field of each line type, or undefined when the type has no text
+ * from the traffic. The compiler checks it against `CaptureRecord`:
+ *
+ * - each line type must have an entry, also a new type;
+ * - a type with `textRemoved` must name its text field, as the contract
+ *   has it;
+ * - a type with a text field must have `textRemoved`. Else the policy
+ *   cannot say that it removed the text, and the type has no valid entry.
+ */
+type TextFieldOfType = {
+  readonly [Line in CaptureRecord as Line["type"]]: "textRemoved" extends keyof Line
+    ? Extract<keyof Line, TextField>
+    : [Extract<keyof Line, TextField>] extends [never]
+      ? undefined
+      : never;
+};
+
+/** The text field of each line type (rule 7). */
+const textFieldOfType: TextFieldOfType = {
+  prompt: "text",
+  attachment: undefined,
+  response: "text",
+  "tool-call": "input",
+  "tool-response": "output",
+  thinking: "text",
+  "file-upload": undefined,
+  error: undefined,
+  gap: undefined,
+};
+
 /**
  * Removes the text from the traffic from a line, when the policy turns off
  * the text (plan of the policy file and the OTEL records, rule 7, and
@@ -17,14 +51,10 @@ import type { CaptureRecord } from "./capture-record.ts";
  * but with no policy decision.
  */
 export class RecordText {
-  /** The field with the text from the traffic, for each line type that has one. */
-  private static readonly fields: ReadonlyMap<unknown, "text" | "input" | "output"> = new Map([
-    ["prompt", "text"],
-    ["response", "text"],
-    ["thinking", "text"],
-    ["tool-call", "input"],
-    ["tool-response", "output"],
-  ]);
+  /** The field with the text from the traffic, for each line type that has one. A line of the buffer can have any type, so the key is unknown. */
+  private static readonly fields: ReadonlyMap<unknown, TextField> = new Map(
+    Object.entries(textFieldOfType).flatMap(([type, field]): [string, TextField][] => (field === undefined ? [] : [[type, field]])),
+  );
 
   /** The line with no text from the traffic. The same line when it has no text field. The line of the caller does not change. */
   static removedFrom(record: CaptureRecord): CaptureRecord {
