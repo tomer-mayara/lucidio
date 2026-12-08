@@ -138,6 +138,7 @@ On 7 December 2026, the product owner decided these things:
 - The work is in phases. From phase 1, each phase gives a release. See "Phases".
 - Phase 1 is "Local Only". It is ChatGPT monitoring with the Lucidio app only, end to end. It includes what the app can see of tool calls and skills with no relay and no MCP proxy.
 - Phase 2 is "MCP": the relay and the MCP proxy. This closes open decision 15.
+- Phase 1 has no control service. The policy is a file on the laptop. The control service comes in phase 2.
 - The MCP work of Phase 0 task 6 waits for phase 2.
 
 Each Phase 0 task comes before the phase that needs its result. The tasks need no new product code. Their results decide the details of the build.
@@ -298,7 +299,7 @@ The work is in phases. From phase 1, each phase gives a release that a customer 
 | 5 | Desktop agents | Local visibility, then the box | 9 | — |
 
 - **Phases 1 and 2 are visibility.** They record only. Blocking starts in phase 3.
-- **Phase 1 uses the app only.** It has no relay, no MCP proxy and no control service. Thus the control service comes in phase 2, with the connector sign-in. Open decision 18 asks how the policy reaches the app in phase 1.
+- **Phase 1 uses the app only.** It has no relay, no MCP proxy and no control service. The policy is a file on the laptop. The control service comes in phase 2, with the connector sign-in. Open decision 18 asks how the file and the updates reach the app.
 - **Phase 2 starts when phase 1 works end to end in ChatGPT.**
 - **The order after phase 2 is a proposal.**
 - **WRITER comes after ChatGPT.** See open decision 17.
@@ -365,7 +366,7 @@ Phase 1 is the first release. It shows what employees and AI agents do in ChatGP
 | Checks | Checks 1, 2, 4 and 5, in observe mode, for each action that the browser sees. Check 3 after the event, on the tool records from the browser | Check 3 before the action, at the proxy: phase 2. Blocking and step-up: phase 3 |
 | Tools | The vendor's own tools, for example web search, and the built-in and custom connectors. The records have what the page receives, with the source `browser` | Full inputs and results, accepted tool lists and tool tokens on the laptop: phase 2 |
 | Skills | Records of skill events: the installed skills, the changes and the use | Copies of skill files. Sandbox tests |
-| Policy | On the laptop. See open decision 18 | The control service and the admin screen: phase 2 |
+| Policy | A file on the laptop. See open decision 18 | The control service and the admin screen: phase 2 |
 | Records | To the company's OTEL | A store of records and an investigation screen: the console add-on |
 | Detections | In the browser, with a record for each | At the proxy: phase 2. Response levels: phase 4 |
 | Lucidio's cloud | Updates of the app and of the page rules only. See open decision 18 | The relay and the control service: phase 2 |
@@ -754,7 +755,7 @@ The numbers are proposals. See open decision 14. The "Phase" column names the fi
     - After Phase 0 tasks 6 and 14, and before build item 4: the field that links the browser record and the proxy record of one call. A log query then counts the call one time, also when the agent calls the same tool two times in one turn. The browser's tool records have no call ID now. The tasks find if the page and the proxy see one ID for a call.
     - Before build items 3 and 4: the other fields that they add, for example WRITER as an AI product, the tool server, and the "matched" mark on the model and the approval.
 17. **When does WRITER come?** Phase 1 is for ChatGPT. WRITER can come at the end of phase 1, with the app only, or in a later phase. Phase 0 tasks 14 and 15 in WRITER need a WRITER workspace.
-18. **How do the policy and the updates reach the app in phase 1?** Phase 1 has no control service. Our proposal: IT sends the app and a policy file with MDM, with the address of the company's OTEL. In pilot mode, the security person gives the file to the group. The app gets the page rules from a Lucidio download address, and sends no data there. From phase 2, the control service sends the policy.
+18. **How do the policy file and the updates reach the app in phase 1?** Phase 1 has no control service, and the policy is a file on the laptop (decided on 7 December 2026). Our proposal: IT sends the app and the policy file with MDM, with the address of the company's OTEL. In pilot mode, the security person gives the file to the group. The app gets the page rules from a Lucidio download address, and sends no data there. From phase 2, the control service sends the policy.
 
 ### Other approaches
 
@@ -933,7 +934,7 @@ On 7 December 2026, the product owner put the work in phases. Phase 1 is "Local 
 |---|---|
 | The new section "Phases" gives each phase, with its build items and its Phase 0 tasks. Each Phase 0 task names the phase that needs it. "Step 1" is now phases 1 and 2. "Step 2" is now phase 3. | The product owner wants ChatGPT monitoring with the app only first, and the MCP work later. |
 | Open decision 15 is closed: build item 4 is in phase 2. The summary, the claim for the first commercial offer and the decisions now describe phase 1 with no relay and no MCP proxy. The picture shows the product after phase 2. | Open decision 15 listed these changes for a move of build item 4. |
-| Phase 1 has no control service. The control service comes in phase 2, with the connector sign-in. Open decision 18 asks how the policy and the updates reach the app in phase 1. | Phase 1 uses the app only. |
+| Phase 1 has no control service: the policy is a file on the laptop. The product owner confirmed this on 7 December 2026. The control service comes in phase 2, with the connector sign-in. Open decision 18 asks how the policy file and the updates reach the app. | Phase 1 uses the app only. |
 | "Phase 1: Local Only" now says what the app can and cannot do with tool calls and skills with no proxy. It also gives the order of the work for phase 1. | The product owner asked for this part of phase 1. |
 | "Phase 2: MCP" is new. It has the proxy records that were in "What step 1 shows". | These records need the MCP proxy. |
 | Open decision 17 is new: when WRITER comes. | Phase 1 is for ChatGPT. |
