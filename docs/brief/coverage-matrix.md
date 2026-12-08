@@ -2,7 +2,7 @@
 
 **Scope.** The nine customer requirements in the [product brief](product-brief.md), for the web apps of ChatGPT Enterprise and WRITER.
 
-**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The facts about the app's own browser come from the [browser capture spike](../tracks/browser-capture/lucidio-app-browser-capture.md), with a personal ChatGPT account.
+**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The facts about the app's own browser come from the [browser capture spike](../tracks/phase1/browser-capture/lucidio-app-browser-capture.md), with a personal ChatGPT account.
 
 ## Table of contents
 
@@ -48,7 +48,7 @@ Each cell gives the **coverage**, then who does the control or makes the record.
 | Vendor setting | A control in the vendor's admin pages. The vendor enforces it. |
 | Vendor logs | Logs that the vendor makes available. |
 | Lucidio app | The app on the employee's device. It has its own browser, which shows the vendor's real site. It does the checks. The browser capture spike built the browser and the records of ChatGPT traffic, and tested them with a personal account. The checks are not built. Not tested with ChatGPT Enterprise or WRITER. |
-| MCP proxy | Part of the Lucidio app on each laptop. The AI product reaches it through Lucidio's relay. Each tool server is a custom connector. Not built and not tested. |
+| MCP proxy | Part of the Lucidio app on each laptop. The AI product reaches it through Lucidio's relay. Each tool server is a custom connector. Not built and not tested. It comes in phase 2 of the product brief. |
 | Sandbox | An isolated environment that runs an MCP server or a skill before approval. Later. Not built and not tested. |
 | Customer side | The customer's identity provider or network. |
 | Other system | The system that a tool reads or changes. |
@@ -71,7 +71,7 @@ Each cell gives the **coverage**, then who does the control or makes the record.
 | 6 | Audit by person | Yes | **Detect** · vendor logs | **Partial** · vendor logs do not always name the person or the tool |
 | 7 | Detect risky behavior | Partly. Analysis across conversations is in the console add-on | **Detect** · analysis of vendor logs, some minutes late | **Partial** · vendor guardrails act during model calls. The logs limit analysis across conversations |
 | 8 | Respond immediately | Partly. No stop of a job | **Partial** · removal of access: yes. Stop of a job in progress: not checked | **Partial** · removal of access: yes. Stop of a job: only for jobs that WRITER's MCP server started |
-| 9 | Sandbox test of MCP servers and skills | Partly. One place to accept each tool server. Records of skill events in step 1. No sandbox test | **Partial** · vendor setting controls who publishes, keeps approved tools fixed, and scans uploaded skills. No sandbox test | **Partial** · vendor setting limits who adds connectors, and can require approval before a skill is shared. No new approval when a server or a skill changes. No sandbox test |
+| 9 | Sandbox test of MCP servers and skills | Partly. Records of skill events from phase 1. One place to accept each tool server from phase 2. No sandbox test | **Partial** · vendor setting controls who publishes, keeps approved tools fixed, and scans uploaded skills. No sandbox test | **Partial** · vendor setting limits who adds connectors, and can require approval before a skill is shared. No new approval when a server or a skill changes. No sandbox test |
 
 ## Conditions for the plan
 
@@ -176,7 +176,7 @@ All rows in this table: *read once*.
 | Is there a sandbox test? | Not in the documents. | Not in the documents. |
 | Can a person get the package out for a test? | An admin can download a skill. | The owner can export a skill. |
 
-**Skill monitoring is not the sandbox test.** Monitoring records the installed skills, the skill changes and the skill use. It is in step 1 of the [product brief](product-brief.md). Copies of skill files in the customer's file store come later. The sandbox test comes later too, through a partner. Phase 0 task 15 shows which skill events the browser can see.
+**Skill monitoring is not the sandbox test.** Monitoring records the installed skills, the skill changes and the skill use. It is in phase 1 of the [product brief](product-brief.md). Copies of skill files in the customer's file store come later. The sandbox test comes later too, through a partner. Phase 0 task 15 shows which skill events the browser can see.
 
 **What a sandbox test would add.** *Design not tested.*
 

@@ -1,6 +1,6 @@
 # ChatGPT traffic fixtures
 
-These files come from the two traffic samples of the [browser capture plan](../../../docs/tracks/browser-capture/lucidio-app-browser-capture.md). The samples were taken on 30 November and 1 December 2026, in ChatGPT's Chat mode.
+These files come from the two traffic samples of the [browser capture plan](../../../docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md). The samples were taken on 30 November and 1 December 2026, in ChatGPT's Chat mode.
 
 - The structure of each body is real.
 - All IDs, tokens, emails and URLs are fake.

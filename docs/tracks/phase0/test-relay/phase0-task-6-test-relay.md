@@ -1,10 +1,10 @@
 # Phase 0 task 6: tool calls through a test relay
 
-Plan · 7 December 2026 · Version 7 · The owner accepted decisions D1 to D8 on 6 December 2026. Items 1 to 6 are done. For D2, the owner chose Fly.io on 7 December 2026, and moved to Render on the same day.
+Plan · 7 December 2026 · Version 8 · The owner accepted decisions D1 to D8 on 6 December 2026. Items 1 to 6 are done. For D2, the owner chose Fly.io on 7 December 2026, and moved to Render on the same day. Later on 7 December 2026, the owner moved the MCP work to phase 2 of the brief. Items 7 to 9 wait for phase 2.
 
 ## Goal
 
-An AI product calls a test MCP server through a test relay, as the [product brief](../../brief/product-brief.md#how-the-parts-connect) describes. The relay sends each call over a WebSocket to a test MCP server on the laptop. The laptop part answers with test tools, and writes a call record: what each call contains, and its times.
+An AI product calls a test MCP server through a test relay, as the [product brief](../../../brief/product-brief.md#how-the-parts-connect) describes. The relay sends each call over a WebSocket to a test MCP server on the laptop. The laptop part answers with test tools, and writes a call record: what each call contains, and its times.
 
 The live run answers the three questions of Phase 0 task 6:
 
@@ -15,7 +15,7 @@ The live run answers the three questions of Phase 0 task 6:
 The result feeds these parts of the brief:
 
 - build item 4: the relay and the MCP proxy,
-- open decision 15, with task 14,
+- Phase 0 task 14, for its custom MCP server (see "Scope"),
 - open decision 16: the field that links the browser record and the proxy record of one call,
 - open decision 14: the numbers of the "Delay" test.
 
@@ -26,7 +26,7 @@ The result feeds these parts of the brief:
 | Phase 0 task 6 | ChatGPT first. WRITER later, when a WRITER workspace is available. |
 | "Task 6 uses test code that we write. It is not product code." | The test relay and the test MCP server are a separate component, `src/test-relay/` (decision D8). Build item 4 does not import it. |
 | Build item 4 | The track tests the path of a call: AI product, relay, WebSocket, laptop. It does not build the proxy checks, the accepted tool lists, the connector sign-in, the tool tokens or keep-awake. |
-| Phase 0 task 14 | Task 14 reads the browser traffic of a custom MCP server. The live run of this track records the same calls with the traffic recorder of [browser capture item 12](../browser-capture/lucidio-app-browser-capture.md#item-12-the-traffic-recorder). Thus it can also give the custom MCP part of task 14. Task 14 still needs its own plan for built-in connectors. |
+| Phase 0 task 14 | Task 14 reads the browser traffic of a custom MCP server. The live run of this track records the same calls with the traffic recorder of [browser capture item 12](../../phase1/browser-capture/lucidio-app-browser-capture.md#item-12-the-traffic-recorder). Thus it can also give the custom MCP part of task 14. Task 14 still needs its own plan for built-in connectors. |
 | Phase 0 task 5 | The approval question in the page. This track records it only for the calls of the test tools. |
 
 **Not in the track:** a real tool server, OAuth for the connector (decision D3), the five checks, records to OTEL, keep-awake, WRITER's browser traffic, and the "Changed tool list" detection.
@@ -62,7 +62,7 @@ Claude read these pages on 6 December 2026 (F1 to F14) and on 7 December 2026 (F
 | F23 | Render Blueprint: the file can be at any path ("Blueprint Path"). An environment variable with `sync: false` gets its value in the dashboard when the Blueprint is made, and later syncs do not change it. `plan: free` is possible. With no `plan`, the plan is `0.5c-512mb`, which costs money. `autoDeployTrigger: "off"` stops the deploy after each push. The US regions are `oregon`, `ohio` and `virginia`. | [Blueprint spec](https://render.com/docs/blueprint-spec). [Infrastructure as code](https://render.com/docs/infrastructure-as-code) |
 | F24 | Render: an API key, also a read-only key, can read the values of environment variables and secret files. The pages that we read show no secret mark for an environment variable. | [What a read-only Render API key can still see](https://render.com/articles/what-a-read-only-render-api-key-can-still-see) |
 
-**Changes to the facts in the brief.** F1 and F9 are different from the [coverage matrix](../../brief/coverage-matrix.md) of 28 November 2026. The matrix says that a tool call has no conversation ID: F9 names `openai/session`. The matrix does not say which plans can add a custom server: F1 limits write tools to Business and Enterprise/Edu. Item 8 updates the matrix and the brief after the live run confirms these facts.
+**Changes to the facts in the brief.** F1 and F9 are different from the [coverage matrix](../../../brief/coverage-matrix.md) of 28 November 2026. The matrix says that a tool call has no conversation ID: F9 names `openai/session`. The matrix does not say which plans can add a custom server: F1 limits write tools to Business and Enterprise/Edu. Item 8 updates the matrix and the brief after the live run confirms these facts.
 
 **What the facts mean for the test.**
 
@@ -160,7 +160,7 @@ Two entry points start the parts: `relay-main.ts` and `laptop-main.ts`.
 |---|---|---|---|
 | Behavior | Five scenarios in a new feature file, with the tag `@wip` until the work of each starts (see "Scenarios"). A test client acts as the AI product. It sends the requests of the MCP specification, with the `_meta` fields of F9. The live run (item 7) checks the real AI product, by hand. | `test/acceptance/test-relay.feature`, written in item 1 | `bun run test:acceptance` |
 | Observability | The call record is the signal: what each call contains, and its times. The relay's console counts the requests and the refused calls. The test relay is a tool for Phase 0, not a service of the product. Thus it has no service objective. The result gives the numbers for open decision 14. | Rules 4 and 7 | Scenarios 1, 3 and 4 check the record and the console. |
-| Architecture | `src/test-relay/` is a separate component. `src/lucidio-app/` does not import it. It imports from `src/lucidio-app/` only `traffic-record/redaction.ts`. `tool-server/`, `call-record/` and `link/` have no input or output: they import only their own files, `link/`, the types in `tool-server/mcp-exchange.ts` and `redaction.ts`. `src/shared/` imports no project folder. No new package. | Four new rules in [.dependency-cruiser.json](../../../.dependency-cruiser.json). A new `src/test-relay/component.yaml`, listed in the root [component.yaml](../../../component.yaml). The two entry points in [knip.json](../../../knip.json). All written in item 1. | `bun run boundaries`. Break each new rule once with a temporary import, and see it fail. `bun run unused`. |
+| Architecture | `src/test-relay/` is a separate component. `src/lucidio-app/` does not import it. It imports from `src/lucidio-app/` only `traffic-record/redaction.ts`. `tool-server/`, `call-record/` and `link/` have no input or output: they import only their own files, `link/`, the types in `tool-server/mcp-exchange.ts` and `redaction.ts`. `src/shared/` imports no project folder. No new package. | Four new rules in [.dependency-cruiser.json](../../../../.dependency-cruiser.json). A new `src/test-relay/component.yaml`, listed in the root [component.yaml](../../../../component.yaml). The two entry points in [knip.json](../../../../knip.json). All written in item 1. | `bun run boundaries`. Break each new rule once with a temporary import, and see it fail. `bun run unused`. |
 | Interface | The MCP messages follow the MCP specification, versions 2025-11-25 and 2026-07-28. That boundary is not ours, thus it has no TypeSpec contract. The test tools, the link messages and the lines of the call record are formats for the team, not a boundary of the product. As for the traffic lines of item 12, TypeScript types give them, with no TypeSpec contract. The line contract of the event log does not change. Open decision 16 decides the product fields after tasks 6 and 14. | Rules 5, 6 and 7 | Unit tests of `TestToolServer`: each method of both versions, and each answer of rule 5. Each tool result matches its output schema, with Ajv. Unit tests of the settings. `bun run typecheck`. |
 
 ### Component `lucidio-app` (decision D6)
@@ -262,8 +262,8 @@ Do one scenario at a time. The manager reviews the change after each item. `bun 
 | 4 | No laptop and a wrong link key (rules 3 and 4). Item 1 built rule 2 and the answer 503. Item 4 adds the console lines of rule 4, the limit of 120 seconds, and the two scenarios. It also makes the parts ready for the cloud host: a limit of 1 MiB for a body (HTTP 413), a limit on the size of a WebSocket message and of the bytes that `WebSocketConnection` keeps (close code 1009), the JSON-RPC error -32603 when the tool server fails, and a message every 30 seconds on the link. | The relay returns an error when no laptop is linked; A laptop with a wrong link key gets no calls | Done, 7 December 2026. See "Result of items 4 and 5". |
 | 5 | Keyed placeholders (rule 10, decision D6). It changes other files than items 2 to 4, thus a second worker can do it at the same time. | The call record and the traffic file give one ID the same placeholder | Done, 7 December 2026. See "Result of items 4 and 5". |
 | 6 | Put the relay on the cloud host (D2). The owner sets the link key there. A dry run: the test client calls the relay on the host, from the laptop. | — | Done. See "Item 6: the relay on Render". |
-| 7 | The live run in ChatGPT. See below. | — | Not started |
-| 8 | Write the result in this plan. Write test samples, with fake values, into `test/fixtures/chatgpt-mcp/`. Update the facts in the coverage matrix and the brief. Then delete the call record and the traffic file. | — | Not started |
+| 7 | The live run in ChatGPT. See below. | — | Waits for phase 2 of the brief. The owner stopped it on 7 December 2026, before step 1. |
+| 8 | Write the result in this plan. Write test samples, with fake values, into `test/fixtures/chatgpt-mcp/`. Update the facts in the coverage matrix and the brief. Then delete the call record and the traffic file. | — | Waits for item 7 |
 | 9 | WRITER, when a WRITER workspace with an Org Admin or an IT Admin is available. The same relay. The call record only: the app's window has no WRITER sign-in hosts yet (item 12, decision 6). | — | Later |
 
 ### Result of item 1
@@ -357,7 +357,7 @@ On 7 December 2026, the owner chose Fly.io first. The trial of Fly.io stops a ma
 |---|---|---|
 | Behavior | No change to the scenarios. The dry run checks the relay on Render by hand. | An integration test runs the dry run against a local relay and laptop part, with and without the link. The dry run on Render. |
 | Observability | No change to the lines. The relay's console lines are in the logs of Render. | Step 8 of the dry run reads the logs. |
-| Architecture | `relay-main.ts` and `relay/` import only `relay/`, `link/`, `src/shared/` and the modules of Node. Thus the image needs no other file. | A new rule in [.dependency-cruiser.json](../../../.dependency-cruiser.json). Break it once with a temporary import, and see it fail. A local build of the image, and a start of it. |
+| Architecture | `relay-main.ts` and `relay/` import only `relay/`, `link/`, `src/shared/` and the modules of Node. Thus the image needs no other file. | A new rule in [.dependency-cruiser.json](../../../../.dependency-cruiser.json). Break it once with a temporary import, and see it fail. A local build of the image, and a start of it. |
 | Interface | No change. `render.yaml` and the Dockerfile are settings of the host, not a boundary of the product. | `bun run check` |
 
 **The dry run.** The owner signs in to Render and to GitHub, and types the key. Claude can do the other steps, with the owner's approval.
@@ -402,12 +402,14 @@ On 7 December 2026, the owner chose Fly.io first. The trial of Fly.io stops a ma
 
 ### Item 7: the live run
 
+**Status: waits for phase 2.** On 7 December 2026, the owner moved the MCP work to phase 2 of the [product brief](../../../brief/product-brief.md#phases), before step 1 of this run. The service on Render stays suspended. The steps below stay for phase 2.
+
 The owner signs in, and makes the admin changes in ChatGPT. Claude can use the app window, as in item 11, with the owner's approval. Agents never type a password or a one-time code.
 
 **Before the calls**
 
 1. In a terminal, make the run key (D6). Keep the link key only in the terminal and in the cloud host.
-2. Resume the service on Render. Its Blueprint uses the branch of item 6. After the merge of item 6, and before that branch is deleted, set the branch of the Blueprint and of the service to `main`. The service starts the relay. Start the laptop part with `LUCIDIO_CALL_RECORD` set to a folder outside the repository. In a second terminal, send a `GET /link` to the relay every 5 minutes until step 14. Without it, Render spins the service down, and the link closes (item 6, step 6).
+2. Resume the service on Render. The Blueprint and the service use the branch `main`, since 7 December 2026. The service starts the relay. Start the laptop part with `LUCIDIO_CALL_RECORD` set to a folder outside the repository. In a second terminal, send a `GET /link` to the relay every 5 minutes until step 14. Without it, Render spins the service down, and the link closes (item 6, step 6).
 3. Start the app with `LUCIDIO_TRAFFIC_RECORD` set to a folder outside the repository, and a new data folder. The owner signs in to the test workspace (D1).
 4. As an admin, add the custom MCP server: the relay's address with `/mcp`, with no authentication. Check that ChatGPT shows the three tools. Write down what the page shows for the marks. Write down if "Use dynamic tools" is on.
 5. Set the plugin permission of the test app to "Allow read actions".
