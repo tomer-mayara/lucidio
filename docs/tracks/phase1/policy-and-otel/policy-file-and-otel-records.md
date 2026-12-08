@@ -1,6 +1,6 @@
 # Policy file and records to OTEL
 
-Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 8 are done, except step 9 of item 8 (the laptop offline), which waits for the owner. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
+Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 8 are done. The owner skipped step 9 of item 8 (the laptop offline). Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
 
@@ -572,7 +572,7 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 | 5 | Text off (rule 7). Done on 8 December 2026. See "Result of items 5 and 6". | The policy turns off the text of the records | Item 6 |
 | 6 | The size limit and the refused lines (rules 9 and 11). The single-instance lock (see "Risks"). Done on 8 December 2026. See "Result of items 5 and 6". | The app keeps the earlier lines when the send buffer is full | Item 5 |
 | 7 | The manual check with the OpenTelemetry Collector. The owner said yes on 7 December 2026 (P11). A script in `test/manual/` starts the app's exporter against the Collector, and the Collector writes what it got. Done on 8 December 2026. See "Result of item 7". | — | — |
-| 8 | The live check on the owner's Mac, by hand. The steps are in [Item 8: the live check](live-check.md). The helper `test/manual/otel-collector-live.ts` runs the local Collector of the check, and shows each record with no text of the conversations. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. Done on 8 December 2026, except step 9. See "Result of item 8". | — | — |
+| 8 | The live check on the owner's Mac, by hand. The steps are in [Item 8: the live check](live-check.md). The helper `test/manual/otel-collector-live.ts` runs the local Collector of the check, and shows each record with no text of the conversations. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. Done on 8 December 2026. The owner skipped step 9, the network off. See "Result of item 8". | — | — |
 
 Items 2 and 3 change different files, except `main.ts` and `launch-settings.ts`. The manager merges those two files. Items 5 and 6 are the same.
 
@@ -693,14 +693,14 @@ Decisions of the worker, which the manager accepted:
 
 ### Result of item 8
 
-Done on 8 December 2026, except step 9. The owner asked the manager to do the steps of [the live check](live-check.md). The manager used the app window in the background, and the owner typed the `sudo` password. The app read the real policy file `/Library/Application Support/Lucidio/policy.json` with the full check of rule 3. It captured the real ChatGPT, and sent its records through `ElectronLogTransport` to the local Collector 0.166.0 of the helper.
+Done on 8 December 2026. The owner skipped step 9. The owner asked the manager to do the steps of [the live check](live-check.md). The manager used the app window in the background, and the owner typed the `sudo` password. The app read the real policy file `/Library/Application Support/Lucidio/policy.json` with the full check of rule 3. It captured the real ChatGPT, and sent its records through `ElectronLogTransport` to the local Collector 0.166.0 of the helper.
 
 Differences from the steps:
 
 - The first policy, `live-check-a`, permitted `gpt-6-2` and not `model-to-replace`. Thus one policy gave `would-block` and `permit`, and step 5 needed no second policy file. Step 11 used the policy `live-check-c`.
 - The manager could not use the model menu of ChatGPT in a window in the background. Thus the app started again with `LUCIDIO_PRODUCT_URL=https://chatgpt.com/?model=gpt-6-2`. It also had `LUCIDIO_POLICY_CHECK_MS=5000`, thus the app read the policy file each 5 seconds. These settings do not change the path of the policy file or its check.
 - One script did the `sudo` part of steps 7 and 11. It set the mode `666`, and waited until the manager sent a prompt. Then it set the mode `644`, and put the policy `live-check-c` in place with `install -S`, which writes a new file and renames it.
-- The manager did not do step 9, because Wi-Fi off also stops the connection of the manager.
+- The manager did not do step 9, because Wi-Fi off also stops the connection of the manager. Then the owner skipped step 9.
 
 The result of each step:
 
@@ -713,6 +713,7 @@ The result of each step:
 - **Step 10.** The second app wrote "Lucidio did not start. Another Lucidio app uses the same data folder." and stopped with exit code 1. The first app kept its one window.
 - **Step 11.** With the policy `live-check-c`, the prompt line and the response line had `textRemoved: true`. The records that the Collector wrote had no `text` field. The lines before the change kept their text.
 - **Step 12.** The app quit with no line file in the send buffer. The summary of the helper: 25 records of 2 runs. The app started three times, but the second start sent no prompt, thus it has no record. In each run, `seq` has no hole. Only `seq` 3 and 4 came more than one time, from step 8. The helper removed the container and its temporary folder.
+- **Step 14.** The owner removed the policy folder with `sudo rm -r`. The send buffer had no line file, only the run file of the last run.
 
 The app wrote no other error in its console. The check found no error in the app.
 
