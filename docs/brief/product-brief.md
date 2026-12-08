@@ -2,7 +2,7 @@
 
 AI security harness · Product and engineering · 7 December 2026 · Version 15
 
-**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The [coverage matrix](coverage-matrix.md) gives the detail and the sources. The facts about what ChatGPT's site sends come from the [browser capture spike](../tracks/browser-capture/lucidio-app-browser-capture.md). It read chatgpt.com from 30 November to 6 December 2026, with a personal account. It did not test ChatGPT Enterprise, WRITER, connectors or skill events.
+**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The [coverage matrix](coverage-matrix.md) gives the detail and the sources. The facts about what ChatGPT's site sends come from the [browser capture spike](../tracks/phase1/browser-capture/lucidio-app-browser-capture.md). It read chatgpt.com from 30 November to 6 December 2026, with a personal account. It did not test ChatGPT Enterprise, WRITER, connectors or skill events.
 
 ## Table of contents
 
@@ -336,7 +336,7 @@ Task 6 uses test code that we write. It is not product code. Tasks 11, 14 and 15
 
 Tasks 5, 11, 14 and 15 need a ChatGPT Enterprise workspace in which we are an admin, with a built-in connector and skills. The spike had only a personal account. We use a test workspace from Charles (decided on 7 December 2026), and these tasks wait for it.
 
-Task 6 has its own [plan](../tracks/test-relay/phase0-task-6-test-relay.md). Its items 1 to 6 are done: a test relay and a test MCP server, with a dry run on Render. Its live run in ChatGPT (item 7) waits for phase 2. That run also records the browser traffic, and thus gives the custom MCP part of task 14.
+Task 6 has its own [plan](../tracks/phase0/test-relay/phase0-task-6-test-relay.md). Its items 1 to 6 are done: a test relay and a test MCP server, with a dry run on Render. Its live run in ChatGPT (item 7) waits for phase 2. That run also records the browser traffic, and thus gives the custom MCP part of task 14.
 
 ### What Phase 0 can change
 
@@ -386,9 +386,9 @@ The log tools compare the lists of skills over time. Open decision 16 decides ho
 
 ### Work for phase 1
 
-This is the order of the work for ChatGPT:
+This is the order of the work for ChatGPT. The [phase 1 checklist](../tracks/phase1/checklist.md) shows the status of each item.
 
-1. **Done: the browser capture spike.** ChatGPT opens in the app's browser. The app writes one line to a local log for each prompt, answer, tool call, file and error, with the account email. A test build records the traffic. See the [spike](../tracks/browser-capture/lucidio-app-browser-capture.md).
+1. **Done: the browser capture spike.** ChatGPT opens in the app's browser. The app writes one line to a local log for each prompt, answer, tool call, file and error, with the account email. A test build records the traffic. See the [spike](../tracks/phase1/browser-capture/lucidio-app-browser-capture.md).
 2. **Ask Charles for an Enterprise test workspace,** with a built-in connector and skills, in which we are an admin.
 3. **While we wait for the workspace:**
    - open decisions 5 (and with it 1), 9, 10 and 18: the operating system, the detections, what a record contains, and the policy files;
@@ -943,9 +943,10 @@ On 7 December 2026, the product owner put the work in phases. A deep review of t
 ## Related documents
 
 - [Coverage matrix](coverage-matrix.md): what each vendor documents for each requirement, with evidence labels, vendor questions and sources.
-- [Browser capture spike](../tracks/browser-capture/lucidio-app-browser-capture.md): the plan of the first app code, and what it found on chatgpt.com.
+- [Browser capture spike](../tracks/phase1/browser-capture/lucidio-app-browser-capture.md): the plan of the first app code, and what it found on chatgpt.com.
 - [Log structure](../spec/log-structure.md): the lines that the app writes today.
-- [Phase 0 task 6](../tracks/test-relay/phase0-task-6-test-relay.md): the test relay for phase 2. Items 1 to 6 are done.
+- [Phase 1 checklist](../tracks/phase1/checklist.md): each item of phase 1, and its status.
+- [Phase 0 task 6](../tracks/phase0/test-relay/phase0-task-6-test-relay.md): the test relay for phase 2. Items 1 to 6 are done.
 - First brief: "AI security harness product brief", PDF, 28 November 2026.
 
 ## Appendix: competitor analysis

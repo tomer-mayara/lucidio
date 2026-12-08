@@ -1,5 +1,5 @@
 name: test-relay
-plan: ../../docs/tracks/test-relay/phase0-task-6-test-relay.md
+plan: ../../docs/tracks/phase0/test-relay/phase0-task-6-test-relay.md
 entries:
   - relay-main.ts
   - laptop-main.ts

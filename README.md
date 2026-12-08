@@ -15,7 +15,7 @@ Use Bun 1.4.4 and Node.js 26.13.1. With nvm, run `nvm use` from the repository r
 
 ## Run the Lucidio app
 
-`bun run app` builds the Lucidio app and starts it with ChatGPT. `bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/browser-capture/lucidio-app-browser-capture.md) describes the app. App icons live in [assets/icons](assets/icons/README.md).
+`bun run app` builds the Lucidio app and starts it with ChatGPT. `bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md) describes the app. App icons live in [assets/icons](assets/icons/README.md).
 
 The app writes its event log to `event-log.jsonl` in its data folder. On macOS, this is `~/Library/Application Support/Lucidio/event-log.jsonl`.
 
@@ -26,8 +26,8 @@ When the app is not packaged, for example with `bun run app`, seven environment 
 - `LUCIDIO_EVENT_LOG` sets another file for the event log.
 - `LUCIDIO_CAPTURE=off` turns the capture off. The app then writes no event log. The value `on` keeps the capture on. The capture is on by default, also when the value is empty. Another value, for example `true` or `false`, stops the start of the app with exit code 1.
 - `LUCIDIO_WINDOW=background` opens the window in the background without taking focus or showing a macOS Dock icon. The acceptance tests use this by default. The value `normal` opens the window as usual. It is the default for `bun run app`, and you can set `LUCIDIO_WINDOW=normal` to debug a scenario visually. Another value stops the start of the app with exit code 1.
-- `LUCIDIO_TRAFFIC_RECORD=<folder>` records the browser traffic in a new file in that folder, in the place of the event log. The app replaces the tokens and the IDs before it writes a line. Use test accounts and test data only, and delete the file after you write the test samples. With `LUCIDIO_CAPTURE=off`, the start of the app stops with exit code 1. See item 12 of the [browser capture plan](docs/tracks/browser-capture/lucidio-app-browser-capture.md).
-- `LUCIDIO_PLACEHOLDER_KEY=<64 hex digits>` gives the placeholders of the traffic file keyed names, so that one ID gets the same placeholder in the traffic file and in the call record of the test relay. Make the key with `openssl rand -hex 32` in the terminal, and never write it to a file. It needs `LUCIDIO_TRAFFIC_RECORD`. Without it, or with a value that is not 64 hex digits, the start of the app stops with exit code 1. See rule 10 of the [test relay plan](docs/tracks/test-relay/phase0-task-6-test-relay.md).
+- `LUCIDIO_TRAFFIC_RECORD=<folder>` records the browser traffic in a new file in that folder, in the place of the event log. The app replaces the tokens and the IDs before it writes a line. Use test accounts and test data only, and delete the file after you write the test samples. With `LUCIDIO_CAPTURE=off`, the start of the app stops with exit code 1. See item 12 of the [browser capture plan](docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md).
+- `LUCIDIO_PLACEHOLDER_KEY=<64 hex digits>` gives the placeholders of the traffic file keyed names, so that one ID gets the same placeholder in the traffic file and in the call record of the test relay. Make the key with `openssl rand -hex 32` in the terminal, and never write it to a file. It needs `LUCIDIO_TRAFFIC_RECORD`. Without it, or with a value that is not 64 hex digits, the start of the app stops with exit code 1. See rule 10 of the [test relay plan](docs/tracks/phase0/test-relay/phase0-task-6-test-relay.md).
 
 ## Run the checks
 

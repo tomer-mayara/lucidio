@@ -2,7 +2,7 @@
 
 **Scope.** The nine customer requirements in the [product brief](product-brief.md), for the web apps of ChatGPT Enterprise and WRITER.
 
-**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The facts about the app's own browser come from the [browser capture spike](../tracks/browser-capture/lucidio-app-browser-capture.md), with a personal ChatGPT account.
+**Status of the facts.** The vendor facts come from vendor documents that we read on 28 November 2026. We did not test them in a live workspace. The facts about the app's own browser come from the [browser capture spike](../tracks/phase1/browser-capture/lucidio-app-browser-capture.md), with a personal ChatGPT account.
 
 ## Table of contents
 
