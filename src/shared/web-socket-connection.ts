@@ -32,8 +32,23 @@ type FrameStart =
  * "The parts"). The server sends each message as one frame with no mask. The
  * client sends masked frames, and the connection joins the frames of a
  * message that the client sends in parts. The connection accepts no
- * extension and no subprotocol. It answers a ping with a pong, and a close
- * frame with a close frame. It ignores a pong.
+ * extension and no subprotocol. It answers a ping with a pong. Of the pongs
+ * of the client, it keeps only if they answer the pings of the server: see
+ * `answersPings` and `pongDue`.
+ *
+ * The close (RFC 6455, sections 5.5.1 and 7.1.1). The connection answers the
+ * close frame of the client with a close frame with the same status code.
+ * When the server starts the close with `close()`, the connection reads the
+ * messages of the client until the close frame of the client comes. When
+ * both close frames have gone, the connection reads no more frames. It
+ * destroys the TCP connection when its data has gone, and does not wait for
+ * the client to close its side. After each close frame of the server, the
+ * client has 1 second to send its close frame. Then the connection destroys
+ * the TCP connection. Thus a client that keeps its side of the TCP
+ * connection open, or a connection that broke, cannot keep the connection.
+ * When the client closes its side of the TCP connection with no close frame,
+ * the connection also reads no more frames, and destroys the TCP connection
+ * when its data has gone.
  *
  * A message from the client has a limit on its size (plan, item 4), and a
  * limit of 1024 frames. The connection reads the length of each frame in its
@@ -52,12 +67,9 @@ type FrameStart =
  * - a text or binary frame while a message is open.
  *
  * When the connection fails, it sends a close frame with the status code.
- * Then it drops the bytes that it kept, and each byte that comes after. When
- * the client does not close the TCP connection in 1 second, the connection
- * destroys the TCP connection. Thus a client that keeps its side of the TCP
- * connection open cannot keep the connection. `close()` does not destroy the
- * connection: after `close()`, the client can continue to send messages
- * until it closes its side.
+ * Then it drops the bytes that it kept, and each byte that comes after, also
+ * the close frame of the client. Thus the TCP connection closes when the
+ * client closes it, or 1 second after the close frame of the server.
  *
  * Thus, while the connection waits for the remaining part of a frame or a
  * message, it keeps no more than these data:
@@ -86,8 +98,8 @@ export class WebSocketConnection {
   private static readonly maxMessageFrames = 1024;
   /** The status code of the close for each rule that a frame breaks (RFC 6455, section 7.4.1). */
   private static readonly failCodes: Readonly<Record<Breach, number>> = { "protocol-error": 1002, "too-big": 1009 };
-  /** The time, in ms, that the client has to close the TCP connection after a failure. Then the connection destroys it. */
-  private static readonly failedCloseMs = 1000;
+  /** The time, in ms, that the client has to answer a close frame of the server. Then the connection destroys the TCP connection. */
+  private static readonly closeWaitMs = 1000;
   /** The default limit of the size of a message, in bytes: 16 MiB. The messages of the test site are much smaller. */
   private static readonly defaultMaxMessageBytes = 16 * 1024 * 1024;
 
@@ -98,8 +110,12 @@ export class WebSocketConnection {
   /** The number of payload bytes in `parts`. */
   private partBytes = 0;
   private closeSent = false;
-  /** True after a frame that breaks a rule: the connection reads no more frames, and drops each byte that comes. */
+  /** True after a frame that breaks a rule, and after the close frames: the connection reads no more frames, and drops each byte that comes. */
   private dropping = false;
+  /** True after the first pong of the client. */
+  private ponged = false;
+  /** True from a ping of the server until the next data of the client. */
+  private pongWaited = false;
 
   private constructor(
     private readonly socket: Duplex,
@@ -141,6 +157,8 @@ export class WebSocketConnection {
     const connection = new WebSocketConnection(socket, onText, maxMessageBytes);
     // A socket emits "close" once.
     if (onClose !== undefined) socket.on("close", () => onClose(connection));
+    // The client closed its side with no close frame. It can send no close frame now (RFC 6455, section 7.1.5: the code 1006).
+    socket.on("end", () => connection.endTcp());
     // The socket holds the next data until the connection reads `head`. Thus the data stays in the correct sequence.
     socket.pause();
     queueMicrotask(() => {
@@ -156,6 +174,24 @@ export class WebSocketConnection {
     return !this.socket.destroyed;
   }
 
+  /**
+   * True when the client has answered a ping of the server with a pong, at
+   * least one time. A proxy can drop the pongs. Thus false does not show
+   * that the client has gone.
+   */
+  get answersPings(): boolean {
+    return this.ponged;
+  }
+
+  /**
+   * True from `ping()` until the next data of the client: the pong, or other
+   * data. Thus a pong that waits behind a long message of the client does not
+   * make a connection that works look broken.
+   */
+  get pongDue(): boolean {
+    return this.pongWaited;
+  }
+
   /** Sends a text message as one frame. Does nothing after the close frame. */
   sendText(text: string): void {
     this.send(WebSocketConnection.opcode.text, Buffer.from(text, "utf8"));
@@ -167,24 +203,26 @@ export class WebSocketConnection {
   }
 
   /**
-   * Sends a ping frame with no payload. The client answers with a pong, and
-   * the connection ignores the pong. Thus a link with no messages has data
-   * at intervals. Does nothing after the close frame.
+   * Sends a ping frame with no payload. The client answers with a pong: see
+   * `pongDue`. Thus a link with no messages has data at intervals. Does
+   * nothing after the close frame.
    */
   ping(): void {
-    this.send(WebSocketConnection.opcode.ping, new Uint8Array(0));
+    if (this.send(WebSocketConnection.opcode.ping, new Uint8Array(0))) this.pongWaited = true;
   }
 
   /**
-   * Sends a close frame with the status code, and then closes the side of the
-   * server of the TCP connection when the data has gone. The client can
-   * continue to send messages until it closes its side. Does nothing after a
-   * close frame.
+   * Sends a close frame with the status code, and closes the side of the
+   * server of the TCP connection. The client can continue to send messages
+   * until its close frame. Then the connection destroys the TCP connection
+   * when its data has gone. When the close frame of the client does not come
+   * in 1 second, the connection destroys the TCP connection. Does nothing
+   * after a close frame.
    */
   close(code: number): void {
     const payload = Buffer.alloc(2);
     payload.writeUInt16BE(code, 0);
-    this.endWith(payload);
+    this.sendClose(payload);
   }
 
   /** Closes the connection at once, with no close frame. */
@@ -193,6 +231,7 @@ export class WebSocketConnection {
   }
 
   private receive(data: Buffer): void {
+    this.pongWaited = false;
     if (this.dropping) return;
     this.received = Buffer.concat([this.received, data]);
     for (let frame = this.nextFrame(); frame !== undefined; frame = this.nextFrame()) this.handle(frame);
@@ -266,29 +305,35 @@ export class WebSocketConnection {
   /**
    * Fails the connection: sends a close frame with the status code, and
    * drops the bytes that it kept and each byte that comes after. When the
-   * client does not close the TCP connection in 1 second, destroys it.
+   * client does not close the TCP connection in 1 second, `sendClose()`
+   * destroys it.
    */
   private fail(code: number): void {
+    this.stopReading();
+    this.close(code);
+  }
+
+  /** Reads no more frames: drops the bytes that the connection kept, and each byte that comes after. */
+  private stopReading(): void {
     this.dropping = true;
     this.received = Buffer.alloc(0);
     this.parts = [];
     this.partBytes = 0;
-    this.close(code);
-    // A client that keeps its side open does not close the TCP connection. The timer does not keep the process running.
-    setTimeout(() => this.destroy(), WebSocketConnection.failedCloseMs).unref();
   }
 
   private handle(frame: Frame): void {
     const { opcode } = WebSocketConnection;
     switch (frame.opcode) {
       case opcode.close:
-        // The reply has the status code of the client, and then the server closes the TCP connection.
-        this.endWith(frame.payload.subarray(0, 2));
+        // The reply has the status code of the client. After close(), the close frame of the server went before.
+        this.sendClose(frame.payload.subarray(0, 2));
+        this.endTcp();
         return;
       case opcode.ping:
         this.send(opcode.pong, frame.payload);
         return;
       case opcode.pong:
+        this.ponged = true;
         return;
     }
     // A text or binary frame starts a message. A frame with the opcode 0 continues it. `breach()` refused each other frame.
@@ -302,16 +347,47 @@ export class WebSocketConnection {
     if (start?.opcode === opcode.text) this.onText(this, message.toString("utf8"));
   }
 
-  /** Sends a close frame with this payload, if no close frame went before, and then closes the TCP connection. */
-  private endWith(payload: Uint8Array): void {
+  /**
+   * Sends a close frame with this payload, and closes the side of the server
+   * of the TCP connection, if no close frame went before. When the client
+   * does not answer in 1 second, destroys the TCP connection.
+   */
+  private sendClose(payload: Uint8Array): void {
+    if (this.closeSent) return;
     this.send(WebSocketConnection.opcode.close, payload);
     this.closeSent = true;
-    this.socket.end();
+    this.endSide();
   }
 
-  private send(opcode: number, payload: Uint8Array): void {
-    if (this.closeSent || !this.socket.writable) return;
+  /**
+   * Closes the side of the server of the TCP connection, if it is open. When
+   * the TCP connection does not close in 1 second, destroys it.
+   */
+  private endSide(): void {
+    if (this.socket.writableEnded) return;
+    this.socket.end();
+    // A client that keeps its side open, or a connection that broke, cannot keep the connection. The timer does not keep the process running.
+    setTimeout(() => this.destroy(), WebSocketConnection.closeWaitMs).unref();
+  }
+
+  /**
+   * The client can send no more frames: both close frames have gone, or the
+   * client closed its side of the TCP connection. The server closes the TCP
+   * connection immediately (RFC 6455, section 5.5.1), when its data has gone
+   * to the system. It does not wait for the client to close its side.
+   */
+  private endTcp(): void {
+    this.stopReading();
+    this.endSide();
+    if (this.socket.writableFinished) this.socket.destroy();
+    else this.socket.once("finish", () => this.socket.destroy());
+  }
+
+  /** Sends a frame. Gives false, and sends nothing, after the close frame or when the socket cannot write. */
+  private send(opcode: number, payload: Uint8Array): boolean {
+    if (this.closeSent || !this.socket.writable) return false;
     this.socket.write(Buffer.concat([WebSocketConnection.header(opcode, payload.length), payload]));
+    return true;
   }
 
   /** The header of the last frame of a message, with no mask. See RFC 6455, section 5.2. */

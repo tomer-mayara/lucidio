@@ -74,8 +74,8 @@ interface OpenRequest {
  * this link. A new link with the correct key
  * replaces the old link: the relay closes the old link with the code 1000.
  * The relay reads only the first message of a new link. It ignores each
- * message of a link that it refused, and destroys that link when the
- * laptop part does not close it in 1 second.
+ * message of a link that it refused. `WebSocketConnection` destroys that
+ * link when the laptop part does not answer the close frame in 1 second.
  *
  * Rule 3: each answer of the relay itself has a JSON-RPC error with no ID
  * and the code -32000.
@@ -83,7 +83,10 @@ interface OpenRequest {
  * - When no laptop part is linked, the relay answers HTTP 503 at once. It
  *   does not read the body, and closes the connection after the answer. It
  *   gives the same answer to each open request of a link that closes, and
- *   to each open request when the relay stops.
+ *   to each open request when the relay stops. When the laptop part sends a
+ *   close frame, or closes its side of the TCP connection,
+ *   `WebSocketConnection` closes the link at once. It does not wait for a
+ *   proxy between them to close its side.
  * - When the laptop part gives no reply in 120 seconds, the relay answers
  *   HTTP 504, and drops a later reply to the request.
  *
@@ -108,6 +111,11 @@ interface OpenRequest {
  *   HTTP 503.
  * - Every 30 seconds, the relay sends a ping on the link of the laptop part.
  *   Thus a proxy of the cloud host does not close a link with no calls.
+ * - When the laptop part answered a ping before, but sent no data after the
+ *   last ping until the next ping, the link broke with no close frame, for
+ *   example when the laptop sleeps. The relay destroys it. Then the open
+ *   requests of the link and each new request get HTTP 503. A link that
+ *   never answered a ping stays, because a proxy can drop the pongs.
  */
 export class TestRelay {
   /** The default of each limit. */
@@ -116,8 +124,6 @@ export class TestRelay {
   private static readonly linkMessageBytes = 4 * 1024 * 1024;
   /** The close code of a link that a new link replaces: a normal close. */
   private static readonly replacedCode = 1000;
-  /** The time, in ms, that the laptop part has to close a refused link. Then the relay destroys the link. */
-  private static readonly refusedCloseMs = 1000;
   /** The longest time, in ms, that `close()` waits for its answers to the open requests. Thus an HTTP client that does not read cannot stop the close. */
   private static readonly closeAnswersMs = 1000;
   /** The JSON-RPC code of each error of the relay: an error of the server, not of JSON-RPC. */
@@ -138,7 +144,7 @@ export class TestRelay {
   /** True after `close()` started. Then the relay accepts no new link, and no first message. */
   private stopping = false;
   private readonly bodyLimit: BodyLimit;
-  /** The timer of the pings. */
+  /** The timer of the pings, and of the check of the pongs. */
   private readonly pinger: ReturnType<typeof setInterval>;
 
   private constructor(
@@ -152,7 +158,7 @@ export class TestRelay {
   ) {
     this.bodyLimit = new BodyLimit(limits.bodyLimitBytes);
     // The timer does not keep the process running.
-    this.pinger = setInterval(() => this.laptop?.ping(), limits.pingIntervalMs).unref();
+    this.pinger = setInterval(() => this.pingLaptop(), limits.pingIntervalMs).unref();
   }
 
   /** Starts the relay. Rejects when it cannot listen, for example when the port is in use. */
@@ -297,19 +303,29 @@ export class TestRelay {
     connection.sendText(LinkMessages.text({ type: "linked" }));
     this.logLink(link, "accepted");
     if (old === undefined) return;
-    // The old link can still send the replies to its open requests until it closes.
+    // The old link can still send the replies to its open requests until its close frame, for no more than 1 second.
     old.close(TestRelay.replacedCode);
     const oldLink = this.links.get(old);
     if (oldLink !== undefined) this.logLink(oldLink, "replaced");
   }
 
-  /** Closes the link with the code 1008. When the laptop part does not close the link in a short time, destroys it. */
+  /** Closes the link with the code 1008. When the laptop part does not answer in 1 second, `WebSocketConnection` destroys the link. */
   private refuse(connection: WebSocketConnection, link: Link): void {
     link.state = "refused";
     connection.close(LinkMessages.refusedCode);
     this.logLink(link, "refused");
-    // The timer does not keep the process running.
-    setTimeout(() => connection.destroy(), TestRelay.refusedCloseMs).unref();
+  }
+
+  /**
+   * Sends a ping on the link of the laptop part. When the laptop part
+   * answered a ping before, but sent no data after the last ping in the
+   * interval, destroys the link. Then `unlink()` answers its open requests.
+   */
+  private pingLaptop(): void {
+    const laptop = this.laptop;
+    if (laptop === undefined) return;
+    if (laptop.answersPings && laptop.pongDue) laptop.destroy();
+    else laptop.ping();
   }
 
   /** Returns the reply of the laptop part to the HTTP client. Then sends the times of the relay to the laptop part. */
