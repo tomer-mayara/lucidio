@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inspect } from "node:util";
 import { Policy } from "../../src/lucidio-app/policy/policy.ts";
 
 /** A placeholder key. No test writes it to a file. */
@@ -74,6 +75,37 @@ test("check 2: the decision is permit, with no rule field, when the line has no 
     assert.deepEqual(result, { decision: "permit", policyId: "finance-2026-12-07" });
     assert.equal(Object.hasOwn(result, "rule"), false);
   }
+});
+
+test("gives the OTEL address and the headers of the file as plain values, for the sender", () => {
+  const otel = policyOf(file).otel;
+
+  assert.deepEqual(otel, { logsEndpoint: "https://otel.example.com/v1/logs", headers: { Authorization: key } });
+  assert.equal(Object.getPrototypeOf(otel.headers), Object.prototype);
+});
+
+test("gives no headers when the file has none, and keeps the case of each header name", () => {
+  const noHeaders = policyOf(withOtel({ logsEndpoint: "http://127.0.0.1:4318/v1/logs" })).otel;
+  const headers = policyOf(withHeaders({ "X-Scope-OrgID": "finance", authorization: key })).otel.headers;
+
+  assert.deepEqual(noHeaders, { logsEndpoint: "http://127.0.0.1:4318/v1/logs", headers: {} });
+  assert.deepEqual(headers, { "X-Scope-OrgID": "finance", authorization: key });
+});
+
+test("the OTEL values do not change when the document changes after the read", () => {
+  const headers: Record<string, string> = { Authorization: key };
+  const document = withHeaders(headers);
+  const policy = policyOf(document);
+
+  headers["Authorization"] = "Bearer test-key-changed";
+
+  assert.deepEqual(policy.otel.headers, { Authorization: key });
+});
+
+test("an inspection of the policy, for example in a console message, does not show the OTEL headers", () => {
+  const shown = inspect(policyOf(file), { depth: 10, showHidden: true });
+
+  assert.equal(shown.includes("test-key"), false, "The inspection shows the key");
 });
 
 test("the app can use a file with only the fields that are always present, and a file with each optional field at its limits", () => {

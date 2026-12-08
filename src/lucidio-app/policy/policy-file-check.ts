@@ -12,12 +12,24 @@ export interface ModelRule {
   readonly models: ReadonlySet<string>;
 }
 
+/**
+ * Where the app sends the records: the fields of `otel`, as plain values. A
+ * header value can be a key: give it only to the request (rule 12).
+ */
+export interface OtelSettings {
+  /** The full address of the logs endpoint. The app uses it as it is (O8). */
+  readonly logsEndpoint: string;
+  /** The headers of each request, as names and values. Empty when the file has no headers. */
+  readonly headers: Readonly<Record<string, string>>;
+}
+
 /** The fields of a policy file that the app uses. */
 interface PolicyFields {
   /** The `id` of the policy file. */
   readonly id: string;
   /** The model rule of each AI product that has one. */
   readonly modelRules: ReadonlyMap<Product, ModelRule>;
+  readonly otel: OtelSettings;
 }
 
 /**
@@ -56,9 +68,9 @@ export class PolicyFileCheck {
     if (formatVersion !== undefined && formatVersion !== 1) this.refuse("formatVersion", "must be 1");
     const id = this.policyName("id", file.field("id"));
     this.records(file.field("records"));
-    this.otel(file.field("otel"));
+    const otel = this.otel(file.field("otel"));
     const modelRules = this.rules(file.field("rules"));
-    return this.found.length === 0 && id !== undefined && modelRules !== undefined ? { id, modelRules } : undefined;
+    return this.found.length === 0 && id !== undefined && modelRules !== undefined && otel !== undefined ? { id, modelRules, otel } : undefined;
   }
 
   /** Adds an error: the field, and the rule that the value breaks. The field "" is the whole file. */
@@ -105,15 +117,22 @@ export class PolicyFileCheck {
     }
   }
 
-  /** Checks `otel`. The app sends the records from a later work item. */
-  private otel(value: unknown): void {
-    if (value === undefined) return;
+  /**
+   * The OTEL settings, or undefined when `otel` is absent or has an error. The
+   * headers are a copy, so a later change of the document changes nothing.
+   */
+  private otel(value: unknown): OtelSettings | undefined {
+    if (value === undefined) return undefined;
     const otel = this.object("otel", value, ["logsEndpoint", "headers"], ["logsEndpoint"]);
     const logsEndpoint = otel?.field("logsEndpoint");
     const addressError = logsEndpoint === undefined ? undefined : OtelAddress.error(logsEndpoint);
     if (addressError !== undefined) this.refuse("otel.logsEndpoint", addressError);
     const headers = otel?.field("headers");
-    for (const error of headers === undefined ? [] : OtelHeaders.errors(headers)) this.refuse("otel.headers", error);
+    const headerErrors = headers === undefined ? [] : OtelHeaders.errors(headers);
+    for (const error of headerErrors) this.refuse("otel.headers", error);
+    if (typeof logsEndpoint !== "string" || addressError !== undefined || headerErrors.length > 0) return undefined;
+    const entries = JsonFields.of(headers)?.entries() ?? [];
+    return { logsEndpoint, headers: Object.fromEntries(entries.map(([name, headerValue]) => [name, String(headerValue)])) };
   }
 
   /** The model rule of each AI product, or undefined when `rules` is absent or not a list. */

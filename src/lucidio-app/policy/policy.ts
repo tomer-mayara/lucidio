@@ -1,5 +1,5 @@
 import type { PolicyResult } from "../audit-log/capture-record.ts";
-import { type ModelRule, PolicyFileCheck, type Product } from "./policy-file-check.ts";
+import { type ModelRule, PolicyFileCheck, type OtelSettings, type Product } from "./policy-file-check.ts";
 
 /**
  * The result of `Policy.read()`: the policy, or the errors of the document.
@@ -10,16 +10,37 @@ export type PolicyReading = { readonly policy: Policy } | { readonly errors: rea
 /**
  * The policy of the employee's group, from its policy file (plan of the
  * policy file and the OTEL records, rules 2 and 6). It has the rules of the
- * checks. The app does not block: a check gives what the policy would decide,
- * and the app permits the request in each case (observe mode).
+ * checks, and the OTEL settings of the sender. The app does not block: a
+ * check gives what the policy would decide, and the app permits the request
+ * in each case (observe mode).
  */
 export class Policy {
+  /**
+   * The OTEL settings. The field is private with `#`, so that an inspection of
+   * the policy, for example in a console message, does not show the headers
+   * (rule 12).
+   */
+  readonly #otel: OtelSettings;
+
   private constructor(
     /** The `id` of the policy file. Each result of a check has it. */
     private readonly id: string,
     /** The model rule of each AI product that has one. */
     private readonly modelRules: ReadonlyMap<Product, ModelRule>,
-  ) {}
+    otel: OtelSettings,
+  ) {
+    this.#otel = otel;
+  }
+
+  /**
+   * Where the app sends the records: the logs endpoint and the headers, as
+   * plain values. `main.ts` gives them to the sender, because the audit log
+   * does not use the policy. A header value can be a key: give it only to
+   * the request (rule 12).
+   */
+  get otel(): OtelSettings {
+    return this.#otel;
+  }
 
   /**
    * Reads a policy document, for example the JSON value of the policy file.
@@ -29,7 +50,7 @@ export class Policy {
   static read(document: unknown): PolicyReading {
     const check = new PolicyFileCheck();
     const fields = check.read(document);
-    return fields === undefined ? { errors: check.errors } : { policy: new Policy(fields.id, fields.modelRules) };
+    return fields === undefined ? { errors: check.errors } : { policy: new Policy(fields.id, fields.modelRules, fields.otel) };
   }
 
   /**

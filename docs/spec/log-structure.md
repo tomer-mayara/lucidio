@@ -20,6 +20,8 @@ This document tells you how to read the event log of the Lucidio app. The app ru
   - [error](#error)
   - [gap](#gap)
 - [How to read a conversation](#how-to-read-a-conversation)
+- [Records in OTEL](#records-in-otel)
+  - [Find lost lines](#find-lost-lines)
 - [What the log contains](#what-the-log-contains)
 - [Limits of format version 1](#limits-of-format-version-1)
 - [The exact definition](#the-exact-definition)
@@ -30,13 +32,13 @@ This document tells you how to read the event log of the Lucidio app. The app ru
 - Only the employee's macOS account can open the folder, and read and write its files.
 - A line file has the lines. Its name ends with `.jsonl`. The format is [JSON Lines](https://jsonlines.org/), in UTF-8. Each line is one JSON object.
 - The app writes each line at once at the end of the open line file. Thus the line stays in the file also when the app stops after a crash.
-- The app closes the open line file when the file has 1 MiB or 1000 lines. Then it writes the next line to a new line file. A line that does not fit in the open file also goes to a new line file. Thus a line file has 1 MiB or less, or one line that is larger than 1 MiB.
+- The app closes the open line file when the file has 1 MiB or 1000 lines. It also closes the open line file to send its lines to OTEL, at most each 5 seconds (see [Records in OTEL](#records-in-otel)). Then it writes the next line to a new line file. A line that does not fit in the open file also goes to a new line file. Thus a line file has 1 MiB or less, or one line that is larger than 1 MiB.
 - Each start of the app is a run, with a new random run ID. Each run has a run file. Its name ends with `.run.json`. It has one JSON object, with the run ID (`runId`), the start time (`start`) and the version of the app (`appVersion`).
 - The name of each file starts with the start time of its run, in UTC, and the run ID. The time has `-` in the place of each `:`. The name of a line file then has the number of the file in its run, with nine digits. Example: `2026-12-01T14-02-55.120Z_5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10_000000001.jsonl`. When you sort the names, the line files are in the order that the app wrote them.
-- The app does not change a line after it writes it. It does not remove lines or files. It does not change the files of an earlier run.
+- The app does not change a line after it writes it.
+- The app sends the lines to your log tool through OpenTelemetry (OTEL). When your log tool accepts the lines of a line file, the app deletes that file. Thus the folder keeps only the lines that your log tool did not accept yet. With no policy file, the app sends no line and deletes no line.
+- When the app deletes the last line file of an earlier run, it also deletes the run file of that run. At the start, it deletes the run file of each earlier run that has no line file. It keeps the run file of the current run.
 - The employee can change or delete the files. Do not use them as proof against the employee.
-
-A later version of the app can also send the lines to your log tools through OpenTelemetry (OTEL).
 
 ## Rules for all lines
 
@@ -338,6 +340,43 @@ More rules for the lines of a subagent:
 - If the app cannot read the start or the end of a subagent, the conversation has an `unreadable-response` gap line at that time. The app writes no other line for that start or end. The answer has its other lines as usual.
 
 To find which prompt used a file, find the `fileId` of its file-upload line in the `files` of the attachment lines. The prompt line with the same `messageId` is the prompt.
+
+## Records in OTEL
+
+The app sends the lines to the OTLP/HTTP logs endpoint of your OpenTelemetry (OTEL) collector or log tool. The [policy file](policy-file.md) of the laptop gives the address and the headers. With no policy file, the app sends no line. It keeps the lines in the folder, and sends them when a policy file comes.
+
+Each line is one OTEL log record:
+
+| OTLP field | Value |
+|---|---|
+| `body` | The line as it is in the line file, as a string (`stringValue`), with no line break at the end. |
+| `timeUnixNano` | The `time` of the line, in nanoseconds after 1 January 1970 00:00 UTC, as a decimal string. |
+| `severityNumber` and `severityText` | `13` and `"WARN"` for error and gap lines. `9` and `"INFO"` for the other lines. |
+| Attribute `lucidio.type` | The `type` of the line. |
+| Attribute `user.email` | The `user` of the line. Absent when the `user` is `"unknown"`. |
+| Attribute `lucidio.product` | The `product` of the line. |
+| Resource attribute `service.name` | `"lucidio-app"`. |
+| Resource attribute `service.version` | The version of the app that wrote the line. |
+| Resource attribute `service.instance.id` | The run ID of the run that wrote the line. Each start of the app has a new random run ID. |
+| Scope | The name `"lucidio-app"`, and the version of the app that wrote the line. |
+
+The requests:
+
+- One request has the lines of one line file. Thus it has 1 MiB of lines or less, or one line that is larger than 1 MiB.
+- The request is JSON (`Content-Type: application/json`) with gzip (`Content-Encoding: gzip`). It has the headers of the policy file, and `User-Agent: Lucidio/<version>`.
+- The app sends one request at a time, the oldest line file first. Thus your log tool gets the lines in the order of the files. The line files of an earlier run go first, with the resource of that run.
+- When your log tool does not answer, or tells the app to try again, the app keeps the line file and sends it again later. It does not follow a redirect, because a redirect can send the lines and the headers to another host.
+- When your log tool refuses a request, for example because the key is not correct, the app keeps the line file and stops sending. The app writes one error in its console. It sends again when the policy file changes, or when the app starts again.
+- No header value of the policy file goes to a line or to the console of the app. An error in the console names only the status and the host of the address. It does not name the path or the query, because they can have a key.
+
+### Find lost lines
+
+The records of one run have the same `service.instance.id`. In the lines of one run, `seq` starts at 1 and has no hole, except where a gap line with `lostLines` explains the hole. Thus your log tool can find lost lines. There are two exceptions:
+
+- The `refused-by-otel` gap line is in the run that got the answer of your log tool. When the refused lines are from an earlier run, the hole is in the earlier run, and its gap line is in a later run.
+- Your log tool can get a line two times, with the same `service.instance.id` and `seq`. When the app quits during a request, it stops the request, and sends the same line file again at the next start. Your log tool can have the lines already.
+
+After a crash of the app, the last part of its run can also have holes that no gap line explains. The app loses the lines that it did not write before the crash. If the crash occurred while the app wrote a line, the line file ends with a part of that line. The app does not send the part. It deletes the part with the line file.
 
 ## What the log contains
 

@@ -243,3 +243,173 @@ test("a crash between two writes keeps the lines that the log wrote before it, a
   later.write(prompt(1, "After the crash"));
   assert.equal(readFileSync(join(folder, firstFileName), "utf8"), written);
 });
+
+/** The names of the files of `laterRun`. */
+const laterRunFileName = "2026-12-07T11-00-00.000Z_9d3c41a7-6e08-4f2b-b5d1-2a7e9c0f4b86.run.json";
+const laterFirstFileName = "2026-12-07T11-00-00.000Z_9d3c41a7-6e08-4f2b-b5d1-2a7e9c0f4b86_000000001.jsonl";
+
+/** The lines of these records, as the log writes them, with no line end. */
+function linesOf(...records: readonly CaptureRecord[]): string[] {
+  return records.map((record) => JSON.stringify(record));
+}
+
+/** Writes the files of an earlier run, `run`, in `folder`: its run file, and a closed line file with these lines when there are lines. */
+async function writeEarlierRun(folder: string, ...records: readonly CaptureRecord[]): Promise<void> {
+  const earlier = BufferedEventLog.open(folder, run);
+  for (const record of records) earlier.write(record);
+  await earlier.close();
+}
+
+test("closeOpenFile closes the open line file, so that the next line goes to the next file; with no open file, it changes nothing", (t) => {
+  const { folder, log } = openLog(t);
+
+  log.closeOpenFile();
+  log.write(prompt(1, "Hello"));
+  log.closeOpenFile();
+  log.closeOpenFile();
+  log.write(prompt(2, "Again"));
+
+  assert.deepEqual(seqsByFile(folder), [
+    [firstFileName, [1]],
+    [lineFileName(2), [2]],
+  ]);
+});
+
+test("tells each follower when a line file closes because it is full, but not for closeOpenFile and not at close", async (t) => {
+  const { log } = openLog(t);
+  let closed = 0;
+  log.whenFileCloses(() => {
+    closed += 1;
+  });
+
+  for (const seq of range(1, 999)) log.write(prompt(seq, "Hello"));
+  assert.equal(closed, 0);
+  log.write(prompt(1000, "Hello"));
+  assert.equal(closed, 1);
+  log.write(promptOfSize(1001, mebibyte / 2));
+  log.write(promptOfSize(1002, mebibyte / 2 + 1));
+  assert.equal(closed, 2);
+  log.closeOpenFile();
+  log.write(prompt(1003, "Hello"));
+  await log.close();
+  assert.equal(closed, 2);
+});
+
+test("oldestClosedFile gives no file while the only line file is open, and then the closed file with its lines and its run", (t) => {
+  const { log } = openLog(t);
+  assert.equal(log.oldestClosedFile(), undefined);
+
+  log.write(prompt(1, "One"));
+  log.write(prompt(2, "Two"));
+  assert.equal(log.oldestClosedFile(), undefined);
+  log.closeOpenFile();
+  log.write(prompt(3, "Three"));
+
+  assert.deepEqual(log.oldestClosedFile(), { name: firstFileName, run: { id: run.id, appVersion: "0.1.0" }, lines: linesOf(prompt(1, "One"), prompt(2, "Two")) });
+});
+
+test("oldestClosedFile gives the files of an earlier run first, with the run ID and the app version of their own run", async (t) => {
+  const folder = TemporaryFolder.create(t);
+  await writeEarlierRun(folder, prompt(7, "Earlier"));
+  const log = BufferedEventLog.open(folder, laterRun);
+  t.after(() => log.close());
+  log.write(prompt(1, "Later"));
+  log.closeOpenFile();
+
+  assert.deepEqual(log.oldestClosedFile(), { name: firstFileName, run: { id: run.id, appVersion: "0.1.0" }, lines: linesOf(prompt(7, "Earlier")) });
+  log.remove({ name: firstFileName, run: { id: run.id, appVersion: "0.1.0" }, lines: [] });
+  assert.deepEqual(log.oldestClosedFile(), { name: laterFirstFileName, run: { id: laterRun.id, appVersion: "0.2.0" }, lines: linesOf(prompt(1, "Later")) });
+});
+
+test("with a run file that is missing or not correct, a line file has the run ID of its name and no app version", (t) => {
+  const folder = TemporaryFolder.create(t);
+  const log = BufferedEventLog.open(folder, laterRun);
+  t.after(() => log.close());
+  writeFileSync(join(folder, firstFileName), linesText([prompt(1, "Earlier")]));
+  const runFiles = [undefined, "{not JSON", JSON.stringify({ runId: laterRun.id, start: "2026-12-07T09:30:00.250Z", appVersion: "0.1.0" }), JSON.stringify({ runId: run.id })];
+
+  for (const runFile of runFiles) {
+    if (runFile !== undefined) writeFileSync(join(folder, runFileName), runFile);
+    assert.deepEqual(log.oldestClosedFile()?.run, { id: run.id, appVersion: undefined }, runFile);
+  }
+});
+
+test("gives only the complete lines of a file with a part of a line after a crash, and no line of a file with only a part", async (t) => {
+  const folder = TemporaryFolder.create(t);
+  await writeEarlierRun(folder);
+  writeFileSync(join(folder, firstFileName), `${linesText([prompt(1, "Before the crash")])}{"formatVersion":1,"time":"2026-12-07T09:31:00.000Z","seq":2,"te`);
+  writeFileSync(join(folder, lineFileName(2)), '{"formatVersion":1,"ti');
+  writeFileSync(join(folder, lineFileName(3)), "");
+  const log = BufferedEventLog.open(folder, laterRun);
+  t.after(() => log.close());
+
+  const files: [string, string[]][] = [];
+  for (let file = log.oldestClosedFile(); file !== undefined; file = log.oldestClosedFile()) {
+    files.push([file.name, [...file.lines]]);
+    log.remove(file);
+  }
+
+  assert.deepEqual(files, [
+    [firstFileName, linesOf(prompt(1, "Before the crash"))],
+    [lineFileName(2), []],
+    [lineFileName(3), []],
+  ]);
+});
+
+test("oldestClosedFile ignores each file that is not a line file of the log", (t) => {
+  const { folder, log } = openLog(t);
+  for (const name of [".DS_Store", "notes.jsonl", "2026-12-07T09-30-00.250Z_5b1f0c9e_12.jsonl", `${firstFileName}.tmp`]) {
+    writeFileSync(join(folder, name), linesText([prompt(1, "Other")]));
+  }
+
+  assert.equal(log.oldestClosedFile(), undefined);
+});
+
+test("remove deletes the line file, and the run file of an earlier run with its last line file; the run file of the current run stays", async (t) => {
+  const folder = TemporaryFolder.create(t);
+  const earlier = BufferedEventLog.open(folder, run);
+  earlier.write(prompt(1, "One"));
+  earlier.closeOpenFile();
+  earlier.write(prompt(2, "Two"));
+  await earlier.close();
+  const log = BufferedEventLog.open(folder, laterRun);
+  t.after(() => log.close());
+  log.write(prompt(1, "Later"));
+  log.closeOpenFile();
+
+  const left: string[][] = [];
+  for (let file = log.oldestClosedFile(); file !== undefined; file = log.oldestClosedFile()) {
+    log.remove(file);
+    left.push(readdirSync(folder).sort());
+  }
+
+  assert.deepEqual(left, [
+    [runFileName, lineFileName(2), laterRunFileName, laterFirstFileName],
+    [laterRunFileName, laterFirstFileName],
+    [laterRunFileName],
+  ]);
+});
+
+test("remove refuses the open line file, and a file that is already gone changes nothing", (t) => {
+  const { folder, log } = openLog(t);
+  log.write(prompt(1, "Open"));
+  const open = { name: firstFileName, run: { id: run.id, appVersion: "0.1.0" }, lines: [] };
+
+  assert.throws(() => log.remove(open), /open/);
+  log.remove({ ...open, name: lineFileName(5) });
+
+  assert.deepEqual(readdirSync(folder).sort(), [runFileName, firstFileName]);
+});
+
+test("open deletes the run file of each earlier run that has no line file, and keeps the run file of a run with lines", async (t) => {
+  const folder = TemporaryFolder.create(t);
+  await writeEarlierRun(folder, prompt(1, "Kept"));
+  const emptyRun: AppRun = { id: "0c6a4c4e-8f0b-4d5c-9b2a-3e1f7d9a5b21", start: new Date("2026-12-07T10:00:00.000Z"), appVersion: "0.1.0" };
+  await BufferedEventLog.open(folder, emptyRun).close();
+  assert.equal(readdirSync(folder).length, 3);
+
+  const log = BufferedEventLog.open(folder, laterRun);
+  t.after(() => log.close());
+
+  assert.deepEqual(readdirSync(folder).sort(), [runFileName, firstFileName, laterRunFileName]);
+});

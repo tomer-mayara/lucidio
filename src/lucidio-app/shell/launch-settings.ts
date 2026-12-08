@@ -35,15 +35,21 @@ type Environment = Readonly<Record<string, string | undefined>>;
  * - `LUCIDIO_POLICY_CHECK_MS`: the time between two checks of the policy file,
  *   in ms: a whole number from 1 to 2147483647 (rule 4). The default is 60000.
  *   Another value stops the start of the app.
+ * - `LUCIDIO_OTEL_RETRY_MS`: the longest wait before the app tries again to
+ *   send the records to OTEL, in ms: a whole number from 1 to 2147483647
+ *   (rules 11 and 13). The default is 300000, 5 minutes. Another value stops
+ *   the start of the app.
  *
  * An empty variable gives the default. A packaged app always captures, never
- * records the traffic, uses a normal window, and reads the policy file of the
- * system each 60 seconds.
+ * records the traffic, uses a normal window, reads the policy file of the
+ * system each 60 seconds, and waits up to 5 minutes before it sends again.
  */
 export class LaunchSettings {
   private static readonly chatGpt = "https://chatgpt.com/";
   /** The time between two checks of the policy file by default, in ms (rule 4). */
   private static readonly defaultPolicyCheckMs = 60_000;
+  /** The longest wait before the app sends again to OTEL by default, in ms: 5 minutes (rule 11). */
+  private static readonly defaultOtelRetryMs = 300_000;
   /** The longest time of a timer of Node, in ms. A timer with a longer time runs after 1 ms. */
   private static readonly longestTimer = 2_147_483_647;
 
@@ -77,11 +83,25 @@ export class LaunchSettings {
     readonly policyFile: string | undefined,
     /** The time between two checks of the policy file, in ms (rule 4). */
     readonly policyCheckMs: number,
+    /** The longest wait before the app sends again to OTEL, in ms (rules 11 and 13). */
+    readonly otelRetryMs: number,
   ) {}
 
   static read(isPackaged: boolean, environment: Environment): LaunchSettings {
     if (isPackaged) {
-      return new LaunchSettings(new URL(LaunchSettings.chatGpt), undefined, undefined, true, undefined, undefined, false, false, undefined, LaunchSettings.defaultPolicyCheckMs);
+      return new LaunchSettings(
+        new URL(LaunchSettings.chatGpt),
+        undefined,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        false,
+        false,
+        undefined,
+        LaunchSettings.defaultPolicyCheckMs,
+        LaunchSettings.defaultOtelRetryMs,
+      );
     }
     const productUrl = LaunchSettings.productUrlFrom(LaunchSettings.value(environment, "LUCIDIO_PRODUCT_URL") ?? LaunchSettings.chatGpt);
     const capture = LaunchSettings.captureFrom(LaunchSettings.value(environment, "LUCIDIO_CAPTURE"));
@@ -96,7 +116,8 @@ export class LaunchSettings {
       LaunchSettings.backgroundWindowFrom(LaunchSettings.value(environment, "LUCIDIO_WINDOW")),
       true,
       LaunchSettings.path(environment, "LUCIDIO_POLICY_FILE"),
-      LaunchSettings.policyCheckMsFrom(LaunchSettings.value(environment, "LUCIDIO_POLICY_CHECK_MS")),
+      LaunchSettings.millisecondsFrom(environment, "LUCIDIO_POLICY_CHECK_MS", LaunchSettings.defaultPolicyCheckMs),
+      LaunchSettings.millisecondsFrom(environment, "LUCIDIO_OTEL_RETRY_MS", LaunchSettings.defaultOtelRetryMs),
     );
   }
 
@@ -142,11 +163,12 @@ export class LaunchSettings {
     return names;
   }
 
-  /** The time between two checks of the policy file: a whole number of ms that a timer of Node can take. */
-  private static policyCheckMsFrom(value: string | undefined): number {
-    if (value === undefined) return LaunchSettings.defaultPolicyCheckMs;
+  /** A time setting, for example the time between two checks of the policy file: a whole number of ms that a timer of Node can take. */
+  private static millisecondsFrom(environment: Environment, name: string, defaultTime: number): number {
+    const value = LaunchSettings.value(environment, name);
+    if (value === undefined) return defaultTime;
     const time = /^[0-9]+$/.test(value) ? Number(value) : Number.NaN;
-    if (!(time >= 1 && time <= LaunchSettings.longestTimer)) throw new Error(`LUCIDIO_POLICY_CHECK_MS must be a whole number of milliseconds from 1 to ${LaunchSettings.longestTimer}.`);
+    if (!(time >= 1 && time <= LaunchSettings.longestTimer)) throw new Error(`${name} must be a whole number of milliseconds from 1 to ${LaunchSettings.longestTimer}.`);
     return time;
   }
 

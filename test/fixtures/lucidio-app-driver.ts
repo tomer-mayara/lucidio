@@ -53,7 +53,8 @@ export interface AppOptions {
  * the OTEL records, rule 13). No file is there unless the options or a step
  * write one. Thus a real policy file on the Mac of a developer does not
  * change a test. The app checks the file each 100 ms, so that no step waits
- * 60 seconds.
+ * 60 seconds. The app waits at most 500 ms before it sends again to OTEL,
+ * so that no step waits for a wait of up to 5 minutes (rules 11 and 13).
  *
  * By default, the driver opens the app window in the background with
  * `LUCIDIO_WINDOW=background`, so acceptance tests do not take focus or
@@ -72,7 +73,8 @@ export class LucidioAppDriver {
    * Thus the app uses the default folder of the event log, captures unless the
    * options turn the capture off, records the traffic only when the options
    * give a folder, has keyed placeholders only when the options give a key,
-   * and reads the policy file of the driver at the check time of the driver.
+   * reads the policy file of the driver at the check time of the driver, and
+   * sends again to OTEL after the wait of the driver.
    */
   private static readonly droppedVariables: ReadonlySet<string> = new Set([
     "LUCIDIO_EVENT_LOG",
@@ -81,6 +83,7 @@ export class LucidioAppDriver {
     "LUCIDIO_PLACEHOLDER_KEY",
     "LUCIDIO_POLICY_FILE",
     "LUCIDIO_POLICY_CHECK_MS",
+    "LUCIDIO_OTEL_RETRY_MS",
   ]);
   /** The name of the policy file in the data folder. */
   private static readonly policyFileName = "policy.json";
@@ -88,6 +91,8 @@ export class LucidioAppDriver {
   private static readonly policyFileMode = 0o644;
   /** The time between two checks of the policy file, in ms. */
   private static readonly policyCheckMs = 100;
+  /** The longest wait before the app sends again to OTEL, in ms. */
+  private static readonly otelRetryMs = 500;
   /** The longest wait for the capture to read the page again after a stop, in ms. */
   private static readonly captureTimeout = 10_000;
   /** The number of last lines of the error output of the app that `crashReport()` shows. */
@@ -399,6 +404,7 @@ export class LucidioAppDriver {
         ...(options.placeholderKey === undefined ? {} : { LUCIDIO_PLACEHOLDER_KEY: options.placeholderKey }),
         LUCIDIO_POLICY_FILE: LucidioAppDriver.policyPath(dataFolder),
         LUCIDIO_POLICY_CHECK_MS: String(LucidioAppDriver.policyCheckMs),
+        LUCIDIO_OTEL_RETRY_MS: String(LucidioAppDriver.otelRetryMs),
       },
       timeout: LucidioAppDriver.startTimeout,
     });
