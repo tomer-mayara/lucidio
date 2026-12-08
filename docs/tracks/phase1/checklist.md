@@ -1,11 +1,11 @@
-# Phase 1 checklist: Local Only, for ChatGPT
+# Phase 1 checklist: Local Only
 
-This list has all the work of phase 1. Phase 1 shows what employees and AI agents do in ChatGPT, with the Lucidio app only. It has no relay, no MCP proxy and no control service. The [product brief](../../brief/product-brief.md#phase-1-local-only) is the source of each item. When the brief changes, change this list.
+This list has all the work of phase 1, and of phases 1.25 and 1.5 after it. Phase 1 shows what employees and AI agents do in ChatGPT, with the Lucidio app only. It has no relay, no MCP proxy and no control service. Phase 1.25 adds the detections. Phase 1.5 adds WRITER. The [product brief](../../brief/product-brief.md#phase-1-local-only) is the source of each item. When the brief changes, change this list.
 
-- `[x]`: done. The line tells the proof: a scenario, a file or a live run.
+- `[x]`: done. The line tells the proof: a scenario, a file, a live run or a decision.
 - `[ ]`: not done. "Partly" tells what is done.
 
-We compared this list with the code and the plans on 7 December 2026. The sections follow the order of "Work for phase 1" in the brief.
+We compared this list with the code and the plans on 7 December 2026. Sections 1 to 8 follow the order of "Work for phase 1" in the brief.
 
 ## Status
 
@@ -14,11 +14,13 @@ We compared this list with the code and the plans on 7 December 2026. The sectio
 | 1. The browser capture spike | Done |
 | 2. The Enterprise test workspace | Not started. We ask Charles |
 | 3. Phase 0 tasks for phase 1 | 0 of 11 done. Task 11 is partly done |
-| 4. Open decisions for phase 1 | 0 of 9 closed |
-| 5. Build item 1: the installer and signed versions | Not started. The app runs in development only |
-| 6. Build item 3: the checks in observe mode | Partly. The local log gives the person, the model and the tool calls that the page receives |
-| 7. Build item 5: the detections in the browser | Not started |
-| 8. The phase 1 tests | 0 of 11 passed |
+| 4. Open decisions for phases 1 to 1.5 | 6 of 9 closed. 16 is partly closed |
+| 5. Build item 1: the macOS installer and signed versions | Not started. The app runs in development only |
+| 6. Build item 3: the policy file, the checks and the records | Partly. The local log gives the person, the model and the tool calls that the page receives |
+| 7. The phase 1 tests | 0 of 10 passed |
+| 8. The first pilot | Not started |
+| 9. Phase 1.25: the detections | Not started |
+| 10. Phase 1.5: WRITER | Not started |
 
 ## 1. The browser capture spike
 
@@ -44,12 +46,12 @@ Plan: [browser capture spike](browser-capture/lucidio-app-browser-capture.md). S
 
 ## 3. Phase 0 tasks for phase 1
 
-Source: [Phase 0](../../brief/product-brief.md#phase-0-tasks-before-the-build). We do these tasks with Charles.
+Source: [Phase 0](../../brief/product-brief.md#phase-0-tasks-before-the-build). We do these tasks with Charles. Their WRITER parts are for phase 1.5 (section 10).
 
 Tasks that need no workspace:
 
-- [ ] Task 1: plans, laptops and log tools. It tells which operating system is first, and if the log tools accept OTEL from each laptop.
-- [ ] Task 2: priorities. The rank of the requirements, the actions that must have approval, and the connectors that the agents use.
+- [ ] Task 1: plans, laptops and log tools. It tells if the log tools accept OTEL from each laptop. If most laptops use Windows, we examine open decision 5 again.
+- [ ] Task 2: priorities. The rank of the requirements, the actions that must have approval, and the connectors that the agents use. Charles also confirms the numbers of the tests (open decision 14).
 - [ ] Task 3: control by hand, in the vendor settings. The restricted group is for phase 4.
 - [ ] Task 4: logs by hand. What the vendor's logs add to an investigation.
 - [ ] Task 8: the web gateway. What the gateway records and blocks today. The WebSocket to the relay is for phase 2.
@@ -63,39 +65,45 @@ Tasks in the Enterprise workspace:
 - [ ] Task 14: connectors in the browser, with a built-in connector. The part with a custom MCP server is for phase 2.
 - [ ] Task 15: skills in the browser.
 
-## 4. Open decisions for phase 1
+## 4. Open decisions for phases 1 to 1.5
 
-Source: [Open decisions](../../brief/product-brief.md#open-decisions).
+Source: [Open decisions](../../brief/product-brief.md#open-decisions). The decisions that phase 1 does not need are in the "Later" list of the brief.
 
-- [ ] 5: which operating system is first. On macOS, this also closes open decision 1.
-- [ ] 1: which browser is in the app. On macOS, only a full browser (Electron) can read the request and response bodies.
-- [ ] 4: does the lock come in phase 1? If it does, the customer gives the exit address.
-- [ ] 9: the final list of detections, and the list of actions that need approval.
-- [ ] 10: what a record contains by default: the facts only, or also the conversation text.
-- [ ] 14: the numbers in the pass conditions of the tests.
-- [ ] 16: the contract of the new records, before build item 3. The values of `source`, the IDs of a skill, how often the app records the list of skills, the workspace field, and the "matched" mark. The field that links a browser record and a proxy record is for phase 2.
-- [ ] 17: when WRITER comes.
-- [ ] 18: how the policy files reach the laptops.
+- [x] 1: the browser is Electron, on each operating system. Closed on 7 December 2026.
+- [x] 5: macOS is the first operating system. Closed on 7 December 2026.
+- [x] 10: by default, a record has the facts and the text. The customer can turn off the text in the policy. Closed on 7 December 2026.
+- [x] 13: the security team of a pilot customer can read the source code of the app under a non-disclosure agreement. Closed on 7 December 2026.
+- [x] 17: WRITER comes in phase 1.5, with the app only. Closed on 7 December 2026.
+- [x] 18: one policy file for each group, in a system folder that only an admin can change. MDM puts it on the laptops. Closed on 7 December 2026.
+- [ ] 9: the limits and the definitions of the detections, before phase 1.25. The actions that need approval come from Phase 0 task 2, before build item 3.
+- [ ] 14: the numbers of the tests. We keep the proposals, and Charles confirms them in Phase 0 task 2.
+- [ ] 16: the contract of the new records. Partly: the field `source` is decided, with the values `browser` and `mcp-proxy`. Not done: the IDs of a skill, and how often the app records the list of skills (after task 15). Also the workspace field (after task 11), and WRITER as an AI product (before phase 1.5).
 
-## 5. Build item 1: the app for one operating system
+## 5. Build item 1: the app for macOS
 
-Source: [Build order](../../brief/product-brief.md#build-order) and [Updates of the app](../../brief/product-brief.md#updates-of-the-app). It needs open decisions 1 and 5, and Phase 0 tasks 1 and 11.
+Source: [Build order](../../brief/product-brief.md#build-order) and [Updates of the app](../../brief/product-brief.md#updates-of-the-app). It needs Phase 0 tasks 1 and 11.
 
 - [x] The app with its own browser, in development: `bun run app` (the spike).
-- [ ] An installer for the first operating system. IT installs it with MDM. In pilot mode, the employee installs it.
-- [ ] Signed versions. Lucidio signs each version with a key that is not on the download address.
-- [ ] The download address for the signed versions. It gets no customer data.
-- [ ] A quick way back. The app keeps the last version, and goes back to it without a new installation.
+- [ ] A macOS installer that MDM can send. In pilot mode, the person installs it.
+- [ ] Signed versions. Lucidio signs each version with a key that is not on the download page.
+- [ ] A download page for the signed versions. It gets no customer data.
+- [ ] No update code. IT sends each new version with MDM, and sends the previous version again to go back.
 
-## 6. Build item 3: the browser checks in observe mode
+## 6. Build item 3: the policy file, the checks and the records
 
-Source: [Build order](../../brief/product-brief.md#build-order), [How each check works](../../brief/product-brief.md#how-each-check-works) and [Observe mode](../../brief/product-brief.md#observe-mode). It needs build item 1, Phase 0 tasks 5, 11, 14 and 15, and open decisions 16 and 18.
+Source: [Build order](../../brief/product-brief.md#build-order), [How each check works](../../brief/product-brief.md#how-each-check-works) and [Observe mode](../../brief/product-brief.md#observe-mode). It needs build item 1, Phase 0 tasks 5, 11, 14 and 15, and open decision 16.
 
 In observe mode, the checks read the traffic and do not hold it. The decision is always "permit". The record says what the policy would decide.
 
-The policy:
+The policy file (open decision 18). This part needs no workspace:
 
-- [ ] The app reads the policy file of the laptop's group. The file gives the rules of the group and the address of the company's OTEL (open decision 18).
+- [ ] The app reads the policy file of the laptop's group from a system folder that only an admin can change. The file gives the rules of the group, the address and the key of the company's OTEL, and if the records have the text.
+
+The records. This part needs no workspace:
+
+- [ ] Each record has the field `source`, with the value `browser`.
+- [ ] The app sends the records to the company's OTEL over OTLP/HTTP. The local log file is the send buffer. The app tries again when the laptop is offline, and deletes a line when OTEL accepts it. The file has a size limit.
+- [ ] By default, a record has the facts and the text. The policy can turn off the text. Until phase 1.25, the text goes as it is, also a secret in a prompt.
 
 Check 1, the person:
 
@@ -109,7 +117,7 @@ Check 2, the model:
 
 Check 3, the action, after the event:
 
-- [ ] Each tool record has the source `browser`, and the app checks each call against the policy. Partly: the app writes tool-call and tool-response lines for the tool calls that the page receives. Not done: the `source` field, the connector calls (Phase 0 task 14) and the check.
+- [ ] The app checks each tool call that the page receives against the policy. Partly: the app writes tool-call and tool-response lines for these calls. Not done: the connector calls (Phase 0 task 14) and the check.
 
 Check 4, the approval:
 
@@ -119,34 +127,52 @@ Skills:
 
 - [ ] Skill records: the list of installed skills when the page loads it, and each install, upload, edit, removal and use. Also the agent's choice of a skill, if Phase 0 task 15 shows it.
 
-Records:
+Each check:
 
-- [ ] Each check makes a record with the person, the model, the action, the approval and the time. Open decision 10 decides if the record also has the conversation text.
+- [ ] Each check makes a record with the person, the model, the action, the approval and the time.
 - [ ] When a check cannot read the model or the approval question, the app permits the request and records it (open decision 2). Partly: the app writes gap lines for requests and answers that it cannot read.
-- [ ] The app sends the records to the company's OTEL. Today, the app writes only a local file.
 
-## 7. Build item 5, in the browser: the detections in observe mode
+## 7. The phase 1 tests
 
-Source: [Detections](../../brief/product-brief.md#detections). It needs build item 3 and open decision 9. Each detection makes a record and does not block.
-
-- [ ] A credential or a secret in a prompt. The record shows a masked form.
-- [ ] A bulk upload, or an unusual volume.
-- [ ] A model or an action that the policy does not permit.
-- [ ] Suspicious tool calls by the agent, after the event, for the tool calls that the page receives.
-- [ ] The admin finds the incorrect detections in the records. The mark in the admin screen is for phase 2.
-
-## 8. The phase 1 tests
-
-Source: [Tests](../../brief/product-brief.md#tests). The brief gives the pass condition of each test. Open decision 14 sets the numbers.
+Source: [Tests](../../brief/product-brief.md#tests). The brief gives the pass condition of each test.
 
 - [ ] Person: each record names the correct person. Partly: each line of the spike has the account email.
 - [ ] Personal account: each record says when the account is not in the company workspace. This test applies if Phase 0 task 11 shows that the page names the workspace.
-- [ ] Input: a test credential has a masked form in the record, and the record says that the policy would block it.
 - [ ] Model: a model that the policy does not permit gets a record that says that the policy would block it.
 - [ ] Approval: the app records the approval question and the answer.
 - [ ] Connector in the browser: tool records with the source `browser`, and no token. This test applies if Phase 0 task 14 shows that the page receives connector calls.
 - [ ] Skills: a record of each skill event.
-- [ ] Lucidio's services stop: the app continues with its version and its policy file.
-- [ ] Bad update: the app goes back to the last version.
-- [ ] Incorrect detections: we count them in one week of normal use.
+- [ ] Bad update: IT sends the previous version again with MDM, and the app continues with its sign-in, its policy and the records that it did not send.
 - [ ] Investigation: an admin finds each action of one person on one date in 10 minutes or less.
+- [ ] Records offline: when the laptop can reach the OTEL address again, the log tool gets each record.
+- [ ] Policy file: a program that runs as the employee cannot change the policy file.
+
+## 8. The first pilot
+
+Source: [Pilot mode](../../brief/product-brief.md#pilot-mode).
+
+- [ ] The first pilot starts after the phase 1 tests pass. The person installs each version and the policy file, with admin rights.
+- [ ] Tell the pilot customer that a secret in a prompt reaches the log tools until phase 1.25. The customer can turn off the text in the policy until then.
+- [ ] The security team can read the source code of the app under a non-disclosure agreement. Lucidio publishes the security design.
+
+## 9. Phase 1.25: the detections
+
+Source: [Phase 1.25](../../brief/product-brief.md#phase-125-detections) and [Detections](../../brief/product-brief.md#detections). It is build item 5 in the browser. It needs build item 3 and open decision 9. Each detection makes a record and does not block.
+
+- [ ] A credential or a secret in a prompt. From phase 1.25, the record has a masked form of the secret.
+- [ ] A bulk upload, or an unusual volume.
+- [ ] A model or an action that the policy does not permit.
+- [ ] Suspicious tool calls by the agent, after the event, for the tool calls that the page receives.
+- [ ] The admin finds the incorrect detections in the records. The mark in the admin screen is for phase 2.
+- [ ] Test "Input": a test credential has a masked form in the record, and the record says that the policy would block it.
+- [ ] Test "Incorrect detections": we count them in one week of normal use.
+
+## 10. Phase 1.5: WRITER
+
+Source: [Phase 1.5](../../brief/product-brief.md#phase-15-writer). It comes before phase 2.
+
+- [ ] After phase 1.25, ask Charles for a WRITER test workspace, in which we are an admin.
+- [ ] The WRITER parts of Phase 0 tasks 3, 4, 5, 11, 14 and 15.
+- [ ] Open decision 16: WRITER as an AI product in the contract.
+- [ ] The app reads WRITER's site, and makes the same records and detections as for ChatGPT (build items 3 and 5).
+- [ ] The tests of phases 1 and 1.25 for WRITER, with its own parts, for example the import of a skill from GitHub.

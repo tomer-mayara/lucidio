@@ -19,13 +19,13 @@ ChatGPT operates as it does in Chrome.
 | Topic in the [product brief](../../../brief/product-brief.md) | The spike |
 |---|---|
 | Build order and Phase 0 | The spike starts the brief's build item 1 (the browser) and build item 3 (the browser checks). Both are in phase 1 of the brief, "Local Only". It starts during Phase 0, but it is product code, with the repository's tests and rules. Phase 0 task 11 (sign-in) can use the app. |
-| Open decision 1 | The spike tests the first option: Lucidio ships the browser, with Electron. It does not decide the question. |
+| Open decision 1 | The spike tests the first option: Lucidio ships the browser, with Electron. On 7 December 2026, the owner closed the decision: Electron on each operating system. |
 | Observe mode | In the brief, the browser checks read the traffic and do not hold it until phase 3. The spike also only observes, with one exception: it requests the final response of a subagent (rule 1). It never delays a request. Only the first load of the AI product waits for the tap, for 5 seconds at most (rule 1). Phase 3 of the brief can put the check of a request in the path with the Chrome DevTools Protocol (CDP) `Fetch` domain. How to check an answer in the path is open, because `Fetch` at the response stage stops the stream. |
 
 **Assumptions.** The product owner accepted these on 29 November 2026:
 
 1. The spike uses a personal ChatGPT account. ChatGPT Enterprise can send different requests: Phase 0 finds out. Items 0 and 0b used the owner's own account, with the owner's agreement.
-2. The owner does the manual steps on macOS. This does not decide open decision 5.
+2. The owner does the manual steps on macOS. On 7 December 2026, the owner made macOS the first operating system (open decision 5).
 
 **Not in the spike:** the employee's sign-in to Lucidio, the policy, the five checks, approval questions, and lines to OTEL. Also not in the spike: WRITER, ChatGPT's Work mode, the MCP proxy, the relay, the lock, an installer, signing, updates and Windows. Work after the spike adds the SHA-256 of each uploaded file. It needs a `webRequest` listener, which puts the app in the path of each upload.
 
@@ -723,7 +723,7 @@ On 6 December 2026, as the owner asked, Claude did the steps on the owner's Mac,
 | A personal account and a company account with the same email look the same in the log. | The live run finds how the requests show the workspace. The live run of 6 December 2026 had only a personal workspace: do step 5 again with a company account. |
 | Vendor terms | Phase 0 task 10. |
 
-In the spike, the lines contain prompts, answers, tool outputs and the employee's email. They are in a local file on the owner's laptop, and hold only prompts written for the tests. Open decision 10 decides what lines contain later. The legal check in the brief covers the lines about each employee.
+In the spike, the lines contain prompts, answers, tool outputs and the employee's email. They are in a local file on the owner's laptop, and hold only prompts written for the tests. Open decision 10 is closed: by default, a record has the facts and the text, and the customer can turn off the text. The legal check in the brief covers the lines about each employee.
 
 ## Sources
 
