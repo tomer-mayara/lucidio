@@ -75,6 +75,10 @@ function openTrafficFile(folder: string): TrafficFile {
 app.setName("Lucidio");
 const settings = readSettings();
 app.setPath("userData", settings.dataFolder ?? join(app.getPath("appData"), app.getName()));
+// Only one app at a time uses a data folder, thus the send buffer in it (plan of the policy file and the
+// OTEL records, "Risks"). The lock of Electron is on the data folder. A lock that a crash left does not
+// stop the next start. A second app with the same data folder stops before it captures or sends.
+if (!app.requestSingleInstanceLock()) stopStart(new Error("Another Lucidio app uses the same data folder."));
 if (settings.backgroundWindow) app.dock?.hide();
 app.on("window-all-closed", () => app.quit());
 
@@ -98,7 +102,8 @@ const ownRequestPaths = ["/backend-api/flora/subagent/thread/turns"];
  *
  * The app opens the capture once at each start. Thus the counter of seq
  * starts at 1 at each start of the app. The reader takes the seq of each
- * line from it (plan of the policy file and the OTEL records, rule 9).
+ * line from it, and the event log takes the seq of each gap line from it
+ * (plan of the policy file and the OTEL records, rule 9).
  *
  * The reader asks for the final response of a subagent through
  * `SignedInRequests`, which listens to the same debugger. It must listen
@@ -108,8 +113,8 @@ function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
   try {
     // Each start of the app is a new run of the send buffer, with a new random run ID.
     const run = { id: randomUUID(), start: new Date(), appVersion: app.getVersion() };
-    const eventLog = BufferedEventLog.open(settings.eventLogFolder ?? join(app.getPath("userData"), BufferedEventLog.folderName), run);
     const sequence = new RecordSequence();
+    const eventLog = BufferedEventLog.open(settings.eventLogFolder ?? join(app.getPath("userData"), BufferedEventLog.folderName), run, sequence);
     const { webContents } = vendorWindow;
     const requests = new SignedInRequests(webContents.debugger, webContents.session, { product: settings.productUrl, paths: ownRequestPaths });
     const policy = new ObserveModePolicy(eventLog);
@@ -126,11 +131,12 @@ function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
 /**
  * Starts to read the policy file (plan of the policy file and the OTEL
  * records, rules 3, 4, 5 and 13), and to send the lines of the send buffer
- * to OTEL (rules 10 and 11). Each new policy goes to `policy`, and its OTEL
- * settings go to the sender as values: the audit log does not use the
- * policy. With no policy, the sender keeps the lines and sends nothing
- * (rule 5). The first check is now, before the capture starts, so that the
- * first prompt line already has the policy.
+ * to OTEL (rules 10 and 11). Each new policy goes to `policy`, its size
+ * limit of the send buffer goes to the event log, and its OTEL settings go
+ * to the sender, as values: the audit log does not use the policy. With no
+ * policy, the event log uses the limit of 100 MiB (rule 9), and the sender
+ * keeps the lines and sends nothing (rule 5). The first check is now, before
+ * the capture starts, so that the first prompt line already has the policy.
  *
  * Returns the output of the capture session: at quit, it stops the policy
  * file source and the sender, and then closes the event log (rule 11, the
@@ -142,6 +148,7 @@ function followPolicyFile(policy: ObserveModePolicy, eventLog: BufferedEventLog)
   const source = PolicyFileSource.start(settings, (message) => console.error(message));
   source.follow((next) => {
     policy.use(next);
+    eventLog.useLimit(next.records.localLimitMiB * 1024 * 1024);
     sender.use(next.otel);
   });
   sender.start();

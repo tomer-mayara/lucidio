@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { type AppRun, BufferedEventLog } from "../../src/lucidio-app/audit-log/buffered-event-log.ts";
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 
 /**
  * A crash of the app between two writes to the event log. A child process
@@ -50,7 +51,7 @@ export class EventLogCrash {
 
   /** In the child: writes the lines, and crashes before the next write. The arguments come from `run()`. */
   private static crash([folder = "", id = "", start = "", appVersion = "", lines = ""]: readonly string[]): void {
-    const log = BufferedEventLog.open(folder, { id, start: new Date(start), appVersion });
+    const log = BufferedEventLog.open(folder, { id, start: new Date(start), appVersion }, new RecordSequence());
     const count = Number(lines);
     for (let seq = 1; seq <= count; seq += 1) log.write(EventLogCrash.line(seq));
     // The signal ends the process before kill() returns. Thus the next write never comes.

@@ -12,7 +12,9 @@ type Environment = Readonly<Record<string, string | undefined>>;
  * - `LUCIDIO_DATA_DIR`: the data folder of the app. The default is the usual
  *   folder of the app.
  * - `LUCIDIO_EVENT_LOG`: the folder of the event log, which is the send
- *   buffer. The default is `event-log/` in the data folder.
+ *   buffer. The default is `event-log/` in the data folder. The
+ *   single-instance lock is on the data folder. Thus do not give one folder
+ *   of the event log to two apps with different data folders.
  * - `LUCIDIO_CAPTURE`: `off` turns the capture off, and `on` keeps it on. The
  *   default is on. Another value stops the start of the app.
  * - `LUCIDIO_TRAFFIC_RECORD`: a folder. The app records the traffic of the

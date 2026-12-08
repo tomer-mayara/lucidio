@@ -280,33 +280,248 @@ test("401, 403, 404, 405, 415, another 4xx, 500 and another 5xx: keeps the file,
   }
 });
 
-// Item 6 cuts the request in two halves after 400 and 413, and writes a gap line. Until then, the sender stops as after 401.
-test("400 and 413: keeps the file, and stops until a new policy, with one console error", async () => {
-  for (const status of [400, 413]) {
-    const error = await stopError(status);
-    assert.ok(error.includes(String(status)), `The error does not name the status ${status}`);
-  }
-});
-
 test("a console error names only the status and the host of the address: no path, no query, no header value and no answer body", async () => {
   const error = await stopError(401);
 
   for (const hidden of ["/tenant", "query-secret", "test-key", "not allowed"]) assert.equal(error.includes(hidden), false, `The error has a part that it must not have: ${hidden.length} characters`);
 });
 
-test("a partial success deletes the file, because OTEL must not get the request again, and writes one console error with the count", async () => {
-  const { buffer, transport, clock, errors, sender } = setUp();
+/** Lines with these seqs. */
+function seqLines(...seqs: readonly number[]): string[] {
+  return seqs.map((seq) => `{"seq":${seq}}`);
+}
+
+/** A gap line refused-by-otel with this seq. */
+function refusedGapLine(seq: number): string {
+  return `{"seq":${seq},"type":"gap","reason":"refused-by-otel","lostLines":1}`;
+}
+
+/** The numbers from `first` to `last`. */
+function range(first: number, last: number): number[] {
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+}
+
+/** A sender after OTEL accepted its first request with the current policy: then a single line that OTEL refuses can go away (rule 11). */
+async function setUpAccepted() {
+  const parts = setUp();
+  parts.buffer.addClosedFile(seqLines(0));
+  parts.sender.use(destination);
+  parts.sender.start();
+  await FakeClock.settle();
+  assert.deepEqual(parts.buffer.closedNames, [], "OTEL did not accept the first request");
+  return parts;
+}
+
+/** Writes these lines to the buffer as a full file, which the sender sends at once, and lets the sender work until it waits. */
+async function sendFile(buffer: FakeSendBuffer, fileLines: readonly string[]): Promise<void> {
+  buffer.write(...fileLines);
+  buffer.closeFullFile();
+  await FakeClock.settle();
+}
+
+test("a partial success deletes the file, because OTEL must not get the request again, and writes a gap line refused-by-otel with the count and the last line of the request", async () => {
+  const { buffer, transport, errors, sender } = setUp();
   buffer.addClosedFile(lines);
   buffer.addClosedFile([lines[0] ?? ""]);
   transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":"2","errorMessage":"too old"}}'));
   sender.use(destination);
   sender.start();
-  await clock.advance(1000);
+  await FakeClock.settle();
 
   assert.deepEqual(buffer.removed, ["file-1", "file-2"]);
+  assert.deepEqual(buffer.refusedGaps, [{ lostLines: 2, lastLine: lines[2] }]);
+  assert.deepEqual(errors, []);
+});
+
+test("the count of the gap line is never more than the lines of the request", async () => {
+  const { buffer, transport, sender } = setUp();
+  buffer.addClosedFile(lines);
+  transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":"18446744073709551615"}}'));
+  sender.use(destination);
+  sender.start();
+  await FakeClock.settle();
+
+  assert.deepEqual(buffer.refusedGaps, [{ lostLines: 3, lastLine: lines[2] }]);
+});
+
+test("a partial success with a count of 0, as a number or as a string, is a full success: no gap line", async () => {
+  const { buffer, transport, errors, sender } = setUp();
+  buffer.addClosedFile(lines);
+  buffer.addClosedFile(lines);
+  transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":0}}'), FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":"0","errorMessage":"no error"}}'));
+  sender.use(destination);
+  sender.start();
+  await FakeClock.settle();
+
+  assert.deepEqual(buffer.removed, ["file-1", "file-2"]);
+  assert.deepEqual(buffer.refusedGaps, []);
+  assert.deepEqual(errors, []);
+});
+
+test("400 and 413: does not send the request again, but cuts the file in two halves, and sends each half as a new request; the file keeps only the lines that OTEL did not accept", async () => {
+  for (const status of [400, 413]) {
+    const { buffer, transport, errors, sender } = setUp();
+    const fileLines = seqLines(1, 2, 3, 4, 5);
+    buffer.addClosedFile(fileLines);
+    transport.answerNext(FakeLogTransport.answer(status), FakeLogTransport.accepted, "hold");
+    sender.use(destination);
+    sender.start();
+    await FakeClock.settle();
+    assert.deepEqual(buffer.closedLines, [seqLines(4, 5)], `After ${status}, the file does not have only the second half`);
+    transport.release();
+    await FakeClock.settle();
+
+    assert.deepEqual(sentLines(transport), [fileLines, seqLines(1, 2, 3), seqLines(4, 5)]);
+    assert.deepEqual(buffer.removed, ["file-1"]);
+    assert.deepEqual([buffer.refusedGaps, errors], [[], []]);
+  }
+});
+
+test("cuts each refused half again; a single line that OTEL still refuses goes away with a gap line refused-by-otel, when OTEL accepted a request after the policy came", async () => {
+  const { buffer, transport, errors } = await setUpAccepted();
+  const fileLines = seqLines(1, 2, 3);
+  transport.refuseLines(seqLines(1));
+
+  await sendFile(buffer, fileLines);
+
+  assert.deepEqual(sentLines(transport).slice(1), [fileLines, seqLines(1, 2), seqLines(1), seqLines(2), seqLines(3)]);
+  assert.deepEqual(buffer.refusedGaps, [{ lostLines: 1, lastLine: fileLines[0] }]);
+  assert.deepEqual(buffer.closedNames, []);
+  assert.deepEqual(errors, []);
+});
+
+/** Checks that the sender kept the single line that OTEL refused with `status`, sent it no more, and stopped with one console error that names the status and `host`. */
+async function assertKeptAndStopped({ buffer, transport, clock, errors }: ReturnType<typeof setUp>, status: number, host: string): Promise<void> {
+  const requests = transport.requests.length;
+  await clock.advance(3_600_000);
+
+  assert.equal(transport.requests.length, requests, "The sender sent the line again");
+  assert.deepEqual(sentLines(transport).at(-1), seqLines(1));
+  assert.deepEqual(buffer.closedLines, [seqLines(1)]);
+  assert.deepEqual(buffer.refusedGaps, []);
   assert.equal(errors.length, 1);
-  assert.ok(errors[0]?.includes("2 of the 3 records"), "The error does not have the count of the refused records");
-  assert.equal(errors[0]?.includes("too old"), false, "The error has the message of OTEL");
+  assert.ok(errors[0]?.includes(String(status)) && errors[0].includes(host), `The error does not name the status ${status} and the host`);
+}
+
+test("a single line that OTEL refuses before OTEL accepted a request after the start: keeps the line, and stops as after 401", async () => {
+  const parts = setUp();
+  parts.buffer.addClosedFile(seqLines(1));
+  parts.transport.refuseLines(seqLines(1));
+  parts.sender.use(destination);
+  parts.sender.start();
+  await FakeClock.settle();
+
+  await assertKeptAndStopped(parts, 400, "otel.example.com:4318");
+});
+
+test("after a new policy, OTEL must accept a request again before a single line that it refuses can go away", async () => {
+  const parts = await setUpAccepted();
+  parts.sender.use(nextDestination);
+  parts.transport.refuseLines(seqLines(1), 413);
+
+  await sendFile(parts.buffer, seqLines(1));
+
+  await assertKeptAndStopped(parts, 413, "otel-2.example.com");
+});
+
+test("at most 10 lines go away since OTEL last accepted a request: the sender keeps the next line that OTEL refuses, and stops", async () => {
+  const { buffer, transport, errors } = await setUpAccepted();
+  const refused = seqLines(...range(1, 11));
+  transport.refuseLines(refused);
+
+  await sendFile(buffer, refused);
+
+  assert.deepEqual(
+    buffer.refusedGaps.map((gap) => gap.lastLine),
+    refused.slice(0, 10),
+  );
+  assert.deepEqual(buffer.closedLines, [refused.slice(10)]);
+  assert.equal(errors.length, 1);
+});
+
+test("a request that OTEL accepts starts the count of the lines that went away again", async () => {
+  const { buffer, transport, errors } = await setUpAccepted();
+  const refused = seqLines(...range(1, 11));
+  transport.refuseLines(refused);
+
+  await sendFile(buffer, [...refused.slice(0, 10), '{"seq":12}', ...refused.slice(10)]);
+
+  assert.equal(buffer.refusedGaps.length, 11);
+  assert.deepEqual(buffer.closedNames, []);
+  assert.deepEqual(errors, []);
+});
+
+test("no gap line for refused gap lines refused-by-otel: they go away with one console error each time, so that they start no loop", async () => {
+  const { buffer, transport, errors } = await setUpAccepted();
+  transport.refuseLines([refusedGapLine(5)]);
+  await sendFile(buffer, [refusedGapLine(5)]);
+  transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":1}}'));
+  await sendFile(buffer, [refusedGapLine(6), refusedGapLine(7)]);
+
+  assert.deepEqual(buffer.refusedGaps, []);
+  assert.deepEqual(buffer.closedNames, []);
+  assert.equal(errors.length, 2);
+  for (const error of errors) assert.ok(error.includes("otel.example.com:4318") && !error.includes("/tenant"), "The error does not name only the host");
+});
+
+test("a request with a gap line refused-by-otel and another line: a refusal writes a gap line, as for other lines", async () => {
+  const { buffer, transport, errors } = await setUpAccepted();
+  transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":1}}'));
+
+  await sendFile(buffer, [refusedGapLine(5), lines[0] ?? ""]);
+
+  assert.deepEqual(buffer.refusedGaps, [{ lostLines: 1, lastLine: lines[0] }]);
+  assert.deepEqual(errors, []);
+});
+
+test("a half with no answer goes again after the wait, as the same half", async () => {
+  const { buffer, transport, clock, sender } = setUp();
+  buffer.addClosedFile(seqLines(1, 2, 3, 4));
+  transport.answerNext(FakeLogTransport.answer(413), FakeLogTransport.noConnection());
+  sender.use(destination);
+  sender.start();
+  await FakeClock.settle();
+
+  await clock.advance(1000);
+
+  assert.deepEqual(sentLines(transport), [seqLines(1, 2, 3, 4), seqLines(1, 2), seqLines(1, 2), seqLines(3, 4)]);
+  assert.deepEqual(buffer.closedNames, []);
+});
+
+test("a new policy sends the whole file again, also after its halves started", async () => {
+  const { buffer, transport, sender } = setUp();
+  const fileLines = seqLines(1, 2, 3, 4);
+  buffer.addClosedFile(fileLines);
+  transport.answerNext(FakeLogTransport.answer(400), "hold");
+  sender.use(destination);
+  sender.start();
+  await FakeClock.settle();
+
+  sender.use(nextDestination);
+  transport.release(FakeLogTransport.answer(400));
+  await FakeClock.settle();
+
+  assert.deepEqual(sentLines(transport), [fileLines, seqLines(1, 2), fileLines]);
+  assert.deepEqual(
+    transport.requests.map((request) => request.url),
+    [destination.logsEndpoint, destination.logsEndpoint, nextDestination.logsEndpoint],
+  );
+  assert.deepEqual(buffer.removed, ["file-1"]);
+});
+
+test("quit during the request of a half: deletes nothing and writes no gap line after the quit; the file keeps each line that OTEL did not accept", async () => {
+  const { buffer, transport, errors, sender } = await setUpAccepted();
+  transport.answerNext(FakeLogTransport.answer(400), FakeLogTransport.accepted, "hold");
+  await sendFile(buffer, seqLines(1, 2, 3, 4));
+  assert.deepEqual(buffer.closedLines, [seqLines(3, 4)]);
+
+  transport.release(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":1}}'));
+  sender.stop();
+  await FakeClock.settle();
+
+  assert.deepEqual(buffer.closedLines, [seqLines(3, 4)]);
+  assert.deepEqual(buffer.refusedGaps, []);
+  assert.deepEqual(errors, []);
 });
 
 test("a new policy during a request: a stop of the old address does not stop the sender, and it sends again at once to the new address", async () => {
