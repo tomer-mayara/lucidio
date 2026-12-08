@@ -1,6 +1,6 @@
 # Phase 0 task 6: tool calls through a test relay
 
-Plan · 7 December 2026 · Version 7 · The owner accepted decisions D1 to D8 on 6 December 2026. Items 1 to 6 are done. For D2, the owner chose Fly.io on 7 December 2026, and moved to Render on the same day.
+Plan · 7 December 2026 · Version 8 · The owner accepted decisions D1 to D8 on 6 December 2026. Items 1 to 6 are done. For D2, the owner chose Fly.io on 7 December 2026, and moved to Render on the same day. Later on 7 December 2026, the owner moved the MCP work to phase 2 of the brief. Items 7 to 9 wait for phase 2.
 
 ## Goal
 
@@ -15,7 +15,7 @@ The live run answers the three questions of Phase 0 task 6:
 The result feeds these parts of the brief:
 
 - build item 4: the relay and the MCP proxy,
-- open decision 15, with task 14,
+- Phase 0 task 14, for its custom MCP server (see "Scope"),
 - open decision 16: the field that links the browser record and the proxy record of one call,
 - open decision 14: the numbers of the "Delay" test.
 
@@ -262,8 +262,8 @@ Do one scenario at a time. The manager reviews the change after each item. `bun 
 | 4 | No laptop and a wrong link key (rules 3 and 4). Item 1 built rule 2 and the answer 503. Item 4 adds the console lines of rule 4, the limit of 120 seconds, and the two scenarios. It also makes the parts ready for the cloud host: a limit of 1 MiB for a body (HTTP 413), a limit on the size of a WebSocket message and of the bytes that `WebSocketConnection` keeps (close code 1009), the JSON-RPC error -32603 when the tool server fails, and a message every 30 seconds on the link. | The relay returns an error when no laptop is linked; A laptop with a wrong link key gets no calls | Done, 7 December 2026. See "Result of items 4 and 5". |
 | 5 | Keyed placeholders (rule 10, decision D6). It changes other files than items 2 to 4, thus a second worker can do it at the same time. | The call record and the traffic file give one ID the same placeholder | Done, 7 December 2026. See "Result of items 4 and 5". |
 | 6 | Put the relay on the cloud host (D2). The owner sets the link key there. A dry run: the test client calls the relay on the host, from the laptop. | — | Done. See "Item 6: the relay on Render". |
-| 7 | The live run in ChatGPT. See below. | — | Not started |
-| 8 | Write the result in this plan. Write test samples, with fake values, into `test/fixtures/chatgpt-mcp/`. Update the facts in the coverage matrix and the brief. Then delete the call record and the traffic file. | — | Not started |
+| 7 | The live run in ChatGPT. See below. | — | Waits for phase 2 of the brief. The owner stopped it on 7 December 2026, before step 1. |
+| 8 | Write the result in this plan. Write test samples, with fake values, into `test/fixtures/chatgpt-mcp/`. Update the facts in the coverage matrix and the brief. Then delete the call record and the traffic file. | — | Waits for item 7 |
 | 9 | WRITER, when a WRITER workspace with an Org Admin or an IT Admin is available. The same relay. The call record only: the app's window has no WRITER sign-in hosts yet (item 12, decision 6). | — | Later |
 
 ### Result of item 1
@@ -402,12 +402,14 @@ On 7 December 2026, the owner chose Fly.io first. The trial of Fly.io stops a ma
 
 ### Item 7: the live run
 
+**Status: waits for phase 2.** On 7 December 2026, the owner moved the MCP work to phase 2 of the [product brief](../../brief/product-brief.md#phases), before step 1 of this run. The service on Render stays suspended. The steps below stay for phase 2.
+
 The owner signs in, and makes the admin changes in ChatGPT. Claude can use the app window, as in item 11, with the owner's approval. Agents never type a password or a one-time code.
 
 **Before the calls**
 
 1. In a terminal, make the run key (D6). Keep the link key only in the terminal and in the cloud host.
-2. Resume the service on Render. Its Blueprint uses the branch of item 6. After the merge of item 6, and before that branch is deleted, set the branch of the Blueprint and of the service to `main`. The service starts the relay. Start the laptop part with `LUCIDIO_CALL_RECORD` set to a folder outside the repository. In a second terminal, send a `GET /link` to the relay every 5 minutes until step 14. Without it, Render spins the service down, and the link closes (item 6, step 6).
+2. Resume the service on Render. The Blueprint and the service use the branch `main`, since 7 December 2026. The service starts the relay. Start the laptop part with `LUCIDIO_CALL_RECORD` set to a folder outside the repository. In a second terminal, send a `GET /link` to the relay every 5 minutes until step 14. Without it, Render spins the service down, and the link closes (item 6, step 6).
 3. Start the app with `LUCIDIO_TRAFFIC_RECORD` set to a folder outside the repository, and a new data folder. The owner signs in to the test workspace (D1).
 4. As an admin, add the custom MCP server: the relay's address with `/mcp`, with no authentication. Check that ChatGPT shows the three tools. Write down what the page shows for the marks. Write down if "Use dynamic tools" is on.
 5. Set the plugin permission of the test app to "Allow read actions".

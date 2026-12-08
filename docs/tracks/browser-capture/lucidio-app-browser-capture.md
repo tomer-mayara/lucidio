@@ -18,9 +18,9 @@ ChatGPT operates as it does in Chrome.
 
 | Topic in the [product brief](../../brief/product-brief.md) | The spike |
 |---|---|
-| Build order and Phase 0 | The spike starts the brief's build item 1 (the browser) and build item 3 (the browser checks). It starts during Phase 0, but it is product code, with the repository's tests and rules. Phase 0 task 11 (sign-in) can use the app. |
+| Build order and Phase 0 | The spike starts the brief's build item 1 (the browser) and build item 3 (the browser checks). Both are in phase 1 of the brief, "Local Only". It starts during Phase 0, but it is product code, with the repository's tests and rules. Phase 0 task 11 (sign-in) can use the app. |
 | Open decision 1 | The spike tests the first option: Lucidio ships the browser, with Electron. It does not decide the question. |
-| Observe mode | The brief puts each check in the path of the request from step 1. The spike only observes, with one exception: it requests the final response of a subagent (rule 1). It never delays a request. Only the first load of the AI product waits for the tap, for 5 seconds at most (rule 1). The brief's build item 3 can put the check of a request in the path with the Chrome DevTools Protocol (CDP) `Fetch` domain. How to check an answer in the path is open, because `Fetch` at the response stage stops the stream. |
+| Observe mode | The brief puts each check in the path of the request from phase 1. The spike only observes, with one exception: it requests the final response of a subagent (rule 1). It never delays a request. Only the first load of the AI product waits for the tap, for 5 seconds at most (rule 1). The brief's build item 3 can put the check of a request in the path with the Chrome DevTools Protocol (CDP) `Fetch` domain. How to check an answer in the path is open, because `Fetch` at the response stage stops the stream. |
 
 **Assumptions.** The product owner accepted these on 29 November 2026:
 
