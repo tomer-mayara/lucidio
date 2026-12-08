@@ -8,6 +8,7 @@ import { OtelSender } from "../../src/lucidio-app/audit-log/otel-sender.ts";
 import { OtlpLogExporter } from "../../src/lucidio-app/audit-log/otlp-log-exporter.ts";
 import { ObserveModePolicy } from "../../src/lucidio-app/policy/observe-mode-policy.ts";
 import { Policy } from "../../src/lucidio-app/policy/policy.ts";
+import { EventLogFile } from "../fixtures/event-log-file.ts";
 import { FetchLogTransport } from "../fixtures/fetch-log-transport.ts";
 import { OtelReceiver } from "../fixtures/otel-receiver.ts";
 import { Poll } from "../fixtures/poll.ts";
@@ -32,11 +33,12 @@ function exchange(prompt: number, text: string): CaptureRecord[] {
   ];
 }
 
-/** The policy of the group, which sends to the receiver with the key. */
-function groupPolicy(receiver: OtelReceiver): Policy {
+/** The policy of the group, which sends to the receiver with the key. With `records`, the policy file has these record settings. */
+function groupPolicy(receiver: OtelReceiver, records?: { readonly text: boolean }): Policy {
   const reading = Policy.read({
     formatVersion: 1,
     id: "finance-2026-12-07",
+    ...(records === undefined ? {} : { records }),
     otel: { logsEndpoint: receiver.logsEndpoint, headers: { Authorization: key } },
     rules: [{ id: "finance-chatgpt-models", product: "chatgpt", models: ["gpt-6-2"] }],
   });
@@ -88,6 +90,38 @@ test("the lines of the policy go to OTEL as one record each, in order, and the s
   );
   assert.deepEqual(await waitForEmptyBuffer(folder), [`2026-12-08T09-00-00.000Z_${run.id}.run.json`]);
   assert.deepEqual(errors, []);
+});
+
+test("when the policy turns off the text, the text goes neither to the send buffer nor to OTEL, and the lines say that the policy removed it", async (t) => {
+  const { folder, receiver, sender, policy } = await startApp(t);
+  // OTEL does not answer until the test has read the send buffer. Thus the lines stay in the send buffer until then.
+  receiver.stopAnswering();
+  const current = groupPolicy(receiver, { text: false });
+  policy.use(current);
+  sender.use(current.otel);
+  sender.start();
+
+  for (const line of exchange(1, "My salary is 5000")) policy.write(line);
+
+  const buffer = await new EventLogFile(folder).text();
+  assert.equal(buffer.includes("My salary is 5000"), false, "The send buffer has the text of the prompt");
+  assert.equal(buffer.includes("The answer to"), false, "The send buffer has the text of the answer");
+  receiver.answerAgain();
+  const records = await receiver.waitForRecords(2);
+  assert.deepEqual(
+    records.map((record) => record.body),
+    buffer.split("\n").filter((line) => line !== ""),
+    "OTEL did not get the lines of the send buffer as they are",
+  );
+  const lines = records.map((record) => JSON.parse(record.body ?? "") as Record<string, unknown>);
+  assert.deepEqual(
+    lines.map((line) => [line.type, Object.hasOwn(line, "text"), line.textRemoved]),
+    [
+      ["prompt", false, true],
+      ["response", false, true],
+    ],
+  );
+  assert.deepEqual([lines[0]?.model, lines[0]?.policy], ["gpt-6-2", { decision: "permit", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" }]);
 });
 
 test("the lines of an earlier run go first, with the resource of their own run, and then the run file of that run goes", async (t) => {

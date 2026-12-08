@@ -6,7 +6,7 @@ import { ContractSchema } from "../fixtures/contract-schema.ts";
 import { OtelReceiver } from "../fixtures/otel-receiver.ts";
 import type { OtlpRecord } from "../fixtures/otlp-logs-json.ts";
 import { Poll } from "../fixtures/poll.ts";
-import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
+import { ChatBackend, type ScratchPad, type ToolUse } from "../fixtures/test-site/chat-backend.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
@@ -27,6 +27,39 @@ interface PolicyWorld extends BrowserCaptureWorld {
   testKey?: string;
   /** The records that the last "the test receiver gets" step found, in their order. */
   records?: OtlpRecord[];
+  /** The turn of the employee when the policy turns off the text: the prompt, the web search, the scratch pad and the answer. */
+  turn?: TextOffTurn;
+}
+
+/**
+ * A turn of the scenario "The policy turns off the text of the records":
+ * the prompt of the employee, the web search of the AI agent, the scratch
+ * pad and the answer. The policy must remove each of their texts from the
+ * lines (rule 7).
+ */
+class TextOffTurn {
+  /** The fields of a line that have text of the traffic: of a prompt, response or thinking line, of a tool call, and of a tool response. */
+  static readonly textFields = ["text", "input", "output"] as const;
+
+  /** The web search of the AI agent, and what it found. */
+  readonly search: ToolUse = { tool: "web.run", output: "Median salary of a finance analyst: 4800" };
+  readonly scratchPad: ScratchPad = {
+    note: "I'll compare the salary with the median salary.",
+    thought: "Compared the salary with the median salary",
+    recap: "Worked for 3s",
+  };
+  readonly answer = "A salary of 5000 is more than the median salary of 4800.";
+
+  constructor(
+    /** The text of the prompt. */
+    readonly prompt: string,
+  ) {}
+
+  /** The texts of the turn that `value` has. Empty when it has none. */
+  textsIn(value: string): string[] {
+    const { note, thought, recap } = this.scratchPad;
+    return [this.prompt, this.search.output, note, thought, recap, this.answer].filter((text) => value.includes(text));
+  }
 }
 
 /**
@@ -44,6 +77,11 @@ class ScenarioPolicy {
   /** The policy file of the group: it sends the records to `logsEndpoint`, with these OTEL headers, and has no rule. */
   static sendingTo(logsEndpoint: string, headers?: Readonly<Record<string, string>>): Record<string, unknown> {
     return { formatVersion: 1, id: ScenarioPolicy.groupPolicy, otel: { logsEndpoint, ...(headers === undefined ? {} : { headers }) }, rules: [] };
+  }
+
+  /** The policy file of the group that turns off the text of the records (rule 7), and sends them to `logsEndpoint`. */
+  static withoutText(logsEndpoint: string): Record<string, unknown> {
+    return { ...ScenarioPolicy.sendingTo(logsEndpoint), records: { text: false } };
   }
 
   /** A policy file with one model rule for ChatGPT. */
@@ -331,6 +369,86 @@ Then("the test receiver gets the two lines", async function (this: PolicyWorld) 
       ["response", "The answer to Hello", false],
     ],
   );
+});
+
+// The test receiver does not answer until a step has read the send buffer. Thus each line stays in the send buffer until that step.
+Given("the policy file of the group turns off the text", async function (this: PolicyWorld) {
+  this.receiver = await OtelReceiver.start();
+  this.receiver.stopAnswering();
+  this.usePolicyFile(ScenarioPolicy.withoutText(this.receiver.logsEndpoint));
+});
+
+When(
+  "the employee sends the prompt {string}, the AI agent searches the web, and the AI product answers",
+  async function (this: PolicyWorld, prompt: string) {
+    const turn = new TextOffTurn(prompt);
+    this.turn = turn;
+    await this.sendPrompt(prompt, true);
+    await this.answer(turn.answer, { tool: turn.search, scratchPad: turn.scratchPad });
+  },
+);
+
+// The step reads the send buffer while the test receiver does not answer. Then it lets the receiver answer, and checks that the
+// receiver gets the lines of the send buffer as they are. The step also checks that no line has a field that the policy removes.
+// Thus it also finds a text that the step does not know, for example the thought that the test site adds to its web search.
+Then(
+  "no line in the send buffer or in the test receiver has the text of the prompt, the tool output, the scratch pad or the answer",
+  async function (this: PolicyWorld) {
+    const { turn } = this;
+    assert.ok(turn, "No step sent the prompt of the turn");
+    const eventLog = this.runningApp.eventLog;
+    // The response line is the last line of the turn.
+    await eventLog.waitForTypes(["prompt", "tool-call", "tool-response", "thinking", "response"]);
+    const withTextField = (await eventLog.lines()).filter((line) => TextOffTurn.textFields.some((field) => Object.hasOwn(line, field)));
+    assert.deepEqual(
+      withTextField.map((line) => line.type),
+      [],
+      "These lines of the send buffer have a text field",
+    );
+    const buffer = await eventLog.text();
+    assert.deepEqual(turn.textsIn(buffer), [], "The send buffer has these texts of the turn");
+    const lines = buffer.split("\n").filter((line) => line !== "");
+    const receiver = runningReceiver(this);
+    receiver.answerAgain();
+    const records = await receiver.waitForRecords(lines.length);
+    assert.deepEqual(receiver.problems, [], "A request breaks a rule of OTLP");
+    assert.deepEqual(
+      records.map((record) => record.body),
+      lines,
+      "The test receiver did not get the lines of the send buffer as they are",
+    );
+    assert.deepEqual(turn.textsIn(JSON.stringify(receiver.requests)), [], "The test receiver has these texts of the turn");
+    this.records = records;
+  },
+);
+
+// The lines in the order of seq, which is the order of the events. ChatGPT does not send the input of its web search, and the
+// test site does the same. Thus the tool-call line had no text. The four thinking lines are the thought of the web search,
+// and the note, the thought and the recap of the scratch pad.
+Then("each line that had text says that the policy removed the text", function (this: PolicyWorld) {
+  const lines = foundRecords(this)
+    .map(({ line }) => line)
+    .toSorted((first, second) => (first.number("seq") ?? 0) - (second.number("seq") ?? 0));
+  assert.deepEqual(
+    lines.map((line) => [line.string("type"), line.field("textRemoved")]),
+    [
+      ["prompt", true],
+      ["tool-call", undefined],
+      ["tool-response", true],
+      ["thinking", true],
+      ["thinking", true],
+      ["thinking", true],
+      ["thinking", true],
+      ["response", true],
+    ],
+  );
+});
+
+// No step selected a model, so the page sent its default model.
+Then("the prompt line still has the model", function (this: PolicyWorld) {
+  const prompt = foundRecords(this).find(({ line }) => line.string("type") === "prompt")?.line;
+  assert.ok(prompt, "The test receiver got no prompt line");
+  assert.equal(prompt.string("model"), ChatPage.models[0]);
 });
 
 After(async function (this: PolicyWorld) {

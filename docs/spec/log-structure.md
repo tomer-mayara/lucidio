@@ -381,7 +381,27 @@ After a crash of the app, the last part of its run can also have holes that no g
 
 ## What the log contains
 
-The app copies the text of prompts, answers and tool results as it is. This text can contain anything that the employee or the AI product wrote, also passwords or tokens. Protect the log as you protect the conversations themselves.
+By default, the lines contain the full text of prompts, answers and the scratch pad, and the full input and output of tools. This text can contain anything that the employee or the AI product wrote, also passwords or tokens. Protect the log as you protect the conversations themselves.
+
+The [policy file](policy-file.md#text-in-the-records) can turn off the text. When its `records.text` is `false`, the app removes these fields from each line before the app writes the line to a line file:
+
+- `text` of prompt, response and thinking lines,
+- `input` of tool-call lines,
+- `output` of tool-response lines.
+
+When the app removes one of these fields from a line, also a field with an empty text, the line gets `textRemoved: true`. A line that has none of these fields stays as it is, for example the tool-call line of a ChatGPT web search. The other fields stay, for example the `model` of a prompt, and the names, sizes and media types of files. Error and gap lines have no text from the traffic. Thus they stay as they are. The text does not go to the disk of the laptop or to your log tool.
+
+The value of `records.text` applies to the lines that the app writes after it reads the policy file. The lines that the app wrote before keep their text, also the lines that wait in the folder for your log tool. With no policy file, the lines keep their text.
+
+The lines of a prompt with web search, when the policy turns off the text. The tool-call line had no `input`. Thus it has no `textRemoved`:
+
+```json
+{"formatVersion":1,"time":"2026-12-01T14:13:02.118Z","seq":51,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222211","model":"gpt-6-2","policy":{"decision":"permit","rule":"finance-chatgpt-models","policyId":"finance-2026-12-07"},"textRemoved":true}
+{"formatVersion":1,"time":"2026-12-01T14:13:03.270Z","seq":52,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"note","textRemoved":true}
+{"formatVersion":1,"time":"2026-12-01T14:13:03.802Z","seq":53,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
+{"formatVersion":1,"time":"2026-12-01T14:13:05.016Z","seq":54,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","textRemoved":true}
+{"formatVersion":1,"time":"2026-12-01T14:13:06.430Z","seq":55,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","complete":true,"textRemoved":true}
+```
 
 The app never copies:
 

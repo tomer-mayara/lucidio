@@ -2,7 +2,7 @@
 
 Draft · Format version 1 · 7 December 2026
 
-**This document is a draft. This version of the Lucidio app reads the policy file, adds the policy decision to each prompt line, and sends the records to the OTEL address of the file. It does not use the `records` fields yet.**
+**This document is a draft. This version of the Lucidio app reads the policy file, adds the policy decision to each prompt line, removes the text of the records when `records.text` is `false`, and sends the records to the OTEL address of the file. It does not use `records.localLimitMiB` yet.**
 
 This document tells the security admin how to write the policy file of the Lucidio app. The app runs on the employee's laptop. It shows the AI products of your company in its own browser, and it records what it sees. The policy file tells the app which rules to check, what the records contain, and where to send them.
 
@@ -62,9 +62,9 @@ When `records.text` is `false`, the app removes this text from each line before 
 - the `input` of tool-call lines,
 - the `output` of tool-response lines.
 
-When the app removes the text from a line, the line has `textRemoved: true`. The other fields stay, for example the model of a prompt, and the names, sizes and media types of files. Error and gap lines have no text from the traffic. Thus these lines do not change. This text does not go to the laptop's disk or to your log tool.
+When the app removes the text from a line, the line has `textRemoved: true`, also when the text was empty. A line with none of these fields does not change, for example the tool-call line of a ChatGPT web search. The other fields stay, for example the model of a prompt, and the names, sizes and media types of files. Error and gap lines have no text from the traffic. Thus these lines do not change. This text does not go to the laptop's disk or to your log tool.
 
-The setting changes only the lines that the app writes after it reads the file.
+The setting changes only the lines that the app writes after it reads the file. The lines that the app wrote before keep their text, also the lines that wait on the laptop for your log tool. With no policy file, the lines keep their text.
 
 ### Model rules
 
