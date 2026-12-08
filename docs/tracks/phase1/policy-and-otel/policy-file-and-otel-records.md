@@ -1,6 +1,6 @@
 # Policy file and records to OTEL
 
-Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 7 are done. Item 8 is next. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
+Plan · 7 December 2026 · Version 3 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Items 1 to 8 are done, except step 9 of item 8 (the laptop offline), which waits for the owner. Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10.
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
 
@@ -237,11 +237,11 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
     - The request is JSON (`application/json`) with gzip (O1, O2, O4), and has the headers of the policy and `User-Agent: Lucidio/<version>` (O8). If Phase 0 task 1 shows that the log tool accepts only binary protobuf, we add it then (O1).
     - One request has the lines of one file of the buffer, thus at most 1 MiB of lines before gzip. A single line can be larger. It then goes alone.
-    - The log tools can find lost lines: for each `service.instance.id`, `seq` goes from 1 with no hole, except where a gap line with `lostLines` explains the hole. There are two exceptions. When OTEL refuses lines of an earlier run, the `refused-by-otel` gap line is in the run that got the answer (rule 11). Thus a hole in one run can have its gap line in a later run. And the log tools can get a line two times, with the same `service.instance.id` and `seq` (rule 11: the quit, and an answer after the time limit). `docs/spec/log-structure.md` gives this check and these exceptions (item 4).
+    - The log tools can find lost lines: for each `service.instance.id`, `seq` goes from 1 with no hole, except where a gap line with `lostLines` explains the hole. There are two exceptions. When OTEL refuses lines of an earlier run, the `refused-by-otel` gap line is in the run that got the answer (rule 11). Thus a hole in one run can have its gap line in a later run. And the log tools can get a line more than one time, with the same `service.instance.id` and `seq` (rule 11: the quit, and an answer after the time limit). `docs/spec/log-structure.md` gives this check and these exceptions (item 4).
 
 11. **Send, wait and try again (P10).**
     - The sender sends when a file closes, and at most each 5 seconds. It sends one request at a time, the oldest file first. Thus the log tool gets the lines in order.
-    - Each request has a time limit of 30 seconds. A log tool can keep the lines of a request, but answer after the limit. Then the app sends the lines again, and the log tool gets them two times (rule 10). Item 8 found this with a paused Collector.
+    - Each request has a time limit of 30 seconds. A log tool can keep the lines of a request, but answer after the limit. Then the app sends the lines again, and the log tool gets them more than one time: one time for each request that it kept (rule 10). Item 8 found this with a paused Collector: after a pause of 5 minutes, two lines came 6 times.
     - The answers:
 
       | Answer | What the app does |
@@ -425,7 +425,7 @@ The schema cannot check six rules. `Policy` checks them, and its unit tests cove
 - "gap": the reasons `log-full` and `refused-by-otel`, and `lostLines`. Item 1 writes them with the contract. The app writes them from item 6.
 - Each example line gets `"source":"browser"`. Item 1.
 - "The file", now "The files": the folder `event-log/`, the files, and the deletion of the lines that OTEL accepted (rule 8). "The file only grows" goes. Item 2 wrote the folder, and item 4 writes the deletion.
-- A new section, "Records in OTEL": rule 10, the check for lost lines, and its two exceptions: a gap line in a later run, and a line that comes two times. Item 4.
+- A new section, "Records in OTEL": rule 10, the check for lost lines, and its two exceptions: a gap line in a later run, and a line that comes more than one time. Item 4.
 - "What the log contains": the text, and the policy that removes it. Item 5.
 
 ## The four constraints
@@ -572,7 +572,7 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 | 5 | Text off (rule 7). Done on 8 December 2026. See "Result of items 5 and 6". | The policy turns off the text of the records | Item 6 |
 | 6 | The size limit and the refused lines (rules 9 and 11). The single-instance lock (see "Risks"). Done on 8 December 2026. See "Result of items 5 and 6". | The app keeps the earlier lines when the send buffer is full | Item 5 |
 | 7 | The manual check with the OpenTelemetry Collector. The owner said yes on 7 December 2026 (P11). A script in `test/manual/` starts the app's exporter against the Collector, and the Collector writes what it got. Done on 8 December 2026. See "Result of item 7". | — | — |
-| 8 | The live check on the owner's Mac, by hand. The steps are in [Item 8: the live check](live-check.md). The helper `test/manual/otel-collector-live.ts` runs the local Collector of the check, and shows each record with no text of the conversations. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. | — | — |
+| 8 | The live check on the owner's Mac, by hand. The steps are in [Item 8: the live check](live-check.md). The helper `test/manual/otel-collector-live.ts` runs the local Collector of the check, and shows each record with no text of the conversations. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. Done on 8 December 2026, except step 9. See "Result of item 8". | — | — |
 
 Items 2 and 3 change different files, except `main.ts` and `launch-settings.ts`. The manager merges those two files. Items 5 and 6 are the same.
 
@@ -691,6 +691,36 @@ Decisions of the worker, which the manager accepted:
 - The sender of the check sends each 100 ms, and waits at most 2 seconds, so that a run takes about 3 seconds.
 - A test with a fake Collector runs the whole check in `bun run check`, with no Docker. It adds about 5 seconds to the Node tests and to the Bun tests.
 
+### Result of item 8
+
+Done on 8 December 2026, except step 9. The owner asked the manager to do the steps of [the live check](live-check.md). The manager used the app window in the background, and the owner typed the `sudo` password. The app read the real policy file `/Library/Application Support/Lucidio/policy.json` with the full check of rule 3. It captured the real ChatGPT, and sent its records through `ElectronLogTransport` to the local Collector 0.166.0 of the helper.
+
+Differences from the steps:
+
+- The first policy, `live-check-a`, permitted `gpt-6-2` and not `model-to-replace`. Thus one policy gave `would-block` and `permit`, and step 5 needed no second policy file. Step 11 used the policy `live-check-c`.
+- The manager could not use the model menu of ChatGPT in a window in the background. Thus the app started again with `LUCIDIO_PRODUCT_URL=https://chatgpt.com/?model=gpt-6-2`. It also had `LUCIDIO_POLICY_CHECK_MS=5000`, thus the app read the policy file each 5 seconds. These settings do not change the path of the policy file or its check.
+- One script did the `sudo` part of steps 7 and 11. It set the mode `666`, and waited until the manager sent a prompt. Then it set the mode `644`, and put the policy `live-check-c` in place with `install -S`, which writes a new file and renames it.
+- The manager did not do step 9, because Wi-Fi off also stops the connection of the manager.
+
+The result of each step:
+
+- **Step 2.** `ls -le` showed the folder `drwxr-xr-x`, with the owner `root` and the group `admin`. It showed the file `-rw-r--r--`, with the owner `root` and the group `wheel`. Neither item had an ACL entry.
+- **Step 4.** The model `gpt-6-pro` (the menu shows "6 Pro") got `would-block`, with the rule `live-check-models` and the policy `live-check-a`. The `thinking` line and the `response` line came after it, in order.
+- **Step 5.** The model `gpt-6-2` (the menu shows "6.2 Instant") got `permit`, with the same rule and policy.
+- **Step 6.** The three writes as the employee failed with "Permission denied". The SHA-256 of the file did not change.
+- **Step 7.** Within 5 seconds of the mode `666`, the app wrote one error in its console. The error said that a group or other accounts can write to the file, and that the app keeps the last policy. A prompt then got the policy `live-check-a`.
+- **Step 8.** The Collector was paused from 19:32:50 to 19:37:53 UTC. The lines of three prompts (`seq` 3 to 8) stayed in the send buffer, and the Collector got no record. 6 seconds after the resume, the Collector had each line in order, and the send buffer had no line file. The lines with `seq` 3 and 4 came 6 times, because the paused Collector kept each request that it held. The docs said "two times". Rules 10 and 11, the log structure and the steps now say "more than one time".
+- **Step 10.** The second app wrote "Lucidio did not start. Another Lucidio app uses the same data folder." and stopped with exit code 1. The first app kept its one window.
+- **Step 11.** With the policy `live-check-c`, the prompt line and the response line had `textRemoved: true`. The records that the Collector wrote had no `text` field. The lines before the change kept their text.
+- **Step 12.** The app quit with no line file in the send buffer. The summary of the helper: 25 records of 2 runs. The app started three times, but the second start sent no prompt, thus it has no record. In each run, `seq` has no hole. Only `seq` 3 and 4 came more than one time, from step 8. The helper removed the container and its temporary folder.
+
+The app wrote no other error in its console. The check found no error in the app.
+
+Other findings:
+
+- With the model `gpt-6-pro`, the `response` line came 38 seconds after the prompt, while the page still showed "Thinking". The manager quit the app before the page showed an answer. This is a question for the reader of the browser capture, not for this plan.
+- The check did not cover step 9 (the laptop offline), Docker Desktop, and a partial success with refused records from a real Collector.
+
 ## Decisions for the owner
 
 The owner accepted each recommendation on 7 December 2026. The other options stay here as a record.
@@ -722,8 +752,8 @@ The owner accepted each recommendation on 7 December 2026. The other options sta
 | A secret in a prompt reaches the log tool until phase 1.25 (brief, "Risks"). | The policy can turn off the text (rule 7). |
 | A laptop with no policy file sends nothing, and the admin sees no records from it. Phase 1 has no admin screen. | MDM shows which laptops have the file. The `service.instance.id` of each laptop shows in the log tool when it sends. |
 | The send buffer uses up to 1 GiB of the laptop's disk. | The default is 100 MiB. |
-| A macOS access control list (ACL) can let an account write to an item that has the owner `root` and the mode `755` or `644`. `PolicyFileSource` checks only the owner and the mode bits. | Only `root` can add an ACL to these items. Thus a rogue agent cannot add one without `sudo` (M2). Item 8 looks at the ACLs on the owner's Mac (`ls -le`). Build item 1 decides if the installer or the app must check them. |
-| Two instances of the app use the same data folder. The sender of one instance takes the line files of the other instance as the files of an earlier run. It can send the open file of the other instance, and delete it while the other instance writes to it. Then lines go. | macOS opens one instance of an app from the Finder or the Dock, but not when the program starts directly. Item 6 added the single-instance lock of Electron on the data folder. A second app with the same data folder stops before it captures or sends. Only the development setting `LUCIDIO_EVENT_LOG` can give one send buffer to two apps with different data folders (rule 13). |
+| A macOS access control list (ACL) can let an account write to an item that has the owner `root` and the mode `755` or `644`. `PolicyFileSource` checks only the owner and the mode bits. | Only `root` can add an ACL to these items. Thus a rogue agent cannot add one without `sudo` (M2). Item 8 found no ACL on the folder and the file on the owner's Mac (`ls -le`). Build item 1 decides if the installer or the app must check them. |
+| Two instances of the app use the same data folder. The sender of one instance takes the line files of the other instance as the files of an earlier run. It can send the open file of the other instance, and delete it while the other instance writes to it. Then lines go. | macOS opens one instance of an app from the Finder or the Dock, but not when the program starts directly. Item 6 added the single-instance lock of Electron on the data folder. A second app with the same data folder stops before it captures or sends. Item 8 checked this with the real app. Only the development setting `LUCIDIO_EVENT_LOG` can give one send buffer to two apps with different data folders (rule 13). |
 | `/Applications` is writable by the group `admin` (M1). Thus an admin employee can replace the app without `sudo`. | Not in this plan: build item 1 must look at it (signed versions, and how MDM installs the app). |
 
 ## Sources

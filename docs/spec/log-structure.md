@@ -390,7 +390,7 @@ The requests:
 The records of one run have the same `service.instance.id`. In the lines of one run, `seq` starts at 1 and has no hole, except where a gap line with `lostLines` explains the hole. Thus your log tool can find lost lines. There are two exceptions:
 
 - The `refused-by-otel` gap line is in the run that got the answer of your log tool. When the refused lines are from an earlier run, the hole is in the earlier run, and its gap line is in a later run.
-- Your log tool can get a line two times, with the same `service.instance.id` and `seq`. When the app quits during a request, it stops the request, and sends the same line file again at the next start. Also, each request has a time limit of 30 seconds. When your log tool keeps the lines of a request, but does not answer in that time, the app sends the lines again later. In both cases, your log tool can have the lines already.
+- Your log tool can get a line more than one time, with the same `service.instance.id` and `seq`. When the app quits during a request, it stops the request, and sends the same line file again at the next start. Also, each request has a time limit of 30 seconds. When your log tool keeps the lines of a request, but does not answer in that time, the app sends the lines again later. In both cases, your log tool can have the lines already. When your log tool holds each request for a long time, it can get the same line one time for each request.
 
 The `log-full` gap line comes just before the next line that the app kept, but its `seq` can be higher than the `seq` of that line. Thus compare the holes with the `lostLines` of the gap lines, not with the place of each gap line.
 

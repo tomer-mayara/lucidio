@@ -173,7 +173,7 @@ After 5 minutes, resume the Collector:
 docker unpause lucidio-collector-live
 ```
 
-Expected: in 5 minutes or less, terminal 1 shows the lines of the three prompts and their answers, in their order. Some lines can show two times. A paused Collector does not refuse a request: it holds it. The app stops each request after 30 seconds and sends the lines again later. After the resume, the Collector also keeps the lines of the requests that it held.
+Expected: in 5 minutes or less, terminal 1 shows the lines of the three prompts and their answers, in their order. Some lines can show more than one time. A paused Collector does not refuse a request: it holds it. The app stops each request after 30 seconds and sends the lines again later. After the resume, the Collector also keeps the lines of each request that it held. In the run of 8 December 2026, two lines came 6 times.
 
 ## 9. The laptop is offline for 5 minutes
 
@@ -199,7 +199,7 @@ Write the file again, with `"id": "live-check-c"`, `"records": { "text": false }
 
 1. Quit the app with Command-Q, in its window.
 2. Wait 10 seconds. Then press Control-C in terminal 1. The helper writes the summary, and removes the Collector and its records.
-3. Expected in the summary: no hole in `seq` that no gap line explains. Lines that came two times are expected only from step 8. Write down each hole, and each line that came two times.
+3. Expected in the summary: no hole in `seq` that no gap line explains. Lines that came more than one time are expected only from step 8. Write down each hole, and each line that came more than one time.
 
 ## 13. Send the result to the manager
 
