@@ -166,3 +166,6 @@ traffic-*.jsonl
 
 # Call records of the test relay (Phase 0 task 6, rule 7) have the bodies of the calls. Delete them after you write the result.
 calls-*.jsonl
+
+# The app that `bun run package:mac` makes (macOS plan, work item 2). It is about 250 MB.
+macos-package/

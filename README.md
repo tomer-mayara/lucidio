@@ -46,9 +46,9 @@ The tests use Ajv 8 and `ajv-formats` to check event log lines against the JSON 
 
 ## Package the app for macOS
 
-The [macOS plan](docs/tracks/phase1/macos-installer/macos-installer-and-signed-versions.md) adds these commands. None of them exists yet. Each comes in its work item:
+The [macOS plan](docs/tracks/phase1/macos-installer/macos-installer-and-signed-versions.md) adds these commands. Each comes in its work item. Only `bun run package:mac` exists now:
 
-- `bun run package:mac` makes the app on a Mac, with no Apple account (work item 2). From work item 4, it also signs the app ad hoc, and makes the package `Lucidio-<version>.pkg` with no signature.
+- `bun run package:mac` makes the app on a Mac, with no key, no Apple account and no `sudo` (work item 2). The command builds the code, and copies only the files of the app to a temporary folder. Then it makes `Lucidio.app` with `@electron/packager`, sets the fuses, and does the release checks of rules 2, 3 and 5. When a check finds a problem, the exit code is 1. The app goes to the folder `macos-package/`, which git ignores. In work item 2, the app has no signature. Thus it does not start on Apple silicon. From work item 4, the command also signs the app ad hoc, and makes the package `Lucidio-<version>.pkg` with no signature.
 - `bun run test:macos`, only on a Mac, makes the app and the package in a temporary folder, runs the release checks that need no Apple service, and runs the scenarios with the tag `@macos-app` (work item 4). It never uses `sudo`, never installs a package, and does not touch the installed app or its data. `bun run check` does not run it.
 - `bun run download-page` makes the download page from `releases.json` (work item 6). The [macOS install document](docs/spec/macos-install.md#the-list-of-versions) gives the form of `releases.json`.
 - `bun run release:mac` signs the app and the package with the Developer ID identities of Lucidio's team, and sends them to Apple for notarization (work item 7, stage B). Only the owner runs it, in the owner's own terminal on the owner's Mac. Agents never run it.
