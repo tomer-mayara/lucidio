@@ -718,7 +718,7 @@ The app wrote no other error in its console. The check found no error in the app
 
 Other findings:
 
-- With the model `gpt-6-pro`, the `response` line came 38 seconds after the prompt, while the page still showed "Thinking". The manager quit the app before the page showed an answer. This is a question for the reader of the browser capture, not for this plan.
+- With the model `gpt-6-pro`, the `response` line came 38 seconds after the prompt, while a screenshot still showed "Thinking". A later check found that the reader is correct: 6 Pro waits more than 30 seconds before its first text, and a screenshot of a window that is not on screen can show an old picture. The finding is in the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md), "The late answer of 6 Pro", on the branch `claude/wizardly-easley-5a3460`, which is not merged.
 - The check did not cover step 9 (the laptop offline), Docker Desktop, and a partial success with refused records from a real Collector.
 
 ## Decisions for the owner
