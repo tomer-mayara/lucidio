@@ -90,9 +90,9 @@ class SystemClock implements SenderClock {
  *   policy came, and fewer than 10 lines went away since OTEL last accepted
  *   a request. Else the sender keeps the line, and stops as after 401. A
  *   partial success that refuses each record is not an accepted request
- *   for this rule. When
- *   each refused line is a gap line `refused-by-otel`, the sender writes no
- *   gap line, but one console error. Thus a refused gap line starts no loop.
+ *   for this rule. When each refused line is a gap line `refused-by-otel`,
+ *   the sender writes no gap line, but one console error. Thus a refused
+ *   gap line starts no loop.
  * - **Quit.** `stop()` stops the request in progress at once, and does not
  *   wait for the network. Then the sender sends nothing, deletes nothing and
  *   writes no gap line. Thus OTEL can get the lines of that request again at
