@@ -15,10 +15,18 @@ const systemPath = PolicyFileSource.systemPath;
 /** The end of a console error when the source has no policy yet, and when it has one. */
 const noPolicy = "Until it has a policy, the prompt lines have no policy decision.";
 const keepsPolicy = "It keeps the last policy that it read.";
+/** 1 MiB: the size of the largest policy file that the source reads. */
+const largestFile = 1024 * 1024;
 
 /** The text of a policy file with the id `id`, and these other fields. */
 function policyText(id: string, fields: object = {}): string {
   return JSON.stringify({ formatVersion: 1, id, otel: { logsEndpoint: "https://otel.example.com/v1/logs", headers: { Authorization: key } }, rules: [], ...fields });
+}
+
+/** The text of a policy file with the id `id` and spaces at its end, so that it has `size` bytes. JSON permits spaces after the object. */
+function policyTextOfSize(id: string, size: number): string {
+  const text = policyText(id);
+  return text + " ".repeat(size - text.length);
 }
 
 /** Writes the file with the mode `mode`, as it is, with no change by the umask. */
@@ -142,6 +150,19 @@ test("the source refuses a symbolic link and a folder at the path of the file", 
   assert.deepEqual([...linkRun.policies, ...folderRun.policies], []);
 });
 
+test("the source refuses a file larger than 1 MiB, and uses a file of 1 MiB", (t) => {
+  const path = developmentFile(t, policyText("finance-2026-12-07"));
+  const run = new SourceRun(t, path);
+
+  write(path, policyTextOfSize("finance-2026-12-08", largestFile + 1));
+  run.source.check();
+  write(path, policyTextOfSize("finance-2026-12-09", largestFile));
+  run.source.check();
+
+  assert.deepEqual(run.errors, [consoleError(path, "the file is larger than 1 MiB", keepsPolicy)]);
+  assert.deepEqual(run.policies, ["finance-2026-12-07", "finance-2026-12-09"]);
+});
+
 test("a console error names the path, the field and the rule, never a value of the file", (t) => {
   const path = developmentFile(t, policyText("secret-policy-id", { otel: { logsEndpoint: "http://otel.example.com/v1/logs", headers: { Authorization: key } } }));
   const run = new SourceRun(t, path);
@@ -257,6 +278,13 @@ test("the full check refuses a file that root does not own, also a file of the e
   for (const [change, reason] of problems) assertRefused(t, systemPath, change, reason);
 });
 
+test("the full check refuses a file larger than 1 MiB by the size of the open file, before it reads the file", (t) => {
+  const files = assertRefused(t, systemPath, { size: largestFile + 1 }, "the file is larger than 1 MiB");
+
+  assert.deepEqual(files.openCalls, [systemPath]);
+  assert.equal(files.reads, 0);
+});
+
 test("the full check finds no policy file when a folder or the file is missing", (t) => {
   const missing: readonly [string, string][] = [
     ["/Library/Application Support/Lucidio", "the folder /Library/Application Support/Lucidio is missing"],
@@ -288,5 +316,6 @@ test("at each check, the source does all of rule 3 again, opens the file one tim
   assert.equal(files.lstatCalls.length, 12);
   assert.equal(files.lstatCalls.includes(systemPath), false, "The source used the facts of the path, not of the open file");
   assert.deepEqual(files.openCalls, [systemPath, systemPath]);
+  assert.equal(files.reads, 2);
   assert.equal(files.openFiles, 0);
 });

@@ -15,6 +15,10 @@ namespace Lucidio.App.Policy;
 @pattern("^[A-Za-z0-9._-]{1,64}$")
 scalar PolicyName extends string;
 
+/** The value of a header: only tabs, spaces and visible ASCII characters (U+0009, and U+0020 to U+007E). It can be empty. */
+@pattern("^[\\t\\x20-\\x7E]*$")
+scalar HeaderValue extends string;
+
 /** The policy file of one group. */
 model PolicyFile {
   ...Record<never>;
@@ -52,13 +56,13 @@ model RecordSettings {
 model OtelSettings {
   ...Record<never>;
 
-  /** The full address of the OTLP/HTTP logs endpoint. The app adds no path. It must be https. Only an address on the laptop itself (localhost, 127.0.0.1 or [::1]) can be http. */
+  /** The full address of the OTLP/HTTP logs endpoint. The app adds no path. It must be https. Only an address on the laptop itself (localhost, 127.0.0.1 or [::1]) can be http. The app refuses an address with a user name or a password. */
   @format("uri")
   @pattern("^https?://")
   logsEndpoint: string;
 
-  /** The headers of each request, for example the key. The app refuses the names that it sets itself: Content-Type, Content-Encoding, Content-Length, Host and User-Agent, in each case of the letters. It also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name, and a value with CR, LF or NUL. */
-  headers?: Record<string>;
+  /** The headers of each request, for example the key. The app refuses the names that it sets itself: Content-Type, Content-Encoding, Content-Length, Host and User-Agent, in each case of the letters. It also refuses two names that differ only in case, and a name that is not a valid HTTP header name. Each value can have only tabs, spaces and visible ASCII characters. */
+  headers?: Record<HeaderValue>;
 }
 
 /** The models that the group can use in one AI product. */
