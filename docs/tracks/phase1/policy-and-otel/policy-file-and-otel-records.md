@@ -526,7 +526,7 @@ Unit and interface tests cover the cases that no scenario covers: each answer of
 
 The fixtures go to `test/fixtures/`: the test receiver (`otel-receiver.ts`), the policy files (`policy/`), and a fake file system for rule 3. `test/fixtures/event-log-file.ts` reads all files of the send buffer in their order, so that the scenarios of the spike keep their steps.
 
-CI runs `bun run check`, as now. No new workflow. The `electron-linux.yml` workflow already runs when `shell/`, `audit-log/` or the tests change.
+CI runs `bun run check`, as now. No new workflow. The `electron-linux.yml` workflow already runs when `shell/`, `audit-log/` or the tests change. From item 1, it also runs `bun run contracts` after the build, and it also runs when the contracts change. The acceptance scenarios need the JSON Schema, because they check each line against it.
 
 ## Work
 
@@ -555,6 +555,7 @@ Done on 7 December 2026, on the branch `claude/policy-otel-plan`.
 - **Tests.** The test fixture `ContractSchema` loads each contract. `EventLogFile` checks each line that a scenario reads against `CaptureRecord.json`, so each scenario of the spike checks `source`. New interface tests check each field of the two contracts, the refusals, and each JSON example of the two customer documents. New unit tests check `RecordSequence`, and that the reader takes each `seq` from the counter of the app.
 - **Documents.** `docs/spec/policy-file.md` is new, as a draft: the app does not read the file yet. `docs/spec/log-structure.md` has the parts of item 1 (see "The log structure").
 - **A new rule for `Policy`.** The JSON Schema accepts `https://` with no host, because the `uri` format of Ajv does. Thus `Policy` also checks that the address has a host. Item 3 builds this check and its unit test.
+- **CI.** The first CI run failed in `electron-linux.yml`: that workflow did not run `bun run contracts`, so the acceptance scenarios had no JSON Schema. The workflow now runs it after the build, and runs when `contracts/` or `tspconfig.yaml` changes.
 - **Checks.** `bun run check` passed with Node 26.13.1 and Bun 1.4.4: 527 Node tests, 527 Bun tests, 88 Electron tests, and 36 acceptance scenarios with 365 steps. The 7 new scenarios have the tag `@wip`, so they do not run yet. Both contracts compile with warnings as errors. Typecheck, lint, boundaries, knip and jscpd (0 clones) passed. A temporary import broke each new or changed dependency rule one time, and `bun run boundaries` failed as it must.
 
 ## Decisions for the owner

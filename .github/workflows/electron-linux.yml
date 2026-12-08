@@ -18,6 +18,8 @@ on:
       - test/interface/**
       - test/acceptance/**
       - test/fixtures/**
+      - contracts/**
+      - tspconfig.yaml
 
 permissions:
   contents: read
@@ -66,6 +68,11 @@ jobs:
           fi
 
       - run: bun run build
+
+      # The acceptance scenarios check each line of the event log against the
+      # JSON Schema of the contract. The build deletes dist/, so this step
+      # comes after it.
+      - run: bun run contracts
 
       # Plain Electron, with no --no-sandbox flag: if the sandbox cannot start,
       # Electron stops, and this step fails.
