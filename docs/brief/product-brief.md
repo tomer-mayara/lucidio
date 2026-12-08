@@ -139,10 +139,11 @@ On 7 December 2026, the product owner decided these things:
 - Phase 2 is "MCP": the relay and the MCP proxy. This closes open decision 15.
 - Phase 1 has no control service. The policy is a file on the laptop. The control service comes in phase 2.
 - The MCP work of Phase 0 task 6 waits for phase 2.
+- The Phase 0 tasks of phase 1 use an Enterprise test workspace from Charles. They wait for it.
 
 Each Phase 0 task comes before the phase that needs its result. The tasks need no new product code. Their results decide the details of the build.
 
-The first need of phase 1 is a ChatGPT test workspace for the Phase 0 tasks. The most urgent open decision is the first operating system (open decision 5). On macOS, it also decides the browser (open decision 1). See "Work for phase 1".
+The first need of phase 1 is the Enterprise test workspace from Charles. While we wait for it, the most urgent open decision is the first operating system (open decision 5). On macOS, it also decides the browser (open decision 1). See "Work for phase 1".
 
 ## Words used in this document
 
@@ -333,7 +334,7 @@ Task 6 uses test code that we write. It is not product code. Tasks 11, 14 and 15
 - Keep no header value and no cookie. Replace tokens and IDs.
 - Delete the raw traffic after we write the test samples.
 
-Tasks 5, 11, 14 and 15 need a ChatGPT company workspace in which we are an admin, with a built-in connector and skills. The spike had only a personal account. An Enterprise test workspace from Charles is best. Until then, we use our own ChatGPT Business workspace (decision D1 of the task 6 plan). Before the phase 1 release, we do the checks again in Enterprise. We did not check which plans have skills.
+Tasks 5, 11, 14 and 15 need a ChatGPT Enterprise workspace in which we are an admin, with a built-in connector and skills. The spike had only a personal account. We use a test workspace from Charles (decided on 7 December 2026), and these tasks wait for it.
 
 Task 6 has its own [plan](../tracks/test-relay/phase0-task-6-test-relay.md). Its items 1 to 6 are done: a test relay and a test MCP server, with a dry run on Render. Its live run in ChatGPT (item 7) waits for phase 2. That run also records the browser traffic, and thus gives the custom MCP part of task 14.
 
@@ -388,13 +389,15 @@ The log tools compare the lists of skills over time. Open decision 16 decides ho
 This is the order of the work for ChatGPT:
 
 1. **Done: the browser capture spike.** ChatGPT opens in the app's browser. The app writes one line to a local log for each prompt, answer, tool call, file and error, with the account email. A test build records the traffic. See the [spike](../tracks/browser-capture/lucidio-app-browser-capture.md).
-2. **A ChatGPT test workspace,** with a built-in connector and skills. See "Phase 0".
-3. **The Phase 0 tasks for phase 1.** Tasks 5, 11, 14 and 15 in the test workspace, with the test build that records the traffic. The other tasks with Charles.
-4. **Open decisions 5 (and with it 1), 9, 10, 16 and 18:** the operating system, the detections, what a record contains, the contract of the new records, and the policy files.
-5. **Build item 1:** the installer and the signed versions, for one operating system.
-6. **Build item 3:** the policy file, the checks in observe mode, the tool records and the skill records from the browser, and the records to OTEL.
-7. **Build item 5, in the browser:** the detections in observe mode.
-8. **The phase 1 tests** in "Tests".
+2. **Ask Charles for an Enterprise test workspace,** with a built-in connector and skills, in which we are an admin.
+3. **While we wait for the workspace:**
+   - open decisions 5 (and with it 1), 9, 10 and 18: the operating system, the detections, what a record contains, and the policy files;
+   - the Phase 0 tasks for phase 1 that need no workspace, with Charles;
+   - build item 1: the installer and the signed versions, for one operating system.
+4. **In the workspace:** Phase 0 tasks 5, 11, 14 and 15, with the test build that records the traffic. Then open decision 16: the contract of the new records.
+5. **Build item 3:** the policy file, the checks in observe mode, the tool records and the skill records from the browser, and the records to OTEL.
+6. **Build item 5, in the browser:** the detections in observe mode.
+7. **The phase 1 tests** in "Tests".
 
 ### Observe mode
 
@@ -933,7 +936,7 @@ On 7 December 2026, the product owner put the work in phases. A deep review of t
 | Phase 1 has one Lucidio part: a download address for signed app versions. A fix to the reading of the page is a new version. The other update safeguards come with phase 2 or the lock. A false app version is a new risk. | In phase 1 without the lock, a bad update stops only the records. One channel is simpler. |
 | In phases 1 and 2, the browser checks read the traffic and do not hold it. Phase 3 puts them in the path. | The decision is always "permit" until phase 3. A check in the path adds delay and a new way to break the page. |
 | Phase 1 records the name, size and type of an upload, not its content. | The method that the app uses to read the traffic cannot read the file of an upload. |
-| New in phase 1: "What phase 1 shows and does not show" and "Work for phase 1". Also a test workspace for the Phase 0 tasks, and OTEL from laptops outside the office (task 1). Task 11, open decision 16 and a new test cover the workspace of the account. | The review found these gaps. |
+| New in phase 1: "What phase 1 shows and does not show" and "Work for phase 1". Also an Enterprise test workspace from Charles for the Phase 0 tasks (the product owner's decision), and OTEL from laptops outside the office (task 1). Task 11, open decision 16 and a new test cover the workspace of the account. | The review found these gaps. |
 | WRITER parts are for the phase that open decision 17 selects. On macOS, open decision 5 also decides open decision 1. | Phase 1 is for ChatGPT. The spike found that the browser part of macOS cannot read the bodies. |
 | The live run of Phase 0 task 6 (item 7) waits for phase 2. It also gives the custom MCP part of task 14. | It needs the relay and a custom connector. |
 
