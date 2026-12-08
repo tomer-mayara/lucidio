@@ -1,3 +1,4 @@
+import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-reader.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { ChatGptFixtures } from "./chatgpt/chatgpt-fixtures.ts";
@@ -41,10 +42,12 @@ export class ChatGptReaderHarness {
   private static readonly socketId = "socket-1";
 
   readonly sink = new RecordingRecordSink();
+  /** The counter of seq of the app. A test can take a seq from it, as the event log does for its own gap lines. */
+  readonly sequence = new RecordSequence();
   readonly requests = new FakeProductRequests();
   /** The errors that the reader reported. */
   readonly errors: unknown[] = [];
-  readonly reader = new ChatGptReader(ChatGptReaderHarness.product, this.sink, this.requests, (error) => this.errors.push(error));
+  readonly reader = new ChatGptReader(ChatGptReaderHarness.product, this.sink, this.sequence, this.requests, (error) => this.errors.push(error));
   readonly feed = new NetworkEventFeed(this.reader, ChatGptReaderHarness.product.origin);
 
   /** Sends a conversation request with the body of a request fixture. Gives the time of the request. */

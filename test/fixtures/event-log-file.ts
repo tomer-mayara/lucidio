@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { ContractSchema } from "./contract-schema.ts";
 import { Poll } from "./poll.ts";
 
 /** A line of the event log, as a test reads it. */
@@ -9,8 +10,15 @@ export interface LogLine {
   readonly [field: string]: unknown;
 }
 
-/** Reads the event log of the app, in a test. */
+/**
+ * Reads the event log of the app, in a test. Each complete line must match
+ * the JSON Schema of the contract, so each scenario that reads the log also
+ * checks the contract.
+ */
 export class EventLogFile {
+  /** The JSON Schema of a line. Undefined until the first line, so that a test that reads no line needs no schema. */
+  private static schema: ContractSchema | undefined;
+
   constructor(private readonly path: string) {}
 
   /** The text of the log, also of a line that is not complete. Empty when the app has not made the file yet. */
@@ -37,7 +45,8 @@ export class EventLogFile {
   /**
    * The complete lines of the log, sorted by time and then by seq. Empty when
    * the app has not made the file yet. A line with no line end yet is not
-   * complete, because the app can still write it.
+   * complete, because the app can still write it. Rejects when a complete
+   * line does not match the JSON Schema of the contract.
    */
   async lines(): Promise<LogLine[]> {
     const text = await this.text();
@@ -83,6 +92,9 @@ export class EventLogFile {
 
   private static parse(text: string): LogLine {
     const line: unknown = JSON.parse(text);
+    EventLogFile.schema ??= ContractSchema.load("CaptureRecord.json");
+    const errors = EventLogFile.schema.errors(line);
+    if (errors !== undefined) throw new Error(`The event log has a line that does not match the JSON Schema of the contract (${errors}): ${text}`);
     if (!EventLogFile.isLogLine(line)) throw new Error(`The event log has a line without type, time or seq: ${text}`);
     return line;
   }

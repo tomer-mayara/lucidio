@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { LocalFileEventLog } from "../../src/lucidio-app/audit-log/event-log-local-file.ts";
-import { CaptureRecordSchema } from "../fixtures/capture-record-schema.ts";
+import { ContractSchema } from "../fixtures/contract-schema.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 
-const schema = CaptureRecordSchema.load();
-const base = { formatVersion: 1, product: "chatgpt", user: "alex@example.com" } as const;
+const schema = ContractSchema.load("CaptureRecord.json");
+const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "alex@example.com" } as const;
 const threadId = "11111111-1111-4111-8111-111111111111";
 const messageId = "22222222-2222-4222-8222-222222222203";
 const endpoint = "POST https://chatgpt.com/backend-api/f/conversation";
@@ -82,6 +82,26 @@ const records: readonly CaptureRecord[] = [
     endpoint: "GET https://chatgpt.com/backend-api/flora/subagent/thread/turns",
     httpStatus: 401,
   },
+  // The lines of a policy that permits only gpt-6-2 and turns off the text.
+  {
+    ...base,
+    time: "2026-12-01T14:12:20.004Z",
+    seq: 18,
+    type: "prompt",
+    threadId,
+    messageId: "22222222-2222-4222-8222-222222222209",
+    model: "gpt-6-pro",
+    policy: { decision: "would-block", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" },
+    textRemoved: true,
+  },
+  { ...base, time: "2026-12-01T14:12:21.115Z", seq: 19, type: "thinking", threadId, kind: "note", textRemoved: true },
+  { ...base, time: "2026-12-01T14:12:22.230Z", seq: 20, type: "tool-call", threadId, tool: "python", textRemoved: true },
+  { ...base, time: "2026-12-01T14:12:23.345Z", seq: 21, type: "tool-response", threadId, tool: "python", textRemoved: true },
+  { ...base, time: "2026-12-01T14:12:24.460Z", seq: 22, type: "response", threadId, complete: true, textRemoved: true },
+  // A policy with no model rule permits each prompt, with no rule.
+  { ...base, time: "2026-12-01T14:13:01.006Z", seq: 23, type: "prompt", threadId, model: "gpt-6-2", text: "Hello", policy: { decision: "permit", policyId: "marketing-2026-12-07" } },
+  { ...base, time: "2026-12-01T14:20:00.000Z", seq: 41, type: "gap", reason: "log-full", message: "The send buffer was full. The app did not keep some lines.", lostLines: 17 },
+  { ...base, time: "2026-12-01T14:21:00.000Z", seq: 42, type: "gap", reason: "refused-by-otel", message: "OTEL refused some lines.", lostLines: 1 },
 ];
 
 test("writes each record as one line of JSON that matches the JSON Schema of the contract", (t) => {
@@ -175,6 +195,45 @@ test("the JSON Schema refuses an error line with an empty fileId, or with an htt
 
   assert.notEqual(schema.errors({ ...error, fileId: "" }), undefined);
   for (const httpStatus of [399, 600, 401.5]) assert.notEqual(schema.errors({ ...error, httpStatus }), undefined, `httpStatus ${httpStatus}`);
+});
+
+test("the JSON Schema refuses a line with no source, or with a source other than browser", () => {
+  const [prompt] = records;
+  const noSource = Object.fromEntries(Object.entries(prompt).filter(([name]) => name !== "source"));
+
+  assert.equal(schema.errors(prompt), undefined);
+  assert.notEqual(schema.errors(noSource), undefined);
+  for (const source of ["mcp-proxy", "Browser", ""]) assert.notEqual(schema.errors({ ...prompt, source }), undefined, `source ${source}`);
+});
+
+test("the JSON Schema refuses a policy result with another decision, with no policyId, with an empty rule, or with a field that the contract does not have", () => {
+  const prompt = records.find((record) => record.type === "prompt" && record.policy?.rule !== undefined);
+  assert.ok(prompt?.type === "prompt" && prompt.policy !== undefined, "The test has no prompt line with a policy and a rule");
+  const { policy } = prompt;
+  const { policyId, ...noPolicyId } = policy;
+  assert.equal(policyId, "finance-2026-12-07");
+
+  for (const changed of [{ ...policy, decision: "block" }, noPolicyId, { ...policy, rule: "" }, { ...policy, policyId: "" }, { ...policy, reason: "model" }]) {
+    assert.notEqual(schema.errors({ ...prompt, policy: changed }), undefined, JSON.stringify(changed));
+  }
+});
+
+test("the JSON Schema refuses a textRemoved that is not true, and a lostLines that is not a whole number from 1", () => {
+  const removed = records.filter((record) => "textRemoved" in record);
+  const lost = records.filter((record) => "lostLines" in record);
+  assert.deepEqual(
+    removed.map((record) => record.type),
+    ["prompt", "thinking", "tool-call", "tool-response", "response"],
+  );
+  assert.deepEqual(
+    lost.map((record) => record.type === "gap" && record.reason),
+    ["log-full", "refused-by-otel"],
+  );
+
+  for (const line of removed) assert.notEqual(schema.errors({ ...line, textRemoved: false }), undefined, `A ${line.type} line with textRemoved false`);
+  for (const line of lost) {
+    for (const lostLines of [0, -1, 1.5]) assert.notEqual(schema.errors({ ...line, lostLines }), undefined, `lostLines ${lostLines}`);
+  }
 });
 
 test("each JSON example of the log structure matches the JSON Schema", () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 import { LineWriter } from "../../src/lucidio-app/capture/chatgpt/chatgpt-exchange.ts";
 import { SubagentLines, SubagentMarker, SubagentResponses } from "../../src/lucidio-app/capture/chatgpt/chatgpt-subagents.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
@@ -32,7 +33,7 @@ const turnsAddress = (subagentThreadId: string, conversationId = threadId) =>
   `https://chatgpt.com/backend-api/flora/subagent/thread/turns?conversationId=${conversationId}&threadId=${subagentThreadId}&limit=1`;
 
 /** The fields of each line that the reader writes in these tests. */
-const base = { formatVersion: 1, product: "chatgpt", user: "unknown" } as const;
+const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "unknown" } as const;
 const noTask = "ChatGPT does not give the task and the steps of a subagent to the browser.";
 /** When the app's own requests end in these tests: after all events of the feed. */
 const requestEnded = "2026-12-01T14:06:00.000Z";
@@ -471,7 +472,7 @@ test("the lines of one answer request the final response of each subagent once, 
   const markers = (["started", "completed"] as const).map((kind) => markerOf(markerMessage(kind, storyReview.subagent, subagentThread)));
   for (const conversationId of [threadId, undefined]) {
     const sink = new RecordingRecordSink();
-    const lines = new LineWriter(sink);
+    const lines = new LineWriter(sink, new RecordSequence());
     const requests = new FakeProductRequests();
     const answer = new SubagentLines({ subagentMarkers: markers }, lines, new SubagentResponses(ChatGptReaderHarness.product, requests, lines, () => {}));
     answer.stamp(requestEnded);

@@ -1,7 +1,13 @@
 name: lucidio-app
-plan: ../../docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md
+plan:
+  - ../../docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md
+  - ../../docs/tracks/phase1/policy-and-otel/policy-file-and-otel-records.md
 entry: shell/main.ts
 tests: ../../test
-scenarios: ../../test/acceptance/browser-capture.feature
-contracts: ../../contracts/lucidio-app/capture-record.tsp
+scenarios:
+  - ../../test/acceptance/browser-capture.feature
+  - ../../test/acceptance/policy-and-otel.feature
+contracts:
+  - ../../contracts/lucidio-app/capture-record.tsp
+  - ../../contracts/lucidio-app/policy-file.tsp
 boundaries: ../../.dependency-cruiser.json

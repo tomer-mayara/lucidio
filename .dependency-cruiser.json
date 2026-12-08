@@ -29,10 +29,17 @@
     },
     {
       "name": "lucidio-app-audit-log-uses-no-other-part-and-no-electron",
-      "comment": "The audit log takes the lines. It does not use the capture, the shell, the traffic recorder or Electron, so its tests run in Node and Bun.",
+      "comment": "The audit log takes the lines. It does not use the capture, the policy, the shell, the traffic recorder or Electron, so its tests run in Node and Bun. main.ts gives it the settings of the policy as values.",
       "severity": "error",
       "from": { "path": "^src/lucidio-app/audit-log/" },
-      "to": { "path": "^src/lucidio-app/(capture|shell|traffic-record)/|node_modules/electron/" }
+      "to": { "path": "^src/lucidio-app/(capture|policy|shell|traffic-record)/|node_modules/electron/" }
+    },
+    {
+      "name": "lucidio-app-policy-is-pure",
+      "comment": "The policy has no input or output. It imports only its own files, and the types of the audit log lines.",
+      "severity": "error",
+      "from": { "path": "^src/lucidio-app/policy/" },
+      "to": { "pathNot": "^src/lucidio-app/(policy/|audit-log/capture-record[.]ts$)" }
     },
     {
       "name": "lucidio-app-traffic-record-is-pure",

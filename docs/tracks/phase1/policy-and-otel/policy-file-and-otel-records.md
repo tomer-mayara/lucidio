@@ -1,6 +1,6 @@
 # Policy file and records to OTEL
 
-Plan · 7 December 2026 · Version 2 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. The work can start with item 1.
+Plan · 7 December 2026 · Version 2 · The owner accepted the recommendations of P1 to P11 on 7 December 2026. Item 1 is done. Items 2 and 3 are next.
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
 
@@ -393,19 +393,19 @@ model ModelRule {
 }
 ```
 
-The schema cannot check some rules: `http` only for an address on the laptop, the refused header names, one model rule for each product, and unique rule IDs. `Policy` checks them, and its unit tests cover each one.
+The schema cannot check five rules: a host in the address, `http` only for an address on the laptop, the refused header names, one model rule for each product, and unique rule IDs. The `uri` format accepts `https://` with no host. `Policy` checks the five rules, and its unit tests cover each one.
 
 ### The log structure
 
-`docs/spec/log-structure.md` changes:
+`docs/spec/log-structure.md` changes. The document must agree with the app after each item, so each part changes with the item that builds it:
 
-- "The file": the folder `event-log/`, the files, and the deletion of the lines that OTEL accepted (rule 8). "The file only grows" goes.
-- "Fields on each line": `source`.
-- "prompt": `policy` and `textRemoved`. "response", "thinking", "tool-call" and "tool-response": `textRemoved`.
-- "gap": the reasons `log-full` and `refused-by-otel`, and `lostLines`.
-- A new section, "Records in OTEL": rule 10, and the check for lost lines.
-- "What the log contains": the text, and the policy that removes it.
-- Each example line gets `"source":"browser"`.
+- "Fields on each line": `source`. Item 1.
+- "prompt": `policy` and `textRemoved`. "response", "thinking", "tool-call" and "tool-response": `textRemoved`. Item 1 writes them with the contract. The app writes `policy` from item 3, and `textRemoved` from item 5.
+- "gap": the reasons `log-full` and `refused-by-otel`, and `lostLines`. Item 1 writes them with the contract. The app writes them from item 6.
+- Each example line gets `"source":"browser"`. Item 1.
+- "The file": the folder `event-log/`, the files, and the deletion of the lines that OTEL accepted (rule 8). "The file only grows" goes. Item 2 writes the folder, and item 4 writes the deletion.
+- A new section, "Records in OTEL": rule 10, and the check for lost lines. Item 4.
+- "What the log contains": the text, and the policy that removes it. Item 5.
 
 ## The four constraints
 
@@ -535,7 +535,7 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 | # | Work | Scenarios | Can run with |
 |---|---|---|---|
 | 0 | The owner decides P1 to P11. Done on 7 December 2026: the owner accepted each recommendation. | — | — |
-| 1 | Write the feature file, the two contracts, the dependency rules, the component map and the two customer documents. Add `source` to each line, and move the `seq` counter to `RecordSequence`. The scenarios of the spike must still pass. | None new. Each scenario of the spike checks `source` through the schema. | — |
+| 1 | Write the feature file, the two contracts, the dependency rules, the component map and the two customer documents. Add `source` to each line, and move the `seq` counter to `RecordSequence`. The scenarios of the spike must still pass. Done on 7 December 2026. See "Result of item 1". | None new. Each scenario of the spike checks `source` through the schema. | — |
 | 2 | The send buffer: `BufferedEventLog` in the place of `LocalFileEventLog`, and the fixture that reads the folder (rule 8, with no sending). | None new | Item 3 |
 | 3 | The policy file and check 2: `Policy`, `PolicyFileSource`, `ObserveModePolicy` with the `policy` field, `LUCIDIO_POLICY_FILE` (rules 1 to 4, 6 and 13). | The prompt line says what the policy would decide for the model. Then: the app keeps its policy when the new policy file is not correct. | Item 2 |
 | 4 | Records to OTEL: `OtlpLogExporter`, `OtelSender`, `ElectronLogTransport`, the test receiver (rules 10 to 12). | The app sends each line to the company's OTEL. Then: the app keeps the lines while OTEL cannot be reached. Then: without a policy file, the app keeps the lines (rule 5). | — |
@@ -545,6 +545,17 @@ Do one scenario at a time, with red, green and refactor. The manager reviews the
 | 8 | The live check on the owner's Mac, by hand. The owner makes `/Library/Application Support/Lucidio/` with `sudo`, with the owner `root` and the mode `755`, and the file with the mode `644`. The owner starts `bun run app` with no `LUCIDIO_POLICY_FILE`, and a local Collector or the test receiver. Then: a prompt with a permitted model and with another model; a program that runs as the employee tries to write to the file, and fails; the network goes off for 5 minutes and comes back. Write the result in this plan. Update the checklist. | — | — |
 
 Items 2 and 3 change different files, except `main.ts` and `launch-settings.ts`. The manager merges those two files. Items 5 and 6 are the same.
+
+### Result of item 1
+
+Done on 7 December 2026, on the branch `claude/policy-otel-plan`.
+
+- **Contracts.** `capture-record.tsp` has `source`, `policy`, `textRemoved`, the gap reasons `log-full` and `refused-by-otel`, and `lostLines`, with format version 1. The `text` of a response line and of a thinking line is now optional, for `textRemoved`. `policy-file.tsp` is new. `bun run contracts` compiles both.
+- **Code.** Each line has `"source":"browser"`. `RecordSequence` in `audit-log/` gives each `seq`. `capture/` uses it through the port `SeqCounter` in `capture-record.ts`, so the rule of `capture/` did not change. `main.ts` makes one counter and gives it to the reader. Item 2 gives the same counter to the event log, for its gap lines.
+- **Tests.** The test fixture `ContractSchema` loads each contract. `EventLogFile` checks each line that a scenario reads against `CaptureRecord.json`, so each scenario of the spike checks `source`. New interface tests check each field of the two contracts, the refusals, and each JSON example of the two customer documents. New unit tests check `RecordSequence`, and that the reader takes each `seq` from the counter of the app.
+- **Documents.** `docs/spec/policy-file.md` is new, as a draft: the app does not read the file yet. `docs/spec/log-structure.md` has the parts of item 1 (see "The log structure").
+- **A new rule for `Policy`.** The JSON Schema accepts `https://` with no host, because the `uri` format of Ajv does. Thus `Policy` also checks that the address has a host. Item 3 builds this check and its unit test.
+- **Checks.** `bun run check` passed with Node 26.13.1 and Bun 1.4.4: 527 Node tests, 527 Bun tests, 88 Electron tests, and 36 acceptance scenarios with 365 steps. The 7 new scenarios have the tag `@wip`, so they do not run yet. Both contracts compile with warnings as errors. Typecheck, lint, boundaries, knip and jscpd (0 clones) passed. A temporary import broke each new or changed dependency rule one time, and `bun run boundaries` failed as it must.
 
 ## Decisions for the owner
 

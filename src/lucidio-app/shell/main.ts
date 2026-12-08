@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { app } from "electron";
 import type { EventLog } from "../audit-log/event-log.ts";
 import { LocalFileEventLog } from "../audit-log/event-log-local-file.ts";
+import { RecordSequence } from "../audit-log/record-sequence.ts";
 import { ChatGptReader } from "../capture/chatgpt/chatgpt-reader.ts";
 import type { NetworkReader } from "../capture/network-event.ts";
 import { Redaction } from "../traffic-record/redaction.ts";
@@ -87,6 +88,10 @@ const ownRequestPaths = ["/backend-api/flora/subagent/thread/turns"];
  * each line immediately. It stays open until the app quits. Returns
  * undefined when the capture cannot open. Then the page still opens.
  *
+ * The app opens the capture once at each start. Thus the counter of seq
+ * starts at 1 at each start of the app. The reader takes the seq of each
+ * line from it (plan of the policy file and the OTEL records, rule 9).
+ *
  * The reader asks for the final response of a subagent through
  * `SignedInRequests`, which listens to the same debugger. It must listen
  * before the tap attaches, so that it sees the first requests.
@@ -94,9 +99,10 @@ const ownRequestPaths = ["/backend-api/flora/subagent/thread/turns"];
 function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
   try {
     const eventLog = LocalFileEventLog.open(settings.eventLogFile ?? join(app.getPath("userData"), LocalFileEventLog.fileName));
+    const sequence = new RecordSequence();
     const { webContents } = vendorWindow;
     const requests = new SignedInRequests(webContents.debugger, webContents.session, { product: settings.productUrl, paths: ownRequestPaths });
-    const reader = new ChatGptReader(settings.productUrl, eventLog, requests, (error) => {
+    const reader = new ChatGptReader(settings.productUrl, eventLog, sequence, requests, (error) => {
       console.error("Lucidio could not write a line of a subagent.", error);
     });
     return captureSession(vendorWindow, reader, eventLog);
