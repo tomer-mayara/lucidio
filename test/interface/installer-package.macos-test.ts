@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CommandRunner } from "../../src/macos-release/command-runner.ts";
 import { InstallerPackage } from "../../src/macos-release/installer-package.ts";
+import { PolicyFolderScript } from "../../src/macos-release/policy-folder-script.ts";
 import { PackageTool } from "../fixtures/macos-release/package-tool.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 
@@ -34,14 +35,14 @@ function withoutAppleDouble(entries: readonly string[]): string[] {
   return entries.filter((entry) => !/(^|\/)\._[^/]*\t/.test(entry));
 }
 
-test("makes Lucidio-<version>.pkg with the two component packages of rule 9, no scripts and no signature", macOSOnly, async (t) => {
+test("makes Lucidio-<version>.pkg with the two component packages of rule 9, the postinstall script of the policy folder and no signature", macOSOnly, async (t) => {
   const out = TemporaryFolder.create(t);
 
   const path = await new InstallerPackage(new CommandRunner()).make(smallApp(t), "0.3.1", out);
 
   assert.equal(path, join(out, "Lucidio-0.3.1.pkg"));
   const pkg = new PackageTool(path, TemporaryFolder.create(t));
-  await t.test("the archive has the distribution file and the two component packages, and no scripts", () => {
+  await t.test("the archive has the distribution file and the two component packages, and only the policy folder component has scripts", () => {
     assert.deepEqual(pkg.members(), [
       "Distribution",
       "app.pkg",
@@ -52,11 +53,13 @@ test("makes Lucidio-<version>.pkg with the two component packages of rule 9, no 
       "policy-folder.pkg/Bom",
       "policy-folder.pkg/PackageInfo",
       "policy-folder.pkg/Payload",
+      "policy-folder.pkg/Scripts",
     ]);
   });
   await t.test("productbuild keeps the rules of the distribution file", () => {
     const distribution = pkg.text("Distribution");
     for (const rule of [
+      '<product id="ai.lucidio.app" version="0.3.1"/>',
       '<options customize="never" require-scripts="false" hostArchitectures="arm64"/>',
       '<domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>',
       '<os-version min="13.0"/>',
@@ -98,7 +101,17 @@ test("makes Lucidio-<version>.pkg with the two component packages of rule 9, no 
     for (const property of [/identifier="ai\.lucidio\.app\.pkg\.policy-folder"/, /install-location="\/Library\/Application Support\/Lucidio"/, /overwrite-permissions="true"/, /auth="root"/]) {
       assert.match(packageInfo, property);
     }
-    assert.doesNotMatch(packageInfo, /<scripts/);
+  });
+  await t.test("the policy folder component has only the script postinstall, with the text of PolicyFolderScript and the mode 755, and its PackageInfo names only that script (decision I19)", () => {
+    const scripts = pkg.scriptsFolder("policy-folder.pkg");
+    // pkgbuild adds ._postinstall when the script has an extended attribute, for example com.apple.provenance.
+    assert.deepEqual(
+      readdirSync(scripts).filter((name) => name !== "._postinstall"),
+      ["postinstall"],
+    );
+    assert.equal(readFileSync(join(scripts, "postinstall"), "utf8"), PolicyFolderScript.text);
+    assert.equal(statSync(join(scripts, "postinstall")).mode & 0o7777, 0o755);
+    assert.match(pkg.text("policy-folder.pkg/PackageInfo"), /<scripts>\s*<postinstall file="\.\/postinstall" timeout="600"\/>\s*<\/scripts>/);
   });
   await t.test("the package has no signature (stage A)", () => {
     assert.match(pkg.signature(), /Status: no signature/);

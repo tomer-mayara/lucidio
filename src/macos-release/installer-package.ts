@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Commands } from "./command-runner.ts";
+import { PolicyFolderScript } from "./policy-folder-script.ts";
 
 /** A component package of `Lucidio-<version>.pkg` (rule 9 of the macOS plan). */
 export interface Component {
@@ -15,9 +16,11 @@ export interface Component {
 
 /**
  * Makes `Lucidio-<version>.pkg` from the signed app (rule 9 of the macOS
- * plan, work item 4): a product archive with a distribution file, two
- * component packages, no scripts and no signature (stage A). It runs
- * `pkgbuild`, `pkgutil` and `productbuild` with a `Commands`.
+ * plan, work items 4 and 9): a product archive with a distribution file, two
+ * component packages, one script and no signature (stage A). Only the policy
+ * folder component has a script, the `postinstall` of `PolicyFolderScript`
+ * (decision I19). It runs `pkgbuild`, `pkgutil` and `productbuild` with a
+ * `Commands`.
  *
  * The app component comes from `pkgbuild --component`. In that mode, the
  * payload does not give an owner or a mode to `/Applications`: its entry `.`
@@ -34,7 +37,10 @@ export interface Component {
  *
  * The policy folder component comes from `pkgbuild --root` with an empty root
  * folder with the mode `755`. Its payload has one entry: the folder itself,
- * with `root`, `wheel` and `755` (fact M10).
+ * with `root`, `wheel` and `755` (fact M10). The installer does not give this
+ * owner and mode to a folder that is already there (fact M17). Thus
+ * `pkgbuild --scripts` also gets a folder with the `postinstall` script of
+ * `PolicyFolderScript`, which repairs the folder.
  */
 export class InstallerPackage {
   /** The bundle ID of the app (decision I3). */
@@ -59,16 +65,21 @@ export class InstallerPackage {
   }
 
   /**
-   * The distribution file of the package: the two component packages of the
-   * version, only on the system volume, with no choices and no scripts, for
-   * Apple silicon (decision I2) and macOS 13.0 or later (decision I15). An
-   * interactive install asks the person to quit the app (`must-close`).
+   * The distribution file of the package: the product with the bundle ID and
+   * the version, so that the install log shows the version (fact M15), and
+   * the two component packages of the version. Only on the system volume,
+   * with no choices and no JavaScript (`require-scripts="false"` is about the
+   * JavaScript of the distribution file, not about the script of a component,
+   * fact A19), for Apple silicon (decision I2) and macOS 13.0 or later
+   * (decision I15). An interactive install asks the person to quit the app
+   * (`must-close`).
    */
   static distribution(version: string): string {
     const { app, policyFolder } = InstallerPackage;
     return `<?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="1">
     <title>Lucidio</title>
+    <product id="${InstallerPackage.bundleId}" version="${version}"/>
     <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
     <volume-check>
@@ -150,13 +161,23 @@ export class InstallerPackage {
     await this.runTool("pkgutil", ["--flatten", expanded, path]);
   }
 
-  /** Makes the component package of the policy folder at `path`, from an empty root folder with the mode 755. */
+  /**
+   * Makes the component package of the policy folder at `path`, from an empty
+   * root folder with the mode 755, and a scripts folder with the
+   * `postinstall` script of `PolicyFolderScript` (decision I19).
+   */
   private async makePolicyFolderComponent(version: string, work: string, path: string): Promise<void> {
     const { identifier, installLocation } = InstallerPackage.policyFolder;
     const root = join(work, "policy-folder-root");
     mkdirSync(root);
     chmodSync(root, 0o755);
-    await this.runTool("pkgbuild", ["--root", root, "--identifier", identifier, "--version", version, "--install-location", installLocation, path]);
+    const scripts = join(work, "policy-folder-scripts");
+    mkdirSync(scripts);
+    const script = join(scripts, PolicyFolderScript.fileName);
+    writeFileSync(script, PolicyFolderScript.text);
+    // pkgbuild keeps the mode of the file. writeFileSync uses the umask, and chmodSync does not.
+    chmodSync(script, PolicyFolderScript.mode);
+    await this.runTool("pkgbuild", ["--root", root, "--scripts", scripts, "--identifier", identifier, "--version", version, "--install-location", installLocation, path]);
   }
 
   /** Runs a tool, and throws when it ends with an exit code that is not 0. */

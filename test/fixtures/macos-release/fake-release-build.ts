@@ -1,9 +1,13 @@
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
+import { PolicyFolderScript } from "../../../src/macos-release/policy-folder-script.ts";
 import { TemporaryFolder } from "../temporary-folder.ts";
 import { FakeCommands } from "./fake-commands.ts";
 import { ReleaseFiles } from "./release-files.ts";
+
+/** A file of an expanded package: its text, or its text and its mode, for example the mode of a script. */
+export type ExpandedFile = string | { readonly text: string; readonly mode: number };
 
 /** The first bytes of a Mach-O file of 64 bits, as they are on disk. */
 const machO64 = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]);
@@ -60,20 +64,22 @@ export class FakeReleaseBuild {
     this.commands.answer((program, args) => (program === "lsbom" && args.at(-1)?.endsWith(`/${component}/Bom`) ? { stdout: `${lines.join("\n")}\n` } : undefined));
   }
 
-  /** Answers `pkgutil --expand` with these files: the path of each file in the folder of the expanded package, and its text. */
-  answerExpand(files: Readonly<Record<string, string>>): void {
+  /** Answers `pkgutil --expand` with these files: the path of each file in the folder of the expanded package, and its text or its text and mode. */
+  answerExpand(files: Readonly<Record<string, ExpandedFile>>): void {
     this.commands.answer((program, args) => {
       if (program !== "pkgutil" || args[0] !== "--expand") return undefined;
-      for (const [path, text] of Object.entries(files)) {
-        mkdirSync(dirname(join(args[2], path)), { recursive: true });
-        writeFileSync(join(args[2], path), text);
+      for (const [path, file] of Object.entries(files)) {
+        const target = join(args[2], path);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, typeof file === "string" ? file : file.text);
+        if (typeof file !== "string") chmodSync(target, file.mode);
       }
       return {};
     });
   }
 
   /** The files of the expanded real package. */
-  static expandedPackage(): Record<string, string> {
+  static expandedPackage(): Record<string, ExpandedFile> {
     return {
       Distribution: ReleaseFiles.toolOutput("distribution.xml"),
       "app.pkg/Bom": "",
@@ -82,6 +88,9 @@ export class FakeReleaseBuild {
       "policy-folder.pkg/Bom": "",
       "policy-folder.pkg/PackageInfo": ReleaseFiles.toolOutput("package-info-policy-folder.xml"),
       "policy-folder.pkg/Payload": "",
+      "policy-folder.pkg/Scripts/postinstall": { text: PolicyFolderScript.text, mode: 0o755 },
+      // pkgbuild puts the extended attributes of the script in this file, for example com.apple.provenance.
+      "policy-folder.pkg/Scripts/._postinstall": "",
     };
   }
 

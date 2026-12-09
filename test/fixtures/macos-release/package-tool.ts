@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -39,6 +39,18 @@ export class PackageTool {
   /** The output of `pkgutil --check-signature`. Its exit code is 1 for a package with no signature. */
   signature(): string {
     return PackageTool.output("pkgutil", ["--check-signature", this.path]);
+  }
+
+  /**
+   * The folder `Scripts` of the component package `component`, in a copy of
+   * the package that `pkgutil --expand` opened. IT reads the script in the
+   * same way (`macos-install.md`). The folder is not there when the component
+   * has no scripts.
+   */
+  scriptsFolder(component: string): string {
+    const expanded = join(this.folder, "expanded");
+    if (!existsSync(expanded)) PackageTool.run("pkgutil", ["--expand", this.path, expanded]);
+    return join(expanded, component, "Scripts");
   }
 
   /** Takes the file `member` out of the archive into the folder, and gives its path. */
