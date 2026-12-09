@@ -167,8 +167,14 @@ In pilot mode, the person installs the app on the laptop, with admin rights. In 
 ## Limits
 
 - **Access control lists.** The package does not remove an access control list (ACL) from the policy folder. Only `root` can add one. A new install makes the folder with no ACL. To see the ACL of the folder, run `ls -led "/Library/Application Support/Lucidio"`. A `+` after the mode, for example `drwxr-xr-x+`, shows that the folder has an ACL. Each line that starts with a number and a colon, for example `0:`, is an entry of the ACL. To remove each entry, run `sudo chmod -N "/Library/Application Support/Lucidio"`.
-- **An admin employee and `/Applications`.** The group `admin` can write to the folder `/Applications`. Thus a program that runs as an admin employee can maybe rename `Lucidio.app`, and put another app at its path. Lucidio did not check yet if macOS stops this. Such a program cannot change a file in the app without `sudo`, because the owner of each file is `root`. The other app has no signature of Lucidio's team. Thus the check of the Team ID in your MDM inventory finds it. Your log tool also gets no records from that laptop, or records with another version.
-- **Stage A.** Apple does not notarize a version of stage A. Lucidio does not know if macOS stops other apps from changing an app with an ad hoc signature. In stage A, only the owner `root` protects the files of the app.
+- **An admin employee and `/Applications`.** The group `admin` can write to the folder `/Applications`. Thus a program that runs as an admin employee can rename `Lucidio.app`, and put another app at its path. In a test of stage A, macOS did not stop this. Such a program cannot change a file in the app without `sudo`, because the owner of each file is `root`. The other app has no signature of Lucidio's team. Thus the check of the Team ID in your MDM inventory finds it. Your log tool also gets no records from that laptop, or records with another version.
+- **Stage A.** Apple does not notarize a version of stage A. In stage A, only the owner `root` protects the files of the app, and nothing protects its name.
+- **The owner and the mode of the policy folder.** An install does not repair the policy folder when it is already there with another owner or mode. Then the app refuses the policy file, and keeps the lines on the laptop. Only an account with `sudo` can make this change. To repair the folder, run these commands, or put them in a script of your MDM after the install:
+
+  ```sh
+  sudo chown root:wheel "/Library/Application Support/Lucidio"
+  sudo chmod 755 "/Library/Application Support/Lucidio"
+  ```
 - **Permissions of other programs.** A program with the permission "App Management" or "Full Disk Access" can change other apps. Do not give these permissions to terminals or AI agents with MDM.
 - **`sudo`.** An admin employee can use `sudo`. Then the employee can change or remove the app and the policy file. Lucidio does not protect against an employee who attacks the app.
 - **Intel.** The app runs only on Macs with Apple silicon.
