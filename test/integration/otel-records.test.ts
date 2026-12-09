@@ -83,7 +83,7 @@ test("the lines of the policy go to OTEL as one record each, in order, and the s
   const { folder, receiver, sender, policy, errors } = await startApp(t);
   const current = groupPolicy(receiver);
   policy.use(current);
-  sender.use(current.otel);
+  sender.use(current.otel, current.records.text);
   sender.start();
 
   for (const line of exchange(1, "Hello")) policy.write(line);
@@ -107,7 +107,7 @@ test("when the policy turns off the text, the text goes neither to the send buff
   receiver.stopAnswering();
   const current = groupPolicy(receiver, { text: false });
   policy.use(current);
-  sender.use(current.otel);
+  sender.use(current.otel, current.records.text);
   sender.start();
 
   for (const line of exchange(1, "My salary is 5000")) policy.write(line);
@@ -142,7 +142,7 @@ test("the lines of an earlier run go first, with the resource of their own run, 
   for (const line of exchange(1, "Later")) policy.write(line);
 
   const current = groupPolicy(receiver);
-  sender.use(current.otel);
+  sender.use(current.otel, current.records.text);
   sender.start();
 
   const records = await receiver.waitForRecords(4);
@@ -163,7 +163,7 @@ test("while OTEL cannot be reached, the lines stay; when it answers again, each 
   receiver.stopAnswering();
   const current = groupPolicy(receiver);
   policy.use(current);
-  sender.use(current.otel);
+  sender.use(current.otel, current.records.text);
   sender.start();
 
   const lines = [...exchange(1, "One"), ...exchange(3, "Two"), ...exchange(5, "Three")];
@@ -196,7 +196,7 @@ test("after 400, the halves of the file go in order; a single line that OTEL sti
   // OTEL refuses the file of 4 lines, accepts its first half, refuses its second half, and then the line with seq 3.
   receiver.answerNext(refused, OtelReceiver.accepted, refused, refused);
 
-  sender.use(current.otel);
+  sender.use(current.otel, current.records.text);
   sender.start();
 
   const records = await receiver.waitForRecords(4);

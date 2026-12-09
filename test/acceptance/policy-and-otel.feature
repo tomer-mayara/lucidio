@@ -75,3 +75,10 @@ Feature: Policy file and records to OTEL
     Then the send buffer has the two lines, with no policy decision
     When the admin puts the policy file of the group on the laptop
     Then the test receiver gets the two lines
+
+  Scenario: The lines from before the policy file go to OTEL with no text when the policy turns off the text
+    Given the laptop has no policy file
+    When the employee sends the prompt "My salary is 5000", and the AI product answers
+    Then the send buffer has the two lines, with no policy decision
+    When the admin puts a policy file of the group that turns off the text on the laptop
+    Then the test receiver gets the two lines with no text, and each line says that the policy removed the text

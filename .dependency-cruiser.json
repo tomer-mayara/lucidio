@@ -36,10 +36,10 @@
     },
     {
       "name": "lucidio-app-policy-is-pure",
-      "comment": "The policy has no input or output. It imports only its own files, and the types of the audit log lines.",
+      "comment": "The policy has no input or output. It imports only its own files, the types of the audit log lines, and the removal of the text from a line, which the sender also uses (decision P12).",
       "severity": "error",
       "from": { "path": "^src/lucidio-app/policy/" },
-      "to": { "pathNot": "^src/lucidio-app/(policy/|audit-log/capture-record[.]ts$)" }
+      "to": { "pathNot": "^src/lucidio-app/(policy/|audit-log/(capture-record|record-text)[.]ts$)" }
     },
     {
       "name": "lucidio-app-traffic-record-is-pure",
