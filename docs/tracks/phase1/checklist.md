@@ -17,7 +17,7 @@ We compared this list with the code and the plans on 7 December 2026. Sections 1
 | 4. Open decisions for phases 1 to 1.5 | 6 of 9 closed. 9 and 16 are partly closed |
 | 5. Build item 1: the macOS installer and signed versions | Partly. Stage A: work items 1 to 6 and 9 are done. Nothing is public. The signed versions wait for the Apple account |
 | 6. Build item 3: the policy file, the checks and the records | Partly. The local log gives the person, the model and the tool calls that the page receives. The owner accepted the plan for the parts that need no workspace. Items 1 to 8 of 8 are done |
-| 7. The phase 1 tests | 0 of 10 passed |
+| 7. The phase 1 tests | 1 of 10 passed: "Policy file" |
 | 8. The first pilot | Not started |
 | 9. Phase 1.25: the detections | Partly. The desk research of the DLP library spike is done. Its test on the laptop is for later |
 | 10. Phase 1.5: WRITER | Not started |
@@ -150,7 +150,7 @@ Source: [Tests](../../brief/product-brief.md#tests). The brief gives the pass co
 - [ ] Bad update: IT sends the previous version again with MDM, and the app continues with its sign-in, its policy and the records that it did not send.
 - [ ] Investigation: an admin finds each action of one person on one date in 10 minutes or less.
 - [ ] Records offline: when the laptop can reach the OTEL address again, the log tool gets each record.
-- [ ] Policy file: a program that runs as the employee cannot change the policy file.
+- [x] Policy file: a program that runs as the employee cannot change the policy file. Passed two times on the owner's Mac on 9 December 2026, with the installed package of stage A. This was step 8 of the install check, in work items 5 and 9 of build item 1. A program that ran as the owner's account (an admin, with no `sudo`) tried 8 changes to the policy file and its folder. macOS refused each try, and the file and its folder did not change. In item 9, the app then sent a `would-block` record with the same policy. See [the results](macos-installer/install-check-results.md).
 
 ## 8. The first pilot
 
