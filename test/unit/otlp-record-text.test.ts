@@ -44,6 +44,37 @@ test("has() finds a text in the body", () => {
   assert.equal(OtlpRecordText.has(withText, "My salary is 5000"), true);
 });
 
+// JSON.stringify() writes a quote, a backslash and a line end with a backslash before them. The search must find the text as the line has it.
+test("has() finds a text with a quote, a backslash or a line end in the body", () => {
+  const texts = ['My "salary" is 5000', "C:\\Salaries\\2026.xlsx", "My salary\nis 5000", "Tab\tand \u0001 control"];
+  assert.deepEqual(
+    texts.map((text) => OtlpRecordText.has({ ...record, body: JSON.stringify({ type: "prompt", text }) }, text)),
+    texts.map(() => true),
+  );
+});
+
+test("has() finds a text in each key and each string of the body, at each depth and in a list", () => {
+  const text = "My salary is 5000";
+  const bodies = [{ [text]: 1 }, { tool: { input: text } }, { items: ["a", { note: text }] }, [text], text];
+  assert.deepEqual(
+    bodies.map((value) => OtlpRecordText.has({ ...record, body: JSON.stringify(value) }, text)),
+    bodies.map(() => true),
+  );
+});
+
+test("has() does not find a text in a number of the body, but finds it in a string of the body", () => {
+  assert.equal(OtlpRecordText.has({ ...record, body: JSON.stringify({ seq: 5000, size: 1.5e3 }) }, "5000"), false);
+  assert.equal(OtlpRecordText.has({ ...record, body: JSON.stringify({ seq: 1, fileId: "file-5000" }) }, "5000"), true);
+});
+
+test("has() reads a body that is not JSON, or that is a JSON number, true, false or null, as it is", () => {
+  const bodies = ["My salary is 5000", '{"text":"My salary is 5000"', "5000", "true", "null"];
+  assert.deepEqual(
+    bodies.map((body) => OtlpRecordText.has({ ...record, body }, body.replace('{"text":"', ""))),
+    bodies.map(() => true),
+  );
+});
+
 test("has() finds a text in the severity text, in a key or a value of an attribute or of a resource attribute, and in the scope", () => {
   const text = "My salary is 5000";
   const places: readonly OtlpRecord[] = [
