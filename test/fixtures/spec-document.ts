@@ -8,7 +8,12 @@ import { RepositoryFolder } from "./repository-folder.ts";
 export class SpecDocument {
   /** The text of each JSON block of the document `name`, for example "policy-file.md", in the order of the document. */
   static jsonBlocks(name: string): string[] {
-    return [...SpecDocument.read(name).matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((match) => match[1] ?? "");
+    return SpecDocument.jsonBlocksIn(SpecDocument.read(name));
+  }
+
+  /** The text of each JSON block of a Markdown text, in its order. Only a block with no indent counts. */
+  static jsonBlocksIn(markdown: string): string[] {
+    return [...markdown.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((match) => match[1] ?? "");
   }
 
   /**

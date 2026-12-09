@@ -55,6 +55,16 @@ test("each JSON example of the policy file document matches the JSON Schema, and
   for (const example of examples) assertUsable(JSON.parse(example), example);
 });
 
+test("the policy template of the team release matches the JSON Schema, the app can use it, and the team guide shows the same file", () => {
+  // The internal pre-MVP release: work item 4 and "The files in release/".
+  const template: unknown = JSON.parse(readFileSync(RepositoryFolder.path("release", "policy-template.json"), "utf8"));
+  const guideBlocks = SpecDocument.jsonBlocksIn(readFileSync(RepositoryFolder.path("release", "README.md"), "utf8"));
+
+  assertUsable(template, "release/policy-template.json");
+  assert.equal(guideBlocks.length, 1, "release/README.md must have exactly one JSON block: the policy template");
+  assert.deepEqual(JSON.parse(guideBlocks[0] ?? ""), template, "The JSON block of release/README.md is not release/policy-template.json");
+});
+
 test("the JSON Schema and the app accept a policy file with each field, and one with only the fields that are always present", () => {
   assertUsable(policy);
   assertUsable({ formatVersion: 1, id: "p", otel: { logsEndpoint: "http://127.0.0.1:4318/v1/logs" }, rules: [] });
