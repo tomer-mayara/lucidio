@@ -23,7 +23,7 @@ This document is for IT. It tells you how to install the Lucidio app with MDM, a
 ## The package
 
 - The package is one file, `Lucidio-<version>.pkg`, for example `Lucidio-0.2.0.pkg`. The version has three numbers. Each version has a number that no earlier version had.
-- The package is a product archive with a distribution file. It has two component packages: the app, and the policy folder. It has no `preinstall` or `postinstall` script. Thus it runs no code of Lucidio as `root`.
+- The package is a product archive with a distribution file. It has two component packages: the app, and the policy folder. Only the policy folder component has a script, `postinstall`. The installer runs it as `root`. It only gives the folder `/Library/Application Support/Lucidio` the owner `root`, the group `wheel` and the mode `755`. It is the only code of Lucidio that runs as `root`. To read it, run `pkgutil --expand Lucidio-<version>.pkg <new folder>`, and open `<new folder>/policy-folder.pkg/Scripts/postinstall`.
 - The package installs only on the system volume, not in a home folder. It has no choices.
 - In stage B, Lucidio signs the package with its Developer ID Installer certificate, and Apple notarizes it. Lucidio also signs the app with its Developer ID Application certificate, and Apple notarizes the app. In stage A, the app has an ad hoc signature with no team, and the package has no signature.
 - The app has no update code. It never downloads or installs a version, and it never connects to the download page. Only your MDM changes the version of the app on a laptop.
@@ -49,7 +49,7 @@ This document is for IT. It tells you how to install the Lucidio app with MDM, a
 
 - The package installs nothing else.
 - The package never puts, changes or deletes the policy file `/Library/Application Support/Lucidio/policy.json`. Put the policy file in the folder with MDM. The [policy file](policy-file.md) document tells you how to write it.
-- When the folder `/Library/Application Support/Lucidio` is already there, the package gives it the owner, the group and the mode of the table again. It keeps the files in the folder. Lucidio did not check this on a Mac yet.
+- When the folder `/Library/Application Support/Lucidio` is already there, the `postinstall` script gives it the owner, the group and the mode of the table again. It keeps the files in the folder, and an access control list (see [Limits](#limits)). When the path is a symbolic link or not a folder, the script changes nothing, and the install fails.
 - The package does not change the data folder of each person, `~/Library/Application Support/Lucidio/`. This folder has the sign-in and the lines that the app did not send yet.
 - The package replaces the app in `/Applications`, also when the installed version is later. It replaces only an app with the bundle ID `ai.lucidio.app`. It does not change a copy of the app in another folder, for example in Downloads.
 
@@ -148,6 +148,7 @@ sudo rm -rf "/Library/Application Support/Lucidio"
 - The last command also deletes the policy file.
 - If the app runs when you delete it, it does not stop. It stops when the person quits it.
 - The data folder of each person stays: `~/Library/Application Support/Lucidio/`. It has the sign-in and the lines that the app did not send yet. Delete it only when you do not need these lines.
+- The preferences file of the app in the home folder of each person also stays: `~/Library/Preferences/ai.lucidio.app.plist`. macOS makes it when the app runs. You can delete it with the data folder.
 
 ## Pilot mode
 
@@ -169,7 +170,7 @@ In pilot mode, the person installs the app on the laptop, with admin rights. In 
 - **Access control lists.** The package does not remove an access control list (ACL) from the policy folder. Only `root` can add one. A new install makes the folder with no ACL. To see the ACL of the folder, run `ls -led "/Library/Application Support/Lucidio"`. A `+` after the mode, for example `drwxr-xr-x+`, shows that the folder has an ACL. Each line that starts with a number and a colon, for example `0:`, is an entry of the ACL. To remove each entry, run `sudo chmod -N "/Library/Application Support/Lucidio"`.
 - **An admin employee and `/Applications`.** The group `admin` can write to the folder `/Applications`. Thus a program that runs as an admin employee can rename `Lucidio.app`, and put another app at its path. In a test of stage A, macOS did not stop this. Such a program cannot change a file in the app without `sudo`, because the owner of each file is `root`. The other app has no signature of Lucidio's team. Thus the check of the Team ID in your MDM inventory finds it. Your log tool also gets no records from that laptop, or records with another version.
 - **Stage A.** Apple does not notarize a version of stage A. In stage A, only the owner `root` protects the files of the app, and nothing protects its name.
-- **The owner and the mode of the policy folder.** An install does not repair the policy folder when it is already there with another owner or mode. Then the app refuses the policy file, and keeps the lines on the laptop. Only an account with `sudo` can make this change. To repair the folder, run these commands, or put them in a script of your MDM after the install:
+- **The owner and the mode of the policy folder.** An account with `sudo` can change the owner or the mode of the policy folder. Then the app refuses the policy file, and keeps the lines on the laptop, until the next install of the package repairs the folder. To repair it before that, run these commands, or put them in a script of your MDM:
 
   ```sh
   sudo chown root:wheel "/Library/Application Support/Lucidio"

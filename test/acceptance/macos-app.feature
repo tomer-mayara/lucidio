@@ -33,6 +33,15 @@ Feature: The Lucidio app for macOS
     Then the policy file did not change, and has the same owner and mode
 
   @manual @wip
+  Scenario: An install repairs the owner and the mode of the policy folder
+    Given IT installed the Lucidio app
+    And the policy file of the group is in its folder
+    And an account with sudo gave the policy folder another owner and the mode 775
+    When IT installs a new version of the Lucidio package
+    Then the folder "/Library/Application Support/Lucidio" has the owner root and the mode 755
+    And the policy file did not change, and has the same owner and mode
+
+  @manual @wip
   Scenario: A program that runs as the employee cannot change the policy
     Given IT installed the Lucidio app
     And the policy file of the group is in its folder

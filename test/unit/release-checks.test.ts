@@ -66,9 +66,10 @@ test("a good build passes each release check of stage A, and the checks of the h
       ["each binary has an ad hoc signature (rules 6 and 16)", true, []],
       ["each binary has the entitlements of rule 6", true, []],
       ["the package has no signature (stage A, rule 16)", true, []],
-      ["the package has the two component packages of rule 9, and no scripts", true, []],
+      ["the package has the two component packages of rule 9", true, []],
       ["the app component has the properties and the payload of rule 9", true, []],
       ["the policy folder component has the properties and the payload of rule 9", true, []],
+      ["only the policy folder component has a script, postinstall, with the text of PolicyFolderScript and the mode 755 (rule 9, decision I19)", true, []],
     ],
   );
 });

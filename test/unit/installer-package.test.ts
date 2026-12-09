@@ -8,7 +8,7 @@ import { ReleaseFiles } from "../fixtures/macos-release/release-files.ts";
 // the PackageInfo of the app component. The interface test makes a real
 // package with pkgbuild and productbuild.
 
-test("the distribution file has the two component packages of the version, installs only on the system volume with no choices and no scripts, needs Apple silicon and macOS 13.0, and asks the person to quit the app", () => {
+test("the distribution file names the product with the bundle ID and the version, has the two component packages of the version, installs only on the system volume with no choices and no JavaScript, needs Apple silicon and macOS 13.0, and asks the person to quit the app", () => {
   assert.equal(InstallerPackage.distribution("0.3.1"), ReleaseFiles.expected("distribution-0.3.1.xml"));
 });
 

@@ -78,7 +78,7 @@ test("the package installs each path of the table, with its owner, group and mod
     }
   }
   const appleDouble = installed.flatMap((component) => component.entries.filter((entry) => entry.appleDouble));
-  // A known finding of work item 4: pkgbuild keeps the extended attributes of each file in an entry ._<name>. Work item 5 checks what the installer does with them.
+  // A known finding of work item 4: pkgbuild keeps the extended attributes of each file in an entry ._<name>. The installer puts them back as extended attributes (fact M15).
   t.diagnostic(`The payload has ${appleDouble.length} entries ._<name>, for example ${appleDouble[0]?.path ?? "none"}.`);
 
   assert.deepEqual(problems, []);
