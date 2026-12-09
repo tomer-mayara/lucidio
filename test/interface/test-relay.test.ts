@@ -540,19 +540,24 @@ test("waits for the whole limit of the reply when its timer fires early: a reply
   const clock = new EarlyTimerClock(2);
   const { relay, laptop, responding, id } = await startWaitingPost(t, { replyLimitMs: 100, console: relayConsole, clock });
 
-  // The timer of the limit fires at 98 ms. The limit has not passed, thus the reply at 98 ms gets to the client.
+  // The timer of the limit fires at 98 ms. The limit has not passed, thus the relay starts a timer for the rest, and the reply at 98 ms gets to the client.
   await clock.advance(98);
+  assert.deepEqual(clock.waits, [1], "The relay did not start a timer for the rest of the limit");
   laptop.send({ type: "reply", id, status: 200, contentType: "application/json", body: '"in time"' });
   const inTime = await responding;
   assert.deepEqual([inTime.status, await inTime.text()], [200, '"in time"']);
   assert.deepEqual(clock.waits, [], "The relay did not stop the timer of a request that has its answer");
   await requestLines(relayConsole, 1);
 
-  // This request comes at 98 ms. The timer of its limit fires at 196 ms. The relay waits for the rest of the limit, and answers at 198 ms.
+  // This request comes at 98 ms. The timer of its limit fires at 196 ms, and the next timer also fires early, at 197 ms. Each time the relay waits for the rest of the limit.
   const late = post(relay);
   await laptop.request(1);
-  await clock.advance(100);
+  await clock.advance(99);
+  assert.deepEqual(clock.waits, [1], "The relay did not wait for the rest of the limit after the second early timer");
+  // The limit passes at 198 ms.
+  await clock.advance(1);
   assert.equal((await late).status, 504);
+  assert.deepEqual(clock.waits, []);
   const lines = await requestLines(relayConsole, 2);
   assert.deepEqual(
     lines.map(({ status, ms }) => [status, ms]),
