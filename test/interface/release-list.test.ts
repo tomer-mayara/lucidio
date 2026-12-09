@@ -124,7 +124,13 @@ test("the JSON Schema refuses a version, a file name, a date or a minimum macOS 
     assertRefused(listWithPackage({ fileName }), `fileName ${fileName}`);
   }
   for (const date of ["2027-1-20", "20.01.2027", "2027-01-20T10:00:00Z", "2027-02-30"]) assertRefused(listOf({ ...release, date }), `date ${date}`);
-  for (const minimumMacOS of ["13", "macOS 13.0", "13.0 or later", ""]) assertRefused(listOf({ ...release, minimumMacOS }), `minimumMacOS ${minimumMacOS}`);
+  for (const minimumMacOS of ["13", "macOS 13.0", "13.0 or later", "013.0", "13.00", "13.01", "13.0.01", ""]) {
+    assertRefused(listOf({ ...release, minimumMacOS }), `minimumMacOS ${minimumMacOS}`);
+  }
+});
+
+test("the JSON Schema accepts a minimum macOS of two or three numbers with no zero in front", () => {
+  for (const minimumMacOS of ["13.0", "13.10", "14.2.1", "26.0"]) assertAccepted(listOf({ ...release, minimumMacOS }), `minimumMacOS ${minimumMacOS}`);
 });
 
 test("the JSON Schema refuses a Team ID, a size, an architecture, a package identifier, a change or a policy field that does not have its form", () => {

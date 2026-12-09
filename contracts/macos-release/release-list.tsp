@@ -7,7 +7,7 @@ using JsonSchema;
  * The file is one JSON object, in UTF-8, that matches `ReleaseList`. IT can read it with a script.
  * docs/spec/macos-install.md describes it for IT. Change it when you change this file.
  * The schema checks each field. The class `ReleaseList` of the release tool writes the file, and it must also check the rules that the schema cannot check:
- * each version is in the list one time, the newest version is first, the file name of a package has the version of its entry,
+ * each version is in the list one time, the versions go from the newest to the oldest (each version is lower than the version before it), the file name of a package has the version of its entry,
  * and the download address of a package ends with its file name.
  */
 @jsonSchema
@@ -17,8 +17,8 @@ namespace Lucidio.MacosRelease;
 @pattern("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
 scalar ReleaseVersion extends string;
 
-/** A version of macOS: two or three numbers, for example "13.0". */
-@pattern("^[1-9][0-9]*\\.[0-9]+(\\.[0-9]+)?$")
+/** A version of macOS: two or three numbers with no zero in front, for example "13.0". */
+@pattern("^[1-9][0-9]*\\.(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*))?$")
 scalar MacOSVersion extends string;
 
 /** The Team ID of an Apple Developer team: 10 capital letters or digits. */
@@ -65,7 +65,7 @@ model ReleaseList {
   /** The version of the file format. */
   formatVersion: 1;
 
-  /** Each signed version, the newest version first. */
+  /** Each signed version, from the newest to the oldest. */
   @minItems(1)
   versions: Release[];
 }
@@ -107,7 +107,7 @@ model Release {
   /** True when this version has another major version of Electron than the version before it. Going back over such a version can sign the person out. */
   electronMajorVersionChanged: boolean;
 
-  /** The current package of the version. After a new signature, the package has a new download address and a new SHA-256 (macOS plan, rule 11). */
+  /** The current package of the version. After a new signature, the package has a new download address, a new size and a new SHA-256 (macOS plan, rule 11). */
   package: ReleasePackage;
 }
 

@@ -66,21 +66,38 @@ In stage B, do these steps before you install a version:
 
 You can also run `gh release verify-asset <tag> Lucidio-<version>.pkg -R <owner>/<repository>` with the GitHub CLI. It checks that the file is the file of that release on GitHub. It is not a signature of Lucidio.
 
-After the install, check the app on the laptop:
+After the install, check the app on the laptop, in this order:
 
-- `codesign -dv /Applications/Lucidio.app` writes `TeamIdentifier=` and the Team ID. It must be the same Team ID. The command writes to the error output, so a script must read both outputs.
-- `spctl --assess -vv /Applications/Lucidio.app` must say `accepted` and `source=Notarized Developer ID`.
-- `defaults read /Applications/Lucidio.app/Contents/Info.plist CFBundleShortVersionString` gives the version of the app.
+1. `codesign --verify --deep --strict --verbose=2 /Applications/Lucidio.app` must say `valid on disk` and `satisfies its Designated Requirement`. This command checks that no file of the app changed after the signature.
+2. `spctl --assess -vv /Applications/Lucidio.app` must say `accepted` and `source=Notarized Developer ID`. This command checks that Apple notarized the app.
+3. `codesign -dv /Applications/Lucidio.app` writes `TeamIdentifier=` and the Team ID. It must be the same Team ID. This command only shows the data in the signature. It does not check the signature, and it does not check that Apple issued the certificate. A changed app, or an app with a certificate that someone made with Lucidio's Team ID in it, also shows Lucidio's Team ID. Thus the Team ID counts only when steps 1 and 2 passed. The command writes to the error output, so a script must read both outputs.
+4. `defaults read /Applications/Lucidio.app/Contents/Info.plist CFBundleShortVersionString` gives the version of the app.
 
 Lucidio adds an example of the correct output of each command with the first signed version.
 
-An inventory script of your MDM can check the Team ID of the app on each laptop. This command writes only the Team ID:
+An inventory script of your MDM can check the app on each laptop with one command. Put Lucidio's Team ID in `TEAM_ID`. Get it from a source that is not the download page (see [Check a version](#check-a-version)):
 
 ```sh
-codesign -dv /Applications/Lucidio.app 2>&1 | sed -n 's/^TeamIdentifier=//p'
+TEAM_ID=EXAMPLE123
+if codesign --verify --deep --strict \
+  -R="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$TEAM_ID\"" \
+  /Applications/Lucidio.app 2>/dev/null; then
+  echo "Lucidio $(defaults read /Applications/Lucidio.app/Contents/Info.plist CFBundleShortVersionString)"
+else
+  echo "not valid"
+fi
 ```
 
-When the result is not Lucidio's Team ID, the app in `/Applications` is not Lucidio's app, or its signature is not correct. An app of stage A gives `not set`.
+The command checks that no file of the app changed after the signature. It also checks the requirement after `-R`:
+
+- The chain of certificates goes to Apple's root certificate (`anchor apple generic`).
+- The certificate above the app's certificate is Apple's Developer ID certification authority (`field.1.2.840.113635.100.6.2.6`).
+- The app's certificate is a Developer ID Application certificate (`field.1.2.840.113635.100.6.1.13`).
+- The team in the app's certificate is Lucidio's team (`subject.OU`).
+
+The command does not use Gatekeeper, so it also works when Gatekeeper is off. It does not check the notarization. Step 2 above checks it.
+
+When the result is `not valid`, the app in `/Applications` is not Lucidio's app, a file of the app changed, or the app is not there. An app of stage A always gives `not valid`, because it has no Developer ID signature.
 
 ## Send the app with MDM
 
@@ -115,7 +132,7 @@ Send the package of the earlier version with your MDM. The package replaces the 
 - **The lines on the laptop.** The earlier version sends the lines that the later version kept, as they are. Each record keeps the version of the app that wrote the line, in `service.version`. See [The files](log-structure.md#the-files).
 - **The sign-in.** The release notes say when a version has a new major version of Electron. When you go back over such a version, the person can be signed out. Then the person signs in again.
 - **An MDM that refuses a lower version.** Intune's line-of-business type updates only to a higher version. Jamf Pro has no option to install a lower version: remove the app first, then install the earlier package. For such an MDM, ask Lucidio for a revert release: the code of the earlier version, with a new, higher version.
-- **The signature of an old package.** A Developer ID certificate is valid for one year. Apple's pages do not agree if a package with an expired certificate still installs. Thus, when Lucidio renews its certificate, it signs the packages of the last two versions again. Each package with a new signature goes in a new release on GitHub, with a new download address and a new SHA-256. The download page and the [list of versions](#the-list-of-versions) then give the new package. Use that package.
+- **The signature of an old package.** A Developer ID certificate is valid for one year. Apple's pages do not agree if a package with an expired certificate still installs. Thus, when Lucidio renews its certificate, it signs the packages of the last two versions again. Each package with a new signature goes in a new release on GitHub, with a new download address, a new size and a new SHA-256. The download page and the [list of versions](#the-list-of-versions) then give the new package. Use that package.
 
 ## Remove the app
 
@@ -163,7 +180,7 @@ The download page has the file `releases.json`, the list of the signed versions.
 | Field | Type | Meaning |
 |---|---|---|
 | `formatVersion` | number | The version of the file format. Now `1`. |
-| `versions` | array | Each signed version, the newest version first. It has one item or more. |
+| `versions` | array | Each signed version, from the newest to the oldest. It has one item or more. |
 | `version` | string | The version of the app: three numbers with no zero in front, for example `"0.2.0"`. |
 | `date` | string | The day when Lucidio published the version, for example `"2027-01-20"`. |
 | `minimumMacOS` | string | The earliest version of macOS that the app runs on, for example `"13.0"`. |
@@ -180,7 +197,7 @@ The download page has the file `releases.json`, the list of the signed versions.
 
 The fields from `version` to `package` are the fields of each item of `versions`. Each field is always present. A new field comes only with a new format version.
 
-Each version is in the list one time, with one package. After a new signature, the item of the version gets the download address and the SHA-256 of the new package. The tag of its release is new, for example `v0.2.0-resigned-20270210`.
+Each version is in the list one time, with one package. After a new signature, the item of the version gets the download address, the size and the SHA-256 of the new package. The tag of its release is new, for example `v0.2.0-resigned-20270210`.
 
 A list with one version. Each value is an example, also the Team ID and the address. Lucidio has no Team ID yet:
 
@@ -214,7 +231,7 @@ A list with one version. Each value is an example, also the Team ID and the addr
 The JSON Schema `ReleaseList.json` defines each field of the list. Lucidio makes it from its contract, `release-list.tsp`. The schema cannot check some rules, so the release tool of Lucidio checks them when it writes the list:
 
 - each version is in the list one time,
-- the newest version is first,
+- the versions go from the newest to the oldest: each version is lower than the version before it,
 - the file name of a package has the version of its item,
 - the download address of a package ends with its file name.
 
