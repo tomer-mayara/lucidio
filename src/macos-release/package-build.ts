@@ -43,11 +43,16 @@ export class PackageBuild {
     private readonly commands: Commands = new CommandRunner(),
   ) {}
 
-  /** Makes the app and the package in `out`, and runs the release checks. Throws when a step stops with an error. */
-  async make(out: string): Promise<BuiltPackage> {
+  /**
+   * Makes the app and the package in `out`, and runs the release checks.
+   * Throws when a step stops with an error. `version` takes the place of the
+   * version of package.json: only the manual install check of work item 5
+   * gives it, for a second version of the same code (`StagedApp.copy`).
+   */
+  async make(out: string, version?: string): Promise<BuiltPackage> {
     const staging = mkdtempSync(join(tmpdir(), "lucidio-staged-app-"));
     try {
-      const staged = StagedApp.copy(this.repository, join(staging, "app"));
+      const staged = StagedApp.copy(this.repository, join(staging, "app"), version);
       this.log(`Copied ${staged.files.length} files of Lucidio ${staged.version} to ${staged.folder}.`);
       const app = await new AppPackager().package(staged, InstalledElectron.read(this.repository), out);
       const fuses = new AppFuses(app);

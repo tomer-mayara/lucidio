@@ -1,0 +1,8 @@
+total 0
+-rw-r--r--@ 1 employee  wheel   0 Dec  8 19:29 a
+drwxr-xr-x@ 3 employee  wheel  96 Dec  8 19:29 sub
+
+tree/sub:
+total 0
+-rw-r--r--@ 1 employee  wheel  0 Dec  8 19:29 b
+ 0: group:staff allow read

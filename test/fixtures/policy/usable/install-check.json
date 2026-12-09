@@ -1,0 +1,22 @@
+{
+  "formatVersion": 1,
+  "id": "install-check",
+  "records": {
+    "text": false
+  },
+  "otel": {
+    "logsEndpoint": "http://127.0.0.1:4318/v1/logs",
+    "headers": {
+      "Authorization": "Bearer test-key-live-check"
+    }
+  },
+  "rules": [
+    {
+      "id": "install-check-models",
+      "product": "chatgpt",
+      "models": [
+        "model-to-replace"
+      ]
+    }
+  ]
+}

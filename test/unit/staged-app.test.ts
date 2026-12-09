@@ -16,11 +16,11 @@ function newFolder(t: TestContext): string {
   return join(TemporaryFolder.create(t), "app");
 }
 
-/** Asserts that StagedApp refuses the repository with a message that matches `message`, and writes nothing. */
-function assertRefused(t: TestContext, repository: FakeRepository, message: RegExp): void {
+/** Asserts that StagedApp refuses the repository, or the other `version`, with a message that matches `message`, and writes nothing. */
+function assertRefused(t: TestContext, repository: FakeRepository, message: RegExp, version?: string): void {
   const folder = newFolder(t);
 
-  assert.throws(() => StagedApp.copy(repository.folder, folder), message);
+  assert.throws(() => StagedApp.copy(repository.folder, folder, version), message);
   assert.equal(existsSync(folder), false, "StagedApp wrote the folder of a refused app");
 }
 
@@ -100,6 +100,19 @@ test("refuses a version that does not have three numbers, a type that is not mod
   assertRefused(t, FakeRepository.create(t).withPackageFields({ ...fields, name: "" }), /package\.json has no name\./);
   for (const main of ["dist/src/test-relay/relay-main.js", "dist/src/lucidio-app/shell/missing.js", undefined]) {
     assertRefused(t, FakeRepository.create(t).withPackageFields({ ...fields, main }), /The main file in package\.json must be a JavaScript file of dist\/src\/lucidio-app\//);
+  }
+});
+
+test("another version takes the place of the version of package.json, for a second version of the same code in the install check (work item 5)", (t) => {
+  const staged = StagedApp.copy(FakeRepository.create(t).folder, newFolder(t), "0.3.2");
+
+  assert.equal(staged.version, "0.3.2");
+  assert.equal(JSON.parse(readFileSync(join(staged.folder, "package.json"), "utf8")).version, "0.3.2");
+});
+
+test("refuses another version that does not have three numbers, also when package.json has a correct version", (t) => {
+  for (const version of ["0.3", "0.3.2-beta.1", "v0.3.2", "0.03.2", ""]) {
+    assertRefused(t, FakeRepository.create(t), /The other version must have three numbers, for example 0\.2\.0 \(rule 1\)\./, version);
   }
 });
 

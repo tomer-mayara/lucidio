@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { DevelopmentSettingsStart } from "../fixtures/macos-install-check/development-settings-start.ts";
+import { FakeInstallCheckFiles } from "../fixtures/macos-install-check/fake-install-check-files.ts";
+import { InstallCheckPaths } from "../fixtures/macos-install-check/install-check-paths.ts";
+import { RecordingLines } from "../fixtures/macos-install-check/recording-lines.ts";
+import { FakeCommands } from "../fixtures/macos-release/fake-commands.ts";
+import { RepositoryFolder } from "../fixtures/repository-folder.ts";
+import { TestPlaceholderKey } from "../fixtures/test-placeholder-key.ts";
+
+// The command dev-settings of the install check (work item 5 of the macOS
+// plan, scenario "The installed app does not use the development settings").
+// The helper opens the installed app with a development value in each
+// LUCIDIO variable. A packaged app ignores each one (README, "Run the Lucidio app").
+
+const app = "/Applications/Lucidio.app";
+const folder = "/private/tmp/lucidio-development-settings-1";
+const key = TestPlaceholderKey.make();
+
+function start(files: FakeInstallCheckFiles, commands: FakeCommands): { start: DevelopmentSettingsStart; output: RecordingLines } {
+  const output = new RecordingLines();
+  return { start: new DevelopmentSettingsStart({ files, commands, paths: new InstallCheckPaths("/Users/employee"), console: output, placeholderKey: key }), output };
+}
+
+function mac(): FakeInstallCheckFiles {
+  return new FakeInstallCheckFiles().folder("/private/tmp").folder(app);
+}
+
+function tools(onOpen: () => void = () => undefined, ps = "  1 10:00 /sbin/launchd\n"): FakeCommands {
+  return new FakeCommands().answer((program) => {
+    if (program === "ps") return { stdout: ps };
+    if (program !== "open") return undefined;
+    onOpen();
+    return {};
+  });
+}
+
+test("opens the app with a development value in each LUCIDIO variable, waits until it stops, and removes its folder when the app made nothing in it", async () => {
+  const files = mac();
+  const commands = tools(() => assert.match(files.textOf(`${folder}/policy.json`) ?? "", /"id": "install-check-development-setting"/));
+  const { start: command, output } = start(files, commands);
+
+  assert.equal(await command.run(), 0);
+
+  assert.deepEqual(commands.calls.filter((call) => call.startsWith("open")), [
+    [
+      "open -W",
+      "--env LUCIDIO_PRODUCT_URL=http://127.0.0.1:9/",
+      `--env LUCIDIO_DATA_DIR=${folder}/data`,
+      `--env LUCIDIO_EVENT_LOG=${folder}/event-log`,
+      "--env LUCIDIO_CAPTURE=on",
+      `--env LUCIDIO_TRAFFIC_RECORD=${folder}/traffic`,
+      `--env LUCIDIO_PLACEHOLDER_KEY=${key}`,
+      "--env LUCIDIO_WINDOW=background",
+      `--env LUCIDIO_POLICY_FILE=${folder}/policy.json`,
+      "--env LUCIDIO_POLICY_CHECK_MS=1000",
+      "--env LUCIDIO_OTEL_RETRY_MS=1000",
+      app,
+    ].join(" "),
+  ]);
+  assert.match(output.text, /^ {2}LUCIDIO_PLACEHOLDER_KEY=<64 random hex digits>$/m);
+  assert.doesNotMatch(output.text, new RegExp(key));
+  assert.match(output.text, /^PASS: the app made nothing in the folder of the development settings\.$/m);
+  assert.equal(files.facts(folder), undefined);
+});
+
+test("the development settings have each LUCIDIO variable of LaunchSettings", async () => {
+  const source = readFileSync(RepositoryFolder.path("src", "lucidio-app", "shell", "launch-settings.ts"), "utf8");
+  const commands = tools();
+  const { start: command } = start(mac(), commands);
+
+  await command.run();
+
+  const given = new Set([...(commands.calls.find((call) => call.startsWith("open")) ?? "").matchAll(/LUCIDIO_[A-Z_]+(?==)/g)].map((match) => match[0]));
+  assert.deepEqual([...given].sort(), [...new Set(source.match(/LUCIDIO_[A-Z_]+/g))].sort());
+});
+
+test("fails, and keeps the folder, when the app made an entry in the folder of the development settings", async () => {
+  const files = mac();
+  const { start: command, output } = start(files, tools(() => files.folder(`${folder}/data`, { owner: 501 })));
+
+  assert.equal(await command.run(), 1);
+
+  assert.match(output.text, /^FAIL: the app made data in \/private\/tmp\/lucidio-development-settings-1\. The helper keeps the folder\. Tell the manager\.$/m);
+  assert.notEqual(files.facts(`${folder}/data`), undefined);
+});
+
+test("refuses, and opens nothing, while Lucidio runs or when there is no app", async () => {
+  const cases: [FakeInstallCheckFiles, string, RegExp][] = [
+    [mac(), " 4321 02:15 /Applications/Lucidio.app/Contents/MacOS/Lucidio\n", /^Lucidio runs \(PID 4321\)\./m],
+    [new FakeInstallCheckFiles(), "  1 10:00 /sbin/launchd\n", /^There is no app at \/Applications\/Lucidio\.app\.$/m],
+  ];
+  for (const [files, ps, message] of cases) {
+    const commands = tools(undefined, ps);
+    const { start: command, output } = start(files, commands);
+
+    assert.equal(await command.run(), 1);
+
+    assert.match(output.text, message);
+    assert.deepEqual(commands.calls.filter((call) => call.startsWith("open")), []);
+  }
+});

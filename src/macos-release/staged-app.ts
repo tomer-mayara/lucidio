@@ -58,10 +58,19 @@ export class StagedApp {
    * and makes its package.json. Makes the parent folders of `folder`, but
    * throws when `folder` is there. Throws, and writes nothing, when the app
    * has a file or an import that rule 2 does not let in.
+   *
+   * `version` takes the place of the version of package.json. Only the
+   * manual install check of work item 5 gives it, to make a second version
+   * of the same code. A release always has the version of package.json
+   * (rule 1).
    */
-  static copy(repository: string, folder: string): StagedApp {
+  static copy(repository: string, folder: string, version?: string): StagedApp {
+    if (version !== undefined && !StagedApp.versionText.test(version)) {
+      throw new Error(`The other version must have three numbers, for example 0.2.0 (rule 1). It is ${JSON.stringify(version)}.`);
+    }
     const appFiles = StagedApp.appFiles(repository);
-    const manifest = StagedApp.manifest(repository, appFiles);
+    const fromPackage = StagedApp.manifest(repository, appFiles);
+    const manifest: AppManifest = { ...fromPackage, version: version ?? fromPackage.version };
     const files = [...appFiles, ...StagedApp.sharedFiles(repository, appFiles), ...StagedApp.filesIn(repository, StagedApp.iconFolder)];
     mkdirSync(dirname(folder), { recursive: true });
     mkdirSync(folder);

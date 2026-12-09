@@ -1,0 +1,3 @@
+drwxr-xr-x@ 2 employee  wheel  64 Dec  8 19:11 acl-folder
+ 0: group:everyone deny delete
+ 1: group:staff allow list
