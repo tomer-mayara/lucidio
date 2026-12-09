@@ -25,6 +25,36 @@ export interface RelayOptions {
   readonly bodyLimitBytes?: number;
   /** The time, in ms, between two pings on the link of the laptop part (plan, item 4). The default is 30 seconds. */
   readonly pingIntervalMs?: number;
+  /** The clock of the durations and of the limit of the reply. The default is `performance.now()` and the timers of Node. A test gives a clock that it controls. */
+  readonly clock?: RelayClock;
+}
+
+/** The monotonic clock of the relay, for each duration, and the timer of the limit of the reply. */
+export interface RelayClock {
+  /** The time on a monotonic clock, in ms. */
+  now(): number;
+  /** Calls `callback` once after `ms` ms. The call can come a little early on the clock of `now()`. Gives a function that cancels the call. */
+  after(ms: number, callback: () => void): () => void;
+}
+
+/**
+ * `performance.now()` and the timers of Node. A timer does not keep the
+ * process running. Node counts the time of a timer in whole ms of the loop
+ * time of libuv. On Linux, libuv reads the loop time from
+ * `CLOCK_MONOTONIC_COARSE`, which changes only at each tick of the kernel.
+ * Thus the loop time can be about 2 ms behind `performance.now()`, or more
+ * when a tick is late, and a timer can fire that much early on the clock of
+ * `now()`.
+ */
+class SystemClock implements RelayClock {
+  now(): number {
+    return performance.now();
+  }
+
+  after(ms: number, callback: () => void): () => void {
+    const timer = setTimeout(callback, ms).unref();
+    return () => clearTimeout(timer);
+  }
 }
 
 /** The limits of the relay. */
@@ -47,8 +77,8 @@ interface OpenRequest {
   readonly relayIn: Date;
   /** The same moment on the monotonic clock of the relay, in ms. */
   readonly clockIn: number;
-  /** The timer of the limit of the reply. */
-  readonly timer: ReturnType<typeof setTimeout>;
+  /** Stops the current timer of the limit of the reply. When the timer fires early, the relay starts a new timer, and replaces this function. */
+  stopTimer: () => void;
 }
 
 /**
@@ -88,7 +118,8 @@ interface OpenRequest {
  *   `WebSocketConnection` closes the link at once. It does not wait for a
  *   proxy between them to close its side.
  * - When the laptop part gives no reply in 120 seconds, the relay answers
- *   HTTP 504, and drops a later reply to the request.
+ *   HTTP 504, and drops a later reply to the request. The relay measures
+ *   the limit on its monotonic clock, and never answers before the limit.
  *
  * Rule 4: the relay writes one console line for each HTTP request and one
  * at each event of a link. See `RelayLog`.
@@ -155,6 +186,7 @@ export class TestRelay {
     readonly address: URL,
     private readonly limits: RelayLimits,
     private readonly log: RelayLog,
+    private readonly clock: RelayClock,
   ) {
     this.bodyLimit = new BodyLimit(limits.bodyLimitBytes);
     // The timer does not keep the process running.
@@ -173,7 +205,7 @@ export class TestRelay {
       throw new Error("The test relay did not get a TCP port.");
     }
     const address = new URL(`http://${host.includes(":") ? `[${host}]` : host}:${listening.port}/`);
-    const relay = new TestRelay(server, TestRelay.hash(linkKey.text()), address, TestRelay.limitsOf(options), new RelayLog(options.console));
+    const relay = new TestRelay(server, TestRelay.hash(linkKey.text()), address, TestRelay.limitsOf(options), new RelayLog(options.console), options.clock ?? new SystemClock());
     // No request can come before this: the event loop runs no I/O between the "listening" event and this line.
     server.on("request", (request: IncomingMessage, response: ServerResponse) => void relay.relay(request, response));
     server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => relay.upgrade(request, socket, head));
@@ -204,7 +236,7 @@ export class TestRelay {
   private async relay(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const id = ++this.count;
     const came = new Date();
-    const clock = performance.now();
+    const clock = this.clock.now();
     response.once("close", () => this.logRequest(id, request, came, clock, response.headersSent ? response.statusCode : undefined));
     const path = TestRelay.pathOf(request);
     if (path === LinkMessages.path) {
@@ -227,16 +259,15 @@ export class TestRelay {
       return;
     }
     const relayIn = new Date();
-    const clockIn = performance.now();
+    const clockIn = this.clock.now();
     const link = this.laptop;
     if (link === undefined) {
       // The link closed while the body came.
       void TestRelay.answerError(response, 503, TestRelay.notConnected);
       return;
     }
-    // The timer does not keep the process running.
-    const timer = setTimeout(() => this.timeOut(id), this.limits.replyLimitMs).unref();
-    this.open.set(id, { response, link, relayIn, clockIn, timer });
+    const stopTimer = this.clock.after(this.limits.replyLimitMs, () => this.timeOut(id));
+    this.open.set(id, { response, link, relayIn, clockIn, stopTimer });
     link.sendText(LinkMessages.text({ type: "request", id, httpMethod: request.method ?? "GET", path, headerNames: Object.keys(request.headers), body: body.text }));
   }
 
@@ -247,7 +278,7 @@ export class TestRelay {
    */
   private upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
     const came = new Date();
-    const clock = performance.now();
+    const clock = this.clock.now();
     if (this.stopping || TestRelay.pathOf(request) !== LinkMessages.path) {
       socket.on("error", () => socket.destroy());
       socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
@@ -334,16 +365,28 @@ export class TestRelay {
     if (request?.link !== link) return;
     this.take(id);
     TestRelay.answer(request.response, status, contentType === undefined ? {} : { "content-type": contentType }, body, () => {
-      const relayMs = LinkMessages.duration(performance.now() - request.clockIn);
+      const relayMs = LinkMessages.duration(this.clock.now() - request.clockIn);
       const relayOut = new Date().toISOString();
       link.sendText(LinkMessages.text({ type: "timing", id, relayIn: request.relayIn.toISOString(), relayOut, relayMs }));
     });
   }
 
-  /** Answers HTTP 504 when the laptop part gave no reply in the limit. A later reply to the request finds no open request. */
+  /**
+   * Answers HTTP 504 when the laptop part gave no reply in the limit. A later
+   * reply to the request finds no open request. The timer can fire early on
+   * the clock of the relay (see `SystemClock`). Then the relay starts a new
+   * timer for the rest of the limit, and does not answer yet.
+   */
   private timeOut(id: number): void {
-    const request = this.take(id);
-    if (request !== undefined) void TestRelay.answerError(request.response, 504, `The laptop did not answer in ${this.limits.replyLimitMs / 1000} seconds.`);
+    const request = this.open.get(id);
+    if (request === undefined) return;
+    const restMs = this.limits.replyLimitMs - (this.clock.now() - request.clockIn);
+    if (restMs > 0) {
+      request.stopTimer = this.clock.after(Math.ceil(restMs), () => this.timeOut(id));
+      return;
+    }
+    this.take(id);
+    void TestRelay.answerError(request.response, 504, `The laptop did not answer in ${this.limits.replyLimitMs / 1000} seconds.`);
   }
 
   /** Forgets a closed link, and answers HTTP 503 to each request that waits for a reply on it. */
@@ -363,7 +406,7 @@ export class TestRelay {
     const request = this.open.get(id);
     if (request === undefined) return undefined;
     this.open.delete(id);
-    clearTimeout(request.timer);
+    request.stopTimer();
     return request;
   }
 
@@ -375,7 +418,7 @@ export class TestRelay {
 
   /** Writes the console line of an HTTP request (plan, rule 4). `came` and `clock` are when the request came. */
   private logRequest(number: number, request: IncomingMessage, came: Date, clock: number, status: number | undefined): void {
-    this.log.request({ number, came, method: request.method ?? "GET", path: TestRelay.pathOf(request), status, ms: performance.now() - clock });
+    this.log.request({ number, came, method: request.method ?? "GET", path: TestRelay.pathOf(request), status, ms: this.clock.now() - clock });
   }
 
   /** Writes the console line of an event of a link (plan, rule 4). */

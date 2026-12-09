@@ -437,6 +437,42 @@ RFC 6455, section 5.5.1: after an endpoint has sent and received a close frame, 
   - A connection that failed (codes 1009 and 1002) does not read the close frame of the client. Its TCP connection closes when the client closes it, or after 1 second.
   - No dry run on Render after the change. Item 7, step 13 checks it, when item 7 starts in phase 2.
 
+### The early HTTP 504 on Linux (9 December 2026)
+
+In CI run 48218772302 (PR 44, Ubuntu, Node 26.13.1), the relay test "answers HTTP 504 with a JSON-RPC error when the laptop gives no reply in the limit, and drops a late reply" failed. The limit was 100 ms. The console line gave less than 99 ms for the answer 504. It was the first failure of this test in 60 CI runs. It did not occur on macOS.
+
+**The cause.** The relay started a timer of the limit, and answered HTTP 504 when the timer fired. Node counts the time of its timers in whole ms of the loop time of libuv. On Linux, libuv 1.52.1 (in Node 26.13.1) reads the loop time from `CLOCK_MONOTONIC_COARSE` when that clock has a resolution of 1 ms or better (`uv__hrtime(UV_CLOCK_FAST)` in `src/unix/linux.c`). That clock changes only at each tick of the kernel. Thus the loop time can be about 2 ms behind `performance.now()`: up to 1 ms because of the tick, and up to 1 ms because libuv drops the part of a ms. When a tick is late, it can be more. When the loop time is more behind at the start of the timer than when the timer fires, the timer fires early on the clock of `performance.now()`. The console of the relay measures with `performance.now()`. On macOS, libuv reads one precise clock for the two (`mach_continuous_time()`), thus a timer fires less than 1 ms early. The test comment said "up to 1 ms early". That is not correct on Linux.
+
+Measurements with Node 26.13.1, in a local Linux VM (Ubuntu kernel 6.8, `CONFIG_HZ=1000`, 2 CPUs) and on macOS:
+
+- The loop time was more than 1 ms behind `performance.now()` in 8.5 % of 49 000 samples on Linux (99th percentile 1.6 ms). On macOS, the 99th percentile was 0.99 ms.
+- Timers of 10 ms, with work in the process before and after `setTimeout()`, as in the relay test, where the same process runs the relay, the fake laptop part and the HTTP client: on Linux, 4 of 3000 timers fired more than 1 ms early, and one 4.7 ms early. On macOS, none of 1500 fired more than 0.7 ms early.
+- The test of HTTP 504 itself passed 300 times in 300 runs in the Linux VM, 4 runs at a time. Thus the failure is rare, as in CI (1 in 60 runs).
+
+Thus the failure shows a fault of the relay, not only of the test: the relay could answer HTTP 504 about 2 ms before the limit on its own clock. Rule 3 says "no reply in 120 seconds".
+
+**Decisions.**
+
+1. **The relay measures the limit on its own monotonic clock.** When the timer of the limit fires, the relay compares the time since it had the whole request with the limit. When that time is shorter, the relay starts a new timer for the rest of the limit, rounded up to a whole ms, and does not answer yet. Thus the relay never answers HTTP 504 before the limit. As before, it can answer some ms after the limit.
+2. **A test can give the clock.** A new option, `RelayOptions.clock` (`RelayClock`), gives `now()` and `after()`. The default is `performance.now()` and the timers of Node. The relay uses `now()` for each duration: the console lines, and `relayMs` in the timing message. It uses `after()` for the timer of the limit of the reply. The timer of the link key and the pings stay on the timers of Node: a timer that fires 2 ms early does no harm there. `SenderClock` and `LaptopClock` use the same pattern.
+3. **The test of HTTP 504 asserts the limit.** It asserts that the console gives at least 100 ms, and its comment tells why.
+
+**The four constraints.**
+
+| Constraint | Decision | Check |
+|---|---|---|
+| Behavior | No new scenario, and no change to rule 3: the relay now does what rule 3 says. The difference is some ms at a limit of 120 seconds, thus a scenario cannot show it. A new interface test gives the relay a fake clock whose timers fire 2 ms early. | The new test in `test/interface/test-relay.test.ts`, in Node and Bun. Before the change it fails: the client gets HTTP 504 at 98 ms, not the reply. After the change, a reply at 98 ms gets to the client, and HTTP 504 comes at 100 ms. The changed test of HTTP 504 asserts at least 100 ms. `bun run check`. |
+| Observability | No new console line. In the console line of an HTTP 504 (rule 4), the duration is now never shorter than the limit. | The relay tests read the console lines. |
+| Architecture | No change. `RelayClock` is in `relay/test-relay.ts`. The fake clock is in `test/fixtures/test-relay/`. | `bun run boundaries` |
+| Interface | `RelayOptions` gets the optional `clock`. `relay-main.ts` does not give it. `TestRelay` is a part of the project, not a boundary between components, thus it has no TypeSpec contract. The HTTP answers and the link messages do not change. | `bun run typecheck`. The interface tests of `TestRelay`. |
+
+**Result (9 December 2026).** `TestRelay` has the clock and the new timer of decision 1. The fake clock is `EarlyTimerClock` in `test/fixtures/test-relay/early-timer-clock.ts`: it extends `FakeClock`, which gets `now()`.
+
+- **Before the change, the new test failed** in Node and in Bun: the client got HTTP 504 at 98 ms, and the relay dropped the reply. First, a refactor gave the relay the clock with no change of behavior, and the 32 relay tests passed. Thus the test failed because of the missing behavior, not because the relay ignored the clock.
+- **After the change**, the 33 relay tests pass in Node and in Bun. The test of HTTP 504 asserts at least 100 ms. That is now always true: the relay answers only when its clock gives the limit, and the console measures on the same clock from an earlier moment.
+- In the Linux VM, with Node 26.13.1, the 33 relay tests passed in 5 runs of 5.
+- `bun run check` passes with Node 26.13.1 and Bun 1.4.4: 780 tests in Node, 780 in Bun, 98 in Electron, and 46 scenarios with 495 steps.
+
 ### Item 7: the live run
 
 **Status: waits for phase 2.** On 7 December 2026, the owner moved the MCP work to phase 2 of the [product brief](../../../brief/product-brief.md#phases), before step 1 of this run. The service on Render stays suspended. The steps below stay for phase 2.

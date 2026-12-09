@@ -25,6 +25,11 @@ export class FakeClock implements SenderClock {
     return this.sorted().map((timer) => timer.at - this.time);
   }
 
+  /** The time of the fake clock, in ms from its start. */
+  now(): number {
+    return this.time;
+  }
+
   /** Lets the promises of the code settle: each callback of a settled promise runs before this resolves. */
   static settle(): Promise<void> {
     return new Promise((resolve) => setImmediate(resolve));
