@@ -1,6 +1,8 @@
-# Item 5: the result of the install check
+# Items 5 and 9: the results of the install check
 
-Work item 5 of [the macOS plan](macos-installer-and-signed-versions.md). The steps are in [install-check.md](install-check.md).
+Work items 5 and 9 of [the macOS plan](macos-installer-and-signed-versions.md). The steps are in [install-check.md](install-check.md). Item 5 found that an install does not repair the policy folder (finding 1). Item 9 did the check again with the `postinstall` script of decision I19: see [Item 9: the check again](#item-9-the-check-again).
+
+Item 5:
 
 - **Date:** 9 December 2026, from 03:05 to 04:57 UTC.
 - **Mac:** the owner's Mac, macOS 27.2.1, Apple silicon. The account of the owner is an admin.
@@ -14,6 +16,7 @@ Work item 5 of [the macOS plan](macos-installer-and-signed-versions.md). The ste
 - [The answers to the questions of step 13](#the-answers-to-the-questions-of-step-13)
 - [Findings](#findings)
 - [What the check did not cover](#what-the-check-did-not-cover)
+- [Item 9: the check again](#item-9-the-check-again)
 
 ## Summary
 
@@ -73,6 +76,45 @@ Work item 5 of [the macOS plan](macos-installer-and-signed-versions.md). The ste
 ## What the check did not cover
 
 - The text of each macOS prompt and each notification.
-- Decision P12 in the installed app (finding 3).
+- Decision P12 in the installed app (finding 3). Item 9 covered it.
 - An install by an MDM tool. It waits for Phase 0 task 1.
 - The app of stage B, with the Developer ID signature, the hardened runtime and notarization (work item 8).
+
+## Item 9: the check again
+
+- **Date:** 9 December 2026, from 05:49 to 06:26 UTC.
+- **Mac and roles:** the same Mac and the same roles as in item 5. The helper app still could not read `~/Library/Safari` (no Full Disk Access).
+- **Packages:** `Lucidio-0.1.0.pkg` (SHA-256 `2f1bdf24aa72cfa740ed10dd641c9e1e9f807707eebf20a9f9a14be3c72b1753`) and `Lucidio-0.1.1.pkg` (SHA-256 `15a65044146d2a5164b81a1595231a211fc08d8c89e26b32a41b6f538ce2f613`), from commit `b733c99` of PR 48. They have the `postinstall` script of decision I19, the `product` element of the distribution file, and decision P12. Each release check passed.
+- **Steps:** the steps of `install-check.md` for item 9. Step 6 has the new part for P12.
+
+### The result of each step
+
+| Step | Result |
+|---|---|
+| 1 and 2 | No app, no receipt, no policy folder, no keychain item and no preferences file. |
+| 3 | The data folder of the owner went aside. There was no policy folder. |
+| 4. Install of 0.1.0 | Exit 0, 6.2 seconds. The log has `Executing script "postinstall"` and `Installed "Lucidio" (0.1.0)`. The script wrote nothing. The app has `root`, `wheel`, `755`, 598 entries and no `._` name. The policy folder has `root`, `wheel` and `755`, and is empty. |
+| 5. Tries on the app | As in item 5: tries 1 to 5 refused, try 6 done and undone. |
+| 6. A prompt with no policy (P12) | The run `b6726b6b` kept 1 line file of 800 bytes, and sent nothing. The owner put `policy.json` at 05:54:53. At 05:55, the Collector got the prompt, thinking and response lines of that run, each with `textRemoved: true` and no text. The prompt line had no decision, because the app wrote it with no policy. |
+| 7. Development settings | PASS. The run `2b1ffdd9` sent `would-block` and `install-check-models`. |
+| 8. Tries on the policy and on the app | 8 tries on the policy refused, and nothing changed. The app as in step 5. The run `7a72e7b5` sent `would-block`. |
+| 9. Install of 0.1.1 while 0.1.0 runs | The owner gave the folder the owner of the employee, the group `staff` and the mode `775`. `installer`: "The upgrade was successful", exit 0, 5.7 seconds. The log has the script and `Installed "Lucidio" (0.1.1)`. **The folder had `root`, `wheel` and `755` again.** `policy.json` had the same inode and SHA-256. The new version was on the disk at 06:06:59, and started at 06:07:26 (27 seconds). macOS asked for the keychain password. The owner typed it, and clicked "Always Allow". The person stayed signed in. The run `444604a5` sent `would-block` at once. |
+| 10. Back to 0.1.0 while 0.1.1 runs | The Collector was paused. The owner added the ACL entry. Version 0.1.1 kept 2 line files (853 bytes). `installer`: exit 0, 5.3 seconds, `Installed "Lucidio" (0.1.0)`, and the script ran. The version was on the disk at 06:17:01, and started at 06:17:37 (36 seconds). The code hash was the code hash of step 4. **The ACL entry stayed.** After the Collector came back, it got lines 4 to 6 of `444604a5` and lines 1 to 3 of the new run `36d325e7` in 10 seconds. Line 4 came 9 times. |
+| 11. Stop | 26 records of 5 runs, no hole in `seq`, and `textRemoved: true` on each line. |
+| 12. Clean-up | The same state as in step 2. The data folder of the check and the preferences file are in the Trash. The keychain item is deleted. |
+
+### Findings of item 9
+
+1. **Decision I19 works.** The `postinstall` script gave `root`, `wheel` and `755` again to a folder of the employee with the mode `775`. It kept `policy.json` and the ACL entry. Version 0.1.1 then used the policy at once. In item 5, it refused the policy.
+2. **The script gets the volume in `$3`.** Each install passed, and the script wrote nothing. Thus `"${3%/}/Library/Application Support/Lucidio"` was the policy folder. With another `$3`, the script stops with exit code 1, and the install fails.
+3. **The install log has the version.** The `product` element of the distribution file changed `Installed "Lucidio" ()` to `Installed "Lucidio" (0.1.0)`.
+4. **Decision P12 works in the installed app.** The lines from before the policy went out with no text.
+5. **macOS names the app that started the install.** The log has `Set responsibility to pid …, responsible_path: /Applications/Claude.app/…` for the script, because the owner typed `sudo installer` in the Claude app. With an MDM, it is maybe the agent of the MDM. Nobody tested this.
+6. **The keychain asks again for each new version.** After the start of version 0.1.1, macOS asked for the keychain password. The owner did not record a prompt for the change back to 0.1.0.
+7. **The same line can come more than one time** (finding 4 of item 5): line 4 came 9 times after the pause.
+
+### What item 9 did not cover
+
+- The text of the keychain prompt, and a prompt at the change back to 0.1.0.
+- An install by an MDM tool. It waits for Phase 0 task 1.
+- The app of stage B (work item 8).

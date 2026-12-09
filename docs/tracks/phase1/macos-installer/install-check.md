@@ -1,6 +1,6 @@
-# Item 5: the install check on the owner's Mac
+# Items 5 and 9: the install check on the owner's Mac
 
-Steps · 8 December 2026 · Work item 5 of [The Lucidio app for macOS](macos-installer-and-signed-versions.md)
+Steps · 9 December 2026 · Work items 5 and 9 of [The Lucidio app for macOS](macos-installer-and-signed-versions.md). The result of item 5 is in [install-check-results.md](install-check-results.md). For item 9, step 6 has a new part for decision P12 of the policy plan, and steps 4 and 9 check the `postinstall` script of decision I19.
 
 The owner and the manager do these steps on the owner's Mac. They install the two test packages of stage A, and check what the installer did. A program that runs as the employee tries to change the app and the policy file. At the end, the Mac is as it was before the check. The manager writes the results in the plan.
 
@@ -16,7 +16,7 @@ The check takes about 90 minutes. Most of that time is waits. The app reads its 
 - [3. Move the data folders aside](#3-move-the-data-folders-aside)
 - [4. Install version 1](#4-install-version-1)
 - [5. Try to change the app as the employee](#5-try-to-change-the-app-as-the-employee)
-- [6. Put the policy file, and start the Collector](#6-put-the-policy-file-and-start-the-collector)
+- [6. Send a prompt with no policy, then put the policy file](#6-send-a-prompt-with-no-policy-then-put-the-policy-file)
 - [7. Open version 1 with the development settings, and sign in](#7-open-version-1-with-the-development-settings-and-sign-in)
 - [8. Try to change the policy and the app as the employee](#8-try-to-change-the-policy-and-the-app-as-the-employee)
 - [9. Install version 2 while version 1 runs](#9-install-version-2-while-version-1-runs)
@@ -38,9 +38,11 @@ The check takes about 90 minutes. Most of that time is waits. The app reads its 
 | Scenario "The installed app does not use the development settings" | 7 |
 | Scenario "A program that runs as the employee cannot change the policy" | 8 |
 | Scenario "A new version keeps the policy file" | 9 |
-| Rule 9: the installer sets the owner and the mode of a policy folder that is already there | 9 |
+| Scenario "An install repairs the owner and the mode of the policy folder": the `postinstall` script of rule 9 and decision I19 | 4 and 9 |
+| The install log shows the version (`product` element, M15) | 4, 9 and 10 |
+| Decision P12 of the policy plan: the lines from before the policy go out with no text | 6 |
 | Scenario "The app starts the new version after IT installs it", and what `must-close` does with `sudo installer` | 9 |
-| The risk: macOS can ask for the keychain password when a new ad hoc version reads the key of the cookies | 7 to 10 |
+| The risk: macOS can ask for the keychain password when a new ad hoc version reads the key of the cookies | 6 to 10 |
 | Scenario "Going back to the previous version keeps the sign-in, the policy and the lines" | 10 |
 | Rule 10: the installer does not remove an ACL from the policy folder | 10 |
 
@@ -53,7 +55,7 @@ The check takes about 90 minutes. Most of that time is waits. The app reads its 
   - **Terminal 1, the helper.** It runs the helper and the other commands with no `sudo`, as the employee. The manager can run these commands for the owner. Never type `sudo` in terminal 1.
   - **Terminal 2, the owner.** The owner's own terminal, only for the `sudo` commands. The owner types the password there. `sudo` keeps the password only in that terminal. Thus the helper in terminal 1 never gets `sudo`.
   - **Terminal 3, the Collector.** It shows the records that the app sends.
-- In each terminal, go to the folder of the repository, on the branch of PR 44 (`claude/macos-installer-stage-a`). On the owner's Mac, that is the worktree `.claude/worktrees/laughing-shamir-a9b2a8`.
+- In each terminal, go to the folder of the repository, on the branch of PR 48 (`claude/macos-installer-item5-results`). On the owner's Mac, that is the worktree `.claude/worktrees/laughing-shamir-a9b2a8`.
 - In terminals 1 and 2, set `PACKAGES` to the folder of the two packages. The manager gives the folder:
 
   ```bash
@@ -102,7 +104,7 @@ The owner types each `sudo` command in terminal 2. No other step uses `sudo`. Th
 | 3 | `sudo mv` of the policy folder | Only when the Mac has a policy folder before the check. It renames the folder. `sudo` is necessary because the group `admin` cannot write to `/Library/Application Support`. |
 | 4 | `sudo installer` of version 1 | It installs the package as `root`, as an MDM tool does. |
 | 6 | `sudo install` of `policy.json` | It copies the policy file of the check, with the owner `root`, the group `wheel` and the mode `644`. This is the command of the pilot mode in `macos-install.md`. |
-| 9 | `sudo chown` and `sudo chmod` of the policy folder | They give the policy folder another owner, group and mode. The install of version 2 must set them back (rule 9). |
+| 9 | `sudo chown` and `sudo chmod` of the policy folder | They give the policy folder another owner, group and mode. The `postinstall` script of version 2 must set them back (rule 9, decision I19). |
 | 9 | `sudo installer` of version 2 | It installs version 2 while version 1 runs. |
 | 10 | `sudo chmod +a` of the policy folder | It adds an ACL entry that changes nothing for the app. Rule 10 says that the next install keeps it. |
 | 10 | `sudo installer` of version 1 | It installs version 1 again, to go back. |
@@ -195,6 +197,7 @@ Scenario "The installer puts the app and the policy folder in place".
 **Expected:**
 
 - `installer` gives exit 0.
+- The install log has `Installed "Lucidio" (0.1.0)`, with the version (M15). Write down the exact line, and each line of the `postinstall` script. The script writes nothing when it works.
 - `/Applications/Lucidio.app` has the owner `root`, the group `wheel` and the mode `755`. The line of the counts has "Owner not root: 0. Group not wheel: 0. Write for the group or the others: 0."
 - `/Applications` still has the owner `root`, the group `admin`, the mode `775` and no ACL.
 - "Names that start with ._: 0" and "ACL entries in the app (ls -leR): 0". The payload has 599 entries `._<name>` (M12). The line "Extended attributes" shows what the installer made of them.
@@ -239,7 +242,9 @@ The helper tries six changes, one at a time. It undoes each change that macOS do
 
 **Record:** the output, the error code of try 6, and each prompt and notification. If the output has "THE UNDO FAILED" or "THE APP IS NOT AS BEFORE", stop. Do not open Lucidio. Tell the manager.
 
-## 6. Put the policy file, and start the Collector
+## 6. Send a prompt with no policy, then put the policy file
+
+Decision P12 of the [policy plan](../policy-and-otel/policy-file-and-otel-records.md): when the policy turns off the text, the app sends no text of the lines that it kept before the policy. In item 5, only the failure of rule 9 made such lines. Now the install repairs the policy folder, so this step makes them. No Lucidio app may run before sub-step 2.
 
 1. **Who:** the manager or the owner, in terminal 3. Start the Collector of the live check. Keep it open until step 11:
 
@@ -249,13 +254,17 @@ The helper tries six changes, one at a time. It undoes each change that macOS do
 
    The Collector listens at `http://127.0.0.1:4318/v1/logs`. It accepts only the header `Authorization: Bearer test-key-live-check`. This is a placeholder key for a Collector on the laptop, not a secret.
 
-2. **Who:** the owner, in terminal 2. This is the command of the pilot mode in `macos-install.md`. It copies the policy file of the check with the owner `root`, the group `wheel` and the mode `644`:
+2. **Who:** the owner. Open the app. This is the first start of the app, so the app makes the key of the cookies in the keychain:
 
    ```bash
-   sudo install -o root -g wheel -m 644 test/fixtures/policy/usable/install-check.json "/Library/Application Support/Lucidio/policy.json"
+   open /Applications/Lucidio.app
    ```
 
-   The policy `install-check` sends the records to the Collector. It removes the text from the records (`records.text` is `false`). Its rule permits only the model `model-to-replace`, which is not a real model. Thus each prompt gets the decision `would-block`.
+   1. Write down if macOS asks for the keychain password, or asks to let Lucidio use "Lucidio Safe Storage".
+   2. Sign in to ChatGPT.
+   3. Send the prompt "Hello". Wait for the answer. Keep the app open.
+
+   There is no policy file. Thus the app sends nothing, and keeps the lines on the laptop.
 
 3. **Who:** the helper, in terminal 1:
 
@@ -263,13 +272,33 @@ The helper tries six changes, one at a time. It undoes each change that macOS do
    node dist/test/manual/macos-install-check.js state
    ```
 
-**Expected:** `policy.json` has the owner `root`, the group `wheel` and the mode `644`.
+   **Expected:** the event log has a run of version `0.1.0` with one or more line files. Terminal 3 shows no record.
 
-**Record:** the line of `policy.json`, with its inode, its time and its SHA-256. Steps 9 and 10 compare with it.
+4. **Who:** the owner, in terminal 2. This is the command of the pilot mode in `macos-install.md`. It copies the policy file of the check with the owner `root`, the group `wheel` and the mode `644`:
+
+   ```bash
+   sudo install -o root -g wheel -m 644 test/fixtures/policy/usable/install-check.json "/Library/Application Support/Lucidio/policy.json"
+   ```
+
+   The policy `install-check` sends the records to the Collector. It removes the text from the records (`records.text` is `false`). Its rule permits only the model `model-to-replace`, which is not a real model. Thus each prompt gets the decision `would-block`.
+
+5. **Who:** the owner. Wait up to 2 minutes. The app reads the policy file each 60 seconds. **Expected in terminal 3:** the records of the run of sub-step 3. They have no text, and the prompt line has `textRemoved: true` (P12). The prompt line has no decision, because the app wrote it before the policy.
+
+6. **Who:** the helper, in terminal 1:
+
+   ```bash
+   node dist/test/manual/macos-install-check.js state
+   ```
+
+   **Expected:** `policy.json` has the owner `root`, the group `wheel` and the mode `644`. The run of sub-step 3 has no line file now.
+
+7. **Who:** the owner. Quit the app with Command-Q.
+
+**Record:** the line of `policy.json`, with its inode, its time and its SHA-256. Steps 9 and 10 compare with it. Also the records in terminal 3, and each prompt of the keychain.
 
 ## 7. Open version 1 with the development settings, and sign in
 
-Scenario "The installed app does not use the development settings". This is also the first start of the app. The app makes the key of the cookies in the keychain.
+Scenario "The installed app does not use the development settings". The app made the key of the cookies in step 6.
 
 1. **Who:** the helper, in terminal 1. The helper makes a new folder. It opens the app with a development value in each of the ten LUCIDIO variables. Then it waits until the app stops:
 
@@ -281,7 +310,7 @@ Scenario "The installed app does not use the development settings". This is also
 
    1. Look at the window. Expected: it comes to the front, and shows ChatGPT at `https://chatgpt.com`. It does not show an error page of `http://127.0.0.1:9/`.
    2. Write down if macOS asks for the keychain password, or asks to let Lucidio use "Lucidio Safe Storage".
-   3. Sign in to ChatGPT.
+   3. Check that you are still signed in to ChatGPT. If not, sign in.
    4. Send the prompt "Hello". Wait for the answer.
    5. Quit the app with Command-Q.
 
@@ -336,7 +365,7 @@ Scenarios "A new version keeps the policy file" and "The app starts the new vers
    sudo chmod 775 "/Library/Application Support/Lucidio"
    ```
 
-   Now the app can refuse the policy file. Then it keeps the last policy that it read ([policy-file.md](../../../spec/policy-file.md)).
+   Now the app can refuse the policy file. Then it keeps the last policy that it read ([policy-file.md](../../../spec/policy-file.md)). In item 5, the install did not set them back (M17). Now the `postinstall` script must do it (decision I19).
 
 2. **Who:** the helper, in terminal 1:
 
@@ -383,8 +412,8 @@ Scenarios "A new version keeps the policy file" and "The app starts the new vers
 
    **Expected:**
 
-   - `installer` gave exit 0.
-   - The policy folder has the owner `root`, the group `wheel`, the mode `755` and no ACL again (rule 9).
+   - `installer` gave exit 0. The install log has `Installed "Lucidio" (0.1.1)`, and no error of the `postinstall` script.
+   - The policy folder has the owner `root`, the group `wheel`, the mode `755` and no ACL again (rule 9, decision I19).
    - `policy.json` has the same owner, group, mode, inode, size, time and SHA-256 as in step 6.
    - The app has the version `0.1.1`, and `codesign --verify` gives exit 0. Its code hash is not the code hash of step 4. "Names that start with ._: 0".
    - `/Applications` has the owner `root`, the group `admin`, the mode `775` and no ACL.
@@ -392,7 +421,7 @@ Scenarios "A new version keeps the policy file" and "The app starts the new vers
    - The event log of the check has a run of version `0.1.1`. Thus version 2 started with the same data folder. A run of version `0.1.0` shows only while it has line files.
    - A Lucidio process runs. Thus version 2 did not stop because another app held the data folder.
 
-7. **Who:** the owner. Send the prompt "Hello" in the app. **Expected in terminal 3:** the records of a new run.
+7. **Who:** the owner. Send the prompt "Hello" in the app. **Expected in terminal 3:** the records of a new run, with `decision: would-block` and `rule: install-check-models`. Thus version 2 used the policy at once.
 
 **Record:** the output of `installer` and its exit code, the lines of the watch, each prompt of the keychain, if the person was still signed in, and the outputs of the helper.
 
@@ -458,7 +487,7 @@ Scenario "Going back to the previous version keeps the sign-in, the policy and t
 
    **Expected:**
 
-   - `installer` gave exit 0. The app has the version `0.1.0`, and `codesign --verify` gives exit 0.
+   - `installer` gave exit 0. The install log has `Installed "Lucidio" (0.1.0)`. The app has the version `0.1.0`, and `codesign --verify` gives exit 0.
    - `/Applications` has the owner `root`, the group `admin`, the mode `775` and no ACL.
    - `policy.json` has the same owner, group, mode, inode, size, time and SHA-256 as in step 6.
    - The policy folder has the owner `root`, the group `wheel` and the mode `755`. Write down if it still has the ACL entry. Rule 10 says that the installer does not remove it.
@@ -491,7 +520,7 @@ Scenario "Going back to the previous version keeps the sign-in, the policy and t
 
 **Expected in the summary:**
 
-- The runs of version `0.1.0` of steps 7 and 8, the run of version `0.1.1` of steps 9 and 10, and the run of version `0.1.0` of step 10.
+- The runs of version `0.1.0` of steps 6, 7 and 8, the run of version `0.1.1` of steps 9 and 10, and the run of version `0.1.0` of step 10.
 - No run has a hole in `seq` that a gap line does not explain. Thus version 1 lost no line when version 2 started in step 9.
 
 **Record:** the summary.
@@ -544,16 +573,19 @@ Scenario "Going back to the previous version keeps the sign-in, the policy and t
 Copy these into the conversation. The helper and the Collector show no text of the conversations and no email:
 
 - the outputs of the helper, of `installer` and of `shasum`,
-- the lines of terminal 3 of steps 7 to 10, and the summary of step 11,
+- the lines of terminal 3 of steps 6 to 10, and the summary of step 11,
 - each prompt and each notification of macOS, with its time and the button that you clicked,
 - each result that was not as expected,
 - the answers to these questions:
   1. What did the installer do with the `._` entries of the payload (step 4)?
   2. Did macOS refuse try 6 of steps 5 and 8? With which error code and which notification?
-  3. Did macOS ask for the keychain password in steps 7, 8, 9 or 10?
+  3. Did macOS ask for the keychain password in steps 6 to 10?
   4. What did `sudo installer` do while the app ran (step 9)?
   5. How many seconds after the install did the new version start in steps 9 and 10?
   6. Did the ACL entry stay after the install of step 10?
+  7. Which version did the install log show in steps 4, 9 and 10?
+  8. Did the policy folder get the owner `root` and the mode `755` again in step 9?
+  9. Did the lines from before the policy arrive with no text in step 6?
 
 ## If a step fails
 
