@@ -8,6 +8,7 @@ import { LinkMessages } from "../../src/test-relay/link/link-messages.ts";
 import { TestRelay, type RelayOptions } from "../../src/test-relay/relay/test-relay.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { RawWebSocketClient, type RawClientOptions } from "../fixtures/raw-web-socket-client.ts";
+import { EarlyTimerClock } from "../fixtures/test-relay/early-timer-clock.ts";
 import { FakeLaptop } from "../fixtures/test-relay/fake-laptop.ts";
 import { RecordingConsole } from "../fixtures/test-relay/recording-console.ts";
 import { WebSocketClient } from "../fixtures/web-socket-client.ts";
@@ -24,7 +25,7 @@ const notConnected = { jsonrpc: "2.0", id: null, error: { code: -32000, message:
 const linkMessageBytes = 4 * 1024 * 1024;
 
 /** The limits of a relay in a test, and the console that keeps its lines. Each limit that the test does not give has its default. */
-type TestRelayOptions = Partial<Pick<RelayOptions, "keyLimitMs" | "replyLimitMs" | "bodyLimitBytes" | "pingIntervalMs" | "console">>;
+type TestRelayOptions = Partial<Pick<RelayOptions, "keyLimitMs" | "replyLimitMs" | "bodyLimitBytes" | "pingIntervalMs" | "console" | "clock">>;
 
 /** Starts a relay on 127.0.0.1, on a free port. It stops when the test ends. */
 async function startRelay(t: TestContext, options: TestRelayOptions = {}): Promise<TestRelay> {
@@ -529,8 +530,42 @@ test("answers HTTP 504 with a JSON-RPC error when the laptop gives no reply in t
     lines.map(({ status }) => status),
     ["504", "200"],
   );
-  // Node counts the time of a timer in whole ms. Thus the timer of the limit can fire up to 1 ms early on the clock of `performance.now()`.
-  assert.ok((lines[0]?.ms ?? 0) >= 99, "The console gives a shorter duration than the limit");
+  // A timer of Node can fire early on the clock of the relay, on Linux by about 2 ms or more (see `SystemClock` in `test-relay.ts`). The relay then waits for the rest of the limit. The console measures from when the request came, before the timer started.
+  assert.ok((lines[0]?.ms ?? 0) >= 100, "The console gives a shorter duration than the limit");
+});
+
+test("waits for the whole limit of the reply when its timer fires early: a reply before the limit gets to the client, and HTTP 504 comes at the limit", async (t) => {
+  const relayConsole = new RecordingConsole();
+  // Each timer fires 2 ms early, as a timer of Node on Linux can (see `SystemClock` in `test-relay.ts`).
+  const clock = new EarlyTimerClock(2);
+  const { relay, laptop, responding, id } = await startWaitingPost(t, { replyLimitMs: 100, console: relayConsole, clock });
+
+  // The timer of the limit fires at 98 ms. The limit has not passed, thus the relay starts a timer for the rest, and the reply at 98 ms gets to the client.
+  await clock.advance(98);
+  assert.deepEqual(clock.waits, [1], "The relay did not start a timer for the rest of the limit");
+  laptop.send({ type: "reply", id, status: 200, contentType: "application/json", body: '"in time"' });
+  const inTime = await responding;
+  assert.deepEqual([inTime.status, await inTime.text()], [200, '"in time"']);
+  assert.deepEqual(clock.waits, [], "The relay did not stop the timer of a request that has its answer");
+  await requestLines(relayConsole, 1);
+
+  // This request comes at 98 ms. The timer of its limit fires at 196 ms, and the next timer also fires early, at 197 ms. Each time the relay waits for the rest of the limit.
+  const late = post(relay);
+  await laptop.request(1);
+  await clock.advance(99);
+  assert.deepEqual(clock.waits, [1], "The relay did not wait for the rest of the limit after the second early timer");
+  // The limit passes at 198 ms.
+  await clock.advance(1);
+  assert.equal((await late).status, 504);
+  assert.deepEqual(clock.waits, []);
+  const lines = await requestLines(relayConsole, 2);
+  assert.deepEqual(
+    lines.map(({ status, ms }) => [status, ms]),
+    [
+      ["200", 98],
+      ["504", 100],
+    ],
+  );
 });
 
 test("answers HTTP 413 with a JSON-RPC error to a body over the limit, and does not send it to the laptop", async (t) => {
