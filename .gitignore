@@ -169,3 +169,6 @@ calls-*.jsonl
 
 # The app that `bun run package:mac` makes (macOS plan, work item 2). It is about 250 MB.
 macos-package/
+
+# The download page that `bun run download-page` makes (macOS plan, work item 6). Before stage B, it does not go to the releases repository.
+download-page/

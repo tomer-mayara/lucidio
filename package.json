@@ -14,6 +14,7 @@
     "start": "bun src/index.ts",
     "app": "bun run build && electron .",
     "package:mac": "bun run build && node dist/src/macos-release/package-main.js",
+    "download-page": "bun run build && node dist/src/macos-release/download-page-main.js",
     "postinstall": "install-electron",
     "generate": "tsp compile --config tspconfig.yaml --warn-as-error",
     "build": "swc src test -d dist --extensions .ts --delete-dir-on-start",

@@ -9,8 +9,8 @@
  * uses `find()` to search each file of `app.asar` for these addresses.
  */
 export class DownloadPageAddress {
-  /** The name of the releases repository (answer 5). */
-  private static readonly repository = "lucidio-releases";
+  /** The name of the releases repository (answer 5). The page check of the download page accepts only links to the packages of this repository (rule 21). */
+  static readonly repository = "lucidio-releases";
 
   /**
    * The patterns of the addresses. Capital letters do not change a match.
