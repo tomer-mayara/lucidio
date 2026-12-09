@@ -397,8 +397,9 @@ Then("the test receiver gets the two lines with no text, and each line says that
       ["response", false, true, false],
     ],
   );
-  const withSalary = runningReceiver(this).records.filter((record) => JSON.stringify(record).includes("5000"));
-  assert.equal(withSalary.length, 0, "A record has the text of the prompt or of the answer");
+  // Look for a word of the text, not for "5000": a time in nanoseconds or an ID of a record can have "5000" by chance.
+  const withSalary = runningReceiver(this).records.filter((record) => /salary/i.test(JSON.stringify(record)));
+  assert.equal(withSalary.length, 0, `A record has the text of the prompt or of the answer: ${JSON.stringify(withSalary)}`);
 });
 
 // The test receiver does not answer until a step has read the send buffer. Thus each line stays in the send buffer until that step.
