@@ -3,10 +3,12 @@
     "src/lucidio-app/shell/main.ts",
     "src/test-relay/relay-main.ts",
     "src/test-relay/laptop-main.ts",
+    "src/macos-release/*-main.ts",
     "test/manual/*.ts",
     "test/acceptance/**/*.steps.ts",
     "test/**/*.test.ts",
-    "test/**/*.electron-test.ts"
+    "test/**/*.electron-test.ts",
+    "test/**/*.macos-test.ts"
   ],
   "project": [
     "src/**/*.ts",

@@ -164,7 +164,7 @@ docker pause lucidio-collector-live
 For the next 5 minutes, send three prompts, with some time between them. Expected: terminal 1 shows no new record. The lines stay in the send buffer:
 
 ```bash
-ls -l "$HOME/Library/Application Support/Lucidio/event-log"
+ls -l "$HOME/Library/Application Support/Lucidio Development/event-log"
 ```
 
 After 5 minutes, resume the Collector:
@@ -224,5 +224,7 @@ Decide what to keep:
 - The send buffer can still have lines that the Collector did not get, with the text of your test prompts. To delete them, close the app first, then:
 
   ```bash
-  rm -r "$HOME/Library/Application Support/Lucidio/event-log"
+  rm -r "$HOME/Library/Application Support/Lucidio Development/event-log"
   ```
+
+  An app that is not packaged uses the data folder `Lucidio Development` since work item 3 of the [macOS plan](../macos-installer/macos-installer-and-signed-versions.md) (rule 7). An app that ran before that change kept its lines in `$HOME/Library/Application Support/Lucidio/event-log`.

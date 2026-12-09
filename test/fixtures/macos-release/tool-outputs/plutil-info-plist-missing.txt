@@ -1,0 +1,1 @@
+/tmp/lucidio-release/Lucidio.app/Contents/Info.plist: (The file “Info.plist” couldn’t be opened because there is no such file.)

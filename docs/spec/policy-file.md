@@ -13,6 +13,7 @@ This document tells the security admin how to write the policy file of the Lucid
 - [Fields](#fields)
   - [Text in the records](#text-in-the-records)
   - [Model rules](#model-rules)
+- [New fields and earlier versions of the app](#new-fields-and-earlier-versions-of-the-app)
 - [Examples](#examples)
 - [The key](#the-key)
 - [What the lines show](#what-the-lines-show)
@@ -21,7 +22,7 @@ This document tells the security admin how to write the policy file of the Lucid
 ## The file
 
 - Write one policy file for each group of employees.
-- MDM puts the file of the group on each laptop of the group. In pilot mode, the person puts the file on the laptop with admin rights. Each laptop has one policy file.
+- MDM puts the file of the group on each laptop of the group. In pilot mode, the person puts the file on the laptop with admin rights, as [Pilot mode](macos-install.md#pilot-mode) tells. Each laptop has one policy file.
 - The format is JSON, in UTF-8. The file is one JSON object.
 - The size of the file must be 1 MiB or less. The app cannot use a larger file.
 - The app never writes to the file.
@@ -38,7 +39,7 @@ The app checks the owner and the mode of the file, and of each folder in its pat
 
 The app refuses a symbolic link in the path. The app opens the file one time, and checks the owner and the mode of the open file. Thus the file cannot change between the check and the read.
 
-Give the folder `/Library/Application Support/Lucidio` the owner `root` and the mode `755`. Give the file the owner `root` and the mode `644`. On macOS, the folders `/`, `/Library` and `/Library/Application Support` have the owner `root`, and no group or other account can write to them. Thus a program that runs as the employee cannot change the file, for example an AI agent on the laptop. This is also true when the employee's account is an administrator of the Mac, because such a program cannot use `sudo` without the password.
+The package of the app makes the folder `/Library/Application Support/Lucidio`, with the owner `root`, the group `wheel` and the mode `755`. The package never puts, changes or deletes the policy file. See [What the package installs](macos-install.md#what-the-package-installs). Put the file in the folder, with the owner `root` and the mode `644`. On macOS, the folders `/`, `/Library` and `/Library/Application Support` have the owner `root`, and no group or other account can write to them. Thus a program that runs as the employee cannot change the file, for example an AI agent on the laptop. This is also true when the employee's account is an administrator of the Mac, because such a program cannot use `sudo` without the password.
 
 ## Fields
 
@@ -85,6 +86,15 @@ For each prompt, the app compares the model of the prompt with the model rule of
 - If the policy has no model rule for the AI product, or the prompt has no model, the decision is `permit`, with no rule.
 
 The comparison is exact, with the same case. The app does not block. It permits each request, and records what the policy would decide.
+
+## New fields and earlier versions of the app
+
+A later version of the app can know more fields. The release notes of each version name its new fields. The [list of versions](macos-install.md#the-list-of-versions) also names them, in `newPolicyFields`. An earlier version refuses a file with a field that it does not know.
+
+- Use a new field only when each laptop of the group has a version that knows it.
+- Before you go back to an earlier version of the app, remove from the file each field that the earlier version does not know. Then send the earlier version. See [Go back to an earlier version](macos-install.md#go-back-to-an-earlier-version).
+
+When the app refuses the file at the start, it has no policy. Then it sends no line, and keeps the lines on the laptop until it gets a file that it can use. These lines keep their text on the laptop. When the file that the app can use turns off the text, the app removes the text from these lines before it sends them.
 
 ## Examples
 

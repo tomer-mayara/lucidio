@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { KeyedPlaceholderNames } from "../../shared/keyed-placeholder-names.ts";
 import { WebAddress } from "./web-address.ts";
 
@@ -9,8 +9,9 @@ type Environment = Readonly<Record<string, string | undefined>>;
  * packaged reads these development settings from the environment:
  *
  * - `LUCIDIO_PRODUCT_URL`: the address of the AI product. The default is ChatGPT.
- * - `LUCIDIO_DATA_DIR`: the data folder of the app. The default is the usual
- *   folder of the app.
+ * - `LUCIDIO_DATA_DIR`: the data folder of the app. The default is the folder
+ *   `Lucidio Development` in the folder of the app data, not the folder
+ *   `Lucidio` of the installed app (macOS plan, rule 7).
  * - `LUCIDIO_EVENT_LOG`: the folder of the event log, which is the send
  *   buffer. The default is `event-log/` in the data folder. The
  *   single-instance lock is on the data folder. Thus do not give one folder
@@ -43,11 +44,25 @@ type Environment = Readonly<Record<string, string | undefined>>;
  *   the start of the app.
  *
  * An empty variable gives the default. A packaged app always captures, never
- * records the traffic, uses a normal window, reads the policy file of the
- * system each 60 seconds, and waits up to 5 minutes before it sends again.
+ * records the traffic, uses a normal window and the data folder `Lucidio`,
+ * reads the policy file of the system each 60 seconds, and waits up to 5
+ * minutes before it sends again.
+ *
+ * A packaged app accepts no command-line arguments (macOS plan, rule 4). An
+ * app that is not packaged accepts arguments.
  */
 export class LaunchSettings {
   private static readonly chatGpt = "https://chatgpt.com/";
+  /** The data folder of a packaged app, in the folder of the app data. */
+  private static readonly packagedDataFolder = "Lucidio";
+  /** The data folder of an app that is not packaged, in the folder of the app data (macOS plan, rule 7, decision I6). */
+  private static readonly developmentDataFolder = "Lucidio Development";
+  /**
+   * The only argument that a packaged app accepts, and ignores: the process
+   * serial number that LaunchServices can give when Finder starts an app
+   * (macOS plan, rule 4).
+   */
+  private static readonly processSerialNumber = /^-psn_\d+_\d+$/;
   /** The time between two checks of the policy file by default, in ms (rule 4). */
   private static readonly defaultPolicyCheckMs = 60_000;
   /** The longest wait before the app sends again to OTEL by default, in ms: 5 minutes (rule 11). */
@@ -58,7 +73,7 @@ export class LaunchSettings {
   private constructor(
     /** The start page of the AI product. */
     readonly productUrl: URL,
-    /** An absolute path, or undefined for the usual data folder. */
+    /** The folder of `LUCIDIO_DATA_DIR` as an absolute path, or undefined for the default data folder. Use `dataFolderIn()`. */
     readonly dataFolder: string | undefined,
     /** An absolute path, or undefined for the usual folder in the data folder. */
     readonly eventLogFolder: string | undefined,
@@ -89,8 +104,15 @@ export class LaunchSettings {
     readonly otelRetryMs: number,
   ) {}
 
-  static read(isPackaged: boolean, environment: Environment): LaunchSettings {
+  /**
+   * The settings of this start. `args` are the command-line arguments after
+   * the path of the executable: `process.argv.slice(1)`. Throws an error with
+   * the reason when the start must stop: a wrong development setting, or an
+   * argument of a packaged app.
+   */
+  static read(isPackaged: boolean, environment: Environment, args: readonly string[]): LaunchSettings {
     if (isPackaged) {
+      LaunchSettings.refuseArguments(args);
       return new LaunchSettings(
         new URL(LaunchSettings.chatGpt),
         undefined,
@@ -121,6 +143,31 @@ export class LaunchSettings {
       LaunchSettings.millisecondsFrom(environment, "LUCIDIO_POLICY_CHECK_MS", LaunchSettings.defaultPolicyCheckMs),
       LaunchSettings.millisecondsFrom(environment, "LUCIDIO_OTEL_RETRY_MS", LaunchSettings.defaultOtelRetryMs),
     );
+  }
+
+  /**
+   * The data folder of the app in `appData`, the folder of the data of the
+   * apps of the account: on macOS, `~/Library/Application Support`. A packaged
+   * app uses the folder `Lucidio`. An app that is not packaged uses the folder
+   * of `LUCIDIO_DATA_DIR`, or else the folder `Lucidio Development` (macOS
+   * plan, rule 7). Thus `bun run app` does not share the sign-in, the send
+   * buffer or the single-instance lock with the installed app.
+   */
+  dataFolderIn(appData: string): string {
+    return this.dataFolder ?? join(appData, this.development ? LaunchSettings.developmentDataFolder : LaunchSettings.packagedDataFolder);
+  }
+
+  /**
+   * Stops the start of a packaged app that got a command-line argument (macOS
+   * plan, rule 4, decision I5). Thus no program can start the app with a
+   * debug switch of Chromium, for example `--remote-debugging-port`, or with
+   * `--js-flags`. The only exception is one argument of the exact form
+   * `-psn_<digits>_<digits>`, which the app ignores. The message does not
+   * have the arguments, because an argument can have a secret.
+   */
+  private static refuseArguments(args: readonly string[]): void {
+    if (args.length === 0 || (args.length === 1 && LaunchSettings.processSerialNumber.test(args[0]))) return;
+    throw new Error(`A packaged app accepts no command-line arguments, but this start had ${args.length}.`);
   }
 
   private static value(environment: Environment, name: string): string | undefined {

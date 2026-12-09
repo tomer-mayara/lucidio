@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { RecordText } from "../../src/lucidio-app/audit-log/record-text.ts";
 import { ContractSchema } from "../fixtures/contract-schema.ts";
-import { RepositoryFolder } from "../fixtures/repository-folder.ts";
+import { SpecDocument } from "../fixtures/spec-document.ts";
 
 const schema = ContractSchema.load("CaptureRecord.json");
 const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "alex@example.com" } as const;
@@ -202,9 +201,7 @@ test("the JSON Schema refuses a textRemoved that is not true, and a lostLines th
 });
 
 test("each JSON example of the log structure matches the JSON Schema", () => {
-  const document = readFileSync(RepositoryFolder.path("docs", "spec", "log-structure.md"), "utf8");
-  const blocks = [...document.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((match) => match[1] ?? "");
-  const examples = blocks.flatMap((block) => block.split("\n").filter((line) => line.trim() !== ""));
+  const examples = SpecDocument.jsonBlocks("log-structure.md").flatMap((block) => block.split("\n").filter((line) => line.trim() !== ""));
 
   const types = new Set<unknown>();
   for (const example of examples) {

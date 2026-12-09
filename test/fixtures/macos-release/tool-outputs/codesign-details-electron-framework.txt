@@ -1,0 +1,9 @@
+Executable=/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework
+Identifier=com.github.Electron.framework
+Format=bundle with Mach-O thin (arm64)
+CodeDirectory v=20400 size=402294 flags=0x2(adhoc) hashes=12565+3 location=embedded
+Signature=adhoc
+Info.plist entries=12
+TeamIdentifier=not set
+Sealed Resources version=2 rules=13 files=232
+Internal requirements count=0 size=12

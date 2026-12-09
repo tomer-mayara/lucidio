@@ -1,0 +1,5 @@
+tree/a: com.apple.provenance
+tree/a: com.example.test
+tree/sub/b: com.apple.provenance
+tree/sub: com.apple.provenance
+tree: com.apple.provenance

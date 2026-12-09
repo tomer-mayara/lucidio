@@ -1,0 +1,12 @@
+name: macos-release
+plan: ../../docs/tracks/phase1/macos-installer/macos-installer-and-signed-versions.md
+entries:
+  - package-main.ts
+  - release-main.ts
+  - download-page-main.ts
+tests: ../../test
+scenarios: ../../test/acceptance/macos-app.feature
+contracts:
+  - ../../contracts/macos-release/release-list.tsp
+  - ../../docs/spec/macos-install.md
+boundaries: ../../.dependency-cruiser.json

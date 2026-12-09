@@ -1,0 +1,39 @@
+{
+  "formatVersion": 1,
+  "versions": [
+    {
+      "version": "0.3.0",
+      "date": "2027-03-15",
+      "minimumMacOS": "13.0",
+      "architectures": ["arm64"],
+      "teamId": "EXAMPLE123",
+      "packageIdentifiers": ["ai.lucidio.app.pkg.app", "ai.lucidio.app.pkg.policy-folder"],
+      "changes": ["The policy file can turn off the text of the records.", "The app uses a new major version of Electron."],
+      "newPolicyFields": ["records.text"],
+      "electronMajorVersionChanged": true,
+      "package": {
+        "fileName": "Lucidio-0.3.0.pkg",
+        "url": "https://github.com/example-owner/lucidio-releases/releases/download/v0.3.0/Lucidio-0.3.0.pkg",
+        "size": 121634816,
+        "sha256": "25fe146cabaa7e6232c21b547a58b2d8df33a7700305053dff4d43f1eb289646"
+      }
+    },
+    {
+      "version": "0.2.0",
+      "date": "2027-01-20",
+      "minimumMacOS": "13.0",
+      "architectures": ["arm64"],
+      "teamId": "EXAMPLE123",
+      "packageIdentifiers": ["ai.lucidio.app.pkg.app", "ai.lucidio.app.pkg.policy-folder"],
+      "changes": ["The first signed version."],
+      "newPolicyFields": [],
+      "electronMajorVersionChanged": false,
+      "package": {
+        "fileName": "Lucidio-0.2.0.pkg",
+        "url": "https://github.com/example-owner/lucidio-releases/releases/download/v0.2.0-resigned-20270210/Lucidio-0.2.0.pkg",
+        "size": 120586240,
+        "sha256": "d09512eaee98b3e4dc2b2adf8b12e9464bb17f5a131b404833b474fc6d161781"
+      }
+    }
+  ]
+}

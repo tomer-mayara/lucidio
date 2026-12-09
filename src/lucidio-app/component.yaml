@@ -2,11 +2,13 @@ name: lucidio-app
 plan:
   - ../../docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md
   - ../../docs/tracks/phase1/policy-and-otel/policy-file-and-otel-records.md
+  - ../../docs/tracks/phase1/macos-installer/macos-installer-and-signed-versions.md
 entry: shell/main.ts
 tests: ../../test
 scenarios:
   - ../../test/acceptance/browser-capture.feature
   - ../../test/acceptance/policy-and-otel.feature
+  - ../../test/acceptance/macos-app.feature
 contracts:
   - ../../contracts/lucidio-app/capture-record.tsp
   - ../../contracts/lucidio-app/policy-file.tsp

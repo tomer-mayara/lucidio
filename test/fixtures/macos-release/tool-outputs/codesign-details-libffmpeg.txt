@@ -1,0 +1,9 @@
+Executable=/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libffmpeg.dylib
+Identifier=libffmpeg-555549444c4c443b55553144a1d0d04696fd0037
+Format=Mach-O thin (arm64)
+CodeDirectory v=20400 size=4651 flags=0x2(adhoc) hashes=139+2 location=embedded
+Signature=adhoc
+Info.plist=not bound
+TeamIdentifier=not set
+Sealed Resources=none
+Internal requirements count=0 size=12

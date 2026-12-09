@@ -4,8 +4,8 @@ import { Ajv2020, type SchemaObject, type ValidateFunction } from "ajv/dist/2020
 import addFormats from "ajv-formats";
 import { RepositoryFolder } from "./repository-folder.ts";
 
-/** The JSON Schema of each contract: an event log line, and a policy file. */
-type ContractSchemaName = "CaptureRecord.json" | "PolicyFile.json";
+/** The JSON Schema of each contract: an event log line, a policy file, and the release list of the download page. */
+type ContractSchemaName = "CaptureRecord.json" | "PolicyFile.json" | "ReleaseList.json";
 
 /**
  * The JSON Schema of a contract, which `bun run contracts` makes from the

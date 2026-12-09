@@ -1,0 +1,1 @@
+/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt: code object is not signed at all
