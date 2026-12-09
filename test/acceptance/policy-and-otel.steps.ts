@@ -5,6 +5,7 @@ import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { ContractSchema } from "../fixtures/contract-schema.ts";
 import { OtelReceiver } from "../fixtures/otel-receiver.ts";
 import type { OtlpRecord } from "../fixtures/otlp-logs-json.ts";
+import { OtlpRecordText } from "../fixtures/otlp-record-text.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ChatBackend, type ScratchPad, type ToolUse } from "../fixtures/test-site/chat-backend.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
@@ -15,6 +16,8 @@ import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 interface PolicyWorld extends BrowserCaptureWorld {
   /** The model of the last prompt that the employee sent with a step that names the model. */
   promptModel?: string;
+  /** The text of the last prompt that the step "the employee sends the prompt …, and the AI product answers" sent. */
+  prompt?: string;
   /** The policy file that the app uses at the start of the scenario. */
   policyFile?: Record<string, unknown>;
   /** The policy file that the admin wrote last. A console error must have no value of it. */
@@ -286,7 +289,7 @@ Then("each request has the test key in its header, and no record has the test ke
   const withKey = receiver.requests.filter((request) => request.headers.authorization === `Bearer ${key}`);
   assert.ok(receiver.requests.length > 0, "The test receiver got no request");
   assert.equal(withKey.length, receiver.requests.length, "A request does not have the test key in its Authorization header");
-  const recordsWithKey = receiver.records.filter((record) => JSON.stringify(record).includes(key));
+  const recordsWithKey = receiver.records.filter((record) => OtlpRecordText.has(record, key));
   assert.equal(recordsWithKey.length, 0, "A record has the test key");
 });
 
@@ -353,6 +356,7 @@ Given("the laptop has no policy file", async function (this: PolicyWorld) {
 });
 
 When("the employee sends the prompt {string}, and the AI product answers", async function (this: PolicyWorld, prompt: string) {
+  this.prompt = prompt;
   await this.sendPrompt(prompt);
   await this.answer(`The answer to ${prompt}`);
 });
@@ -397,9 +401,11 @@ Then("the test receiver gets the two lines with no text, and each line says that
       ["response", false, true, false],
     ],
   );
-  // Look for a word of the text, not for "5000": a time in nanoseconds or an ID of a record can have "5000" by chance.
-  const withSalary = runningReceiver(this).records.filter((record) => /salary/i.test(JSON.stringify(record)));
-  assert.equal(withSalary.length, 0, `A record has the text of the prompt or of the answer: ${JSON.stringify(withSalary)}`);
+  // Look for the full texts, and only in the text fields. Do not look for "5000": the time in ns of a record or an ID can have it.
+  const { prompt, lastAnswer } = this;
+  assert.ok(prompt !== undefined && lastAnswer !== undefined, "No step sent the prompt and its answer");
+  const withText = runningReceiver(this).records.filter((record) => [prompt, lastAnswer].some((text) => OtlpRecordText.has(record, text)));
+  assert.equal(withText.length, 0, `A record has the text of the prompt or of the answer: ${JSON.stringify(withText)}`);
 });
 
 // The test receiver does not answer until a step has read the send buffer. Thus each line stays in the send buffer until that step.
