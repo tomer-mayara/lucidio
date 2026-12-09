@@ -62,14 +62,14 @@ Feature: The Lucidio app for macOS
     Then the app opens ChatGPT at "https://chatgpt.com"
     And the app captures the prompts in its own data folder
 
-  @macos-app @wip
+  @macos-app
   Scenario: The packaged app does not start with a debug switch
     Given the packaged Lucidio app
     When a program starts the app with "--remote-debugging-port=9222"
     Then the app stops with an error before it opens a window
     And no program can connect to port 9222
 
-  @macos-app @wip
+  @macos-app
   Scenario: The packaged app does not run a script as Node
     Given the packaged Lucidio app
     When a program starts the app with ELECTRON_RUN_AS_NODE and a script

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type DirectoryRecord, extractFile, getRawHeader, uncache } from "@electron/asar";
 
 /** A file or a symbolic link in an ASAR archive. */
@@ -21,16 +22,29 @@ export class AsarArchive {
     private readonly path: string,
     /** Each file and each link in the archive, sorted by the path. */
     private readonly items: readonly AsarEntry[],
+    /** The SHA-256 of the header, in hexadecimal. */
+    private readonly header: string,
   ) {}
 
   /** Reads the list of the archive at `path`. Throws when there is no file at `path`, or when the file is not an ASAR archive. */
   static open(path: string): AsarArchive {
     // @electron/asar keeps the list of each archive that it read. Remove it, so that open() reads the file of now.
     uncache(path);
+    const raw = getRawHeader(path);
     const items: AsarEntry[] = [];
-    AsarArchive.collect(getRawHeader(path).header, "", items);
+    AsarArchive.collect(raw.header, "", items);
     items.sort((a, b) => (a.path < b.path ? -1 : 1));
-    return new AsarArchive(path, items);
+    return new AsarArchive(path, items, createHash("sha256").update(raw.headerString).digest("hex"));
+  }
+
+  /**
+   * The SHA-256 of the header of the archive, in hexadecimal. Electron
+   * compares it with `ElectronAsarIntegrity` in `Info.plist` when the fuse
+   * `EnableEmbeddedAsarIntegrityValidation` is on (fact A15).
+   * `@electron/packager` computes it in the same way.
+   */
+  headerSha256(): string {
+    return this.header;
   }
 
   /** Each file and each link in the archive, sorted by the path. The list has no folders. */

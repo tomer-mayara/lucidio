@@ -42,7 +42,7 @@ test("makes the app for macOS on Apple silicon, with the name, the bundle ID, th
       icon: join(app.folder, "assets", "icons", "lucidio.icns"),
       extendInfo: { LSMinimumSystemVersion: "13.0" },
       asar: true,
-      asarIntegrityDigest: false,
+      asarIntegrityDigest: true,
       prune: false,
       junk: false,
       overwrite: true,

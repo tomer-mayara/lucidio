@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -56,6 +57,10 @@ test("makes Lucidio.app with the Info.plist of the plan, the icon of Lucidio, an
       ElectronAsarIntegrity: { "Resources/app.asar": { algorithm: "SHA256", hash: app.asarHeaderSha256() } },
     },
   );
+  // The digest of ElectronAsarIntegrity in the Electron Framework: SHA-256 over each key, algorithm and hash, in the order of the keys. Then
+  // Electron refuses an Info.plist with another hash, also after a new ad hoc signature of the app (work item 4).
+  const digest = createHash("sha256").update("Resources/app.asar").update("SHA256").update(app.asarHeaderSha256()).digest("hex");
+  assert.equal(app.integrityDigest(), `0101${digest}`);
   assert.deepEqual(readFileSync(join(path, "Contents", "Resources", "electron.icns")), readFileSync(icon));
   assert.deepEqual(
     AsarArchive.open(join(path, "Contents", "Resources", "app.asar"))

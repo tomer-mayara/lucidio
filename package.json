@@ -21,6 +21,7 @@
     "test:node": "node --test 'dist/test/**/*.test.js'",
     "test:bun": "bun test",
     "test:electron": "electron dist/test/electron-test-runner.js",
+    "test:macos": "bun run build && node dist/test/macos-test-runner.js",
     "test:acceptance": "cucumber-js --tags 'not @wip and not @macos' --import 'dist/test/acceptance/**/*.steps.js' 'test/acceptance/**/*.feature'",
     "test": "bun run build && bun run contracts && bun run test:node && bun run test:bun && bun run test:electron && bun run test:acceptance",
     "lint": "oxlint --deny-warnings src test && eslint --max-warnings 0 src test",

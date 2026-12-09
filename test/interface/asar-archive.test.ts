@@ -52,6 +52,12 @@ test("lists each file and link of the archive, also in its folders, sorted by th
   ]);
 });
 
+test("gives the SHA-256 of the header of the archive, which Electron compares with Info.plist", (t) => {
+  const path = sampleArchive(t);
+
+  assert.equal(AsarArchive.open(path).headerSha256(), AsarTool.headerSha256(path));
+});
+
 test("reads a file in the archive, and a file in the folder app.asar.unpacked", (t) => {
   const archive = AsarArchive.open(sampleArchive(t));
 

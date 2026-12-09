@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<pkg-info overwrite-permissions="true" relocatable="false" identifier="ai.lucidio.app.pkg.app" postinstall-action="none" version="0.1.0" format-version="2" generator-version="InstallCmds-883 (26B131)" install-location="/Applications" auth="root">
+    <payload numberOfFiles="599" installKBytes="259070"/>
+    <bundle path="./Lucidio.app" id="ai.lucidio.app" CFBundleShortVersionString="0.1.0" CFBundleVersion="0.1.0"/>
+    <bundle-version/>
+    <upgrade-bundle>
+        <bundle id="ai.lucidio.app"/>
+    </upgrade-bundle>
+    <update-bundle/>
+    <atomic-update-bundle/>
+    <strict-identifier>
+        <bundle id="ai.lucidio.app"/>
+    </strict-identifier>
+    <relocate/>
+</pkg-info>

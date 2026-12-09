@@ -18,7 +18,6 @@
     "habit-hooks"
   ],
   "ignoreDependencies": [
-    "@electron/osx-sign",
     "@types/better-sqlite3",
     "@typespec/http",
     "@typespec/json-schema",

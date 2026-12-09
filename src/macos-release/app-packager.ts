@@ -25,8 +25,14 @@ export interface PackagerOptions {
   readonly extendInfo: { readonly LSMinimumSystemVersion: string };
   /** Put all of the app in `app.asar`, and its hash in `Info.plist` (`ElectronAsarIntegrity`). */
   readonly asar: true;
-  /** Do not write the hash into the Electron Framework. That step signs the framework ad hoc. */
-  readonly asarIntegrityDigest: false;
+  /**
+   * Write the digest of `ElectronAsarIntegrity` into the Electron Framework
+   * (Electron 41 and later). Then Electron refuses an `Info.plist` with
+   * another hash of `app.asar`, also when a program changes `app.asar` and
+   * `Info.plist` together and signs the app again ad hoc (work item 4). The
+   * packager then signs the framework ad hoc. `CodeSigner` signs it again.
+   */
+  readonly asarIntegrityDigest: true;
   /** Do not remove packages: the staged app has none. */
   readonly prune: false;
   /** Do not remove files: the staged app has only the files of rule 2. */
@@ -105,7 +111,7 @@ export class AppPackager {
       icon,
       extendInfo: { LSMinimumSystemVersion: AppPackager.minimumMacOS },
       asar: true,
-      asarIntegrityDigest: false,
+      asarIntegrityDigest: true,
       prune: false,
       junk: false,
       overwrite: true,

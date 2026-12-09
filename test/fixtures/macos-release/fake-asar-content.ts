@@ -4,11 +4,13 @@ import type { AsarContent } from "../../../src/macos-release/release-checks.ts";
 /**
  * An `app.asar` in memory, for the unit tests of the release checks. Each
  * file has a text or bytes. A test can also add a link, or a file whose
- * content is outside of the archive, in `app.asar.unpacked/`. As
- * `AsarArchive`, the fake gives the items sorted by their path.
+ * content is outside of the archive, in `app.asar.unpacked/`, and give the
+ * hash of the header. As `AsarArchive`, the fake gives the items sorted by
+ * their path.
  */
 export class FakeAsarContent implements AsarContent {
   private readonly items = new Map<string, { readonly entry: AsarEntry; readonly content: Uint8Array }>();
+  private header = "";
 
   /** An archive with these files: the path of each file in the archive, and its content. */
   static withFiles(files: Readonly<Record<string, string | Uint8Array>>): FakeAsarContent {
@@ -25,6 +27,16 @@ export class FakeAsarContent implements AsarContent {
   /** Adds a file whose content is not in the archive, but in `app.asar.unpacked/`. */
   addUnpackedFile(path: string, content: string): this {
     return this.add({ path, type: "file", unpacked: true }, content);
+  }
+
+  /** Gives the archive this SHA-256 of its header. */
+  withHeaderSha256(hash: string): this {
+    this.header = hash;
+    return this;
+  }
+
+  headerSha256(): string {
+    return this.header;
   }
 
   entries(): AsarEntry[] {

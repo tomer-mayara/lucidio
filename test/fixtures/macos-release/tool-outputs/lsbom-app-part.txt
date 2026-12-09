@@ -1,0 +1,80 @@
+.	0	0/0
+./._Lucidio.app	40755	0/0
+./Lucidio.app	40755	0/0
+./Lucidio.app/._Contents	40755	0/0
+./Lucidio.app/Contents	40755	0/0
+./Lucidio.app/Contents/Frameworks	40755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework	40755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Electron Framework	120755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Helpers	120755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Libraries	120755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Resources	120755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions	40755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A	40755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework	100755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers	40755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/app_shim_loader	100755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/chrome_crashpad_handler	100755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries	40755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libffmpeg.dylib	100755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libvk_swiftshader.dylib	100755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/vk_swiftshader_icd.json	100644	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources	40755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/A/_CodeSignature	40755	0/0
+./Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/Current	120755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (GPU).app	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (GPU).app/Contents	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (GPU).app/Contents/MacOS	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (GPU).app/Contents/MacOS/Lucidio Helper (GPU)	100755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (GPU).app/Contents/_CodeSignature	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Plugin).app	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Plugin).app/Contents	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Plugin).app/Contents/MacOS	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Plugin).app/Contents/MacOS/Lucidio Helper (Plugin)	100755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Plugin).app/Contents/_CodeSignature	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Renderer).app	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Renderer).app/Contents	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Renderer).app/Contents/MacOS	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Renderer).app/Contents/MacOS/Lucidio Helper (Renderer)	100755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper (Renderer).app/Contents/_CodeSignature	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper.app	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper.app/Contents	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper.app/Contents/MacOS	40755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper.app/Contents/MacOS/Lucidio Helper	100755	0/0
+./Lucidio.app/Contents/Frameworks/Lucidio Helper.app/Contents/_CodeSignature	40755	0/0
+./Lucidio.app/Contents/Frameworks/Mantle.framework	40755	0/0
+./Lucidio.app/Contents/Frameworks/Mantle.framework/Mantle	120755	0/0
+./Lucidio.app/Contents/Frameworks/Mantle.framework/Resources	120755	0/0
+./Lucidio.app/Contents/Frameworks/Mantle.framework/Versions	40755	0/0
+./Lucidio.app/Contents/Frameworks/Mantle.framework/Versions/A	40755	0/0
+./Lucidio.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle	100755	0/0
+./Lucidio.app/Contents/Frameworks/Mantle.framework/Versions/A/Resources	40755	0/0
+./Lucidio.app/Contents/Frameworks/Mantle.framework/Versions/A/_CodeSignature	40755	0/0
+./Lucidio.app/Contents/Frameworks/Mantle.framework/Versions/Current	120755	0/0
+./Lucidio.app/Contents/Frameworks/ReactiveObjC.framework	40755	0/0
+./Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/ReactiveObjC	120755	0/0
+./Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/Resources	120755	0/0
+./Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/Versions	40755	0/0
+./Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/Versions/A	40755	0/0
+./Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/Versions/A/ReactiveObjC	100755	0/0
+./Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/Versions/A/Resources	40755	0/0
+./Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/Versions/A/_CodeSignature	40755	0/0
+./Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/Versions/Current	120755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework	40755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework/Resources	120755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework/Squirrel	120755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions	40755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions/A	40755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources	40755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt	100755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel	100755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions/A/_CodeSignature	40755	0/0
+./Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions/Current	120755	0/0
+./Lucidio.app/Contents/Info.plist	100644	0/0
+./Lucidio.app/Contents/MacOS	40755	0/0
+./Lucidio.app/Contents/MacOS/Lucidio	100755	0/0
+./Lucidio.app/Contents/Resources	40755	0/0
+./Lucidio.app/Contents/Resources/._app.asar	100644	0/0
+./Lucidio.app/Contents/Resources/app.asar	100644	0/0
+./Lucidio.app/Contents/Resources/electron.icns	100644	0/0
+./Lucidio.app/Contents/_CodeSignature	40755	0/0

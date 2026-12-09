@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+    <title>Lucidio</title>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="13.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <choices-outline>
+        <line choice="default">
+            <line choice="ai.lucidio.app.pkg.app"/>
+            <line choice="ai.lucidio.app.pkg.policy-folder"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="ai.lucidio.app.pkg.app" visible="false">
+        <pkg-ref id="ai.lucidio.app.pkg.app"/>
+    </choice>
+    <pkg-ref id="ai.lucidio.app.pkg.app" version="0.3.1" onConclusion="none">app.pkg</pkg-ref>
+    <pkg-ref id="ai.lucidio.app.pkg.app">
+        <must-close>
+            <app id="ai.lucidio.app"/>
+        </must-close>
+    </pkg-ref>
+    <choice id="ai.lucidio.app.pkg.policy-folder" visible="false">
+        <pkg-ref id="ai.lucidio.app.pkg.policy-folder"/>
+    </choice>
+    <pkg-ref id="ai.lucidio.app.pkg.policy-folder" version="0.3.1" onConclusion="none">policy-folder.pkg</pkg-ref>
+</installer-gui-script>

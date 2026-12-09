@@ -1,0 +1,10 @@
+Executable=/tmp/lucidio-release/Lucidio Helper (Renderer)
+Identifier=Lucidio Helper (Renderer)-555549444c4c44ff55553144a1c4109910578115
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=835 flags=0x10002(adhoc,runtime) hashes=14+7 location=embedded
+Signature=adhoc
+Info.plist=not bound
+TeamIdentifier=not set
+Runtime Version=26.5.0
+Sealed Resources=none
+Internal requirements count=0 size=12

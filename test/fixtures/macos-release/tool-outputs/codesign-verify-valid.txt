@@ -1,0 +1,22 @@
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Lucidio Helper.app
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Lucidio Helper (Renderer).app
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Lucidio Helper (Plugin).app
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Mantle.framework/Versions/Current/.
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions/Current/.
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/Versions/Current/.
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Lucidio Helper.app
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Lucidio Helper (Plugin).app
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Lucidio Helper (Renderer).app
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Mantle.framework/Versions/Current/.
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/ReactiveObjC.framework/Versions/Current/.
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Squirrel.framework/Versions/Current/.
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Lucidio Helper (GPU).app
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Lucidio Helper (GPU).app
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/.
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/app_shim_loader
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/app_shim_loader
+--prepared:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/chrome_crashpad_handler
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/chrome_crashpad_handler
+--validated:/tmp/lucidio-release/Lucidio.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/.
+/tmp/lucidio-release/Lucidio.app: valid on disk
+/tmp/lucidio-release/Lucidio.app: satisfies its Designated Requirement

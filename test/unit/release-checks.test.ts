@@ -3,11 +3,16 @@ import { test } from "node:test";
 import type { FuseState } from "../../src/macos-release/app-fuses.ts";
 import { ReleaseChecks } from "../../src/macos-release/release-checks.ts";
 import { FakeAsarContent } from "../fixtures/macos-release/fake-asar-content.ts";
+import { FakeCommands } from "../fixtures/macos-release/fake-commands.ts";
 import { FakeFuseWire } from "../fixtures/macos-release/fake-fuse-wire.ts";
+import { FakeReleaseBuild } from "../fixtures/macos-release/fake-release-build.ts";
 import { FuseTables } from "../fixtures/macos-release/fuse-tables.ts";
+import { ReleaseFiles } from "../fixtures/macos-release/release-files.ts";
 
-// The release checks of rules 2, 3 and 5 of the macOS plan, with a fake
-// app.asar and a fake fuse wire. Work item 4 adds the other checks of rule 16.
+// The release checks of rule 16 of the macOS plan, with a fake app.asar, a
+// fake fuse wire and fake commands. The tests of SignatureChecks and
+// PackageChecks have the other cases of the checks of the signature and of
+// the package.
 
 /** The files of a small staged app, sorted. */
 const stagedFiles = ["assets/icons/lucidio.icns", "dist/src/lucidio-app/shell/main.js", "dist/src/shared/keyed-placeholder-names.js", "package.json"];
@@ -20,27 +25,96 @@ function contentOf(files: readonly string[]): Record<string, string> {
   return Object.fromEntries(files.map((file) => [file, `The content of ${file}.`]));
 }
 
+/** The hash of the header of app.asar in the real Info.plist of the fake build (`plutil-info-plist.json`). */
+const realHeaderSha256 = "4fe634107393ca53bcc1896032d719d77bc6ae2ea1fa5e8306c6412689d507ee";
+
 /** The checks of an app.asar with these files, and with the fuses of rule 3. */
 function checksOf(archive: FakeAsarContent): ReleaseChecks {
-  return new ReleaseChecks(archive, new FakeFuseWire(ruleThree));
+  return new ReleaseChecks(archive, new FakeFuseWire(ruleThree), new FakeCommands());
 }
 
 /** The checks of an app.asar with the staged files, and with these fuses. */
 function checksWithFuses(fuses: Readonly<Record<string, FuseState>>): ReleaseChecks {
-  return new ReleaseChecks(FakeAsarContent.withFiles(contentOf(stagedFiles)), new FakeFuseWire(fuses));
+  return new ReleaseChecks(FakeAsarContent.withFiles(contentOf(stagedFiles)), new FakeFuseWire(fuses), new FakeCommands());
 }
 
-test("an app.asar with only the staged files, the fuses of rule 3 and no address of the download page passes each check", async () => {
-  const results = await checksOf(FakeAsarContent.withFiles(contentOf(stagedFiles))).run(stagedFiles);
+/** The checks of the fake build, whose app.asar has the staged files and this hash of its header. */
+function buildChecks(build: FakeReleaseBuild, headerSha256 = realHeaderSha256): ReleaseChecks {
+  return new ReleaseChecks(FakeAsarContent.withFiles(contentOf(stagedFiles)).withHeaderSha256(headerSha256), new FakeFuseWire(ruleThree), build.commands);
+}
+
+/** Makes plutil give this Info.plist for the fake build: the real one, with `change` applied. */
+function answerInfoPlist(build: FakeReleaseBuild, change: (plist: Record<string, unknown>) => void): void {
+  const plist = JSON.parse(ReleaseFiles.toolOutput("plutil-info-plist.json")) as Record<string, unknown>;
+  change(plist);
+  build.commands.answer((program) => (program === "plutil" ? { stdout: JSON.stringify(plist) } : undefined));
+}
+
+test("a good build passes each release check of stage A, and the checks of the hardened runtime do not run", async (t) => {
+  const build = FakeReleaseBuild.make(t);
+
+  const results = await buildChecks(build).run({ app: build.app, packagePath: build.packagePath, version: build.version, stagedFiles });
 
   assert.deepEqual(
     results.map((result) => [result.name, result.passed, result.problems]),
     [
+      ["Info.plist has the bundle ID, the versions, the minimum macOS and the hash of app.asar (rule 16)", true, []],
       ["app.asar has only the files of the staged app (rule 2)", true, []],
       ["each fuse has its value of rule 3", true, []],
       ["app.asar has no address of the download page (rule 5)", true, []],
+      ["the app passes codesign --verify --deep --strict (rule 16)", true, []],
+      ["each binary has an ad hoc signature (rules 6 and 16)", true, []],
+      ["each binary has the entitlements of rule 6", true, []],
+      ["the package has no signature (stage A, rule 16)", true, []],
+      ["the package has the two component packages of rule 9, and no scripts", true, []],
+      ["the app component has the properties and the payload of rule 9", true, []],
+      ["the policy folder component has the properties and the payload of rule 9", true, []],
     ],
   );
+});
+
+test("the Info.plist check refuses another bundle ID, other versions and another minimum macOS", async (t) => {
+  const build = FakeReleaseBuild.make(t);
+  answerInfoPlist(build, (plist) => {
+    plist.CFBundleIdentifier = "com.github.Electron";
+    plist.CFBundleShortVersionString = "0.2.0";
+    delete plist.CFBundleVersion;
+    plist.LSMinimumSystemVersion = "12.0";
+  });
+
+  const result = await buildChecks(build).infoPlist(build.app, build.version);
+
+  assert.deepEqual(result.problems, [
+    'Info.plist has CFBundleIdentifier "com.github.Electron". The app needs "ai.lucidio.app".',
+    'Info.plist has CFBundleShortVersionString "0.2.0". The app needs "0.1.0".',
+    'Info.plist does not have CFBundleVersion. The app needs "0.1.0".',
+    'Info.plist has LSMinimumSystemVersion "12.0". The app needs "13.0".',
+  ]);
+});
+
+test("the Info.plist check refuses a hash of app.asar that is not the hash of its header, and an Info.plist with no hash", async (t) => {
+  const build = FakeReleaseBuild.make(t);
+  const otherHeader = "0".repeat(64);
+
+  const otherHash = await buildChecks(build, otherHeader).infoPlist(build.app, build.version);
+  answerInfoPlist(build, (plist) => {
+    delete plist.ElectronAsarIntegrity;
+  });
+  const noHash = await buildChecks(build).infoPlist(build.app, build.version);
+
+  assert.deepEqual(otherHash.problems, [
+    `Info.plist has ElectronAsarIntegrity {"Resources/app.asar":{"hash":"${realHeaderSha256}","algorithm":"SHA256"}}. The app needs {"Resources/app.asar":{"algorithm":"SHA256","hash":"${otherHeader}"}}.`,
+  ]);
+  assert.deepEqual(noHash.problems, [`Info.plist does not have ElectronAsarIntegrity. The app needs {"Resources/app.asar":{"algorithm":"SHA256","hash":"${realHeaderSha256}"}}.`]);
+});
+
+test("the Info.plist check gives the error of plutil when it cannot read Info.plist", async (t) => {
+  const build = FakeReleaseBuild.make(t);
+  build.commands.answer((program) => (program === "plutil" ? { exitCode: 1, stderr: ReleaseFiles.toolOutput("plutil-info-plist-missing.txt") } : undefined));
+
+  const result = await buildChecks(build).infoPlist(build.app, build.version);
+
+  assert.deepEqual(result.problems, ["plutil cannot read Info.plist: /tmp/lucidio-release/Lucidio.app/Contents/Info.plist: (The file \u201cInfo.plist\u201d couldn\u2019t be opened because there is no such file.)"]);
 });
 
 test("the file check refuses a file that the staged app does not have, and finds each staged file that app.asar does not have", () => {
