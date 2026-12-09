@@ -64,7 +64,9 @@ When `records.text` is `false`, the app removes this text from each line before 
 
 When the app removes the text from a line, the line has `textRemoved: true`, also when the text was empty. A line with none of these fields does not change, for example the tool-call line of a ChatGPT web search. The other fields stay, for example the model of a prompt, and the names, sizes and media types of files. Error and gap lines have no text from the traffic. Thus these lines do not change. This text does not go to the laptop's disk or to your log tool.
 
-The setting changes only the lines that the app writes after it reads the file. The lines that the app wrote before keep their text, also the lines that wait on the laptop for your log tool. With no policy file, the lines keep their text.
+When `records.text` is `false`, the app also removes this text from each line before it sends the line to your log tool. This includes the lines that the app wrote before it read the file: with no policy file, or with a policy that kept the text. On the laptop, these lines keep their text until your log tool accepts them. Your log tool gets them with no text. A line that lost a text has `textRemoved: true`. With no policy file, the app sends no line.
+
+When a new file keeps the text again, the lines that the app wrote with no text stay with no text.
 
 ### Model rules
 

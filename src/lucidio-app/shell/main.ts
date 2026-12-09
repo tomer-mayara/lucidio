@@ -132,11 +132,12 @@ function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
  * Starts to read the policy file (plan of the policy file and the OTEL
  * records, rules 3, 4, 5 and 13), and to send the lines of the send buffer
  * to OTEL (rules 10 and 11). Each new policy goes to `policy`, its size
- * limit of the send buffer goes to the event log, and its OTEL settings go
- * to the sender, as values: the audit log does not use the policy. With no
- * policy, the event log uses the limit of 100 MiB (rule 9), and the sender
- * keeps the lines and sends nothing (rule 5). The first check is now, before
- * the capture starts, so that the first prompt line already has the policy.
+ * limit of the send buffer goes to the event log, and its OTEL settings and
+ * its text setting go to the sender, as values: the audit log does not use
+ * the policy. With no policy, the event log uses the limit of 100 MiB (rule
+ * 9), and the sender keeps the lines and sends nothing (rule 5). The first
+ * check is now, before the capture starts, so that the first prompt line
+ * already has the policy.
  *
  * Returns the output of the capture session: at quit, it stops the policy
  * file source and the sender, and then closes the event log (rule 11, the
@@ -149,7 +150,7 @@ function followPolicyFile(policy: ObserveModePolicy, eventLog: BufferedEventLog)
   source.follow((next) => {
     policy.use(next);
     eventLog.useLimit(next.records.localLimitMiB * 1024 * 1024);
-    sender.use(next.otel);
+    sender.use(next.otel, next.records.text);
   });
   sender.start();
   return {

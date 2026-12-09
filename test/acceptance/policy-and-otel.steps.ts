@@ -206,6 +206,14 @@ function runningReceiver(world: PolicyWorld): OtelReceiver {
   return world.receiver;
 }
 
+/** Waits until the test receiver has `count` records, checks that each request keeps the rules of OTLP, and gives the body of each record as a line. */
+async function receivedLines(world: PolicyWorld, count: number): Promise<(JsonObject | undefined)[]> {
+  const receiver = runningReceiver(world);
+  const records = await receiver.waitForRecords(count);
+  assert.deepEqual(receiver.problems, [], "A request breaks a rule of OTLP");
+  return records.map((record) => JsonObject.parse(record.body ?? ""));
+}
+
 /** The records that the last "the test receiver gets" step found, each with its body as a line of the event log. */
 function foundRecords(world: PolicyWorld): { record: OtlpRecord; line: JsonObject }[] {
   assert.ok(world.records !== undefined && world.records.length > 0, "The scenario found no records");
@@ -362,10 +370,7 @@ When("the admin puts the policy file of the group on the laptop", async function
 
 // The lines came before the policy, so the prompt line still has no policy decision.
 Then("the test receiver gets the two lines", async function (this: PolicyWorld) {
-  const receiver = runningReceiver(this);
-  const records = await receiver.waitForRecords(2);
-  assert.deepEqual(receiver.problems, [], "A request breaks a rule of OTLP");
-  const lines = records.map((record) => JsonObject.parse(record.body ?? ""));
+  const lines = await receivedLines(this, 2);
   assert.deepEqual(
     lines.map((line) => [line?.string("type"), line?.string("text"), line?.has("policy")]),
     [
@@ -373,6 +378,27 @@ Then("the test receiver gets the two lines", async function (this: PolicyWorld) 
       ["response", "The answer to Hello", false],
     ],
   );
+});
+
+When("the admin puts a policy file of the group that turns off the text on the laptop", async function (this: PolicyWorld) {
+  await this.runningApp.writePolicyFile(ScenarioPolicy.withoutText(runningReceiver(this).logsEndpoint));
+});
+
+// The lines came before the policy. The policy turns off the text, so OTEL must not get their text. The prompt line still has no policy decision.
+// The sender removes the text after the event log wrote the line, so the step checks the body of each record against the line contract.
+Then("the test receiver gets the two lines with no text, and each line says that the policy removed the text", async function (this: PolicyWorld) {
+  const lines = await receivedLines(this, 2);
+  const schema = ContractSchema.load("CaptureRecord.json");
+  for (const record of runningReceiver(this).records) assert.equal(schema.errors(JSON.parse(record.body ?? "")), undefined, record.body);
+  assert.deepEqual(
+    lines.map((line) => [line?.string("type"), line?.has("text"), line?.field("textRemoved"), line?.has("policy")]),
+    [
+      ["prompt", false, true, false],
+      ["response", false, true, false],
+    ],
+  );
+  const withSalary = runningReceiver(this).records.filter((record) => JSON.stringify(record).includes("5000"));
+  assert.equal(withSalary.length, 0, "A record has the text of the prompt or of the answer");
 });
 
 // The test receiver does not answer until a step has read the send buffer. Thus each line stays in the send buffer until that step.

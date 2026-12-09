@@ -78,6 +78,8 @@ export class CollectorCheck {
   /** The run starts this time before the check, so that each line has a time in the past. */
   private static readonly runAgeMs = 10 * 60_000;
   private static readonly mebibyte = 1024 * 1024;
+  /** The text setting of the policy of the check: it keeps the text, so that each record has its line as it is (rule 10). */
+  private static readonly keepsText = true;
 
   private readonly key = randomBytes(32).toString("base64url");
   private readonly wrongKey = randomBytes(32).toString("base64url");
@@ -125,15 +127,15 @@ export class CollectorCheck {
       longestWaitMs: CollectorCheck.longestWaitMs,
     });
     this.sender = sender;
-    sender.use(destination(this.key));
+    sender.use(destination(this.key), CollectorCheck.keepsText);
     sender.start();
     await this.sendAll(buffer, firstLines);
 
-    sender.use(destination(this.wrongKey));
+    sender.use(destination(this.wrongKey), CollectorCheck.keepsText);
     lines.writeSecondPart();
     const keptLines = SendBufferFiles.lines(buffer);
     await this.refuse(buffer, keptLines);
-    sender.use(destination(this.key));
+    sender.use(destination(this.key), CollectorCheck.keepsText);
     await this.resume(buffer, keptLines);
     sender.stop();
     await log.close();

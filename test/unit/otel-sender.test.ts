@@ -18,6 +18,27 @@ const destination = { logsEndpoint: "https://otel.example.com:4318/tenant/financ
 const nextDestination = { logsEndpoint: "https://otel-2.example.com/v1/logs", headers: { Authorization: `Bearer test-key-${randomUUID()}` } };
 /** The lines of the tests. The exporter sends each line as it is. */
 const lines = ['{"seq":1}', '{"seq":2}', '{"seq":3}'];
+/** The text setting of a policy that keeps the text: `records.text` is true, the default of the policy file. */
+const keepsText = true;
+/** The text setting of a policy that turns off the text: `records.text` is false (rule 7). */
+const turnsOffText = false;
+
+const stamp = { formatVersion: 1, time: "2026-12-08T09:30:00.000Z", product: "chatgpt", source: "browser", user: "kim@example.com" } as const;
+const threadId = "55555555-5555-4555-8555-555555555555";
+/** Lines with text from the traffic, as the app writes them with no policy, or with a policy that keeps the text. */
+const textLines = [
+  { ...stamp, seq: 1, type: "prompt", threadId, model: "gpt-6-2", text: "My bonus is 900" },
+  { ...stamp, seq: 2, type: "tool-call", threadId, tool: "python", input: "print(900 * 12)" },
+  { ...stamp, seq: 3, type: "tool-response", threadId, tool: "python", output: "10800" },
+  { ...stamp, seq: 4, type: "response", threadId, text: "That is 10800 in one year.", complete: true },
+].map((line) => JSON.stringify(line));
+/** The same lines as the app writes them when the policy turns off the text (rule 7): no text, and `textRemoved` last. */
+const textRemovedLines = [
+  { ...stamp, seq: 1, type: "prompt", threadId, model: "gpt-6-2", textRemoved: true },
+  { ...stamp, seq: 2, type: "tool-call", threadId, tool: "python", textRemoved: true },
+  { ...stamp, seq: 3, type: "tool-response", threadId, tool: "python", textRemoved: true },
+  { ...stamp, seq: 4, type: "response", threadId, complete: true, textRemoved: true },
+].map((line) => JSON.stringify(line));
 
 /** A sender with a fake buffer, a fake transport, a fake clock and the real exporter. Random gives 0, so each wait has no random part. */
 function setUp(options: SenderOptions = {}) {
@@ -34,7 +55,7 @@ async function setUpHeldRequest() {
   const parts = setUp();
   parts.buffer.addClosedFile(lines);
   parts.transport.answerNext("hold");
-  parts.sender.use(destination);
+  parts.sender.use(destination, keepsText);
   parts.sender.start();
   await FakeClock.settle();
   return { ...parts, signal: parts.transport.requests[0]?.signal };
@@ -76,7 +97,7 @@ test("at the start, sends the closed files at once, oldest first, one request at
   buffer.addClosedFile([lines[1] ?? "", lines[2] ?? ""]);
   transport.answerNext("hold");
 
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
   assert.equal(transport.requests.length, 1);
@@ -91,7 +112,7 @@ test("at the start, sends the closed files at once, oldest first, one request at
 
 test("each 5 seconds, when it has nothing else to send, closes the open file if it has lines, and sends it: a line waits 5 seconds at most", async () => {
   const { buffer, transport, clock, sender } = setUp();
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await clock.advance(5000);
   assert.equal(transport.requests.length, 0);
@@ -107,7 +128,7 @@ test("each 5 seconds, when it has nothing else to send, closes the open file if 
 
 test("sends at once when the event log closes a full file", async () => {
   const { buffer, transport, clock, sender } = setUp();
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await clock.advance(1000);
 
@@ -125,7 +146,7 @@ test("with no policy at the start, keeps the lines, and sends them when a policy
   sender.start();
   await clock.advance(20_000);
 
-  sender.use(destination);
+  sender.use(destination, keepsText);
   await FakeClock.settle();
   assert.deepEqual(sentLines(transport), [[lines[0]]]);
   await clock.advance(5000);
@@ -134,11 +155,81 @@ test("with no policy at the start, keeps the lines, and sends them when a policy
   assert.deepEqual(buffer.closedNames, []);
 });
 
+test("with a policy that turns off the text, each line of a request goes with no text, and says that the policy removed it; the lines of the buffer keep their text", async () => {
+  const { buffer, transport, sender } = setUp();
+  const asTheyAre = [
+    JSON.stringify({ ...stamp, seq: 5, type: "gap", reason: "capture-stopped", message: "The capture stopped." }),
+    // ChatGPT does not send the input of its web search.
+    JSON.stringify({ ...stamp, seq: 6, type: "tool-call", threadId, tool: "web.run" }),
+    // A line that the app wrote with a policy that turned off the text.
+    JSON.stringify({ ...stamp, seq: 7, type: "thinking", threadId, kind: "recap", textRemoved: true }),
+    "not a line of the app",
+  ];
+  const fileLines = [...textLines, ...asTheyAre];
+  buffer.addClosedFile(fileLines);
+  transport.answerNext("hold");
+
+  sender.use(destination, turnsOffText);
+  sender.start();
+  await FakeClock.settle();
+  assert.deepEqual(sentLines(transport), [[...textRemovedLines, ...asTheyAre]]);
+  assert.deepEqual(buffer.closedLines, [fileLines], "The sender changed the lines of the buffer");
+  transport.release();
+  await FakeClock.settle();
+
+  assert.deepEqual(buffer.removed, ["file-1"]);
+});
+
+test("with a policy that keeps the text, each line goes as it is, with its text", async () => {
+  const { buffer, transport, sender } = setUp();
+  buffer.addClosedFile(textLines);
+
+  sender.use(destination, keepsText);
+  sender.start();
+  await FakeClock.settle();
+
+  assert.deepEqual(sentLines(transport), [textLines]);
+  assert.deepEqual(buffer.removed, ["file-1"]);
+});
+
+test("lines that wait for OTEL go with no text when a new policy turns off the text", async () => {
+  const { buffer, transport, sender } = setUp();
+  buffer.addClosedFile(textLines);
+  transport.answerNext(FakeLogTransport.noConnection());
+  sender.use(destination, keepsText);
+  sender.start();
+  await FakeClock.settle();
+  assert.deepEqual(buffer.closedLines, [textLines], "The lines do not wait in the buffer");
+
+  sender.use(nextDestination, turnsOffText);
+  await FakeClock.settle();
+
+  assert.deepEqual(sentLines(transport), [textLines, textRemovedLines]);
+  assert.equal(transport.requests[1]?.url, nextDestination.logsEndpoint);
+  assert.deepEqual(buffer.removed, ["file-1"]);
+});
+
+test("a request keeps the text setting of the policy at its start; when it must go again after a new policy that turns off the text, it goes with no text", async () => {
+  const { buffer, transport, sender } = setUp();
+  buffer.addClosedFile(textLines);
+  transport.answerNext("hold");
+  sender.use(destination, keepsText);
+  sender.start();
+  await FakeClock.settle();
+
+  sender.use(nextDestination, turnsOffText);
+  transport.release(FakeLogTransport.answer(503));
+  await FakeClock.settle();
+
+  assert.deepEqual(sentLines(transport), [textLines, textRemovedLines]);
+  assert.deepEqual(buffer.removed, ["file-1"]);
+});
+
 test("with no answer, keeps the file, and tries again after 1, 2, 4 … seconds, up to 5 minutes", async () => {
   const { buffer, transport, clock, sender } = setUp();
   buffer.addClosedFile(lines);
   transport.answerNext(...Array.from({ length: 12 }, () => FakeLogTransport.noConnection()));
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -153,7 +244,7 @@ test("each wait has a random part of up to 20 %: the random part makes the wait 
   const { buffer, transport, clock, sender } = setUp({ random: () => 0.5 });
   buffer.addClosedFile(lines);
   transport.answerNext(FakeLogTransport.noConnection(), FakeLogTransport.noConnection(), FakeLogTransport.noConnection());
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -165,7 +256,7 @@ test("408, 429, 502, 503, 504, a redirect and a 200 that is not OTLP: keeps the 
   buffer.addClosedFile(lines);
   const answers = [408, 429, 502, 503, 504, 307].map((status) => FakeLogTransport.answer(status));
   transport.answerNext(...answers, FakeLogTransport.answer(200, "<html>Sign in</html>"));
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -179,7 +270,7 @@ test("obeys Retry-After, with at least 1 second and at most 5 minutes", async ()
   const { buffer, transport, clock, sender } = setUp();
   buffer.addClosedFile(lines);
   transport.answerNext(FakeLogTransport.answer(503, "", "7"), FakeLogTransport.answer(429, "", "0"), FakeLogTransport.answer(503, "", "3600"));
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -191,7 +282,7 @@ test("after OTEL accepts a request, the next wait starts again at 1 second", asy
   buffer.addClosedFile([lines[0] ?? ""]);
   buffer.addClosedFile([lines[1] ?? ""]);
   transport.answerNext(FakeLogTransport.noConnection(), FakeLogTransport.noConnection(), FakeLogTransport.accepted, FakeLogTransport.noConnection());
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -206,7 +297,7 @@ test("the longest wait of the development setting limits each wait", async () =>
   const { buffer, transport, clock, sender } = setUp({ longestWaitMs: 500 });
   buffer.addClosedFile(lines);
   transport.answerNext(FakeLogTransport.noConnection(), FakeLogTransport.noConnection(), FakeLogTransport.answer(503, "", "60"));
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -217,7 +308,7 @@ test("does not try while the transport says that the laptop is offline, and trie
   const { buffer, transport, clock, sender } = setUp();
   buffer.addClosedFile(lines);
   transport.online = false;
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await clock.advance(60_000);
   assert.equal(transport.requests.length, 0);
@@ -233,7 +324,7 @@ test("sends to an address on the laptop also when the transport says offline, be
   buffer.addClosedFile(lines);
   transport.online = false;
 
-  sender.use({ logsEndpoint: "http://127.0.0.1:4318/v1/logs", headers: {} });
+  sender.use({ logsEndpoint: "http://127.0.0.1:4318/v1/logs", headers: {} }, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -257,7 +348,7 @@ async function stopError(status: number): Promise<string> {
   const { buffer, transport, clock, errors, sender } = setUp();
   buffer.addClosedFile(lines);
   transport.answerNext(FakeLogTransport.answer(status, '{"error":"not allowed"}', "1"));
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -266,7 +357,7 @@ async function stopError(status: number): Promise<string> {
   await clock.advance(3_600_000);
   assert.equal(transport.requests.length, 1, `The sender sent again after ${status}`);
   assert.deepEqual(buffer.removed, [], `The sender deleted a file after ${status}`);
-  sender.use(nextDestination);
+  sender.use(nextDestination, keepsText);
   await FakeClock.settle();
   assert.equal(transport.requests.length, 3, `A new policy did not start the sending again after ${status}`);
   assert.equal(errors.length, 1, `The sender wrote ${errors.length} console errors after ${status}`);
@@ -301,11 +392,14 @@ function range(first: number, last: number): number[] {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
 
-/** A sender after OTEL accepted its first request with the current policy: then a single line that OTEL refuses can go away (rule 11). */
-async function setUpAccepted() {
+/**
+ * A sender after OTEL accepted its first request with the current policy: then a single line that OTEL refuses can go away (rule
+ * 11). `text` is the text setting of the policy.
+ */
+async function setUpAccepted(text = keepsText) {
   const parts = setUp();
   parts.buffer.addClosedFile(seqLines(0));
-  parts.sender.use(destination);
+  parts.sender.use(destination, text);
   parts.sender.start();
   await FakeClock.settle();
   assert.deepEqual(parts.buffer.closedNames, [], "OTEL did not accept the first request");
@@ -324,7 +418,7 @@ test("a partial success deletes the file, because OTEL must not get the request 
   buffer.addClosedFile(lines);
   buffer.addClosedFile([lines[0] ?? ""]);
   transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":"2","errorMessage":"too old"}}'));
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -337,7 +431,7 @@ test("the count of the gap line is never more than the lines of the request", as
   const { buffer, transport, sender } = setUp();
   buffer.addClosedFile(lines);
   transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":"18446744073709551615"}}'));
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -349,7 +443,7 @@ test("a partial success with a count of 0, as a number or as a string, is a full
   buffer.addClosedFile(lines);
   buffer.addClosedFile(lines);
   transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":0}}'), FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":"0","errorMessage":"no error"}}'));
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -364,7 +458,7 @@ test("400 and 413: does not send the request again, but cuts the file in two hal
     const fileLines = seqLines(1, 2, 3, 4, 5);
     buffer.addClosedFile(fileLines);
     transport.answerNext(FakeLogTransport.answer(status), FakeLogTransport.accepted, "hold");
-    sender.use(destination);
+    sender.use(destination, keepsText);
     sender.start();
     await FakeClock.settle();
     assert.deepEqual(buffer.closedLines, [seqLines(4, 5)], `After ${status}, the file does not have only the second half`);
@@ -390,6 +484,22 @@ test("cuts each refused half again; a single line that OTEL still refuses goes a
   assert.deepEqual(errors, []);
 });
 
+test("with a policy that turns off the text, 400 cuts the lines of the buffer in halves as before, and the gap line refused-by-otel gets the line of the buffer, with its user", async () => {
+  const { buffer, transport, errors } = await setUpAccepted(turnsOffText);
+  const fileLines = textLines.slice(0, 3);
+  const refused = FakeLogTransport.answer(400);
+  // OTEL refuses the file of 3 lines, then its first half of 2 lines, and then the prompt line alone.
+  transport.answerNext(refused, refused, refused);
+
+  await sendFile(buffer, fileLines);
+
+  const [prompt, toolCall, toolResponse] = textRemovedLines;
+  assert.deepEqual(sentLines(transport).slice(1), [[prompt, toolCall, toolResponse], [prompt, toolCall], [prompt], [toolCall], [toolResponse]]);
+  // The line of the buffer, with its text. The buffer takes only the user of the gap line from it.
+  assert.deepEqual(buffer.refusedGaps, [{ lostLines: 1, lastLine: textLines[0] }]);
+  assert.deepEqual([buffer.removed, errors], [["file-1", "file-2"], []]);
+});
+
 /** Checks that the sender kept the single line that OTEL refused with `status`, sent it no more, and stopped with one console error that names the status and `host`. */
 async function assertKeptAndStopped({ buffer, transport, clock, errors }: ReturnType<typeof setUp>, status: number, host: string): Promise<void> {
   const requests = transport.requests.length;
@@ -407,7 +517,7 @@ test("a single line that OTEL refuses before OTEL accepted a request after the s
   const parts = setUp();
   parts.buffer.addClosedFile(seqLines(1));
   parts.transport.refuseLines(seqLines(1));
-  parts.sender.use(destination);
+  parts.sender.use(destination, keepsText);
   parts.sender.start();
   await FakeClock.settle();
 
@@ -416,7 +526,7 @@ test("a single line that OTEL refuses before OTEL accepted a request after the s
 
 test("after a new policy, OTEL must accept a request again before a single line that it refuses can go away", async () => {
   const parts = await setUpAccepted();
-  parts.sender.use(nextDestination);
+  parts.sender.use(nextDestination, keepsText);
   parts.transport.refuseLines(seqLines(1), 413);
 
   await sendFile(parts.buffer, seqLines(1));
@@ -426,7 +536,7 @@ test("after a new policy, OTEL must accept a request again before a single line 
 
 test("an old address that accepts a request after a new policy came does not count: OTEL at the new address must accept a request first", async () => {
   const parts = await setUpHeldRequest();
-  parts.sender.use(nextDestination);
+  parts.sender.use(nextDestination, keepsText);
   parts.transport.release();
   await FakeClock.settle();
   assert.deepEqual(parts.buffer.removed, ["file-1"], "The lines that the old address accepted did not go");
@@ -468,7 +578,7 @@ test("a 200 that refuses each record of the request is not an accepted request: 
   const { buffer, transport, clock, errors, sender } = setUp();
   buffer.addClosedFile(seqLines(1, 2));
   transport.answerNext(FakeLogTransport.answer(200, '{"partialSuccess":{"rejectedLogRecords":2}}'));
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
   transport.refuseLines(seqLines(3));
@@ -525,7 +635,7 @@ test("a half with no answer goes again after the wait, as the same half", async 
   const { buffer, transport, clock, sender } = setUp();
   buffer.addClosedFile(seqLines(1, 2, 3, 4));
   transport.answerNext(FakeLogTransport.answer(413), FakeLogTransport.noConnection());
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -540,11 +650,11 @@ test("a new policy sends the whole file again, also after its halves started", a
   const fileLines = seqLines(1, 2, 3, 4);
   buffer.addClosedFile(fileLines);
   transport.answerNext(FakeLogTransport.answer(400), "hold");
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
-  sender.use(nextDestination);
+  sender.use(nextDestination, keepsText);
   transport.release(FakeLogTransport.answer(400));
   await FakeClock.settle();
 
@@ -574,7 +684,7 @@ test("quit during the request of a half: deletes nothing and writes no gap line 
 test("a new policy during a request: a stop of the old address does not stop the sender, and it sends again at once to the new address", async () => {
   const { buffer, transport, errors, sender } = await setUpHeldRequest();
 
-  sender.use(nextDestination);
+  sender.use(nextDestination, keepsText);
   transport.release(FakeLogTransport.answer(401));
   await FakeClock.settle();
 
@@ -594,7 +704,7 @@ test("quit: stops the request in progress at once, sends no more, and deletes no
   await FakeClock.settle();
   buffer.write(lines[0] ?? "");
   buffer.closeFullFile();
-  sender.use(nextDestination);
+  sender.use(nextDestination, keepsText);
   await clock.advance(3_600_000);
 
   assert.equal(transport.requests.length, 1);
@@ -617,7 +727,7 @@ test("a file with no complete line goes without a request", async () => {
   const { buffer, transport, sender } = setUp();
   buffer.addClosedFile([]);
   buffer.addClosedFile(lines);
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await FakeClock.settle();
 
@@ -629,7 +739,7 @@ test("an error of the send buffer stops the sending, with one console error with
   const { buffer, transport, clock, errors, sender } = setUp();
   buffer.addClosedFile(lines);
   buffer.failure = Object.assign(new Error("EACCES: permission denied, open '/Users/alex/event-log/file-1'"), { code: "EACCES" });
-  sender.use(destination);
+  sender.use(destination, keepsText);
   sender.start();
   await clock.advance(60_000);
   assert.equal(transport.requests.length, 0);
@@ -637,7 +747,7 @@ test("an error of the send buffer stops the sending, with one console error with
   assert.ok(errors[0]?.includes("EACCES") && !errors[0].includes("/Users/alex"), "The error does not have only the code of the error");
 
   buffer.failure = undefined;
-  sender.use(destination);
+  sender.use(destination, keepsText);
   await FakeClock.settle();
 
   assert.equal(transport.requests.length, 1);

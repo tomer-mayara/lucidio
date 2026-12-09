@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { RecordText } from "../../src/lucidio-app/audit-log/record-text.ts";
 import { ContractSchema } from "../fixtures/contract-schema.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 
@@ -106,6 +107,14 @@ test("each line type, with each field of the contract, matches the JSON Schema a
     const line = JSON.stringify(record);
     assert.equal(schema.errors(JSON.parse(line)), undefined, line);
   }
+});
+
+// The sender removes the text from a line of the send buffer when the policy turns off the text (decision P12). The line must still match the contract.
+test("each line type, after the sender removed its text, matches the JSON Schema as a line of JSON", () => {
+  const removed = records.map((record) => RecordText.removedFromLine(JSON.stringify(record)));
+  const changedTypes = new Set(records.filter((record, index) => removed[index] !== JSON.stringify(record)).map((record) => record.type));
+  assert.deepEqual([...changedTypes].sort(), ["prompt", "response", "thinking", "tool-call", "tool-response"], "A line type with text did not lose its text");
+  for (const line of removed) assert.equal(schema.errors(JSON.parse(line)), undefined, line);
 });
 
 test("the JSON Schema refuses a null value, a field that the contract does not have, and a time with no milliseconds", () => {
