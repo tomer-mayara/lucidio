@@ -58,7 +58,7 @@ The brief says that phase 1 is for ChatGPT Enterprise with work accounts only, a
 
 ## What this release changes
 
-**Decision I16 changes.** Decision I16 of the [macOS plan](../macos-installer/macos-installer-and-signed-versions.md#decisions-for-the-owner) says: "The builds of stage A stay on the owner's Mac." This release sends builds of stage A to the named people of the team. Thus I16 changes to: "Nothing goes to a public place before stage B. The builds of stage A go only to the named people of the owner's team, in the private place of R1." The owner decided this on 9 December 2026 (R9). Work item 1 writes the change into the macOS plan.
+**Decision I16 changes.** Decision I16 of the [macOS plan](../macos-installer/macos-installer-and-signed-versions.md#decisions-for-the-owner) said: "The builds of stage A stay on the owner's Mac." This release sends builds of stage A to the named people of the team. Thus I16 changed to: "Nothing goes to a public place before stage B. The builds of stage A go only to the named people of the owner's team, in the private place of R1." The owner decided this on 9 December 2026 (R9). Work item 1 wrote the change into version 9 of the macOS plan.
 
 These parts of the macOS plan stay true:
 
@@ -334,7 +334,7 @@ The release changes no code and no contract. It adds a document for people, manu
 
 ## Scenarios
 
-Work item 1 writes these into `test/acceptance/internal-release.feature`, with the tag `@wip` on each scenario.
+Work item 1 wrote these into [`test/acceptance/internal-release.feature`](../../../../test/acceptance/internal-release.feature). Each scenario has the tags `@manual` and `@wip`. The tag `@macos` of the feature keeps the file out of `bun run test:acceptance`.
 
 ```gherkin
 @macos
@@ -346,10 +346,13 @@ Feature: The internal release to the owner's team
   account. The records go to the team sink.
 
   The manual tag marks a scenario that a person does by hand with the guide,
-  on a Mac with Apple silicon. The wip tag marks a scenario that nobody ran
-  yet.
+  on a Mac with Apple silicon. The owner ran each scenario on the owner's Mac
+  in work items 3 and 5 of the plan of this release.
 
-  @manual
+  The wip tag marks a scenario that has no step code. CI does not run it.
+  Remove the tag when you start to implement the scenario.
+
+  @manual @wip
   Scenario: A person installs the app from a download in a browser
     Given a Mac with Apple silicon and no Lucidio app
     And the person downloaded the package of the release with a web browser
@@ -359,7 +362,7 @@ Feature: The internal release to the owner's team
     And the folder "/Library/Application Support/Lucidio" has the owner root and the mode 755
     And the person did not change a Gatekeeper setting of the Mac
 
-  @manual
+  @manual @wip
   Scenario: A policy with only the log sink sends the records to the team sink
     Given the person installed the app
     And the policy file has only the log sink of the team and records.text true
@@ -370,7 +373,7 @@ Feature: The internal release to the owner's team
     And the body of the prompt record has the text "Hello"
     And the folder event-log of the person has no line file 2 minutes later
 
-  @manual
+  @manual @wip
   Scenario: A wrong key keeps the lines on the laptop
     Given the person installed the app
     And the policy file has a key that the team sink refuses
@@ -380,7 +383,7 @@ Feature: The internal release to the owner's team
     When the person puts a policy file with the correct key
     Then the team sink gets the lines that the laptop kept
 
-  @manual
+  @manual @wip
   Scenario: A new version keeps the sign-in and the policy
     Given version 1 of the app runs with the policy of the team
     And the person is signed in
@@ -389,7 +392,7 @@ Feature: The internal release to the owner's team
     Then the person is still signed in
     And the team sink gets records with the version 2
 
-  @manual
+  @manual @wip
   Scenario: A person goes back to the earlier version
     Given version 2 of the app runs with the policy of the team
     And the person is signed in
@@ -399,7 +402,7 @@ Feature: The internal release to the owner's team
     And the person is still signed in
     And the team sink gets records with the version 1
 
-  @manual
+  @manual @wip
   Scenario: The remove steps leave nothing of the app
     Given the person installed the app and the policy file
     When the person does the remove steps of the team guide
@@ -416,7 +419,7 @@ The owner decided on 9 December 2026 (work item 0). Do one item at a time. Items
 | # | Work | Who | Check |
 |---|---|---|---|
 | 0 | The owner decides R1 to R9. Done on 9 December 2026. | Owner | The decisions table. |
-| 1 | Write the feature file. Change decision I16, "Two stages" and the risks of the macOS plan (R9). | Agent | `bun run check`. STE100 check. Relative links. |
+| 1 | Write the feature file. Change decision I16, "Two stages" and the risks of the macOS plan (R9). Done on 9 December 2026: the feature file, and version 9 of the macOS plan. | Agent | `bun run check`. STE100 check. Relative links. |
 | 2 | The owner turns on immutable releases in this repository (R1), and makes the sink of R4 (the account, the dataset or the target, and a key for the owner's Mac). Agents give the steps, and do not do them. Done on 9 December 2026: immutable releases have `enabled: true`, and the sink is Axiom (Y4). | Owner | The immutable releases of this repository have `enabled: true`. The sink has a key that can only add records. |
 | 3 | **A live check with the team sink, on the owner's Mac.** Done on 9 December 2026: scenarios 2 and 3 passed. See [The result of work item 3](#the-result-of-work-item-3). Build packages from `main` with `test/manual/macos-install-packages.ts`. Do steps 2 and 3 of `install-check.md` first. The owner installs one package with `sudo installer`, as in the install checks: a package that the Mac built has no quarantine. Then the owner puts the policy file of the team template with the owner's key, signs in, and sends "Hello". Check that the sink accepts JSON with gzip, and that the records have the attributes of the [log structure](../../../spec/log-structure.md#records-in-otel) and the text. Then a wrong key: the lines stay, and they go after the correct key (scenario 3). Write the saved query of the observability constraint. Write the result, with the exact headers that the sink needs, in this plan. If the sink refuses JSON or gzip, stop: the owner chooses another sink (R4), or Lucidio adds protobuf (P9). At the end, do step 12 of `install-check.md` (clean up). Then work item 5 can start from a clean Mac. | Owner (`sudo`, key), agent (build, checks) | The records in the sink. Scenarios 2 and 3. After step 12, `state` gives the same output as in step 2 of `install-check.md`. |
 | 4 | Write the files of `release/`. The interface test of the policy file checks the template and the JSON block of the guide. The first version: 9 December 2026. After work items 3 and 5, put in the address and the headers of the sink and the exact text of each dialog. Version 2, 9 December 2026: the address of Axiom in the template and in part 5, the dialogs of work item 5 in part 4, and the `security` command in part 10. | Agent | `bun run check`. STE100 check. The owner reads it. |
@@ -554,7 +557,7 @@ The owner decided on 9 December 2026. The column "The owner's decision" is the d
 | R6 | The team guide: which helper? (Question 5) | Not asked. The task of this plan says: a helper only as a later work item. Thus no helper now. | No helper now. The guide uses one `sudo install` command. Later, work item 8 (`policy-check`) if the owner wants it. | Work item 9 now: the owner makes one file for each person. Or a small package for `policy.json`. |
 | R7 | Notice and yes (Question 6) | The notice with no written yes. Not the recommendation. The owner sends the notice before the link, and it is also part 1 of the guide. | The notice of answer 6 is part 1 of the guide. Each person replies yes in writing before the owner sends the link and the key. A person can stop at any time. The owner deletes the records of a person on request, or the retention of the sink deletes them. | — |
 | R8 | The version and the release steps (Question 7) | As recommended. | `0.2.0` for the first internal release, then `0.2.1` and up. A tag on `main`. The build on the owner's Mac. No `releases.json`. The steps of answer 7. | `0.1.2`, after the versions of the install checks. Or a build from a branch, not from `main`. |
-| R9 | Does decision I16 change? | Yes, as recommended. Work item 1 writes it into the macOS plan. | Yes: "Nothing goes to a public place before stage B. The builds of stage A go only to the named people of the owner's team, in the private place of R1." | No: then there is no internal release before stage B. |
+| R9 | Does decision I16 change? | Yes, as recommended. Work item 1 wrote it into version 9 of the macOS plan. | Yes: "Nothing goes to a public place before stage B. The builds of stage A go only to the named people of the owner's team, in the private place of R1." | No: then there is no internal release before stage B. |
 
 ## Risks
 
