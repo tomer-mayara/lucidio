@@ -56,11 +56,12 @@ The most important points:
 The package has no Apple signature. Thus macOS blocks it the first time that you open it. These steps allow only this one package. Do not change other settings of your Mac.
 
 1. If Lucidio runs, quit it: click its window, then push Command-Q.
-2. In Finder, open Downloads, and double-click `Lucidio-<version>.pkg`. macOS shows that Apple could not verify the package. Click "Done". Do not click "Move to Trash".
+2. In Finder, open Downloads, and double-click `Lucidio-<version>.pkg`. macOS shows "“Lucidio-<version>.pkg” Not Opened" and "Apple could not verify “Lucidio-<version>.pkg” is free of malware that may harm your Mac or compromise your privacy." Click "Done". Do not click "Move to Trash", and do not push Return: "Move to Trash" is the default button.
 3. Open System Settings > Privacy & Security. Scroll down to "Security". Next to the message about `Lucidio-<version>.pkg`, click "Open Anyway". Do this not more than one hour after step 2.
-4. Type the password that macOS asks for.
-5. The Installer opens. Click "Continue", then "Install". Type the name and the password of an admin account.
+4. macOS asks if you want to open the package. Click "Open". Then use Touch ID, or type the password of your Mac account.
+5. The Installer opens. Click "Continue", then "Install". Use Touch ID, or type the name and the password of an admin account.
 6. Expected: "The installation was successful." Click "Close".
+7. The Installer asks if you want to move the package to the Trash. Click "Keep" or "Move to Trash". To install this version again later, download it again (part 3).
 
 Do not do these things. They make your Mac less safe for all apps:
 
@@ -87,7 +88,7 @@ Do this before you open the app the first time. The policy file tells the app wh
   "id": "team-2026-12-09",
   "records": { "text": true },
   "otel": {
-    "logsEndpoint": "https://logs.example.com/v1/logs",
+    "logsEndpoint": "https://us-east-1.aws.edge.axiom.co/v1/ingest/end-user-logs/logs",
     "headers": { "Authorization": "Bearer <your key>" }
   },
   "rules": []
@@ -153,8 +154,8 @@ The app keeps the lines on your Mac, and sends them when the problem is gone. Af
 ## 9. Install a new version
 
 1. The owner sends the link, the version and the SHA-256 of the new version.
-2. Do parts 3 and 4 with the new package. macOS blocks each new package one time, so you must click "Open Anyway" again.
-3. Open the app. macOS asks for the password of your Mac account, to let Lucidio use "Lucidio Safe Storage" in your keychain. This occurs one time for each new version, because each test version has a new code signature. Type the password, and click "Always Allow".
+2. Do parts 3 and 4 with the new package. macOS blocks each package that you download, also a version that you installed before. Thus you click "Open Anyway" each time.
+3. Open the app. macOS asks for the password of your Mac account, to let Lucidio use "Lucidio Safe Storage" in your keychain. This occurs one time for each new version, because each test version has a new code signature. Type the password, and click "Always Allow". When you go back to a version that you used before, macOS can open the app with no prompt.
 4. Make sure that you are still signed in. If the app asks you to sign in, sign in again.
 
 The policy file stays. You do not do part 5 again.
@@ -182,7 +183,13 @@ The policy file stays. You do not do part 5 again.
    rm -f ~/Library/Preferences/ai.lucidio.app.plist
    ```
 
-4. Open Keychain Access. Search for "Lucidio Safe Storage". Delete the item.
+4. Delete the keychain item of the app. If macOS asks, use Touch ID or type the password of your Mac account:
+
+   ```bash
+   security delete-generic-password -s "Lucidio Safe Storage"
+   ```
+
+   Expected: the last line is "password has been deleted." If the command says that the item "could not be found", the item is not there, and you can continue.
 5. Tell the owner. The owner stops your key, and deletes your records in the team sink.
 
 ## 11. If a step fails
@@ -190,7 +197,7 @@ The policy file stays. You do not do part 5 again.
 | Problem | What to do |
 |---|---|
 | "Open Anyway" is not there. | More than one hour went by after the double-click. Do part 4 again from step 2. |
-| You clicked "Move to Trash". | Download the package again (part 3). |
+| You clicked "Move to Trash", or pushed Return in the first dialog. | Download the package again (part 3). |
 | The Installer refuses the package. | The Mac has an Intel processor, or a macOS before 13. Tell the owner. |
 | The app does not open. | Write down the message, and tell the owner. |
 | You clicked "Deny" in the keychain prompt. | If the app asks you to sign in, sign in again. |

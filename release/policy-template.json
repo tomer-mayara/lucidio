@@ -3,7 +3,7 @@
   "id": "team-2026-12-09",
   "records": { "text": true },
   "otel": {
-    "logsEndpoint": "https://logs.example.com/v1/logs",
+    "logsEndpoint": "https://us-east-1.aws.edge.axiom.co/v1/ingest/end-user-logs/logs",
     "headers": { "Authorization": "Bearer <your key>" }
   },
   "rules": []

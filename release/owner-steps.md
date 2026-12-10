@@ -14,8 +14,8 @@ The plan: [the internal pre-MVP release](../docs/tracks/phase1/internal-pre-mvp/
    ```
 
    Expected: `"enabled":true`.
-3. **The log service.** Make the account, the dataset and a key for your own Mac (work item 2 of the plan). Do the live check of work item 3. Then put the address and the headers of the log service in [`policy-template.json`](policy-template.json), and the same JSON in part 5 of [`README.md`](README.md). Change `id`. `bun run check` fails if the two are not the same.
-4. **The Gatekeeper check.** Do work item 5 of the plan. Then put the exact text of each dialog in part 4 of `README.md`.
+3. **The log service.** Make the account, the dataset and a key for your own Mac (work item 2 of the plan). Do the live check of work item 3. Then put the address and the headers of the log service in [`policy-template.json`](policy-template.json), and the same JSON in part 5 of [`README.md`](README.md). Change `id`. `bun run check` fails if the two are not the same. Done on 9 December 2026: Axiom, with the address of work item 3.
+4. **The Gatekeeper check.** Do work item 5 of the plan. Then put the exact text of each dialog in part 4 of `README.md`. Done on 9 December 2026: way B works, and part 4 has the dialogs.
 5. **The notice.** In [`notice.md`](notice.md), put the name of the log service and the number of days that it keeps the records.
 6. **The notice to each person.** Send the text of `notice.md` to each named person in a private message. Do this before you send the link.
 7. **The collaborators.** Add the GitHub account of each person as a collaborator of this repository.
