@@ -23,7 +23,7 @@ const keepsText = true;
 /** The text setting of a policy that turns off the text: `records.text` is false (rule 7). */
 const turnsOffText = false;
 
-const stamp = { formatVersion: 1, time: "2026-12-08T09:30:00.000Z", product: "chatgpt", source: "browser", user: "kim@example.com" } as const;
+const stamp = { formatVersion: 2, time: "2026-12-08T09:30:00.000Z", product: "chatgpt-webapp", source: "browser", user: "kim@example.com" } as const;
 const threadId = "55555555-5555-4555-8555-555555555555";
 /** Lines with text from the traffic, as the app writes them with no policy, or with a policy that keeps the text. */
 const textLines = [

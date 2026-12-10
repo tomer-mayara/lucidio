@@ -38,7 +38,7 @@ const secrets = {
 
 /** The fields of each line, with the time of `seq`. */
 function base(seq: number, user = "alex@example.com"): LineFields {
-  return { formatVersion: 1, time: `2026-12-08T19:03:${String(seq % 60).padStart(2, "0")}.412Z`, seq, product: "chatgpt", source: "browser", user };
+  return { formatVersion: 2, time: `2026-12-08T19:03:${String(seq % 60).padStart(2, "0")}.412Z`, seq, product: "chatgpt-webapp", source: "browser", user };
 }
 
 /** The record of a line, or of a body that is not JSON, as the Collector wrote it by rule 10. */
@@ -155,7 +155,7 @@ test("a value that is not a short name is not shown: a long text, spaces, contro
 });
 
 test("a record with no run, no seq and no type shows a question mark in their place", () => {
-  const item: OtlpRecord = { ...record({ formatVersion: 1 }), resource: {}, severityText: undefined, severityNumber: undefined, timeUnixNano: undefined };
+  const item: OtlpRecord = { ...record({ formatVersion: 2 }), resource: {}, severityText: undefined, severityNumber: undefined, timeUnixNano: undefined };
 
   assert.equal(LiveRecord.of(item).line(), "?  run ?  seq ?  ?  ?");
 });

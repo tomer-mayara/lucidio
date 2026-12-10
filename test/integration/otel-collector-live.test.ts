@@ -107,7 +107,7 @@ function startApp(t: TestContext, port: number): (type: LineType) => void {
     await log.close();
   });
   return (type: LineType): void => {
-    const base = { formatVersion: 1, time: new Date().toISOString(), seq: sequence.next(), product: "chatgpt", source: "browser", user: secrets[3], threadId: "t1" } as const;
+    const base = { formatVersion: 2, time: new Date().toISOString(), seq: sequence.next(), product: "chatgpt-webapp", source: "browser", user: secrets[3], threadId: "t1" } as const;
     const lines: Readonly<Record<LineType, CaptureRecord>> = {
       prompt: { ...base, type: "prompt", model: "gpt-6-2", text: secrets[0], policy: { decision: "permit", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" } },
       response: { ...base, type: "response", text: secrets[1], complete: true },

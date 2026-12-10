@@ -9,9 +9,9 @@ import { OtlpRecordText } from "../fixtures/otlp-record-text.ts";
 
 /** A prompt line after the sender removed its text (P12). */
 const body = JSON.stringify({
-  formatVersion: 1,
+  formatVersion: 2,
   time: "2026-12-09T03:37:42.125Z",
-  product: "chatgpt",
+  product: "chatgpt-webapp",
   source: "browser",
   seq: 1,
   type: "prompt",
@@ -25,7 +25,7 @@ const record: OtlpRecord = {
   timeUnixNano: String(BigInt(Date.parse("2026-12-09T03:37:42.125Z")) * 1_000_000n),
   severityNumber: 9,
   severityText: "INFO",
-  attributes: { "lucidio.type": "prompt", "user.email": "alex@example.com", "lucidio.product": "chatgpt" },
+  attributes: { "lucidio.type": "prompt", "user.email": "alex@example.com", "lucidio.product": "chatgpt-webapp" },
   resource: { "service.name": "lucidio" },
   scope: { name: "lucidio", version: "0.1.0" },
 };

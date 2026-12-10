@@ -17,7 +17,7 @@ Feature: Policy file and records to OTEL
     When the employee "alex@example.com" sends the prompt "Hello", and the AI product answers
     Then the test receiver gets one record for the prompt line and one for the response line, in this order
     And the body of each record is the line as the app wrote it, with the source "browser"
-    And each record has the line type, the email "alex@example.com" and the AI product "chatgpt" as attributes
+    And each record has the line type, the email "alex@example.com" and the AI product "chatgpt-webapp" as attributes
     And each request has the test key in its header, and no record has the test key
     And the send buffer has no line
 
@@ -56,9 +56,10 @@ Feature: Policy file and records to OTEL
     Then the prompt line has the policy "finance-2026-12-07"
 
     Examples:
-      | problem                                |
-      | has a field that the app does not know |
-      | other accounts can change              |
+      | problem                                    |
+      | has a field that the app does not know     |
+      | other accounts can change                  |
+      | has a model rule for the product "chatgpt" |
 
   Scenario: The app keeps the earlier lines when the send buffer is full, and records the lines that it lost
     Given the policy file of the group sets a send buffer of 1 MiB

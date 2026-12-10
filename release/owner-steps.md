@@ -66,6 +66,12 @@ Use the SHA-256 in the owner's message. It is not in these notes.
 Changes:
 - <change>
 
+Format version of the lines: 2. The versions up to 0.2.0 wrote format version 1.
+In format version 2, each line of ChatGPT has the product "chatgpt-webapp", not "chatgpt".
+A query that counts the lines of ChatGPT must accept "chatgpt" and "chatgpt-webapp".
+A model rule of the policy file names "chatgpt-webapp". The app refuses a rule with "chatgpt".
+See docs/spec/log-structure.md, "Changes from format version 1".
+
 New fields in the policy file: <none, or the fields>
 New Electron major version: <no, or the version>
 ```

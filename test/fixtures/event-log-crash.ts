@@ -21,10 +21,10 @@ export class EventLogCrash {
   /** The line with this seq, from 1, that the child writes. */
   static line(seq: number): CaptureRecord {
     return {
-      formatVersion: 1,
+      formatVersion: 2,
       time: "2026-12-07T09:31:00.000Z",
       seq,
-      product: "chatgpt",
+      product: "chatgpt-webapp",
       source: "browser",
       user: "alex@example.com",
       type: "prompt",

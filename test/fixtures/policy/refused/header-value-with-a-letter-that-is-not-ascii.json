@@ -15,7 +15,7 @@
   "rules": [
     {
       "id": "finance-chatgpt-models",
-      "product": "chatgpt",
+      "product": "chatgpt-webapp",
       "models": [
         "gpt-6-2"
       ]

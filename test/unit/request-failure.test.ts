@@ -4,7 +4,7 @@ import type { CaptureRecord, RecordBase } from "../../src/lucidio-app/audit-log/
 import { RequestFailure } from "../../src/lucidio-app/capture/request-failure.ts";
 
 /** The fields that the reader gives to each line. */
-const stamp: RecordBase = { formatVersion: 1, time: "2026-12-01T14:07:30.016Z", seq: 7, product: "chatgpt", source: "browser", user: "alex@example.com" };
+const stamp: RecordBase = { formatVersion: 2, time: "2026-12-01T14:07:30.016Z", seq: 7, product: "chatgpt-webapp", source: "browser", user: "alex@example.com" };
 const endpoint = "POST https://chatgpt.com/backend-api/f/conversation";
 
 /** The error line of the failure, with no links. Undefined when there is no failure. */

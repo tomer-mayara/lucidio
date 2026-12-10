@@ -34,6 +34,14 @@ export class ContractSchema {
     return new ContractSchema(ajv, validate);
   }
 
+  /** The values of an enum of the contracts, for example the AI products, in the order of the contract. */
+  static enumValues(name: "Product.json"): unknown[] {
+    const schema: unknown = JSON.parse(readFileSync(join(ContractSchema.folder, name), "utf8"));
+    const values = typeof schema === "object" && schema !== null && "enum" in schema ? schema.enum : undefined;
+    if (!Array.isArray(values)) throw new Error(`${name} has no enum.`);
+    return values;
+  }
+
   /** The errors of the value, or undefined when the value matches the schema. */
   errors(value: unknown): string | undefined {
     return this.validate(value) ? undefined : this.ajv.errorsText(this.validate.errors);

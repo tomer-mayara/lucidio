@@ -6,7 +6,7 @@ import { Policy } from "../../src/lucidio-app/policy/policy.ts";
 /** A placeholder key. No test writes it to a file. */
 const key = "Bearer test-key-0f6d2b8e7a10";
 /** The model rule of ChatGPT. */
-const rule = { id: "finance-chatgpt-models", product: "chatgpt", models: ["gpt-6-2", "gpt-6-mini"] };
+const rule = { id: "finance-chatgpt-models", product: "chatgpt-webapp", models: ["gpt-6-2", "gpt-6-mini"] };
 /** A policy file with each field of the contract. */
 const file = {
   formatVersion: 1,
@@ -55,7 +55,7 @@ test("check 2: the decision is permit, with the rule, when the model rule of the
   const policy = policyOf(file);
 
   for (const model of ["gpt-6-2", "gpt-6-mini"]) {
-    assert.deepEqual(policy.checkModel("chatgpt", model), { decision: "permit", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" });
+    assert.deepEqual(policy.checkModel("chatgpt-webapp", model), { decision: "permit", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" });
   }
 });
 
@@ -63,13 +63,13 @@ test("check 2: the decision is would-block, with the rule, when the model rule d
   const policy = policyOf(file);
 
   for (const model of ["gpt-6-pro", "GPT-6-2", "gpt-6-2 ", "gpt-6", "auto"]) {
-    assert.deepEqual(policy.checkModel("chatgpt", model), { decision: "would-block", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" }, model);
+    assert.deepEqual(policy.checkModel("chatgpt-webapp", model), { decision: "would-block", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" }, model);
   }
 });
 
 test("check 2: the decision is permit, with no rule field, when the line has no model or the policy has no model rule for the product", () => {
-  const noModel = policyOf(file).checkModel("chatgpt", undefined);
-  const noRule = policyOf(withRules()).checkModel("chatgpt", "gpt-6-pro");
+  const noModel = policyOf(file).checkModel("chatgpt-webapp", undefined);
+  const noRule = policyOf(withRules()).checkModel("chatgpt-webapp", "gpt-6-pro");
 
   for (const result of [noModel, noRule]) {
     assert.deepEqual(result, { decision: "permit", policyId: "finance-2026-12-07" });
@@ -283,7 +283,7 @@ test("the rules must be a list of model rules, each with an id, the AI product a
   assertErrors([withRules([rule]), withRules("rule")], ["rules[0] must be a JSON object"]);
   assertErrors([withRules({ ...rule, action: "block" })], ["rules[0] has a field that the app does not know"]);
   assertErrors([withRules({})], ["rules[0].id is missing", "rules[0].product is missing", "rules[0].models is missing"]);
-  assertErrors(["claude", "ChatGPT", 1].map((product) => withRules({ ...rule, product })), ['rules[0].product must be "chatgpt"']);
+  assertErrors(["chatgpt", "claude", "ChatGPT", 1].map((product) => withRules({ ...rule, product })), ['rules[0].product must be "chatgpt-webapp" or "claude-webapp"']);
   assertErrors([[], "gpt-6-2", null].map((models) => withRules({ ...rule, models })), ["rules[0].models must be a list with one model or more"]);
   assertErrors([withRules({ ...rule, models: [""] })], ["rules[0].models[0] must be a text with one character or more"]);
   assertErrors([withRules({ ...rule, models: ["gpt-6-2", 7] })], ["rules[0].models[1] must be a text with one character or more"]);

@@ -42,7 +42,7 @@ test("the check fails when the Collector changes a record, and gives the record"
   const { passed, lines } = await runCheck(collector);
 
   assert.equal(passed, false);
-  assert.match(lines.find((line) => line.includes(" attributes: ")) ?? "", /^[0-9]+\. FAIL attributes: .* 1 problem: record 21: the attributes are \{"lucidio\.type":"file-upload","lucidio\.product":"chatgpt"\}, not /);
+  assert.match(lines.find((line) => line.includes(" attributes: ")) ?? "", /^[0-9]+\. FAIL attributes: .* 1 problem: record 21: the attributes are \{"lucidio\.type":"file-upload","lucidio\.product":"chatgpt-webapp"\}, not /);
   assert.equal(lines.at(-1), "Summary: 18 checks, 17 passed.");
 });
 

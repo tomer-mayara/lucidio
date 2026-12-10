@@ -72,7 +72,7 @@ model ModelRule {
   /** The name of the rule. The policy result of a line names the rule that gave the decision. */
   id: PolicyName;
 
-  /** The AI product. */
+  /** The ID of the AI product, as the lines name it, for example "chatgpt-webapp". The versions of the app up to 0.2.0 used "chatgpt". */
   product: Lucidio.App.Capture.Product;
 
   /** The models that the group can use, by the ID that the request sends, for example "gpt-6-2". The comparison is exact, with the same case. */

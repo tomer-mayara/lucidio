@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CaptureRecord, PolicyResult } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import type { CaptureRecord, PolicyResult, Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { ObserveModePolicy, type ObservedPolicy } from "../../src/lucidio-app/policy/observe-mode-policy.ts";
 import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-const stamp = { formatVersion: 1, time: "2026-12-07T10:15:00.000Z", product: "chatgpt", source: "browser", user: "alex@example.com" } as const;
+const stamp = { formatVersion: 2, time: "2026-12-07T10:15:00.000Z", product: "chatgpt-webapp", source: "browser", user: "alex@example.com" } as const;
 const threadId = "11111111-1111-4111-8111-111111111111";
 const subagentThreadId = "66666666-6666-4666-8666-666666666601";
 const prompt = { ...stamp, seq: 1, type: "prompt", threadId, messageId: "22222222-2222-4222-8222-222222222201", model: "gpt-6-pro", text: "Hello" } satisfies CaptureRecord;
@@ -31,7 +31,7 @@ class FakePolicy implements ObservedPolicy {
     readonly records: ObservedPolicy["records"] = { text: true },
   ) {}
 
-  checkModel(product: "chatgpt", model: string | undefined): PolicyResult {
+  checkModel(product: Product, model: string | undefined): PolicyResult {
     this.calls.push([product, model]);
     return this.result;
   }
@@ -66,7 +66,7 @@ test("with a policy, a prompt line gets the result of check 2 for its product an
   policy.write(prompt);
 
   assert.deepEqual(log.records, [{ ...prompt, policy: wouldBlock }]);
-  assert.deepEqual(checks.calls, [["chatgpt", "gpt-6-pro"]]);
+  assert.deepEqual(checks.calls, [["chatgpt-webapp", "gpt-6-pro"]]);
   assert.equal(Object.hasOwn(prompt, "policy"), false, "The line of the reader changed");
 });
 
@@ -82,7 +82,7 @@ test("a prompt line with no model goes to check 2 with no model", () => {
   policy.write(noModel);
 
   assert.deepEqual(log.records, [{ ...noModel, policy: permit }]);
-  assert.deepEqual(checks.calls, [["chatgpt", undefined]]);
+  assert.deepEqual(checks.calls, [["chatgpt-webapp", undefined]]);
 });
 
 test("with a policy that keeps the text, only prompt lines get the policy field: the other lines go to the event log as they are", () => {

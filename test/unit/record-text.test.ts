@@ -6,7 +6,7 @@ import { RecordText } from "../../src/lucidio-app/audit-log/record-text.ts";
 // The tests of ObserveModePolicy check the removal from a line before the line goes to the send buffer: RecordText.removedFrom().
 // These tests check the removal from a line of the send buffer, before the line goes to OTEL: RecordText.removedFromLine().
 
-const stamp = { formatVersion: 1, time: "2026-12-08T09:00:00.000Z", product: "chatgpt", source: "browser", user: "alex@example.com" } as const;
+const stamp = { formatVersion: 2, time: "2026-12-08T09:00:00.000Z", product: "chatgpt-webapp", source: "browser", user: "alex@example.com" } as const;
 const threadId = "33333333-3333-4333-8333-333333333333";
 const prompt = { ...stamp, seq: 1, type: "prompt", threadId, messageId: "44444444-4444-4444-8444-444444444401", model: "gpt-6-2", text: "My salary is 5000" } satisfies CaptureRecord;
 
@@ -32,7 +32,7 @@ test("a JSON value that is not an object goes as it is, also a list that has a l
 test("a prompt line loses its text, and gets textRemoved: true as its last field; the other fields keep their order", () => {
   assert.equal(
     RecordText.removedFromLine(JSON.stringify(prompt)),
-    '{"formatVersion":1,"time":"2026-12-08T09:00:00.000Z","product":"chatgpt","source":"browser","user":"alex@example.com","seq":1,' +
+    '{"formatVersion":2,"time":"2026-12-08T09:00:00.000Z","product":"chatgpt-webapp","source":"browser","user":"alex@example.com","seq":1,' +
       '"type":"prompt","threadId":"33333333-3333-4333-8333-333333333333","messageId":"44444444-4444-4444-8444-444444444401","model":"gpt-6-2","textRemoved":true}',
   );
 });

@@ -323,6 +323,14 @@ Then(
   },
 );
 
+Then(
+  "the prompt line has the product {string} and the format version {int}",
+  async function (this: BrowserCaptureWorld, product: string, formatVersion: number) {
+    const [prompt] = await this.runningApp.eventLog.waitForTypes(["prompt"]);
+    assert.deepEqual([prompt.product, prompt.formatVersion], [product, formatVersion]);
+  },
+);
+
 Then("the response line has the complete text {string}", function (this: BrowserCaptureWorld, text: string) {
   const response = this.foundLine("response");
   assert.equal(response.text, text);

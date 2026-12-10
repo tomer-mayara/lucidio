@@ -5,16 +5,26 @@
  * field that has no value is absent: never set it to undefined.
  */
 
+/**
+ * The AI products, in the order of `Product` in the contract. This is the
+ * one list of the products in the code: an interface test checks that it is
+ * the list of the JSON Schema. The ID of a web app ends in "-webapp".
+ */
+export const products = ["chatgpt-webapp", "claude-webapp"] as const;
+
+/** The ID of an AI product. */
+export type Product = (typeof products)[number];
+
 /** The fields of each line. */
 export interface RecordBase {
-  /** The version of the line format. */
-  readonly formatVersion: 1;
+  /** The version of the line format. The versions up to 0.2.0 wrote format version 1. */
+  readonly formatVersion: 2;
   /** When the event occurred, in UTC, with milliseconds. */
   readonly time: string;
   /** Goes up by one for each event, in the order of the events. It starts at 1 when the app starts. */
   readonly seq: number;
   /** The AI product. */
-  readonly product: "chatgpt";
+  readonly product: Product;
   /** Where the app saw the event: the app's browser saw what the page sent and received. */
   readonly source: "browser";
   /** The email of the employee's account in the AI product, or "unknown". */

@@ -1,9 +1,6 @@
-import type { RecordBase } from "../audit-log/capture-record.ts";
+import { type Product, products } from "../audit-log/capture-record.ts";
 import { JsonFields } from "./json-fields.ts";
 import { OtelAddress, OtelHeaders } from "./otel-settings.ts";
-
-/** An AI product that a rule can name. */
-export type Product = RecordBase["product"];
 
 /** A model rule: the models that the group can use in one AI product (check 2). */
 export interface ModelRule {
@@ -57,8 +54,6 @@ interface PolicyFields {
  * file (rules 4 and 12). Use one check for one document.
  */
 export class PolicyFileCheck {
-  /** The AI products that a rule can name: the values of `Product` in the contract. */
-  private static readonly products: readonly Product[] = ["chatgpt"];
   /** A name of a policy or a rule: `PolicyName` in the contract. */
   private static readonly name = /^[A-Za-z0-9._-]{1,64}$/;
 
@@ -187,11 +182,15 @@ export class PolicyFileCheck {
     return id === undefined || product === undefined || models === undefined ? undefined : { id, product, models };
   }
 
-  /** The AI product, or undefined when it is absent or not a product of the contract. */
+  /**
+   * The AI product, or undefined when it is absent or not a product of the
+   * contract. A rule can name each product of the lines. The product
+   * "chatgpt" of the versions up to 0.2.0 is not a product of the contract.
+   */
   private product(field: string, value: unknown): Product | undefined {
     if (value === undefined) return undefined;
-    const product = PolicyFileCheck.products.find((known) => known === value);
-    if (product === undefined) this.refuse(field, `must be ${PolicyFileCheck.products.map((known) => `"${known}"`).join(" or ")}`);
+    const product = products.find((known) => known === value);
+    if (product === undefined) this.refuse(field, `must be ${products.map((known) => `"${known}"`).join(" or ")}`);
     return product;
   }
 

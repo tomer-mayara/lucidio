@@ -1,6 +1,6 @@
 # Lucidio app policy file
 
-Draft · Format version 1 · 7 December 2026
+Draft · Format version 1 · 10 December 2026
 
 **This document is a draft. This version of the Lucidio app reads the policy file, adds the policy decision to each prompt line, removes the text of the records when `records.text` is `false`, keeps the lines on the laptop in the limit `records.localLimitMiB`, and sends the records to the OTEL address of the file.**
 
@@ -14,6 +14,7 @@ This document tells the security admin how to write the policy file of the Lucid
   - [Text in the records](#text-in-the-records)
   - [Model rules](#model-rules)
 - [New fields and earlier versions of the app](#new-fields-and-earlier-versions-of-the-app)
+  - [Product IDs and earlier versions of the app](#product-ids-and-earlier-versions-of-the-app)
 - [Examples](#examples)
 - [The key](#the-key)
 - [What the lines show](#what-the-lines-show)
@@ -76,7 +77,7 @@ A model rule tells which models the group can use in one AI product. The policy 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
 | `id` | string | Always | The name of the rule: 1 to 64 letters, digits, `.`, `_` or `-`. A policy decision on a line names the rule that gave it. |
-| `product` | string | Always | The AI product. Now always `"chatgpt"`. |
+| `product` | string | Always | The ID of the AI product, as the `product` field of the lines names it: `"chatgpt-webapp"` for the ChatGPT web app, or `"claude-webapp"` for the Claude web app. The app refuses `"chatgpt"`, which the versions of the app up to 0.2.0 use. See [Product IDs and earlier versions of the app](#product-ids-and-earlier-versions-of-the-app). |
 | `models` | array | Always | The models that the group can use, by the ID that the request sends, for example `"gpt-6-2"`. It has one item or more. |
 
 For each prompt, the app compares the model of the prompt with the model rule of its AI product:
@@ -95,6 +96,10 @@ A later version of the app can know more fields. The release notes of each versi
 - Before you go back to an earlier version of the app, remove from the file each field that the earlier version does not know. Then send the earlier version. See [Go back to an earlier version](macos-install.md#go-back-to-an-earlier-version).
 
 When the app refuses the file at the start, it has no policy. Then it sends no line, and keeps the lines on the laptop until it gets a file that it can use. These lines keep their text on the laptop. When the file that the app can use turns off the text, the app removes the text from these lines before it sends them.
+
+### Product IDs and earlier versions of the app
+
+The app refuses a model rule for an AI product that it does not know. The versions of the app up to 0.2.0 know only the product `"chatgpt"`. The later versions know `"chatgpt-webapp"` and `"claude-webapp"`, and refuse `"chatgpt"`. Thus no file with a model rule is correct for version 0.2.0 and for a later version. A file with no model rule is correct for each version. The format version of the file stays `1`.
 
 ## Examples
 
@@ -115,7 +120,7 @@ The policy `finance-2026-12-07` keeps the text, and keeps up to 100 MiB of lines
     }
   },
   "rules": [
-    { "id": "finance-chatgpt-models", "product": "chatgpt", "models": ["gpt-6-2"] }
+    { "id": "finance-chatgpt-models", "product": "chatgpt-webapp", "models": ["gpt-6-2"] }
   ]
 }
 ```
