@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 8 · 10 December 2026 · The owner decided M1 to M11. No point is open. This plan changed no code and no other file.
+Plan · Version 9 · 11 December 2026 · The owner decided M1 to M12. One point is open: the addresses of the Google sign-in window (see T26). Version 9 changed no code. It added one manual scenario to `claude-capture.feature`, and one sentence to rule 15 of the browser capture plan.
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -37,14 +37,14 @@ Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web
 | Mode | Recording. | Blocking. |
 | Lines | The line types of today. | New line types. Detections. |
 | Policy | A model rule can name Claude. | A list of the permitted products in the policy file (M6). |
-| Windows | A product bar, a menu, and more than one window. | Tabs. A page for settings. To open the windows of the last run again. |
+| Windows | A product bar, a menu, and more than one window. A sign-in window (M12). | Tabs. A page for settings. To open the windows of the last run again. |
 | Legal | — | Legal, compliance and consent, with the notice to the team. The owner does this work outside of this plan (M11). |
 
 **Claude is not a product of the brief.** The [product brief](../../../brief/product-brief.md) names ChatGPT Enterprise and WRITER. Thus this plan is an extra step for the owner's team, as the [internal pre-MVP release](../internal-pre-mvp/internal-pre-mvp-release.md) is (M1). It closes no item of the [phase 1 checklist](../checklist.md).
 
 ## Decisions
 
-The owner decided these points on 10 December 2026.
+The owner decided M1 to M11 on 10 December 2026. The owner decided M12 on 11 December 2026, after the sign-in check of G1.
 
 | # | Topic | Decision |
 |---|---|---|
@@ -59,6 +59,7 @@ The owner decided these points on 10 December 2026.
 | M9 | The format version of the lines | `2`, because M5 changes a value that version 0.2.0 writes. |
 | M10 | The format version of the policy file | It stays `1`. The app refuses a policy file with another version, and each person installs that file with `sudo`. |
 | M11 | Legal, compliance and consent | Outside of this plan. The owner handles them. Thus this plan has no rule about the notice, and it does not change the [notice](../../../../release/notice.md), which names only ChatGPT today. |
+| M12 | A sign-in in a new window | The app allows a sign-in window: a new window that the page of a product opens on a sign-in host of that product. The Google sign-in of Claude needs it. The app still refuses each other new window, and opens its link in the default browser. |
 
 **The details of M8.** The owner confirmed them:
 
@@ -135,6 +136,7 @@ Each reader has its own code for the traffic of its product. The readers share c
 - **The product bar** is a page of Lucidio with one link for each product. It has no script, and it has a session of its own, which the app keeps in memory only. Each link has an address of its own. The shell reads a click on a link as a navigation, stops the navigation, and shows the product. A click with Cmd or with the middle button asks for a new window: the shell stops it, and shows the product in the same way. After each selection, the app loads the bar again, to mark the selected product. Thus the bar needs no message channel to the main process. A test in Electron must show that this works (T08). If it does not, the bar gets a preload with one message.
 - **The menu** has "New Window" (Cmd+N), and one item for each product (Cmd+1, Cmd+2 and so on). A product item changes the window in front: the window that had the focus last. The app has the default menu of Electron today. The new menu keeps the items that the employee uses there: Quit, Close Window (Cmd+W), the Edit items, Reload, the zoom items and the Window items. It has no item for developer tools. In the code, each shortcut is `CommandOrControl`: Cmd on macOS, and Ctrl on Linux, where CI runs the tests in Electron.
 - **More than one window (M8).** Each window has its own bar and its own pages. Two windows can show the same product, as two tabs of a browser do: they share its sign-in. The title of a window names its product.
+- **A sign-in window (M12).** The Google sign-in of Claude asks for a new window. G1 showed that a sign-in in the default browser does not sign in the page in the app. Thus the app allows one kind of new window: a small window on a sign-in host of the product of the page. The window uses the storage of the product. It shows only the sign-in hosts, and it has no bar and no capture. Rule 13 has the details.
 - **An app that offers one product shows no bar.** Then a window is as it is today.
 
 ### Capture
@@ -164,6 +166,7 @@ The folders of `src/lucidio-app/` stay.
 | `shell/` | `ProductCatalog` (new) | The list of the products, in the order of the bar. |
 | `shell/` | `ProductStorage` (from `VendorWindow`) | The storage of one product: the session of its partition, with the permission rule. There is one for each product, because Electron keeps the permission rule on the session, and each page of a product uses that session. |
 | `shell/` | `ProductView` (from `VendorWindow`) | One page. It has the navigation rule and the load. |
+| `shell/` | `SignInWindow` (new) | The sign-in window of one page (rule 13). It has the window rules for the sign-in hosts of the product, and no capture. |
 | `shell/` | `AppWindow` (from `VendorWindow`) | One window. It has the bar at the top, and shows the page of the selected product below it. |
 | `shell/` | `AppWindows` (new) | The windows of the app. It opens each window, and knows the window in front. It quits the app with a function that `main.ts` gives, when the last window closes. |
 | `shell/` | `ProductBar`, `ProductBarPage` (new) | The bar. `ProductBarPage` makes its HTML from the catalog, with no input or output. |
@@ -178,7 +181,7 @@ The folders of `src/lucidio-app/` stay.
 
 | Topic | Shared by all products | For each product |
 |---|---|---|
-| Windows and pages | The window, the bar, the menu, the page rules | The name, the start page, the sign-in hosts, the partition |
+| Windows and pages | The window, the bar, the menu, the page rules, the sign-in window | The name, the start page, the sign-in hosts, the partition |
 | Reading the traffic | The tap, the capture session | Which requests and bodies the reader names |
 | From traffic to lines | `LineWriter`, `Exchange`, the gap classes, `RequestFailure`, `EventStreamParser` | The reader: the form of the requests, the answer stream, the tools, the uploads and the account |
 | The app's own requests | `SignedInRequests`: the queue and the limits | The paths and the header names, or none |
@@ -207,7 +210,7 @@ This plan builds none of this. It only keeps the place for it.
 5. **A page starts when the employee first selects its product in a window.** Then it stays until its window closes. The first window, and each new window, shows the product that the employee selected last. At the first start, this is the first product that the app offers. Thus a product that the employee never uses gets no request.
 6. **One event log.** All pages use one event log, one seq counter and one policy. A page that is not visible keeps its capture.
 7. **The product bar.** Each window has one, when the app offers more than one product. It is a page of Lucidio with no script and no preload. It has a session of its own, in memory only. It loads nothing from the network, gets no permission, opens no window, and has no developer tools. If its page stops, the app loads it again. The page of a product cannot open it or change it.
-8. **The window rules apply to each page.** Rule 15 of the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md) applies to each page, with the hosts of its product. A link from the page of one product to another product opens in the default browser, as each other link does.
+8. **The window rules apply to each page.** Rule 15 of the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md) applies to each page, with the hosts of its product. It has one exception: a sign-in window (rule 13). A link from the page of one product to another product opens in the default browser, as each other link does.
 9. **A closed window, quit, and a new version.**
    - When the employee closes a window, the app first ends the capture of its pages, as at quit. Then it closes the pages. The event log stays open.
    - The app quits when the last window closes, as today.
@@ -222,6 +225,12 @@ This plan builds none of this. It only keeps the place for it.
     - `LUCIDIO_TRAFFIC_RECORD` records the traffic of one page. With it, the app must offer exactly one product, or the start stops. The app then opens no second window.
 11. **The reader of Claude follows the capture rules.** Rules 1 to 14 of the browser capture plan apply to it, as they apply to the reader of ChatGPT. It never reads the body of a sign-in request. A rule can be only about ChatGPT, or the traffic of Claude can make a rule impossible. Then the README of the Claude fixtures and the log structure tell the difference.
 12. **The code that reads one request has no state.** Each product reads a prompt request in a class of its own. The class gets the request and gives the facts. ChatGPT has `ConversationRequest`. Claude gets the same kind of class.
+13. **A sign-in window (M12).** The page of a product can ask for one kind of new window: a window for an http or https address on a sign-in host of its product. The app opens it as a sign-in window. The app refuses each other new window, as today, also a new window for the host of the product.
+    - **Storage.** The window uses the storage of the product, with its permission rule. Thus a cookie that the sign-in sets is also a cookie of the page. The window has no developer tools, no preload and no bar.
+    - **Addresses.** The window shows only the sign-in hosts of the product. It does not show the host of the product. The app stops each other navigation of the window, and opens the address in the default browser, as a page does. The app refuses each new window that the sign-in window asks for, and opens its link in the default browser.
+    - **No capture.** The app attaches no debugger to the window, and writes no line for it. The window shows no AI product, so the app has nothing to record there. The traffic recorder does not record it.
+    - **The end.** The window closes when its own page closes it, when the employee closes it, and when the page that opened it closes. It never stops a quit.
+    - **Not a window with pages.** The rules 5, 9 and 10 are about windows with pages. A sign-in window is not one of them: the app does not count it as the last window, and a product item of the menu does not change it.
 
 ## The contract
 
@@ -236,11 +245,11 @@ T01 makes these changes in one ticket.
 
 ## The Claude web app: what we know
 
-We did not read the traffic of `claude.ai`. These facts come from documents and from programs of other people, read on 10 December 2026. G1 replaces them with facts from the app.
+We did not read the traffic of `claude.ai`. These facts come from documents and from programs of other people, read on 10 December 2026. G1 replaces them with facts from the app. The owner did the sign-in check of G1 on 11 December 2026: its result is below the table.
 
 | # | Fact | Source | Status |
 |---|---|---|---|
-| C1 | The sign-in of `claude.ai` is Google sign-in or a link in an email. When a person opens the link on another device, the page gives a code, and the person types it where the sign-in started. | Anthropic's help center (S1) | Not tested in the app |
+| C1 | The sign-in of `claude.ai` is Google sign-in or a link in an email. When a person opens the link on another device, the page gives a code, and the person types it where the sign-in started. | Anthropic's help center (S1) | G1: the link in an email works in the app. The Google sign-in asks for a new window, which the app of today refuses. |
 | C2 | Programs of other people send a prompt to a path of the form `organizations/<organization ID>/chat_conversations/<conversation ID>/completion`, and ask for an event stream. | An unofficial client (S2) | Not tested. It can be old. |
 | C3 | The sign-in is a session cookie. The organization ID is in the path, and in a cookie. | An unofficial client (S3) | Not tested |
 | C4 | One project says that Claude refuses traffic to this API that does not come from a browser. | An unofficial client (S4) | Possibly old |
@@ -252,7 +261,14 @@ What these facts change in the design:
 - **A cookie sign-in (C3).** The tap already drops each header and each cookie. The first reader of Claude sends no request of its own.
 - **The sign-in is on the host of the product (C1).** ChatGPT signs in on other hosts. For Claude, the reader names no sign-in request.
 - **The link in the email (C1)** opens in the default browser, not in the app. The person then types the code in the app.
-- **A sign-in in a new window, or on a host that we do not know.** The window rules refuse a new window, and send an address of a host that they do not know to the default browser. Then the sign-in fails because of the app, not because of Claude. G1 tells the two causes apart: the console of a development build shows each address that the app refused.
+- **A sign-in in a new window, or on a host that we do not know.** The window rules refuse a new window, and send an address of a host that they do not know to the default browser. Then the sign-in fails because of the app, not because of Claude. G1 tells the two causes apart: the console of a development build shows each address that the app refused. G1 showed the first case for the Google sign-in.
+
+**The result of the sign-in check (G1), 11 December 2026.** The owner used a development build of `main`, with the address of Claude and with the capture off.
+
+- **Claude loads in the app.** Claude did not refuse the app's browser for the start page or for the sign-in.
+- **The link in an email works,** as C1 says. The link opens in the default browser and gives a code. The owner types the code in the app.
+- **The Google sign-in fails because of the app.** "Continue with Google" asks for a new window. The app refused the window, and the default browser opened its address. Then the page of Claude showed an error for the sign-in. M12 and T26 are the answer.
+- **We did not see the addresses of the Google window,** because the app refused it. This is the open point of T26.
 
 ## The four constraints
 
@@ -262,6 +278,15 @@ What these facts change in the design:
 | Observability | The event log is the signal. Each line names its product, and the OTLP attribute `lucidio.product` lets the log tool count the lines and the gap lines of each product. A gap line `unknown-request` or `unreadable-response` with `claude-webapp` shows that `claude.ai` changed. No service objective: the app has no service. | The line contract and the log structure | The specification "Two pages write to one event log" (T05). The live run (G2). |
 | Architecture | Two new rules for `src/`: a product folder imports no other product folder, and only `shell/product-catalog.ts` imports a product folder from outside `capture/`. The rules of today stay. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json) (T02). The [component map](../../../../src/lucidio-app/component.yaml) gets this plan and the three feature files (P0). | `bun run boundaries`. T02 sees each new rule fail one time. |
 | Interface | See [The contract](#the-contract). `WebProduct` stays inside the app, as `NetworkReader` does, so it has no TypeSpec contract. The fixtures in `test/fixtures/claude/` are the contract for the traffic of Claude. | `capture-record.tsp`, `policy-file.tsp`, `audit-log/capture-record.ts`, the log structure, the [policy file document](../../../spec/policy-file.md) (T01) | `bun run contracts`. The interface tests of the lines and of the policy file. A new test: the list of products in the code is the list of the contract. |
+
+The sign-in window (M12, T26) has its own decisions:
+
+| Constraint | Decision | Artifact | Check |
+|---|---|---|---|
+| Behavior | A test site cannot act as a host of Google. Thus the specification of T26 is a test in Electron, with a test product whose sign-in host is a second local server. The acceptance test is one manual scenario of G2. | `test/interface/sign-in-window.electron-test.ts` (T26). `claude-capture.feature` has the manual scenario. | `bun run test:electron`. The live run (G2). |
+| Observability | The event log gets no line: the app records no sign-in. A development build writes a console line when it opens a sign-in window. It also writes one when it refuses a window or stops a navigation, as today. Each message has the host only. | — | The tests of T26 read these messages. |
+| Architecture | No new rule. `SignInWindow` is in `shell/`, and gets the sign-in hosts from the page. Thus no file outside a product folder names a host (rule 2). | [.dependency-cruiser.json](../../../../.dependency-cruiser.json), with no change | `bun run boundaries` |
+| Interface | No change. A sign-in window gives no line, and the policy file has no value for it. | — | — |
 
 ## Work
 
@@ -286,6 +311,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 | T11 | The employee selects an AI product in the menu | Worker | T09 |
 | T12 | The employee opens a second window | Worker | T10, T11 |
 | T13 | A closed window stops only its own capture | Worker | T12 |
+| T26 | The employee signs in with Google in a sign-in window | Worker | T13 |
 | T14 | A prompt in Claude is recorded | Worker | T07 |
 | T15 | The answer of Claude is recorded and linked to its prompt | Worker | T14 |
 | T16 | The lines of Claude name the user | Worker | T14 |
@@ -296,7 +322,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 | T21 | The thinking that the page of Claude shows is recorded | Worker | T15 |
 | T22 | A file that goes to Claude is recorded | Worker | T14 |
 | T23 | The files of a prompt in Claude are in an attachment line | Worker | T22 |
-| G2 | The owner does the live run with a development build | Owner | T13, T16 to T23 |
+| G2 | The owner does the live run with a development build | Owner | T26, T16 to T23 |
 | T24 | The documents tell what the app records in Claude | Worker, then owner | G2 |
 | T25 | The packaged app offers Claude | Worker | T24 |
 | G3 | The owner makes the release | Owner | T25 |
@@ -305,13 +331,16 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 
 - **G1 comes first.** It needs no code, because the app of today can open another address. It tests the largest risk: that Claude does not work in the app. It also gives the facts of the traffic before the work on the reader starts.
 - **T01 to T05 go one after the other.** T06 changes only test files, so it can run at the same time.
-- **After T07, two lines of work run at the same time.** T08 to T13 change `shell/` and the driver. T14 to T23 change `capture/claude/` and the test site of Claude.
+- **After T07, two lines of work run at the same time.** T08 to T13, and then T26, change `shell/` and the driver. T14 to T23 change `capture/claude/` and the test site of Claude.
+- **T26 comes after T13.** A sign-in window must not change the rules of the windows with pages, and T13 is the last ticket that builds these rules. Until T26, a person signs in to Claude with the link in an email.
 - **In each line, the tickets go one after the other.** Each ticket of T14 to T23 changes `claude-reader.ts`, so two of them at the same time give conflicts.
 - **The owner can make a release from `main` at each time.** Until T25, it offers only ChatGPT. After T01, it writes format version 2, and the notes of the release say so.
 
 ## Risks
 
-- **`claude.ai` refuses the app's browser, or its sign-in needs a new window.** G1 comes first for this reason.
+- **The sign-in of `claude.ai` in the app.** G1 came first for this risk. It showed that Claude loads in the app, that the link in an email works, and that the Google sign-in needs a new window (M12, T26). Until T26, a person signs in to Claude with the link in an email.
+- **The Google sign-in window.** We did not see its addresses. If the window must show a page of `claude.ai` to end the sign-in, rule 13 stops that page, and the sign-in fails. The owner's check before T26 answers this. Google can also refuse a sign-in in the browser of an app. Only the manual scenario of G2 shows this. The Google sign-in can still fail after T26. Then the link in an email stays the way to sign in, and the team guide says so.
+- **A window with no capture.** A sign-in window has no tap. Rule 13 keeps the AI product out of it: it shows only the sign-in hosts. The tests of T26 check that it does not show the host of the product.
 - **The traffic of `claude.ai` has no contract.** It can change on each day. Then the app writes gap lines, and a person must change the reader and the fixtures. Each new product adds this work.
 - **T03, T04 and T05 change the structure of the capture of ChatGPT.** They change no behavior for the employee. The scenarios of today must pass with no change. T05 changes two tests of `CaptureSession`, because the session no longer closes the event log.
 - **A page in the background.** Chromium can slow the timers of a page that is not visible, or of a window behind another window. The capture reads the network, so it does not use these timers, but the page of the product can act differently. T04 tests it, and the live run checks a long answer in the background. If they show a problem, the page gets the web preference `backgroundThrottling` off.
@@ -338,6 +367,7 @@ Read on 10 December 2026.
 - The types of Electron 45.5.0 in `node_modules/electron/electron.d.ts`.
 - `gh release list` on 10 December 2026: the release `v0.2.0` is published. The repository does not record who installed it.
 - The code, the tests and the plans of this repository, at commit `f8231f1`.
+- G1: the sign-in check of the owner on 11 December 2026, with `main` at commit `9b2fd4d`. For version 9, also `shell/product-view.ts` at that commit.
 
 ## Changes since version 5
 
@@ -348,6 +378,14 @@ Version 6 is the result of a review of version 5 against the code and the other 
 - T08, T11 and T13 name three facts of Electron. A link in the bar needs an address of its own, and the bar has a session of its own. The menu keeps Close Window, Reload and the zoom items, and uses `CommandOrControl`. A window does not stop its close at a quit.
 - Two risks that said the same thing are one risk.
 - Rule 10: a wrong name of an address setting stops the start, and the app checks the address of each product of the catalog. This came from the review of the pull request of T02.
+
+Version 9 has the result of the sign-in check of G1, and the decision M12:
+
+- The Google sign-in of Claude asks for a new window, and the app refuses each new window. Thus the owner decided M12: the app allows a sign-in window.
+- Rule 13 is new, and rule 8 names it. `SignInWindow` is a new part.
+- T26 is a new ticket, after T13. G2 needs it, and has one more manual scenario.
+- T06 takes the sign-in hosts of Claude from the console lines of G1. T24 tells the two ways to sign in to Claude.
+- One point is open: the addresses of the Google sign-in window. The owner's check before T26 closes it.
 
 The changes of version 6:
 
@@ -454,6 +492,8 @@ Rules for G1:
 - If a sign-in scenario fails, the owner copies the lines of the console. They show each address that the app refused. If the app refused an address or a new window, the manager adds a ticket for it, and the work goes on. If Claude refuses the app, the work on Claude stops, and the manager writes the result in this plan. T01 to T05 can still go on, because the next web app needs them.
 - The owner gives the traffic file only to the worker of T06, and deletes it after T06.
 
+**The result of the sign-in scenarios.** The owner did them on 11 December 2026. The first failed because of the app, and the second passed: see [The Claude web app: what we know](#the-claude-web-app-what-we-know). G2 has a new scenario for the Google sign-in, after T26.
+
 **G2 · The live run.** The owner starts a development build that offers ChatGPT and Claude, and does these scenarios by hand. In Claude, the owner uses the test account of M7. If a scenario fails, the manager writes a ticket for the cause. The owner also gives each gap line of the run to the manager: a gap line shows a request that the reader does not read.
 
 ```bash
@@ -461,6 +501,15 @@ LUCIDIO_PRODUCTS=chatgpt-webapp,claude-webapp bun run app
 ```
 
 ```gherkin
+  @manual @wip
+  Scenario: The owner signs in to Claude with Google in a sign-in window
+    Given the owner started a development build that offers ChatGPT and Claude
+    And Claude shows that the owner is signed out
+    When the owner presses "Continue with Google" in Claude
+    And the owner signs in to the test account in the window that opens
+    Then the window closes
+    And Claude shows that the owner is signed in
+
   @manual @wip
   Scenario: The log sink gets the lines of the two AI products
     Given the owner is signed in to ChatGPT in one window and to Claude in a second window
@@ -682,7 +731,7 @@ It fails first because the folder does not exist.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | The specification. | The worker writes each sample from the recording of G1, with fake values. The README tells the facts: the sign-in hosts, the paths, the form of each request and of the answer stream, and the paths whose body the recorder must not keep. |
+| 1 | Unit | The specification. | The worker writes each sample from the recording of G1, with fake values. The README tells the facts: the sign-in hosts, the paths, the form of each request and of the answer stream, and the paths whose body the recorder must not keep. The sign-in hosts come from the console lines of G1: the recording has no Google sign-in, because the app refused its window. |
 | 2 | Unit | `claude-fixtures.test.ts`: the loader gives each sample by its name, as the loader of the ChatGPT fixtures does. | `test/fixtures/claude/claude-fixtures.ts` |
 
 **Done when** the owner deleted the recording. Then the manager does three things:
@@ -904,6 +953,52 @@ The first scenario fails first because a closed window is not a stop today: the 
 
 **Guard.** The scenario "An answer that has not ended is recorded when the employee quits".
 
+### The sign-in window
+
+#### T26 · The employee signs in with Google in a sign-in window
+
+**Outcome.** The employee signs in to Claude with Google in the app (M12). The Google sign-in opens in a small window of the app. Each other new window still opens in the default browser.
+
+**Before T26 starts: the open point.** The app of today refuses the Google window, so we did not see its addresses. The owner does this check with the app of today:
+
+1. The owner presses "Continue with Google" in Claude. The default browser opens the address of the Google window.
+2. The owner reads the value of `redirect_uri` in this address, and gives the manager only this value. The value has no token and no name of an account.
+
+The value tells where the window goes after the sign-in. It can be an address of `claude.ai`, or of a host that is not a sign-in host. Then the window must show that host to end the sign-in, and the manager changes rule 13 or the sign-in hosts first. Else rule 13 stays.
+
+**Specification first.** A test site cannot act as a host of Google. Thus the specification is an interface test in Electron, `test/interface/sign-in-window.electron-test.ts` (new). Its test product has a second local server as its sign-in host. The acceptance test is the manual scenario "The owner signs in to Claude with Google in a sign-in window" of G2.
+
+```gherkin
+  Scenario: A page signs in with a sign-in window
+    Given a page of a test product, whose sign-in page is on a sign-in host
+    When the page asks for a new window with its sign-in page
+    And the sign-in page gives the result to the page, and closes its window
+    Then the page shows that the employee is signed in
+    And the app has no sign-in window
+
+  Scenario: A sign-in window shows only the sign-in hosts
+    Given a page of a test product with an open sign-in window
+    When the sign-in window goes to an address of the AI product
+    Then the sign-in window still shows the sign-in page
+    And the default browser gets the address
+```
+
+They fail first because a page refuses each new window.
+
+| # | Level | Test first (red) | Then the code (green) |
+|---|---|---|---|
+| 1 | Interface (Electron) | The first scenario. The sign-in window uses the session of the product: a cookie that the sign-in page sets goes with the next request of the page. The sign-in page can send a message to the page that opened it. The window has no developer tools and no preload, and gets no permission. A development build writes one console line for the window, with the host only. | `shell/sign-in-window.ts` (new). `ProductView` allows the window. |
+| 2 | Interface (Electron) | The second scenario. The same result for a navigation and for a redirect to a host that is not a sign-in host. The app refuses a new window that the sign-in window asks for, and the default browser gets its link. The app attaches no debugger to the sign-in window. | `SignInWindow` |
+| 3 | Interface (Electron) | The sign-in window closes when the page that opened it closes, and when the window of that page closes. A sign-in window never stops its close: in Electron, a window that stops its close also stops the quit of the app. | `SignInWindow` and `AppWindow` |
+
+**Refactor.** A page and a sign-in window use one class for the navigation rule, with the hosts as its input. Do not copy the rule.
+
+**Guard.**
+
+- `product-view.electron-test.ts`: the page still refuses a new window for a host that is not a sign-in host, and a new window for the host of the product. The default browser gets the link.
+- `app-windows.test.ts` and `app-menu.electron-test.ts`: with a sign-in window in front, a product item of the menu changes the window with pages that had the focus last. The app quits when the last window with pages closes.
+- The scenario "A new window uses the sign-in of its AI product".
+
 ### The reader of Claude
 
 These rules apply to T14 to T23:
@@ -1110,7 +1205,7 @@ It fails first because the log structure has no example of `claude-webapp`.
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
 | 1 | Interface | The scenario. | The log structure gets the notes of Claude: its example lines, tool names, thread IDs and model IDs, and the differences from ChatGPT. |
-| 2 | — | No test: a person reads these texts. | The README tells about the product bar and the windows. The team guide tells how to sign in to Claude, and how to use the product bar and the windows (its parts 6 to 8). The owner approves the text. |
+| 2 | — | No test: a person reads these texts. | The README tells about the product bar and the windows. The team guide tells the two ways to sign in to Claude: with Google in the sign-in window, and with the link in an email. It also tells how to use the product bar and the windows (its parts 6 to 8). The owner approves the text. |
 
 #### T25 · The packaged app offers Claude
 
