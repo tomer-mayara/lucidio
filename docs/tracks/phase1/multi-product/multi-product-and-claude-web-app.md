@@ -347,6 +347,7 @@ Version 6 is the result of a review of version 5 against the code and the other 
 - `chatgpt-exchange.ts` has six general classes, and T03 deletes the file. `ownRequests` has the start of the API paths.
 - T08, T11 and T13 name three facts of Electron. A link in the bar needs an address of its own, and the bar has a session of its own. The menu keeps Close Window, Reload and the zoom items, and uses `CommandOrControl`. A window does not stop its close at a quit.
 - Two risks that said the same thing are one risk.
+- Rule 10: a wrong name of an address setting stops the start, and the app checks the address of each product of the catalog. This came from the review of the pull request of T02.
 
 The changes of version 6:
 
