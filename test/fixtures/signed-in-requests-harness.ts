@@ -2,7 +2,10 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { TestContext } from "node:test";
 import type { Session } from "electron";
+import { ChatGptProduct } from "../../src/lucidio-app/capture/chatgpt/chatgpt-product.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
+import type { ProductRequests } from "../../src/lucidio-app/capture/product-request.ts";
+import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
 import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
 import { DebuggerProbe } from "./debugger-probe.ts";
@@ -91,7 +94,7 @@ export class HeldAnswers {
  * sets, and each other path with an empty JSON object. A page of each origin
  * can send requests to it, with each header (CORS).
  */
-class RecordingServer {
+export class RecordingServer {
   /** The requests that the server received, in their order. */
   readonly received: ReceivedRequest[] = [];
   private readonly answers = new Map<string, Answer>();
@@ -151,23 +154,44 @@ class RecordingServer {
   }
 }
 
+/** The names of the headers of a fake sign-in, as the page writes them. */
+interface SignInHeaderNames {
+  /** The header with the Bearer token. */
+  readonly token: string;
+  readonly account: string;
+  readonly device: string;
+}
+
 /** A new fake sign-in of the page, for one test. The token has the form of a JWT, as the token of ChatGPT. */
 export class FakeSignIn {
+  /** The names of the sign-in headers of ChatGPT. */
+  private static readonly chatGptHeaders: SignInHeaderNames = { token: "Authorization", account: "ChatGPT-Account-Id", device: "OAI-Device-Id" };
+
   readonly token = FakeSignIn.jwt();
   readonly deviceId = randomUUID();
   readonly accountId = randomUUID();
 
+  /** The names of the headers. The default is the names of ChatGPT. */
+  constructor(private readonly names: SignInHeaderNames = FakeSignIn.chatGptHeaders) {}
+
   /** The sign-in headers of a request of the page. The names are not in lower case, so that the test checks this case. */
   headers(): Record<string, string> {
-    return { Authorization: `Bearer ${this.token}`, "OAI-Device-Id": this.deviceId, "ChatGPT-Account-Id": this.accountId };
+    return { [this.names.token]: `Bearer ${this.token}`, [this.names.device]: this.deviceId, [this.names.account]: this.accountId };
+  }
+
+  /** The names of the headers, in lower case, sorted. */
+  headerNames(): string[] {
+    return Object.values(this.names)
+      .map((name) => name.toLowerCase())
+      .toSorted();
   }
 
   /** Whether the headers that a server received have this sign-in: its token, its device ID and its account ID. */
   isIn(headers: IncomingHttpHeaders): boolean {
     return (
-      headers.authorization === `Bearer ${this.token}` &&
-      headers["oai-device-id"] === this.deviceId &&
-      headers["chatgpt-account-id"] === this.accountId
+      headers[this.names.token.toLowerCase()] === `Bearer ${this.token}` &&
+      headers[this.names.device.toLowerCase()] === this.deviceId &&
+      headers[this.names.account.toLowerCase()] === this.accountId
     );
   }
 
@@ -178,6 +202,8 @@ export class FakeSignIn {
 }
 
 export interface SignedInRequestsHarnessOptions {
+  /** The own requests that the AI product declares, or none. The default is the own requests of ChatGPT. */
+  readonly declaration?: Pick<WebProduct, "ownRequests">;
   /** The longest time of one request of the app, in ms. The default is the default of the app. */
   readonly timeLimit?: number;
   /** Sends the requests of the app instead of the session of the page. */
@@ -208,7 +234,7 @@ export class SignedInRequestsHarness {
 
   /** The sign-in cookie of the page, as the browser sends it back. */
   readonly cookie = `page-session=${randomUUID()}`;
-  readonly requests: SignedInRequests;
+  readonly requests: ProductRequests;
   private readonly window: VendorWindow;
   private readonly probe: DebuggerProbe;
 
@@ -229,9 +255,9 @@ export class SignedInRequestsHarness {
       presentation: "hidden",
     });
     const contents = this.window.webContents;
-    this.requests = new SignedInRequests(contents.debugger, options.session ?? contents.session, {
+    this.requests = SignedInRequests.forPage(contents.debugger, options.session ?? contents.session, {
       product: product.url,
-      paths: [SignedInRequestsHarness.turnsPath],
+      ownRequests: (options.declaration ?? new ChatGptProduct()).ownRequests,
       timeLimit: options.timeLimit,
     });
     // The probe listens after SignedInRequests. Thus SignedInRequests has each event that the probe has.
@@ -276,14 +302,20 @@ export class SignedInRequestsHarness {
   }
 
   /**
-   * The name of the sign-in of each request that the app sent to the turns,
-   * in their order: the name in `signIns` of the sign-in that the request
-   * has, or `none`. Thus a failed check shows names, and no header value.
+   * The name of the sign-in of each request that the app sent to `path`, the
+   * turns by default, in their order: the name in `signIns` of the sign-in
+   * that the request has, or `none`. Thus a failed check shows names, and no
+   * header value.
    */
-  signInsOfRequests(signIns: Readonly<Record<string, FakeSignIn>>): string[] {
+  signInsOfRequests(signIns: Readonly<Record<string, FakeSignIn>>, path = SignedInRequestsHarness.turnsPath): string[] {
     return this.product
-      .receivedAt(SignedInRequestsHarness.turnsPath)
+      .receivedAt(path)
       .map(({ headers }) => Object.entries(signIns).find(([, signIn]) => signIn.isIn(headers))?.[0] ?? "none");
+  }
+
+  /** The number of listeners to the messages of the debugger of the page, other than the probe of the harness. */
+  get debuggerListeners(): number {
+    return this.window.webContents.debugger.listenerCount("message") - 1;
   }
 
   /** An address of the turns of a subagent, with a new query in the form of the page's request. */

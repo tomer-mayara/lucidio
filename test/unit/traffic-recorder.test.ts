@@ -13,6 +13,7 @@ import { RecordingTrafficSink } from "../fixtures/recording-traffic-sink.ts";
 const product = new URL("https://chatgpt.com");
 const localProduct = new URL("http://localhost:5173");
 const signInHosts = ["auth.openai.com", "accounts.google.com", "accounts.youtube.com"];
+const pathsWithNoBody = ["/api/auth/session"];
 const uuid = "11111111-1111-4111-8111-111111111111";
 const otherUuid = "22222222-2222-4222-8222-222222222222";
 const mebibyte = 1_048_576;
@@ -22,7 +23,7 @@ const noBody = { requestBody: false, responseBody: false };
 /** A recorder of the traffic of the AI product at `productUrl`, the sink of its lines, and a feed of network events to it. */
 function recording(productUrl = product, redaction?: Redaction) {
   const sink = new RecordingTrafficSink();
-  const recorder = new TrafficRecorder(productUrl, signInHosts, sink, redaction);
+  const recorder = new TrafficRecorder(productUrl, signInHosts, pathsWithNoBody, sink, redaction);
   return { recorder, sink, feed: new NetworkEventFeed(recorder, productUrl.origin) };
 }
 
@@ -52,7 +53,7 @@ test("the recorder reads no request and no WebSocket to a sign-in host, also whe
   }
 
   const sink = new RecordingTrafficSink();
-  const subdomain = new TrafficRecorder(new URL("https://chat.example.com"), ["auth.chat.example.com"], sink);
+  const subdomain = new TrafficRecorder(new URL("https://chat.example.com"), ["auth.chat.example.com"], pathsWithNoBody, sink);
   assert.equal(subdomain.reads("POST", "https://auth.chat.example.com/log-in"), undefined);
   assert.equal(subdomain.readsSocket("wss://auth.chat.example.com/socket"), false);
 });
@@ -105,6 +106,20 @@ test("the recorder reads no body of the session request of the page, and only th
   }
   for (const path of ["/backend-api/files.json", "/assets/app.jsx", "/api/auth/session/other"]) {
     assert.deepEqual(recorder.reads("GET", `https://chatgpt.com${path}`), bothBodies, path);
+  }
+});
+
+test("the recorder drops the body of each path of the recording rules, and keeps the body of /api/auth/session for a product that does not name this path", () => {
+  const sink = new RecordingTrafficSink();
+  const other = new URL("https://product.example");
+  const recorder = new TrafficRecorder(other, signInHosts, ["/a/session", "/b/token"], sink);
+
+  for (const path of ["/a/session", "/b/token"]) {
+    assert.deepEqual(recorder.reads("POST", `https://product.example${path}`), noBody, path);
+    assert.deepEqual(recorder.reads("GET", `https://api.product.example${path}`), noBody, path);
+  }
+  for (const path of ["/api/auth/session", "/a/session/other", "/a", "/b/token/"]) {
+    assert.deepEqual(recorder.reads("POST", `https://product.example${path}`), bothBodies, path);
   }
 });
 

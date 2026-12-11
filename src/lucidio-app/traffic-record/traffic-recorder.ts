@@ -122,15 +122,18 @@ class OpenRequest {
  * end of a request, each lost body and each frame, in the order of the
  * events (decision 5). Each text in a line has its tokens and its IDs
  * replaced (decision 4), so no raw value goes to the sink. One redaction
- * serves all lines, so a value gets the same placeholder in each line.
+ * serves all lines, so a value gets the same placeholder in each line. The
+ * AI product declares its sign-in hosts and its paths with no body (plan of
+ * more AI products, rule 2).
  *
  * The recorder reads (decision 3):
  *
  * - the host of the AI product, with its port, and each of its subdomains:
  *   each request and its response, with the bodies, and each frame that the
- *   page receives on a WebSocket. It reads no body of `/api/auth/session`,
- *   which has the sign-in token of the page, and no response body of a
- *   static file, whose address ends in a type such as `.js` or `.png`;
+ *   page receives on a WebSocket. It reads no body of a path with no body,
+ *   for example a path whose response has the sign-in token of the page, and
+ *   no response body of a static file, whose address ends in a type such as
+ *   `.js` or `.png`;
  * - another host, also the host name of the AI product on another port, for
  *   example the storage host of the uploads: each request and its response,
  *   with no body;
@@ -141,9 +144,6 @@ class OpenRequest {
  * know, for example a request to a sign-in host after a redirect.
  */
 export class TrafficRecorder implements NetworkReader {
-  /** The path of the request whose response body has the sign-in token of the page. */
-  private static readonly sessionPath = "/api/auth/session";
-
   /** A path that ends in the type of a static file. */
   private static readonly staticFile = /\.(?:js|mjs|css|map|woff2?|ttf|otf|png|jpe?g|gif|webp|avif|svg|ico|mp3|mp4|webm|wasm)$/i;
 
@@ -152,23 +152,27 @@ export class TrafficRecorder implements NetworkReader {
   private static readonly noBody: ReadBodies = { requestBody: false, responseBody: false };
 
   private readonly signInHosts: ReadonlySet<string>;
+  private readonly pathsWithNoBody: ReadonlySet<string>;
   private readonly texts: LineTexts;
   /** The requests that started and did not end, by request ID, in the order in which they started. */
   private readonly open = new Map<string, OpenRequest>();
 
   /**
-   * `product` is the address of the AI product, for example
-   * `https://chatgpt.com`. `signInHosts` are the host names of its sign-in
-   * pages. The recorder writes the lines to `sink`. `redaction` replaces
-   * the tokens and the IDs.
+   * `product` is the address of the AI product, for example its start page.
+   * `signInHosts` are the host names of its sign-in pages. The recorder reads
+   * no body of a request to a path of `pathsWithNoBody`, on the host of the
+   * AI product. It writes the lines to `sink`. `redaction` replaces the
+   * tokens and the IDs.
    */
   constructor(
     private readonly product: URL,
     signInHosts: readonly string[],
+    pathsWithNoBody: readonly string[],
     private readonly sink: TrafficSink,
     private readonly redaction = new Redaction(),
   ) {
     this.signInHosts = new Set(signInHosts.map((host) => host.toLowerCase()));
+    this.pathsWithNoBody = new Set(pathsWithNoBody);
     this.texts = new LineTexts(redaction);
   }
 
@@ -186,7 +190,7 @@ export class TrafficRecorder implements NetworkReader {
       case "other":
         return TrafficRecorder.noBody;
       case "product":
-        if (address.pathname === TrafficRecorder.sessionPath) return TrafficRecorder.noBody;
+        if (this.pathsWithNoBody.has(address.pathname)) return TrafficRecorder.noBody;
         return TrafficRecorder.staticFile.test(address.pathname) ? TrafficRecorder.requestBodyOnly : TrafficRecorder.bothBodies;
     }
   }

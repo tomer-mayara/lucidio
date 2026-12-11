@@ -1,12 +1,14 @@
-import type { CaptureRecord, RecordBase, RecordSink, SeqCounter, ThinkingKind } from "../../audit-log/capture-record.ts";
+import type { CaptureRecord, Product, RecordBase, RecordSink, SeqCounter, ThinkingKind } from "../../audit-log/capture-record.ts";
 import { EventStreamParser } from "../event-stream-parser.ts";
+import { type Exchange, LinkedRequest, ResponseHead, UnknownRequest } from "../exchange.ts";
+import { RequestGap, StopGap } from "../gap-line.ts";
 import { JsonObject } from "../json-object.ts";
+import { LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import type { ProductRequests } from "../product-request.ts";
 import { RequestFailure } from "../request-failure.ts";
 import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.ts";
 import { ConversationRequest } from "./chatgpt-conversation-request.ts";
-import { type Exchange, LinkedRequest, LineWriter, RequestGap, ResponseHead, StopGap, UnknownRequest } from "./chatgpt-exchange.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
 import type { ScratchPadEntry } from "./chatgpt-scratch-pad.ts";
 import { SubagentLines, SubagentResponses } from "./chatgpt-subagents.ts";
@@ -730,9 +732,10 @@ export class ChatGptReader implements NetworkReader {
   private readonly subagents: SubagentResponses;
 
   /**
-   * `product` is the address of the AI product. The reader reads only
-   * requests to its origin, and the PUT of an upload to the upload address
-   * that the AI product gives, for example on a storage host. Each line
+   * `id` is the ID of the AI product on each line: `ChatGptProduct` gives it,
+   * as a value. `product` is the address of the AI product. The reader reads
+   * only requests to its origin, and the PUT of an upload to the upload
+   * address that the AI product gives, for example on a storage host. Each line
    * takes its seq from `sequence`, the counter of the app, which the event
    * log also uses. The reader sends its own requests for the final responses
    * of the subagents through `requests`.
@@ -741,14 +744,14 @@ export class ChatGptReader implements NetworkReader {
    * occurs after the end of the reader's own request goes to `reportError`,
    * for example when `sink` cannot write the line of the result.
    */
-  constructor(product: URL, sink: RecordSink, sequence: SeqCounter, requests: ProductRequests, reportError: (error: unknown) => void) {
+  constructor(id: Product, product: URL, sink: RecordSink, sequence: SeqCounter, requests: ProductRequests, reportError: (error: unknown) => void) {
     this.conversationUrl = new URL("/backend-api/f/conversation", product.origin).href;
     this.stopUrl = new URL("/backend-api/stop_conversation", product.origin).href;
     this.accountUrl = new URL("/backend-api/me", product.origin).href;
     this.processUploadUrl = new URL("/backend-api/files/process_upload_stream", product.origin).href;
     this.productOrigin = product.origin;
     this.productHost = product.hostname;
-    this.lines = new LineWriter(sink, sequence);
+    this.lines = new LineWriter(sink, sequence, id);
     this.uploads = new ChatGptUploads(product, this.lines);
     this.subagents = new SubagentResponses(product, requests, this.lines, reportError);
   }

@@ -220,6 +220,38 @@ test("keeps no sign-in of a request to another origin, or to a path outside /bac
   assert.deepEqual(harness.signInsOfRequests({ kept }), ["kept"]);
 });
 
+test("with another start of the API paths, other header names and another request path, the request has these headers", async (t) => {
+  const ownPath = "/api/v2/own";
+  const ownRequests = { apiPath: "/api/v2/", paths: [ownPath], tokenHeader: "x-api-token", signInHeaders: ["x-api-account"], signInHeaderStarts: ["api-"] };
+  const harness = await SignedInRequestsHarness.open(t, { declaration: { ownRequests } });
+  const names = { token: "X-Api-Token", account: "X-Api-Account", device: "Api-Device" };
+  const [kept, other] = [new FakeSignIn(names), new FakeSignIn(names)];
+  const chatGpt = new FakeSignIn();
+  await harness.sendFromPage(harness.product.page("/api/v2/me"), { ...chatGpt.headers(), ...kept.headers() });
+  // A request to the API of ChatGPT is not a request to the API of this product.
+  await harness.sendFromPage(harness.product.page(accountPath), { ...chatGpt.headers(), ...other.headers() });
+  const own = harness.product.page(`${ownPath}?thread=1`);
+
+  const results = [await harness.requests.get(own.href), await harness.requests.get(harness.turnsAddress().href)];
+
+  assert.deepEqual(results.map(withoutTime), [{ kind: "response", status: 200, body: "{}" }, notAllowed]);
+  assert.deepEqual(harness.signInsOfRequests({ kept, other }, ownPath), ["kept"]);
+  const allNames = [...kept.headerNames(), ...chatGpt.headerNames()];
+  const sentNames = harness.product.receivedAt(ownPath).map(({ headers }) => Object.keys(headers).filter((name) => allNames.includes(name)).toSorted());
+  assert.deepEqual(sentNames, [kept.headerNames()]);
+});
+
+test("a product with no own requests: the app keeps no header of the page, and each request gives not-sent with the reason not-allowed", async (t) => {
+  const harness = await SignedInRequestsHarness.open(t, { declaration: {} });
+  await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());
+
+  const results = [await harness.requests.get(harness.turnsAddress().href), await harness.requests.get(harness.product.page("/api/me").href)];
+
+  assert.equal(harness.debuggerListeners, 0);
+  assert.deepEqual(results.map(withoutTime), [notAllowed, notAllowed]);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 0);
+});
+
 test("forgets a sign-in that the AI product refuses with HTTP 401 or 403, until the page sends a token again", async (t) => {
   const harness = await SignedInRequestsHarness.open(t);
   const account = harness.product.page(accountPath);

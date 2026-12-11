@@ -1,7 +1,7 @@
 import type { CaptureRecord } from "../../audit-log/capture-record.ts";
 import { JsonObject } from "../json-object.ts";
 import type { RequestSent } from "../network-event.ts";
-import { RequestGap } from "./chatgpt-exchange.ts";
+import { RequestGap } from "../gap-line.ts";
 
 /** One file of an attachment line. */
 type AttachedFile = Extract<CaptureRecord, { type: "attachment" }>["files"][number];

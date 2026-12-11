@@ -3,6 +3,34 @@ import type { NetworkReader } from "./network-event.ts";
 import type { ProductRequests } from "./product-request.ts";
 
 /**
+ * The requests that the app may send itself to a web app, with the sign-in
+ * of its page (browser capture plan, rules 1 and 18). `SignedInRequests` in
+ * `shell/` sends them. The names of the headers are in lower case.
+ */
+export interface OwnRequests {
+  /** The start of the paths of the API of the product. The page sends its sign-in on its requests to these paths. */
+  readonly apiPath: string;
+  /** The paths that the app may request. */
+  readonly paths: readonly string[];
+  /** The header whose value is the Bearer token of the sign-in. A request of the page with no Bearer token in it has no sign-in. */
+  readonly tokenHeader: string;
+  /** The names of the other headers of the sign-in. */
+  readonly signInHeaders: readonly string[];
+  /** The start of the name of each more header of the sign-in. An empty list adds no header. */
+  readonly signInHeaderStarts: readonly string[];
+}
+
+/** What the traffic recorder does not read of a web app (development only). */
+export interface RecordingRules {
+  /**
+   * The paths on the host of the product whose bodies the traffic recorder
+   * does not read, for example a path whose response has the sign-in token
+   * of the page.
+   */
+  readonly pathsWithNoBody: readonly string[];
+}
+
+/**
  * What a web app declares to the app (plan of more AI products, "The
  * product catalog"). The folder of each web app in `capture/` has a class
  * that implements it. The class has only values, and one function that
@@ -16,6 +44,18 @@ export interface WebProduct {
   readonly name: string;
   /** The address that the page of the product opens, when no development setting gives another address. */
   readonly startPage: URL;
+  /**
+   * The storage partition of the page of the product, for example
+   * `persist:name` to keep the sign-in on the disk after a restart. It is not
+   * the ID of the product.
+   */
+  readonly partition: string;
+  /** The host names, other than the host of the product, that its sign-in uses. */
+  readonly signInHosts: readonly string[];
+  /** The requests that the app may send itself with the sign-in of the page. Absent when the app sends none. */
+  readonly ownRequests?: OwnRequests;
+  /** What the traffic recorder does not read of the product. */
+  readonly recordingRules: RecordingRules;
 
   /**
    * Makes the reader of one page of the product. `address` is the address

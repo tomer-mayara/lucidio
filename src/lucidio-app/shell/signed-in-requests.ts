@@ -2,14 +2,15 @@ import type { Debugger, Session } from "electron";
 import { clearTimeout, setTimeout } from "node:timers";
 import { JsonObject } from "../capture/json-object.ts";
 import type { ProductRequests, ProductResponse } from "../capture/product-request.ts";
+import type { OwnRequests } from "../capture/web-product.ts";
 import { WebAddress } from "./web-address.ts";
 
 /** Where and how long the app may send its own requests. */
 interface SignedInRequestsOptions {
   /** The start page of the AI product. The app sends its requests only to its origin. */
   readonly product: URL;
-  /** The paths that the app may request, for example `/backend-api/flora/subagent/thread/turns`. */
-  readonly paths: readonly string[];
+  /** The own requests that the AI product declares: the paths that the app may request, and the headers of the sign-in. Undefined when it declares none. */
+  readonly ownRequests: OwnRequests | undefined;
   /** The longest time of one request, in ms, from when the request goes. The default is 30 000. */
   readonly timeLimit?: number;
 }
@@ -54,19 +55,21 @@ class RequestQueue {
  * page (plan, rules 1 and 18, the security review of item 5b, and the review
  * of 6 December 2026). It wraps `fetch` of the session of the page, and the
  * CDP event `Network.requestWillBeSent`. It is the only code that reads a
- * request header:
+ * request header. The AI product declares its paths and the names of its
+ * headers (`OwnRequests`, plan of more AI products, rule 2):
  *
  * - It listens to the debugger of the page, but does not attach it.
  *   `NetworkTap` attaches it. The page sends its sign-in on its requests to
  *   the API of the AI product. These requests go to the origin of the AI
- *   product, to a path that starts with `/backend-api/`. For each such
- *   request with a Bearer token, it keeps the `authorization`,
- *   `chatgpt-account-id` and `oai-*` headers, and no other header. Each such
- *   request replaces all of the kept headers. It never reads a response, a
- *   cookie or another CDP event.
+ *   product, to a path that starts with the API path that the product
+ *   declares. For each such request with a Bearer token in the token header,
+ *   it keeps the token header, the other sign-in headers that the product
+ *   names, and each header whose name starts as the product declares. It
+ *   keeps no other header. Each such request replaces all of the kept
+ *   headers. It never reads a response, a cookie or another CDP event.
  * - A Bearer token is `Bearer `, and then a token with no white space. A
- *   request with another `authorization` value does not replace the kept
- *   headers. An example is `Bearer ` with no token.
+ *   request with another value in the token header does not replace the
+ *   kept headers. An example is `Bearer ` with no token.
  * - It forgets the kept headers that an own request used, when the AI
  *   product answers that request with HTTP 401 or 403. Headers from a newer
  *   request of the page stay. Until the page sends a Bearer token again, the
@@ -94,17 +97,12 @@ export class SignedInRequests implements ProductRequests {
   static readonly timeLimit = 30_000;
   /**
    * The most own requests that are open at the same time. One answer can
-   * start many subagents, and each subagent gets a request. The limit stops
-   * a burst of requests with the token.
+   * cause many own requests: for example in ChatGPT, one request for each
+   * subagent of the answer. The limit stops a burst of requests with the
+   * token.
    */
   private static readonly openLimit = 2;
-  /** The paths of the API of the AI product start with this text. The page sends its sign-in on these requests. */
-  private static readonly apiPath = "/backend-api/";
-  /** The headers of the sign-in, other than the `oai-*` headers. */
-  private static readonly signInHeaders: readonly string[] = ["authorization", "chatgpt-account-id"];
-  /** The start of the name of each header of the AI product that the sign-in has. */
-  private static readonly productHeaders = "oai-";
-  /** An `authorization` value with a Bearer token: `Bearer `, and then a token with no white space. */
+  /** A value of the token header with a Bearer token: `Bearer `, and then a token with no white space. */
   private static readonly bearerToken = /^Bearer \S+$/;
   /** The HTTP statuses with which the AI product refuses a sign-in. */
   private static readonly refusals: readonly number[] = [401, 403];
@@ -122,21 +120,33 @@ export class SignedInRequests implements ProductRequests {
   private readonly paths: ReadonlySet<string>;
   private readonly timeLimit: number;
 
-  /**
-   * Starts to listen to the debugger of the page. `session` is the session
-   * of the page, for example `webContents.session`. Create the requests
-   * before `NetworkTap.attach()`, so that they see the first requests of
-   * the page.
-   */
-  constructor(
+  /** Starts to listen to the debugger of the page. See `forPage()`. */
+  private constructor(
     pageDebugger: Debugger,
     private readonly session: Pick<Session, "fetch">,
-    options: SignedInRequestsOptions,
+    product: URL,
+    private readonly ownRequests: OwnRequests,
+    timeLimit: number | undefined,
   ) {
-    this.origin = options.product.origin;
-    this.paths = new Set(options.paths);
-    this.timeLimit = options.timeLimit ?? SignedInRequests.timeLimit;
+    this.origin = product.origin;
+    this.paths = new Set(ownRequests.paths);
+    this.timeLimit = timeLimit ?? SignedInRequests.timeLimit;
     pageDebugger.on("message", (_event, method: string, params: unknown) => this.#keep(method, params));
+  }
+
+  /**
+   * The own requests of the page of the AI product. `session` is the session
+   * of the page, for example `webContents.session`. Create them before
+   * `NetworkTap.attach()`, so that they see the first requests of the page.
+   *
+   * A product that declares no own requests gets requests that do not listen
+   * to the debugger. Thus the app keeps no header of the page. Each request
+   * then gives `not-sent` with the reason `not-allowed`, and sends nothing.
+   */
+  static forPage(pageDebugger: Debugger, session: Pick<Session, "fetch">, options: SignedInRequestsOptions): ProductRequests {
+    const { product, ownRequests, timeLimit } = options;
+    if (ownRequests === undefined) return { get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")) };
+    return new SignedInRequests(pageDebugger, session, product, ownRequests, timeLimit);
   }
 
   /**
@@ -158,8 +168,8 @@ export class SignedInRequests implements ProductRequests {
     if (method !== "Network.requestWillBeSent") return;
     const request = JsonObject.from(params)?.object("request");
     const url = WebAddress.parse(request?.string("url"));
-    if (url?.origin !== this.origin || !url.pathname.startsWith(SignedInRequests.apiPath)) return;
-    const signIn = SignedInRequests.#signInOf(request?.field("headers"));
+    if (url?.origin !== this.origin || !url.pathname.startsWith(this.ownRequests.apiPath)) return;
+    const signIn = this.#signInOf(request?.field("headers"));
     if (signIn !== undefined) this.#signIn = signIn;
   }
 
@@ -203,22 +213,23 @@ export class SignedInRequests implements ProductRequests {
 
   /**
    * The sign-in in the headers of a request, with names in lower case, or
-   * undefined when the `authorization` header has no Bearer token.
+   * undefined when the token header has no Bearer token.
    */
-  static #signInOf(headers: unknown): SignIn | undefined {
+  #signInOf(headers: unknown): SignIn | undefined {
     if (typeof headers !== "object" || headers === null) return undefined;
     const entries: [string, unknown][] = Object.entries(headers);
     const signIn = new Map<string, string>();
     for (const [name, value] of entries) {
       // Header names are case-insensitive. CDP gives them as the page wrote them.
       const lowerName = name.toLowerCase();
-      if (typeof value === "string" && SignedInRequests.isSignInHeader(lowerName)) signIn.set(lowerName, value);
+      if (typeof value === "string" && this.isSignInHeader(lowerName)) signIn.set(lowerName, value);
     }
-    return SignedInRequests.bearerToken.test(signIn.get("authorization") ?? "") ? Object.fromEntries(signIn) : undefined;
+    return SignedInRequests.bearerToken.test(signIn.get(this.ownRequests.tokenHeader) ?? "") ? Object.fromEntries(signIn) : undefined;
   }
 
-  private static isSignInHeader(name: string): boolean {
-    return SignedInRequests.signInHeaders.includes(name) || name.startsWith(SignedInRequests.productHeaders);
+  private isSignInHeader(name: string): boolean {
+    const { tokenHeader, signInHeaders, signInHeaderStarts } = this.ownRequests;
+    return name === tokenHeader || signInHeaders.includes(name) || signInHeaderStarts.some((start) => name.startsWith(start));
   }
 
   /**

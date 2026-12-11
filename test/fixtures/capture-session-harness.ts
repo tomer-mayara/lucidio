@@ -1,12 +1,13 @@
 import { once } from "node:events";
 import type { TestContext } from "node:test";
+import { ChatGptProduct } from "../../src/lucidio-app/capture/chatgpt/chatgpt-product.ts";
+import type { ProductRequests } from "../../src/lucidio-app/capture/product-request.ts";
 import { type AppQuit, CaptureSession } from "../../src/lucidio-app/shell/capture-session.ts";
 import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
 import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
 import { Poll } from "./poll.ts";
 import type { RecordingNetworkReader } from "./recording-network-reader.ts";
 import { TappedPageHarness, type TappedPageOptions } from "./tapped-page-harness.ts";
-import { SubagentBackend } from "./test-site/subagent-backend.ts";
 import type { TestSite } from "./test-site/test-site.ts";
 
 /** The event that a listener of `before-quit` gets. */
@@ -81,7 +82,7 @@ export interface CaptureSessionHarnessOptions extends TappedPageOptions {
  */
 export class CaptureSessionHarness extends TappedPageHarness {
   readonly session: CaptureSession;
-  readonly requests: SignedInRequests;
+  readonly requests: ProductRequests;
   readonly app = new FakeApp();
   readonly log: FakeEventLog;
   /** The messages of the console errors of the session, in their order. */
@@ -95,7 +96,7 @@ export class CaptureSessionHarness extends TappedPageHarness {
     super(site, options);
     const contents = this.window.webContents;
     // As in the app, the requests listen to the debugger before the tap.
-    this.requests = new SignedInRequests(contents.debugger, contents.session, { product: site.url, paths: [SubagentBackend.path] });
+    this.requests = SignedInRequests.forPage(contents.debugger, contents.session, { product: site.url, ownRequests: new ChatGptProduct().ownRequests });
     const tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), options.timeLimit);
     this.log = new FakeEventLog(this.reader);
     this.session = new CaptureSession(

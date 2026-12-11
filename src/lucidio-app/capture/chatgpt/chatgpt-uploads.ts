@@ -1,7 +1,9 @@
 import { JsonObject } from "../json-object.ts";
 import type { ReadBodies, RequestSent } from "../network-event.ts";
 import type { ErrorLinks } from "../request-failure.ts";
-import { type Exchange, LinkedRequest, type LineWriter, RequestGap, type ResponseHead, StopGap } from "./chatgpt-exchange.ts";
+import { type Exchange, LinkedRequest, type ResponseHead } from "../exchange.ts";
+import { RequestGap, StopGap } from "../gap-line.ts";
+import type { LineWriter } from "../line-writer.ts";
 
 /** The name, the size and the media type of a file, from the JSON body of an upload request. */
 class UploadedFile {

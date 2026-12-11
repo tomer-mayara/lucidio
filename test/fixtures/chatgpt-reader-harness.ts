@@ -47,7 +47,7 @@ export class ChatGptReaderHarness {
   readonly requests = new FakeProductRequests();
   /** The errors that the reader reported. */
   readonly errors: unknown[] = [];
-  readonly reader = new ChatGptReader(ChatGptReaderHarness.product, this.sink, this.sequence, this.requests, (error) => this.errors.push(error));
+  readonly reader = new ChatGptReader("chatgpt-webapp", ChatGptReaderHarness.product, this.sink, this.sequence, this.requests, (error) => this.errors.push(error));
   readonly feed = new NetworkEventFeed(this.reader, ChatGptReaderHarness.product.origin);
 
   /** Sends a conversation request with the body of a request fixture. Gives the time of the request. */
