@@ -191,6 +191,18 @@ test("when the event log cannot open, the app has no capture, and writes the con
   assert.deepEqual({ warnings, transports: transports() }, { warnings: [], transports: 0 });
 });
 
+test("when the network of the sender cannot start, the app has no capture, and writes one console error", (t) => {
+  const { parts, warnings, errors } = appParts(t);
+  const failingNetwork = () => {
+    throw new Error("The test made the network fail.");
+  };
+
+  const capture = AppCapture.open(developmentSettings(), { ...parts, transport: failingNetwork });
+
+  assert.equal(capture, undefined);
+  assert.deepEqual({ warnings, errors }, { warnings: [], errors: ["Lucidio could not start the capture. Error: The test made the network fail."] });
+});
+
 test("with the traffic recorder, the quit closes the traffic file: the app opens no event log and makes no network", async (t) => {
   const trafficFolder = TemporaryFolder.create(t);
   const file = TrafficFile.open(trafficFolder, new Date());

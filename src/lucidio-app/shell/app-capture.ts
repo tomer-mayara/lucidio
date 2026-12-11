@@ -229,7 +229,8 @@ export class EventLogOutput implements CaptureOutput<ProductView>, PageReaders {
    * the limit of 100 MiB (rule 9), and the sender keeps the lines and sends
    * nothing (rule 5). The first check of the policy file is now, before the
    * capture of a page starts, so that the first prompt line already has the
-   * policy. Throws when the event log cannot open.
+   * policy. Throws when the event log or a part after it cannot start. Then
+   * the parts that started stop, and the event log closes.
    */
   static open(start: EventLogStart, reportError: ReportError): EventLogOutput {
     // Each start of the app is a new run of the send buffer, with a new random run ID.
@@ -237,17 +238,28 @@ export class EventLogOutput implements CaptureOutput<ProductView>, PageReaders {
     // The app opens the event log once at each start. Thus the counter of seq starts at 1 at each start of the app.
     const sequence = new RecordSequence();
     const eventLog = BufferedEventLog.open(start.folder, run, sequence);
-    const policy = new ObserveModePolicy(eventLog);
-    const exporter = new OtlpLogExporter(start.transport(), start.version);
-    const sender = new OtelSender(eventLog, exporter, (message) => reportError(message), { longestWaitMs: start.settings.otelRetryMs });
-    const source = PolicyFileSource.start(start.settings, (message) => reportError(message));
-    source.follow((next) => {
-      policy.use(next);
-      eventLog.useLimit(next.records.localLimitMiB * 1024 * 1024);
-      sender.use(next.otel, next.records.text);
-    });
-    sender.start();
-    return new EventLogOutput(sequence, policy, eventLog, source, sender, reportError);
+    // The parts that started, so that they stop when a part after them cannot start.
+    const started: { stop(): void }[] = [];
+    try {
+      const policy = new ObserveModePolicy(eventLog);
+      const exporter = new OtlpLogExporter(start.transport(), start.version);
+      const sender = new OtelSender(eventLog, exporter, (message) => reportError(message), { longestWaitMs: start.settings.otelRetryMs });
+      started.push(sender);
+      const source = PolicyFileSource.start(start.settings, (message) => reportError(message));
+      started.push(source);
+      source.follow((next) => {
+        policy.use(next);
+        eventLog.useLimit(next.records.localLimitMiB * 1024 * 1024);
+        sender.use(next.otel, next.records.text);
+      });
+      sender.start();
+      return new EventLogOutput(sequence, policy, eventLog, source, sender, reportError);
+    } catch (error) {
+      // The app runs on with no capture: no timer of the policy file source and no sender stay on, and the event log closes.
+      for (const part of started) part.stop();
+      eventLog.close().catch((closeError: unknown) => reportError("Lucidio could not close the event log.", closeError));
+      throw error;
+    }
   }
 
   session(page: ProductView, product: WebProduct, address: URL): PageCapture {

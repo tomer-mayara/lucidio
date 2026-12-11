@@ -32,12 +32,15 @@ export class ProductPageHarness {
   private endCapture: () => Promise<void> = () => Promise.resolve();
 
   private constructor(
+    t: TestContext,
     /** The test product, which records each request that it receives. */
     readonly site: RecordingServer,
     product: TestWebProduct,
   ) {
     site.answer("/", (response) => ProductPageHarness.startPage(response));
     this.window = new ProductWindow(new ProductStorage(product.partition, site.url), { signInHosts: product.signInHosts });
+    // At once, so that the window also closes when the start of the test fails: the tests after it share the Electron app.
+    t.after(() => this.window.close());
   }
 
   /**
@@ -46,14 +49,16 @@ export class ProductPageHarness {
    * requests with the sign-in of the page, as the product declares them.
    */
   static async capture(t: TestContext, product: TestWebProduct): Promise<ProductPageHarness> {
-    const harness = new ProductPageHarness(await RecordingServer.start(t), product);
+    const harness = new ProductPageHarness(t, await RecordingServer.start(t), product);
     const sequence = new RecordSequence();
     const readers: PageReaders = {
       sendOwnRequests: true,
       reader: (each, address, requests) => each.reader(address, harness.sink, sequence, requests, (error) => harness.errors.push(error)),
     };
     const session = new ProductSession(harness.window.page, product, harness.site.url, readers, (message, error) => harness.errors.push(error ?? message));
-    await harness.open(t, session);
+    // At once, so that the capture also ends when the start of the test fails.
+    t.after(() => session.end());
+    await harness.open(session);
     return harness;
   }
 
@@ -63,8 +68,8 @@ export class ProductPageHarness {
    * blank page, before the product loads.
    */
   static async inCapture(t: TestContext, capture: AppCapture<ProductView>, product: TestWebProduct): Promise<ProductPageHarness> {
-    const harness = new ProductPageHarness(await RecordingServer.start(t), product);
-    await harness.openIn(t, capture, product);
+    const harness = new ProductPageHarness(t, await RecordingServer.start(t), product);
+    await harness.openIn(capture, product);
     return harness;
   }
 
@@ -74,14 +79,21 @@ export class ProductPageHarness {
    * writes to a new traffic file in `folder`.
    */
   static async record(t: TestContext, product: TestWebProduct, folder: string): Promise<ProductPageHarness> {
-    const harness = new ProductPageHarness(await RecordingServer.start(t), product);
+    const harness = new ProductPageHarness(t, await RecordingServer.start(t), product);
+    const trafficFile = TrafficFile.open(folder, new Date());
+    // At once, so that this also occurs when the test or its start fails: the capture ends one time, and then the file
+    // closes, as at the quit of the app. The recorder writes a line at the end of the capture, so the file closes after it.
+    t.after(async () => {
+      await harness.quit();
+      await trafficFile.close();
+    });
     const capture = AppCapture.open(LaunchSettings.read(false, {}, [], new ProductCatalog([product])), {
       version: "0.0.0-test",
       dataFolder: folder,
       transport: () => {
         throw new Error("The traffic recording uses no network.");
       },
-      trafficFile: TrafficFile.open(folder, new Date()),
+      trafficFile,
       console: {
         warn: (message) => harness.errors.push(message),
         error: (message, error) => harness.errors.push(error ?? message),
@@ -89,9 +101,7 @@ export class ProductPageHarness {
     });
     if (capture === undefined) throw new Error("The app opened no traffic recording.");
     harness.endCapture = () => capture.quit();
-    // Also when the test fails before quit(): the capture ends one time, and the file closes.
-    t.after(() => capture.quit());
-    await harness.openIn(t, capture, product);
+    await harness.openIn(capture, product);
     return harness;
   }
 
@@ -106,16 +116,15 @@ export class ProductPageHarness {
     return this.endCapture();
   }
 
-  /** Asks `capture` for the session of the page, and opens the start page with it. */
-  private async openIn(t: TestContext, capture: AppCapture<ProductView>, product: TestWebProduct): Promise<void> {
+  /** Asks `capture` for the session of the page, and opens the start page with it. `capture` ends the session at its quit. */
+  private async openIn(capture: AppCapture<ProductView>, product: TestWebProduct): Promise<void> {
     const session = capture.session(this.window.page, product, this.site.url);
     if (session === undefined) throw new Error(`The capture made no session for the page of ${product.id}.`);
-    await this.open(t, session);
+    await this.open(session);
   }
 
   /** Starts the capture on a blank page, and then loads the start page, as the app does. */
-  private async open(t: TestContext, session: PageCapture): Promise<void> {
-    t.after(() => this.window.close());
+  private async open(session: PageCapture): Promise<void> {
     await this.window.page.load(() => session.start());
   }
 
