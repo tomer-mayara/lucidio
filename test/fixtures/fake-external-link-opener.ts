@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { ExternalLinkOpener } from "../../src/lucidio-app/shell/vendor-window.ts";
+import type { ExternalLinkOpener } from "../../src/lucidio-app/shell/product-view.ts";
 
 /** Records the links that the app sends to the default browser, and opens none. */
 export class FakeExternalLinkOpener implements ExternalLinkOpener {

@@ -2,7 +2,7 @@ import type { RenderProcessGoneDetails } from "electron";
 import type { EventLog } from "../audit-log/event-log.ts";
 import type { CaptureStop } from "../capture/network-event.ts";
 import type { NetworkTap } from "./network-tap.ts";
-import type { VendorWindow } from "./vendor-window.ts";
+import type { ProductView } from "./product-view.ts";
 
 /** The part of the Electron app that the capture session uses at quit. */
 export interface AppQuit {
@@ -80,14 +80,14 @@ class CaptureTries {
 }
 
 /**
- * The life of the capture of the page of a `VendorWindow` (plan, rule 14).
+ * The life of the capture of one `ProductView`, a page (plan, rule 14).
  * It starts the capture: it attaches the `NetworkTap` and enables the
  * `Network` domain. Then it keeps the capture on:
  *
  * - **A crash of the page.** It stops the capture with the cause `crash`,
  *   loads an empty page, enables the domain again, and then loads the
- *   address that the page had at the crash. The window loads its start page
- *   if that address is not on the AI product.
+ *   address that the page had at the crash. The page loads the address of
+ *   the AI product if that address is not on the AI product.
  * - **A detach of the debugger.** It stops the capture with the cause
  *   `detach`, and attaches the debugger again.
  * - **A failed start.** When the attach fails, or `Network.enable` fails or
@@ -126,10 +126,10 @@ export class CaptureSession {
   /**
    * Starts to listen to the page and its debugger. Call `start()` on the
    * empty page before the AI product loads, as the `beforeProduct` of
-   * `VendorWindow.load()`.
+   * `ProductView.load()`.
    */
   constructor(
-    private readonly window: VendorWindow,
+    private readonly page: ProductView,
     private readonly tap: NetworkTap,
     /** The event log of the reader, or the traffic file of the recorder (plan, item 12). The session closes it at quit. */
     private readonly log: Pick<EventLog, "close">,
@@ -143,13 +143,13 @@ export class CaptureSession {
       (failure) => this.endTry(failure),
       () => this.reportError(`Lucidio could not start the capture again after ${this.tries.count} tries. It tries again when the page loads again.`),
     );
-    const page = window.webContents;
-    page.on("render-process-gone", (_event, details) => this.crashed(details));
-    page.debugger.on("detach", () => this.detached());
-    page.on("did-start-navigation", (details) => {
+    const contents = page.webContents;
+    contents.on("render-process-gone", (_event, details) => this.crashed(details));
+    contents.debugger.on("detach", () => this.detached());
+    contents.on("did-start-navigation", (details) => {
       if (details.isMainFrame && !details.isSameDocument) this.tries.pageLoads();
     });
-    page.once("destroyed", () => this.tries.stop());
+    contents.once("destroyed", () => this.tries.stop());
   }
 
   /**
@@ -226,7 +226,7 @@ export class CaptureSession {
    * true when no more tries are necessary.
    */
   private endTry(failure: CaptureStop | undefined): boolean {
-    // The app can quit, or the window can close, before or during the try.
+    // The app can quit, or the page can close, before or during the try.
     if (this.isOver()) return true;
     if (failure === undefined) {
       this.state = "reading";
@@ -237,31 +237,31 @@ export class CaptureSession {
   }
 
   /**
-   * After a crash, the debugger stays attached, and the window shows no page.
+   * After a crash, the debugger stays attached, and the page shows no document.
    * The session stops the capture, and loads the page again. The first try
    * comes on the empty page, before the AI product loads.
    */
   private crashed(details: RenderProcessGoneDetails): void {
     if (this.isOver()) return;
     this.reportError(`The page crashed (${details.reason}, exit code ${details.exitCode}). Lucidio loads it again.`);
-    const address = this.window.webContents.getURL();
+    const address = this.page.webContents.getURL();
     this.stop("crash");
     this.tries.stop();
-    this.window
+    this.page
       .load(() => this.tries.start(), address)
       .catch((error: unknown) => this.reportError("Lucidio could not load the AI product again after a crash.", error));
   }
 
-  /** A detach when the window closes, or when the app quits, is not a stop. */
+  /** A detach when the page closes, for example with its window, or when the app quits, is not a stop. */
   private detached(): void {
-    if (this.state !== "reading" || this.window.isClosed) return;
+    if (this.state !== "reading" || this.page.isClosed) return;
     this.stop("detach");
     void this.tries.start();
   }
 
-  /** True when the app quits, or the window is closed. Then nothing starts the capture again. */
+  /** True when the app quits, or the page is closed. Then nothing starts the capture again. */
   private isOver(): boolean {
-    return this.state === "ended" || this.window.isClosed;
+    return this.state === "ended" || this.page.isClosed;
   }
 
   /** Stops the capture, if it did not stop since it last started to read. */

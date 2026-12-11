@@ -7,10 +7,9 @@ import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import type { ProductRequests } from "../../src/lucidio-app/capture/product-request.ts";
 import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
-import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
 import { DebuggerProbe } from "./debugger-probe.ts";
-import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
 import { Poll } from "./poll.ts";
+import { ProductWindow } from "./product-window.ts";
 import { LocalServer } from "./test-site/local-server.ts";
 
 /** A request that a test server received. */
@@ -211,7 +210,7 @@ export interface SignedInRequestsHarnessOptions {
 }
 
 /**
- * `SignedInRequests` on the page of a `VendorWindow`, as in the app. Runs
+ * `SignedInRequests` on the page of a window of the app, as in the app. Runs
  * only in Electron. The page shows the start page of a test AI product,
  * which sets a sign-in cookie. A second server is another host. Both servers
  * record each request that they receive. The app may request only the turns
@@ -235,7 +234,7 @@ export class SignedInRequestsHarness {
   /** The sign-in cookie of the page, as the browser sends it back. */
   readonly cookie = `page-session=${randomUUID()}`;
   readonly requests: ProductRequests;
-  private readonly window: VendorWindow;
+  private readonly window: ProductWindow;
   private readonly probe: DebuggerProbe;
 
   private constructor(
@@ -247,14 +246,8 @@ export class SignedInRequestsHarness {
   ) {
     product.answer("/", (response) => this.startPage(response));
     product.answer(SignedInRequestsHarness.turnsPath, ServerAnswer.json(200, SignedInRequestsHarness.turns));
-    this.window = new VendorWindow({
-      product: product.url,
-      signInHosts: [],
-      partition: `signed-in-requests-test-${randomUUID()}`,
-      externalLinks: new FakeExternalLinkOpener(),
-      presentation: "hidden",
-    });
-    const contents = this.window.webContents;
+    this.window = new ProductWindow(ProductWindow.newStorage(product.url));
+    const contents = this.window.page.webContents;
     this.requests = SignedInRequests.forPage(contents.debugger, options.session ?? contents.session, {
       product: product.url,
       ownRequests: (options.declaration ?? new ChatGptProduct()).ownRequests,
@@ -268,7 +261,7 @@ export class SignedInRequestsHarness {
   static async open(t: TestContext, options: SignedInRequestsHarnessOptions = {}): Promise<SignedInRequestsHarness> {
     const harness = new SignedInRequestsHarness(await RecordingServer.start(t), await RecordingServer.start(t), options);
     t.after(() => harness.window.close());
-    await harness.window.load(() => harness.enableNetwork());
+    await harness.window.page.load(() => harness.enableNetwork());
     return harness;
   }
 
@@ -282,7 +275,7 @@ export class SignedInRequestsHarness {
     const url = new URL(address);
     url.searchParams.set("page-request", randomUUID());
     const script = `fetch(${JSON.stringify(url.href)}, { headers: ${JSON.stringify(headers)} }).then((response) => response.text())`;
-    await this.window.webContents.executeJavaScript(script, true);
+    await this.window.page.webContents.executeJavaScript(script, true);
     await this.probe.waitForEvent(
       `the page's request to ${url.origin}${url.pathname}`,
       ({ method, params }) => method === "Network.requestWillBeSent" && SignedInRequestsHarness.isGet(params, url),
@@ -298,7 +291,7 @@ export class SignedInRequestsHarness {
    */
   emitRequestEvent(address: URL, headers: Readonly<Record<string, string>>): void {
     const params = { requestId: randomUUID(), request: { url: address.href, method: "GET", headers } };
-    this.window.webContents.debugger.emit("message", {}, "Network.requestWillBeSent", params);
+    this.window.page.webContents.debugger.emit("message", {}, "Network.requestWillBeSent", params);
   }
 
   /**
@@ -315,7 +308,7 @@ export class SignedInRequestsHarness {
 
   /** The number of listeners to the messages of the debugger of the page, other than the probe of the harness. */
   get debuggerListeners(): number {
-    return this.window.webContents.debugger.listenerCount("message") - 1;
+    return this.window.page.webContents.debugger.listenerCount("message") - 1;
   }
 
   /** An address of the turns of a subagent, with a new query in the form of the page's request. */
@@ -326,7 +319,7 @@ export class SignedInRequestsHarness {
   }
 
   private async enableNetwork(): Promise<void> {
-    const pageDebugger = this.window.webContents.debugger;
+    const pageDebugger = this.window.page.webContents.debugger;
     pageDebugger.attach();
     await pageDebugger.sendCommand("Network.enable");
   }

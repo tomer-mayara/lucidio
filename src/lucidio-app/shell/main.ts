@@ -11,6 +11,7 @@ import { ObserveModePolicy } from "../policy/observe-mode-policy.ts";
 import { Redaction } from "../traffic-record/redaction.ts";
 import { TrafficRecorder } from "../traffic-record/traffic-recorder.ts";
 import { AppIcon } from "./app-icon.ts";
+import { AppWindow } from "./app-window.ts";
 import { BundleWatch } from "./bundle-watch.ts";
 import { CaptureSession } from "./capture-session.ts";
 import { DefaultBrowser } from "./default-browser.ts";
@@ -19,9 +20,10 @@ import { LaunchSettings } from "./launch-settings.ts";
 import { NetworkTap } from "./network-tap.ts";
 import { PolicyFileSource } from "./policy-file-source.ts";
 import { ProductCatalog } from "./product-catalog.ts";
+import { ProductStorage } from "./product-storage.ts";
+import { ProductView } from "./product-view.ts";
 import { SignedInRequests } from "./signed-in-requests.ts";
 import { TrafficFile } from "./traffic-file.ts";
-import { VendorWindow } from "./vendor-window.ts";
 
 // The main process of the Lucidio app. It starts the app and connects the parts.
 
@@ -105,19 +107,19 @@ const trafficFile = settings.trafficRecordFolder === undefined ? undefined : ope
  * through `SignedInRequests`, which listens to the same debugger. It must
  * listen before the tap attaches, so that it sees the first requests.
  */
-function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
+function openCapture(page: ProductView): CaptureSession | undefined {
   try {
     // Each start of the app is a new run of the send buffer, with a new random run ID.
     const run = { id: randomUUID(), start: new Date(), appVersion: app.getVersion() };
     const sequence = new RecordSequence();
     const eventLog = BufferedEventLog.open(settings.eventLogFolder ?? join(app.getPath("userData"), BufferedEventLog.folderName), run, sequence);
-    const { webContents } = vendorWindow;
+    const { webContents } = page;
     const requests = SignedInRequests.forPage(webContents.debugger, webContents.session, { product: productUrl, ownRequests: product.ownRequests });
     const policy = new ObserveModePolicy(eventLog);
     const reader = product.reader(productUrl, policy, sequence, requests, (error) => {
       console.error("Lucidio could not write a line after an own request of the reader.", error);
     });
-    return captureSession(vendorWindow, reader, followPolicyFile(policy, eventLog));
+    return captureSession(page, reader, followPolicyFile(policy, eventLog));
   } catch (error) {
     console.error("Lucidio could not start the capture.", error);
     return undefined;
@@ -167,9 +169,9 @@ function followPolicyFile(policy: ObserveModePolicy, eventLog: BufferedEventLog)
  * development setting `LUCIDIO_PLACEHOLDER_KEY`, the placeholders have keyed
  * names (plan of Phase 0 task 6, rule 10).
  */
-function recordTraffic(vendorWindow: VendorWindow, file: TrafficFile): CaptureSession {
+function recordTraffic(page: ProductView, file: TrafficFile): CaptureSession {
   const recorder = new TrafficRecorder(productUrl, product.signInHosts, product.recordingRules.pathsWithNoBody, file, new Redaction(settings.placeholderNames));
-  return captureSession(vendorWindow, recorder, file);
+  return captureSession(page, recorder, file);
 }
 
 /**
@@ -177,11 +179,11 @@ function recordTraffic(vendorWindow: VendorWindow, file: TrafficFile): CaptureSe
  * that keeps the tap on (plan, rule 14). The session closes `output`, the
  * file of the reader, at quit.
  */
-function captureSession(vendorWindow: VendorWindow, reader: NetworkReader, output: Pick<EventLog, "close">): CaptureSession {
-  const tap = new NetworkTap(vendorWindow.webContents.debugger, reader, (error) => {
+function captureSession(page: ProductView, reader: NetworkReader, output: Pick<EventLog, "close">): CaptureSession {
+  const tap = new NetworkTap(page.webContents.debugger, reader, (error) => {
     console.error("Lucidio could not read the network traffic.", error);
   });
-  return new CaptureSession(vendorWindow, tap, output, (message, error) => {
+  return new CaptureSession(page, tap, output, (message, error) => {
     if (error === undefined) console.error(message);
     else console.error(message, error);
   });
@@ -193,13 +195,13 @@ function captureSession(vendorWindow: VendorWindow, reader: NetworkReader, outpu
  * when the capture is off, only in development (plan, rule 17), or when the
  * capture cannot open. Then the page still opens.
  */
-function openPageCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
+function openPageCapture(page: ProductView): CaptureSession | undefined {
   if (!settings.capture) {
     console.warn("Lucidio does not capture, because LUCIDIO_CAPTURE is off. It writes no lines to the event log.");
     return undefined;
   }
   // The traffic recorder needs the capture.
-  return trafficFile === undefined ? openCapture(vendorWindow) : recordTraffic(vendorWindow, trafficFile);
+  return trafficFile === undefined ? openCapture(page) : recordTraffic(page, trafficFile);
 }
 
 /**
@@ -247,24 +249,23 @@ app
   .then(async () => {
     const appIcon = AppIcon.fromFolder(app.getAppPath(), (message) => console.error(message));
     if (!settings.backgroundWindow) appIcon.applyDockIcon(app.dock, app.isPackaged);
-    const vendorWindow = new VendorWindow({
-      product: productUrl,
+    // The storage of the product, in the partition of the product: see ProductStorage.
+    const storage = new ProductStorage(product.partition, productUrl);
+    const page = new ProductView({
+      storage,
       signInHosts: product.signInHosts,
-      // The partition of the product. A partition with "persist:" is on disk, in the data folder of
-      // the app, and separate from the employee's usual browser. The sign-in state stays after a restart.
-      partition: product.partition,
       externalLinks: new DefaultBrowser(),
-      icon: appIcon.windowIcon(),
-      presentation: settings.backgroundWindow ? "background" : "normal",
       log: settings.development ? (message) => console.error(message) : undefined,
     });
-    const capture = openPageCapture(vendorWindow);
+    const appWindow = new AppWindow({ icon: appIcon.windowIcon(), presentation: settings.backgroundWindow ? "background" : "normal" });
+    appWindow.show(page);
+    const capture = openPageCapture(page);
     // The capture stops, and the event log or the traffic file closes, before the app quits.
     capture?.holdQuit(app);
     if (app.isPackaged) watchBundle(capture);
     // The capture starts on a blank page, before the AI product loads, so that the tap sees the first requests.
     // With no capture, the page loads in the same way, with the empty page first.
-    await vendorWindow.load(capture === undefined ? undefined : () => capture.start());
+    await page.load(capture === undefined ? undefined : () => capture.start());
   })
   .catch((error: unknown) => {
     console.error("Lucidio could not open the AI product.", error);
