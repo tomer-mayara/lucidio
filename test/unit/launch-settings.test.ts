@@ -7,9 +7,14 @@ import { KeyedPlaceholderNames } from "../../src/shared/keyed-placeholder-names.
 import { TestPlaceholderKey } from "../fixtures/test-placeholder-key.ts";
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
-/** Two test products, with the IDs of the contract and start pages of their own. Thus no test uses the start page of a real product. */
+/**
+ * Two test products, with the IDs of the contract and start pages of their
+ * own. Thus no test uses the start page of a real product. As in the catalog
+ * of the app, the first product is released, and the second is a product of
+ * a development build (plan of more AI products, rule 3).
+ */
 const chatGpt = new TestWebProduct("chatgpt-webapp", "ChatGPT", "https://chatgpt.example/");
-const claude = new TestWebProduct("claude-webapp", "Claude", "https://claude.example/");
+const claude = new TestWebProduct("claude-webapp", "Claude", "https://claude.example/", "development");
 /** The catalog of most tests: the two test products, in this order. */
 const catalog = new ProductCatalog([chatGpt, claude]);
 
@@ -43,11 +48,8 @@ const appData = "/Users/employee/Library/Application Support";
 /** The message of a packaged app that got a command-line argument (macOS plan, rule 4). */
 const refusedArguments = /A packaged app accepts no command-line arguments/;
 
-/** The products of the catalog, in its order, each at its start page. */
-const defaultProducts = [
-  ["chatgpt-webapp", "https://chatgpt.example/"],
-  ["claude-webapp", "https://claude.example/"],
-];
+/** The released products of the catalog, in its order, each at its start page. */
+const defaultProducts = [["chatgpt-webapp", "https://chatgpt.example/"]];
 
 function assertDefaultSettings(settings: LaunchSettings): void {
   assert.deepEqual(offered(settings), defaultProducts);
@@ -70,7 +72,7 @@ test("a packaged app ignores the development settings, and always captures", () 
   assert.equal(settings.development, false);
 });
 
-test("a packaged app does not stop on wrong development settings: it offers each product of the catalog at its start page, captures and uses a normal window", () => {
+test("a packaged app does not stop on wrong development settings: it offers each released product of the catalog at its start page, captures and uses a normal window", () => {
   assertDefaultSettings(read(true, { LUCIDIO_CAPTURE: "banana", LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP: "not an address", LUCIDIO_WINDOW: "banana" }, []));
 });
 
@@ -223,7 +225,7 @@ test("a relative data folder, event log folder or traffic folder starts at the w
 // The development settings of the AI products (plan of more AI products, rule 10).
 
 test("in development, the address setting of a product gives the address of that product, and of no other product", () => {
-  const settings = read(false, { LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "http://127.0.0.1:8081/start?model=test" }, []);
+  const settings = read(false, { LUCIDIO_PRODUCTS: "chatgpt-webapp,claude-webapp", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "http://127.0.0.1:8081/start?model=test" }, []);
 
   assert.deepEqual(offered(settings), [
     ["chatgpt-webapp", "https://chatgpt.example/"],
@@ -338,10 +340,33 @@ test("an empty LUCIDIO_PRODUCT_URL does not stop the start, because an empty set
   assertDefaultSettings(read(false, { LUCIDIO_PRODUCT_URL: "" }, []));
 });
 
-test("a catalog with no AI product stops a packaged start and a development start", () => {
-  for (const isPackaged of [true, false]) {
-    assert.throws(() => read(isPackaged, {}, [], new ProductCatalog([])), { message: "The catalog has no AI product." }, `isPackaged: ${isPackaged}`);
+test("a catalog with no released AI product stops a packaged start, and a development start with no LUCIDIO_PRODUCTS", () => {
+  for (const products of [new ProductCatalog([]), new ProductCatalog([claude])]) {
+    for (const isPackaged of [true, false]) {
+      assert.throws(() => read(isPackaged, {}, [], products), { message: "The catalog has no released AI product." }, `isPackaged: ${isPackaged}`);
+    }
   }
+});
+
+test("in development, a product of a development build is offered only when LUCIDIO_PRODUCTS names it, and a packaged app never offers it", () => {
+  assert.deepEqual(offered(read(false, {}, [])), [["chatgpt-webapp", "https://chatgpt.example/"]]);
+  assert.deepEqual(offered(read(false, { LUCIDIO_PRODUCTS: "claude-webapp" }, [])), [["claude-webapp", "https://claude.example/"]]);
+  assert.deepEqual(offered(read(true, { LUCIDIO_PRODUCTS: "claude-webapp" }, [])), [["chatgpt-webapp", "https://chatgpt.example/"]]);
+  assert.deepEqual(offered(read(false, {}, [], new ProductCatalog([claude, chatGpt]))), [["chatgpt-webapp", "https://chatgpt.example/"]]);
+});
+
+test("the traffic recorder records one AI product: LUCIDIO_TRAFFIC_RECORD with two offered products stops the start, and the message names LUCIDIO_PRODUCTS", () => {
+  for (const products of ["chatgpt-webapp,claude-webapp", "claude-webapp,chatgpt-webapp"]) {
+    assert.throws(
+      () => read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PRODUCTS: products }, []),
+      { message: "LUCIDIO_TRAFFIC_RECORD records the traffic of one AI product, but the app offers 2. Give one product ID in LUCIDIO_PRODUCTS." },
+      products,
+    );
+  }
+  for (const products of ["chatgpt-webapp", "claude-webapp"]) {
+    assert.equal(read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PRODUCTS: products }, []).trafficRecordFolder, trafficFolder, products);
+  }
+  assert.equal(read(false, { LUCIDIO_TRAFFIC_RECORD: "", LUCIDIO_PRODUCTS: "chatgpt-webapp,claude-webapp" }, []).trafficRecordFolder, undefined);
 });
 
 test("in development, LUCIDIO_POLICY_FILE names the policy file, and LUCIDIO_POLICY_CHECK_MS the time between two checks of it", () => {
@@ -440,8 +465,3 @@ test("a packaged app uses the data folder Lucidio in the folder of the app data,
   }
 });
 
-test("with the catalog of the app, a packaged app and a development build with no product setting offer ChatGPT at https://chatgpt.com/", () => {
-  for (const isPackaged of [true, false]) {
-    assert.deepEqual(offered(read(isPackaged, {}, [], ProductCatalog.ofTheApp())), [["chatgpt-webapp", "https://chatgpt.com/"]]);
-  }
-});

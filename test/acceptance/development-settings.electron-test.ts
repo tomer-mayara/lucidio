@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AppProcess } from "../fixtures/app-process.ts";
+import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
 
 // The development settings of the AI products (plan of more AI products,
@@ -13,21 +14,21 @@ import { TestSite } from "../fixtures/test-site/test-site.ts";
 // settings in its main process.
 
 /**
- * Starts the test site and the app, with a new data folder and the
- * development settings that `settings` gives for the address of the site.
- * At the end of the test, the app stops first, then the site, and then the
- * data folder goes. A kill stops the main process of the app, but the child
+ * Starts the test sites and the app, with a new data folder and the
+ * development settings that `settings` gives for the address of the test
+ * site of ChatGPT. At the end of the test, the app stops first, then the
+ * sites, and then the data folder goes. A kill stops the main process of the app, but the child
  * processes of Chromium can write to the data folder for a short time after
  * it. Thus the removal tries again.
  */
 async function startApp(t: TestContext, settings: (site: URL) => Readonly<Record<string, string>>): Promise<AppProcess> {
-  const site = await TestSite.start();
+  const [site, claude] = await Promise.all([TestSite.start(), ClaudeTestSite.start()]);
   const dataFolder = mkdtempSync(join(tmpdir(), "lucidio-settings-test-"));
-  const app = AppProcess.start(site.url, dataFolder, settings(site.url));
+  const app = AppProcess.start({ "chatgpt-webapp": site.url, "claude-webapp": claude.url }, dataFolder, settings(site.url));
   t.after(async () => {
     try {
       await app.kill();
-      await site.close();
+      await Promise.all([site.close(), claude.close()]);
     } finally {
       rmSync(dataFolder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }

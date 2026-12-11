@@ -702,12 +702,6 @@ export class ChatGptReader implements NetworkReader {
     account: { requestBody: false, responseBody: true },
     unknown: { requestBody: false, responseBody: false },
   };
-  /** The capture-stopped gap line of each cause of a stop other than a quit. Its message names the cause. */
-  private static readonly stopGaps: Readonly<Record<Exclude<CaptureStop, "quit">, StopGap>> = {
-    crash: new StopGap("The page crashed."),
-    detach: new StopGap("The debugger of the page detached."),
-    enable: new StopGap("The command Network.enable failed or did not end in 5 seconds."),
-  };
 
   private readonly conversationUrl: string;
   private readonly stopUrl: string;
@@ -829,7 +823,8 @@ export class ChatGptReader implements NetworkReader {
     this.requests.clear();
     this.topics.captureStopped(time);
     this.uploads.captureStopped();
-    if (cause !== "quit") this.lines.write(ChatGptReader.stopGaps[cause].line(this.lines.stamp(time)));
+    const stop = StopGap.of(cause);
+    if (stop !== undefined) this.lines.write(stop.line(this.lines.stamp(time)));
   }
 
   /**

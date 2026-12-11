@@ -49,6 +49,7 @@ test("opens the app with a development value in each LUCIDIO variable, waits unt
       "open -W",
       "--env LUCIDIO_PRODUCTS=claude-webapp",
       "--env LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP=http://127.0.0.1:9/",
+      "--env LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP=http://127.0.0.1:9/",
       `--env LUCIDIO_DATA_DIR=${folder}/data`,
       `--env LUCIDIO_EVENT_LOG=${folder}/event-log`,
       "--env LUCIDIO_CAPTURE=on",

@@ -16,7 +16,6 @@ Feature: Capture of the Claude web app in the Lucidio app
   The wip tag marks a scenario that has no step code. CI does not run it.
   Remove the tag when you start to implement the scenario.
 
-  @wip
   Scenario: A streamed answer of Claude to a request that the app does not know is recorded as a gap
     Given the Lucidio app offers only Claude
     When the page of Claude sends a request that the app does not know

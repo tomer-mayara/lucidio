@@ -34,6 +34,13 @@ export interface RecordingRules {
 }
 
 /**
+ * `released`: a packaged app offers the product. `development`: only a
+ * development build can offer it, when `LUCIDIO_PRODUCTS` names it (plan of
+ * more AI products, rule 3).
+ */
+export type Availability = "released" | "development";
+
+/**
  * What a web app declares to the app (plan of more AI products, "The
  * product catalog"). The folder of each web app in `capture/` has a class
  * that implements it. The class has only values, and one function that
@@ -59,6 +66,8 @@ export interface WebProduct {
   readonly ownRequests?: OwnRequests;
   /** What the traffic recorder does not read of the product. */
   readonly recordingRules: RecordingRules;
+  /** Which builds of the app offer the product. */
+  readonly availability: Availability;
 
   /**
    * Makes the reader of one page of the product. `address` is the address

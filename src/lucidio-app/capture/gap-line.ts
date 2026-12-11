@@ -1,4 +1,5 @@
 import type { CaptureRecord, RecordBase } from "../audit-log/capture-record.ts";
+import type { CaptureStop } from "./network-event.ts";
 import type { ErrorLinks } from "./request-failure.ts";
 
 /** A gap line. */
@@ -43,7 +44,22 @@ export class RequestGap {
  * has no thread and no endpoint.
  */
 export class StopGap {
+  /** The gap line of each cause of a stop other than a quit. Its message names the cause. */
+  private static readonly causes: Readonly<Record<Exclude<CaptureStop, "quit">, StopGap>> = {
+    crash: new StopGap("The page crashed."),
+    detach: new StopGap("The debugger of the page detached."),
+    enable: new StopGap("The command Network.enable failed or did not end in 5 seconds."),
+  };
+
   constructor(private readonly message: string) {}
+
+  /**
+   * The gap line that each reader writes when the capture stops for `cause`,
+   * after the lines that it holds. A quit gives no gap line: undefined.
+   */
+  static of(cause: CaptureStop): StopGap | undefined {
+    return cause === "quit" ? undefined : StopGap.causes[cause];
+  }
 
   /** The gap line with the fields of `stamp`, and with the file ID when the gap is about an upload. */
   line(stamp: RecordBase, fileId?: string): GapRecord {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AppProcess } from "../fixtures/app-process.ts";
+import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
 
@@ -27,18 +28,18 @@ const removeTries = 10;
 const removeDelay = 100;
 
 /**
- * Starts the test site. Gives a function that makes a new data folder, and a
+ * Starts the test sites. Gives a function that makes a new data folder, and a
  * function that starts an app with a data folder. At the end of the test, the
- * apps stop first, then the site, and then the data folders go.
+ * apps stop first, then the sites, and then the data folders go.
  */
 async function openBench(t: TestContext) {
-  const site = await TestSite.start();
+  const [site, claude] = await Promise.all([TestSite.start(), ClaudeTestSite.start()]);
   const apps: AppProcess[] = [];
   const folders: string[] = [];
   t.after(async () => {
     try {
       await Promise.all(apps.map((app) => app.kill()));
-      await site.close();
+      await Promise.all([site.close(), claude.close()]);
     } finally {
       for (const folder of folders) rmSync(folder, { recursive: true, force: true, maxRetries: removeTries, retryDelay: removeDelay });
     }
@@ -50,7 +51,7 @@ async function openBench(t: TestContext) {
       return folder;
     },
     start: (dataFolder: string): AppProcess => {
-      const app = AppProcess.start(site.url, dataFolder);
+      const app = AppProcess.start({ "chatgpt-webapp": site.url, "claude-webapp": claude.url }, dataFolder);
       apps.push(app);
       return app;
     },

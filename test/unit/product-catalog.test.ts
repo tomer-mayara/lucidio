@@ -2,21 +2,75 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-reader.ts";
+import { LaunchSettings } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { ProductCatalog } from "../../src/lucidio-app/shell/product-catalog.ts";
 import { FakeProductRequests } from "../fixtures/fake-product-requests.ts";
 import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
 // The catalog of the AI products (plan of more AI products, "The product
-// catalog" and rule 1): it lists the products, in the order of the bar.
+// catalog" and rules 1 and 3): it lists the products, in the order of the
+// bar. The app offers the released products. Only a development build can
+// offer another list. The tests of the settings with the catalog of the app
+// compare the start page of Claude only as a value: no test opens it.
 
-test("the catalog of the app gives ChatGPT, with the ID chatgpt-webapp, the name ChatGPT and the start page https://chatgpt.com/", () => {
+/** The ID and the address of each product that the app offers with the catalog of the app, in their order. */
+function offeredByTheApp(isPackaged: boolean, environment: Readonly<Record<string, string>>): [string, string][] {
+  return LaunchSettings.read(isPackaged, environment, [], ProductCatalog.ofTheApp()).products.map(({ product, address }) => [product.id, address.href]);
+}
+
+test("the catalog of the app gives ChatGPT and then Claude, with their IDs, names and start pages", () => {
   const { products } = ProductCatalog.ofTheApp();
 
   assert.deepEqual(
     products.map(({ id, name, startPage }) => ({ id, name, startPage: startPage.href })),
-    [{ id: "chatgpt-webapp", name: "ChatGPT", startPage: "https://chatgpt.com/" }],
+    [
+      { id: "chatgpt-webapp", name: "ChatGPT", startPage: "https://chatgpt.com/" },
+      { id: "claude-webapp", name: "Claude", startPage: "https://claude.ai/" },
+    ],
   );
+});
+
+test("in the catalog of the app, ChatGPT is released, and Claude is a product of a development build", () => {
+  assert.deepEqual(
+    ProductCatalog.ofTheApp().released.map((product) => product.id),
+    ["chatgpt-webapp"],
+  );
+});
+
+test("the released products of a catalog are its products with the availability released, in the order of the catalog", () => {
+  const first = new TestWebProduct("chatgpt-webapp", "ChatGPT", "https://chatgpt.example/");
+  const second = new TestWebProduct("claude-webapp", "Claude", "https://claude.example/");
+  const inDevelopment = new TestWebProduct("claude-webapp", "Claude", "https://claude.example/", "development");
+
+  assert.deepEqual(new ProductCatalog([second, first]).released, [second, first]);
+  assert.deepEqual(new ProductCatalog([inDevelopment, first]).released, [first]);
+  assert.deepEqual(new ProductCatalog([inDevelopment]).released, []);
+});
+
+test("with the catalog of the app, a packaged app offers only ChatGPT, at https://chatgpt.com/, also when LUCIDIO_PRODUCTS names Claude", () => {
+  const environments: Readonly<Record<string, string>>[] = [{}, { LUCIDIO_PRODUCTS: "claude-webapp", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "http://127.0.0.1:8081/" }];
+  for (const environment of environments) {
+    assert.deepEqual(offeredByTheApp(true, environment), [["chatgpt-webapp", "https://chatgpt.com/"]]);
+  }
+});
+
+test("with the catalog of the app and no product setting, a development build offers only ChatGPT, at https://chatgpt.com/", () => {
+  assert.deepEqual(offeredByTheApp(false, {}), [["chatgpt-webapp", "https://chatgpt.com/"]]);
+});
+
+test("with the catalog of the app, a development build offers Claude when LUCIDIO_PRODUCTS names it, at the address of LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP", () => {
+  assert.deepEqual(offeredByTheApp(false, { LUCIDIO_PRODUCTS: "claude-webapp", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "http://127.0.0.1:8081/" }), [
+    ["claude-webapp", "http://127.0.0.1:8081/"],
+  ]);
+});
+
+test("with the catalog of the app and the traffic recorder, a development build that offers ChatGPT and Claude does not start, and one that offers only Claude starts", () => {
+  const addresses = { LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP: "http://127.0.0.1:8080/", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "http://127.0.0.1:8081/" };
+  const recording = { ...addresses, LUCIDIO_TRAFFIC_RECORD: "/tmp/lucidio-traffic" };
+
+  assert.throws(() => offeredByTheApp(false, { ...recording, LUCIDIO_PRODUCTS: "chatgpt-webapp,claude-webapp" }), /LUCIDIO_TRAFFIC_RECORD/);
+  assert.deepEqual(offeredByTheApp(false, { ...recording, LUCIDIO_PRODUCTS: "claude-webapp" }), [["claude-webapp", "http://127.0.0.1:8081/"]]);
 });
 
 test("ChatGPT in the catalog makes a reader of ChatGPT that reads the requests to the address that it gets, and writes to the sink", () => {

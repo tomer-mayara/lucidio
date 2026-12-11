@@ -13,7 +13,6 @@ Feature: The product bar in the Lucidio app
   The wip tag marks a scenario that has no step code yet. CI does not run
   it. Remove the tag when you start to implement the scenario.
 
-  @wip
   Scenario: A development build with only Claude opens Claude
     Given the Lucidio app offers only Claude
     When the employee starts the Lucidio app

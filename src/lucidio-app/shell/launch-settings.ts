@@ -22,11 +22,11 @@ type OfferedProducts = readonly [OfferedProduct, ...OfferedProduct[]];
  *
  * - `LUCIDIO_PRODUCTS`: the IDs of the AI products that the app offers, with
  *   commas, for example `chatgpt-webapp`, the ID of ChatGPT. The app offers
- *   these products, in this order. The default is each product of the
- *   catalog, in the order of the catalog (plan of more AI products, rules 3
- *   and 10). Each product of the catalog is released today. An empty ID, an
- *   ID that the catalog does not have, or the same ID two times stops the
- *   start of the app.
+ *   these products, in this order. It can name a product of a development
+ *   build, for example `claude-webapp`. The default is the released products
+ *   of the catalog, in the order of the catalog (plan of more AI products,
+ *   rules 3 and 10). An empty ID, an ID that the catalog does not have, or
+ *   the same ID two times stops the start of the app.
  * - `LUCIDIO_PRODUCT_URL_<ID>`: another address for one AI product. The name
  *   has the ID in capital letters, with `_` for `-`: for ChatGPT,
  *   `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP`. The default is the start page of
@@ -50,6 +50,9 @@ type OfferedProducts = readonly [OfferedProduct, ...OfferedProduct[]];
  *   page in a new file in this folder, in the place of the event log (plan,
  *   item 12). The default is no recording. The recorder needs the capture.
  *   Thus this setting with `LUCIDIO_CAPTURE=off` stops the start of the app.
+ *   The recorder records the page of one AI product. Thus this setting stops
+ *   the start of the app when the app offers more than one product (plan of
+ *   more AI products, rule 10).
  * - `LUCIDIO_PLACEHOLDER_KEY`: the run key of 64 hex digits. The placeholders
  *   of the traffic recording get keyed names, as in the call record of the
  *   test relay (plan of Phase 0 task 6, rule 10). The default is numbered
@@ -71,8 +74,8 @@ type OfferedProducts = readonly [OfferedProduct, ...OfferedProduct[]];
  *   (rules 11 and 13). The default is 300000, 5 minutes. Another value stops
  *   the start of the app.
  *
- * An empty variable gives the default. A packaged app offers each product of
- * the catalog at its start page, always captures, never records the
+ * An empty variable gives the default. A packaged app offers each released
+ * product of the catalog at its start page, always captures, never records the
  * traffic, uses a normal window and the data folder `Lucidio`,
  * reads the policy file of the system each 60 seconds, and waits up to 5
  * minutes before it sends again.
@@ -105,8 +108,8 @@ export class LaunchSettings {
   private constructor(
     /**
      * The AI products that the app offers, in their order, each with the
-     * address that its page opens. A packaged app offers each product of the
-     * catalog, at its start page.
+     * address that its page opens. A packaged app offers each released
+     * product of the catalog, at its start page.
      */
     readonly products: OfferedProducts,
     /** The folder of `LUCIDIO_DATA_DIR` as an absolute path, or undefined for the default data folder. Use `dataFolderIn()`. */
@@ -151,7 +154,7 @@ export class LaunchSettings {
     if (isPackaged) {
       LaunchSettings.refuseArguments(args);
       return new LaunchSettings(
-        LaunchSettings.atLeastOne(catalog.products.map((product) => ({ product, address: new URL(product.startPage) }))),
+        LaunchSettings.atLeastOne(catalog.released.map((product) => ({ product, address: new URL(product.startPage) }))),
         undefined,
         undefined,
         true,
@@ -166,7 +169,7 @@ export class LaunchSettings {
     }
     const products = LaunchSettings.productsFrom(environment, catalog);
     const capture = LaunchSettings.captureFrom(LaunchSettings.value(environment, "LUCIDIO_CAPTURE"));
-    const trafficRecordFolder = LaunchSettings.trafficRecordFolderFrom(LaunchSettings.path(environment, "LUCIDIO_TRAFFIC_RECORD"), capture);
+    const trafficRecordFolder = LaunchSettings.trafficRecordFolderFrom(LaunchSettings.path(environment, "LUCIDIO_TRAFFIC_RECORD"), capture, products);
     return new LaunchSettings(
       products,
       LaunchSettings.path(environment, "LUCIDIO_DATA_DIR"),
@@ -223,13 +226,15 @@ export class LaunchSettings {
    * address settings stop the start first, so that their message comes also
    * with a wrong value of another setting. The address setting of each
    * product of the catalog must be correct, also when the app does not offer
-   * the product.
+   * the product. With no `LUCIDIO_PRODUCTS`, the app offers the released
+   * products.
    */
   private static productsFrom(environment: Environment, catalog: ProductCatalog): OfferedProducts {
     LaunchSettings.refuseWrongAddressSettings(environment, catalog);
     const all = catalog.products.map((product) => ({ product, address: LaunchSettings.addressFrom(environment, product) }));
     const list = LaunchSettings.value(environment, "LUCIDIO_PRODUCTS");
-    return LaunchSettings.atLeastOne(list === undefined ? all : LaunchSettings.listedProducts(list, all));
+    const released = all.filter(({ product }) => catalog.released.includes(product));
+    return LaunchSettings.atLeastOne(list === undefined ? released : LaunchSettings.listedProducts(list, all));
   }
 
   /**
@@ -280,10 +285,14 @@ export class LaunchSettings {
     return `${LaunchSettings.addressSettingStart}${product.id.toUpperCase().replaceAll("-", "_")}`;
   }
 
-  /** The list, with its type of a list with at least one product. A catalog with no product stops the start. */
+  /**
+   * The list, with its type of a list with at least one product. The list is
+   * empty only when the catalog has no released product and the settings
+   * name no product. Then the start stops.
+   */
   private static atLeastOne(products: readonly OfferedProduct[]): OfferedProducts {
     const [first, ...others] = products;
-    if (first === undefined) throw new Error("The catalog has no AI product.");
+    if (first === undefined) throw new Error("The catalog has no released AI product.");
     return [first, ...others];
   }
 
@@ -294,9 +303,16 @@ export class LaunchSettings {
     throw new Error("LUCIDIO_CAPTURE must be on or off.");
   }
 
-  /** The folder of the traffic recordings. The recorder needs the capture, because it reads the events of the tap. */
-  private static trafficRecordFolderFrom(folder: string | undefined, capture: boolean): string | undefined {
+  /**
+   * The folder of the traffic recordings. The recorder needs the capture,
+   * because it reads the events of the tap. It records the page of one AI
+   * product, so the app must offer exactly one product.
+   */
+  private static trafficRecordFolderFrom(folder: string | undefined, capture: boolean, products: OfferedProducts): string | undefined {
     if (folder !== undefined && !capture) throw new Error("LUCIDIO_TRAFFIC_RECORD needs the capture. Do not set LUCIDIO_CAPTURE=off with it.");
+    if (folder !== undefined && products.length > 1) {
+      throw new Error(`LUCIDIO_TRAFFIC_RECORD records the traffic of one AI product, but the app offers ${products.length}. Give one product ID in LUCIDIO_PRODUCTS.`);
+    }
     return folder;
   }
 
