@@ -418,14 +418,14 @@ These rules apply to each ticket:
     And the traffic file has no token, no cookie and no email of a real person
 ```
 
-The commands, in the folder of the repository. The data folder is new, so the check does not change the data of the installed app:
+The commands, in the folder of the repository. The data folder is new, so the check does not change the data of the installed app. The address setting of ChatGPT gives the address of Claude, so the app opens Claude in the place of ChatGPT. A build from before T02 has the setting `LUCIDIO_PRODUCT_URL` in its place:
 
 ```bash
-LUCIDIO_PRODUCT_URL=https://claude.ai/ LUCIDIO_CAPTURE=off LUCIDIO_DATA_DIR="$HOME/lucidio-claude-check" bun run app
+LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP=https://claude.ai/ LUCIDIO_CAPTURE=off LUCIDIO_DATA_DIR="$HOME/lucidio-claude-check" bun run app
 ```
 
 ```bash
-LUCIDIO_PRODUCT_URL=https://claude.ai/ LUCIDIO_TRAFFIC_RECORD="$HOME/lucidio-claude-check/traffic" LUCIDIO_DATA_DIR="$HOME/lucidio-claude-check" bun run app
+LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP=https://claude.ai/ LUCIDIO_TRAFFIC_RECORD="$HOME/lucidio-claude-check/traffic" LUCIDIO_DATA_DIR="$HOME/lucidio-claude-check" bun run app
 ```
 
 The sample list:
