@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 7 · 10 December 2026 · The owner decided M1 to M11. No point is open. This plan changed no code and no other file.
+Plan · Version 8 · 10 December 2026 · The owner decided M1 to M11. No point is open. This plan changed no code and no other file.
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -78,7 +78,7 @@ Most of the app is already general: the network tap, the capture session, the po
 | `shell/launch-settings.ts` | The address of ChatGPT. `LUCIDIO_PRODUCT_URL` is for one product. | Settings for each product (rule 10). |
 | `shell/vendor-window.ts` | One class is the window and the page. It also sets the permission rule on the storage of the page. | Three classes: a window, a page, and the storage of one product. |
 | `shell/signed-in-requests.ts` | `/backend-api/`, and the headers `authorization`, `chatgpt-account-id` and `oai-*`. | The product gives these values. |
-| `capture/chatgpt/chatgpt-exchange.ts` | `LineWriter` writes `product: "chatgpt"`. The file also has five general classes and one general interface. | The general classes and the interface go to `capture/`. `LineWriter` gets the product ID. |
+| `capture/chatgpt/chatgpt-exchange.ts` | The file has six general classes and one general interface, and no other code. One class, `LineWriter`, writes `product: "chatgpt"`. | The six classes and the interface go to `capture/`, and the file goes. `LineWriter` gets the product ID. |
 | The [line contract](../../../../contracts/lucidio-app/capture-record.tsp) and `audit-log/capture-record.ts` | `product` has one value, `chatgpt`. `formatVersion` is `1`. | See [The contract](#the-contract). |
 | `audit-log/buffered-event-log.ts` | A `refused-by-otel` gap line always has `product: "chatgpt"`. | It has the product of the last line that OTEL refused. |
 | `policy/policy-file-check.ts` | Its own list of products. | It uses the one list of `capture-record.ts`. |
@@ -111,7 +111,7 @@ Each web app has a folder in `capture/`, with a class that implements `WebProduc
 | `partition` | `persist:chatgpt`, as today | `persist:claude` | The storage of the product |
 | `signInHosts` | `auth.openai.com`, `accounts.google.com`, `accounts.youtube.com` | The hosts that the sign-in check finds (G1) | The page, the traffic recorder |
 | `reader(…)` | A `ChatGptReader` | A `ClaudeReader` | The capture of a page |
-| `ownRequests` (optional) | The path of the subagent request, and the names of the sign-in headers | None | `SignedInRequests` |
+| `ownRequests` (optional) | The start of the API paths (`/backend-api/`), the path of the subagent request, and the names of the sign-in headers | None | `SignedInRequests` |
 | `recordingRules` | No body of `/api/auth/session` | The paths that the traffic sample shows (G1) | The traffic recorder |
 | `availability` | `released` | `development`, until T25 | The catalog (rule 3) |
 
@@ -132,8 +132,8 @@ Each reader has its own code for the traffic of its product. The readers share c
 ```
 
 - **A page** is one product in one window. It has its own debugger. It uses the storage partition of its product.
-- **The product bar** is a page of Lucidio with one link for each product. It has no script. The shell reads a click on a link as a navigation, stops the navigation, and shows the product. Thus the bar needs no message channel to the main process. A test in Electron must show that this works (T08). If it does not, the bar gets a preload with one message.
-- **The menu** has "New Window" (Cmd+N), and one item for each product (Cmd+1, Cmd+2 and so on). A product item changes the window in front: the window that had the focus last. The menu keeps Quit, and the Edit and Window items.
+- **The product bar** is a page of Lucidio with one link for each product. It has no script, and it has a session of its own, which the app keeps in memory only. Each link has an address of its own. The shell reads a click on a link as a navigation, stops the navigation, and shows the product. A click with Cmd or with the middle button asks for a new window: the shell stops it, and shows the product in the same way. After each selection, the app loads the bar again, to mark the selected product. Thus the bar needs no message channel to the main process. A test in Electron must show that this works (T08). If it does not, the bar gets a preload with one message.
+- **The menu** has "New Window" (Cmd+N), and one item for each product (Cmd+1, Cmd+2 and so on). A product item changes the window in front: the window that had the focus last. The app has the default menu of Electron today. The new menu keeps the items that the employee uses there: Quit, Close Window (Cmd+W), the Edit items, Reload, the zoom items and the Window items. It has no item for developer tools. In the code, each shortcut is `CommandOrControl`: Cmd on macOS, and Ctrl on Linux, where CI runs the tests in Electron.
 - **More than one window (M8).** Each window has its own bar and its own pages. Two windows can show the same product, as two tabs of a browser do: they share its sign-in. The title of a window names its product.
 - **An app that offers one product shows no bar.** Then a window is as it is today.
 
@@ -206,12 +206,12 @@ This plan builds none of this. It only keeps the place for it.
 4. **One storage partition for each product.** Each page of a product, in each window, uses the partition of its product. Thus the windows share the sign-in of a product, and the sign-in of one product does not sign in another product. An employee who uses Google sign-in for the two products signs in to Google two times.
 5. **A page starts when the employee first selects its product in a window.** Then it stays until its window closes. The first window, and each new window, shows the product that the employee selected last. At the first start, this is the first product that the app offers. Thus a product that the employee never uses gets no request.
 6. **One event log.** All pages use one event log, one seq counter and one policy. A page that is not visible keeps its capture.
-7. **The product bar.** Each window has one, when the app offers more than one product. It is a page of Lucidio with no script and no preload. It loads nothing from the network, gets no permission, opens no window, and has no developer tools. If its page stops, the app loads it again. The page of a product cannot open it or change it.
+7. **The product bar.** Each window has one, when the app offers more than one product. It is a page of Lucidio with no script and no preload. It has a session of its own, in memory only. It loads nothing from the network, gets no permission, opens no window, and has no developer tools. If its page stops, the app loads it again. The page of a product cannot open it or change it.
 8. **The window rules apply to each page.** Rule 15 of the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md) applies to each page, with the hosts of its product. A link from the page of one product to another product opens in the default browser, as each other link does.
 9. **A closed window, quit, and a new version.**
    - When the employee closes a window, the app first ends the capture of its pages, as at quit. Then it closes the pages. The event log stays open.
    - The app quits when the last window closes, as today.
-   - At quit, the app ends the capture of each page, and then closes the event log one time. A quit waits for a window that still ends its capture.
+   - At quit, the app ends the capture of each page, and then closes the event log one time. A quit waits for a window that still ends its capture. A quit with more than one window open ends the app: no window stops it.
    - The start of a new version ends the capture as a quit does. The new version opens one window.
    - A second app with the same data folder still stops, as today.
 10. **The development settings.** A packaged app ignores them, as today. A wrong value stops the start, as today.
@@ -284,7 +284,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 | T09 | The employee selects another AI product | Worker | T08 |
 | T10 | The app starts with the product that the employee used last | Worker | T09 |
 | T11 | The employee selects an AI product in the menu | Worker | T09 |
-| T12 | The employee opens a second window | Worker | T11 |
+| T12 | The employee opens a second window | Worker | T10, T11 |
 | T13 | A closed window stops only its own capture | Worker | T12 |
 | T14 | A prompt in Claude is recorded | Worker | T07 |
 | T15 | The answer of Claude is recorded and linked to its prompt | Worker | T14 |
@@ -312,14 +312,13 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 ## Risks
 
 - **`claude.ai` refuses the app's browser, or its sign-in needs a new window.** G1 comes first for this reason.
-- **A model rule during an update.** Version 0.2.0 accepts only `chatgpt` in a model rule, and the next version refuses it. Thus no policy file with a model rule is correct for the two versions. An app that refuses the file keeps its last policy, or has no policy at its start, and then it sends no lines. The policy file of the team has no model rule, so the team has no problem. A group that uses model rules must update each laptop before it changes the file. The [policy file document](../../../spec/policy-file.md#product-ids-and-earlier-versions-of-the-app) says so (T01).
 - **The traffic of `claude.ai` has no contract.** It can change on each day. Then the app writes gap lines, and a person must change the reader and the fixtures. Each new product adds this work.
 - **T03, T04 and T05 change the structure of the capture of ChatGPT.** They change no behavior for the employee. The scenarios of today must pass with no change. T05 changes two tests of `CaptureSession`, because the session no longer closes the event log.
 - **A page in the background.** Chromium can slow the timers of a page that is not visible, or of a window behind another window. The capture reads the network, so it does not use these timers, but the page of the product can act differently. T04 tests it, and the live run checks a long answer in the background. If they show a problem, the page gets the web preference `backgroundThrottling` off.
 - **Memory.** Each page is a set of Chromium processes, and each window has its own pages. A page starts only when the employee selects its product. The app has no limit for the number of windows.
 - **The same product in two windows.** A sign-out in one window signs out the other. Each page has its own `SignedInRequests`, with its own limit of two open requests.
 - **Two format versions in the log tool.** The log tool already has lines of format version 1 with `chatgpt`. Thus a query that counts ChatGPT must accept `chatgpt` and `chatgpt-webapp`. The log structure says so (T01).
-- **A policy file with a model rule.** No such file is correct for version 0.2.0 and for the new app: version 0.2.0 refuses the new IDs, and the new app refuses `chatgpt`. An app that refuses the file keeps the last policy that it read. With no policy, it keeps the lines in the send buffer and sends none. The policy template of the team has no rules, so this applies only to a person who added a rule.
+- **A policy file with a model rule, during an update.** No such file is correct for version 0.2.0 and for the new app: version 0.2.0 refuses the new IDs, and the new app refuses `chatgpt`. An app that refuses the file keeps the last policy that it read. With no policy, it keeps the lines in the send buffer and sends none. The policy template of the team has no rules, so this applies only to a person who added a rule. A group that uses model rules must update each laptop before it changes the file. T01 writes this in the [policy file document](../../../spec/policy-file.md), in a new section "Product IDs and earlier versions of the app".
 - **A go back to version 0.2.0.** The lines of format version 2 in the send buffer still go to OTEL. The sign-in of Claude stays in the data folder, and version 0.2.0 does not show it.
 - **A value that the line contract does not have.** The traffic of Claude can need one, for example a kind of thinking. T06 shows this early. Then the manager and the owner decide: a value of today, or a change of the contract. After a release with format version 2, such a change can need format version 3. Thus G1 and T06 come before T01 when that is possible.
 - **The next product and the policy file.** An app refuses a policy file with a model rule for a product that it does not know. Thus a rule for the next product stops the policy of each earlier app. The plan of the next product must decide this.
@@ -342,7 +341,14 @@ Read on 10 December 2026.
 
 ## Changes since version 5
 
-Version 6 is the result of a review of version 5 against the code and the other plans. Version 7 has the answers of the owner to version 6: the owner confirmed the details of M8, and legal, compliance and consent are outside of this plan (M11). Thus the rule about the notice and the step G0 are gone.
+Version 6 is the result of a review of version 5 against the code and the other plans. Version 7 has the answers of the owner to version 6: the owner confirmed the details of M8, and legal, compliance and consent are outside of this plan (M11). Thus the rule about the notice and the step G0 are gone. Version 8 has the changes from the review of the pull request of step P0:
+
+- T12 needs T10, because a new window shows the product that the employee selected last.
+- `chatgpt-exchange.ts` has six general classes, and T03 deletes the file. `ownRequests` has the start of the API paths.
+- T08, T11 and T13 name three facts of Electron. A link in the bar needs an address of its own, and the bar has a session of its own. The menu keeps Close Window, Reload and the zoom items, and uses `CommandOrControl`. A window does not stop its close at a quit.
+- Two risks that said the same thing are one risk.
+
+The changes of version 6:
 
 Mistakes that version 6 corrects:
 
@@ -356,7 +362,7 @@ Mistakes that version 6 corrects:
 - **The release.** `bun run release:mac` does not exist yet. The release follows the owner's steps of an internal release.
 - **The dependency rules** apply to `src/` only, because tests import the folder of ChatGPT.
 - **A product that a program does not know.** The JSON Schema of a release has only the products of that release. The contract now tells how a program checks a line of a later release.
-- **Small facts.** `chatgpt-exchange.ts` has five general classes and one interface. The policy samples that change are those with a model rule. T05 changes two tests of today.
+- **Small facts.** `chatgpt-exchange.ts` has six general classes and one interface. The policy samples that change are those with a model rule. T05 changes two tests of today.
 
 What is simpler:
 
@@ -514,7 +520,7 @@ This ticket is one change, and it is the largest ticket. The line contract and t
 | 3 | Interface | `capture-record.test.ts`, new test: the list of products of the code is the list of the schema. | `audit-log/capture-record.ts` exports one list of products. |
 | 4 | Unit | `chatgpt-reader.test.ts`: each line of the reader has `chatgpt-webapp` and format version 2. | `LineWriter`. The other tests and fixtures of the lines get the two new values. |
 | 5 | Interface | `buffered-event-log.test.ts`: each gap line of the send buffer has format version 2. A `refused-by-otel` gap line has the product of the last line that OTEL refused. A line of format version 1 with `chatgpt` counts as `chatgpt-webapp`. When the app cannot read the product of the line, the gap line has the first product of the list. Guard, a test of today: a `log-full` gap line has the product of the last lost line. | `buffered-event-log.ts` reads the product of the refused line. Today it always writes `chatgpt` for it. |
-| 6 | Interface | `policy-file.test.ts` and the policy samples: each sample with a model rule names `chatgpt-webapp`, in each folder of the samples. A new sample in `refused/` has a model rule with `chatgpt`. A policy file with `formatVersion` 2 stays refused (M10). | `policy-file-check.ts` uses the list of row 3. Change `policy-file.tsp` and the policy file document. |
+| 6 | Interface | `policy-file.test.ts` and the policy samples: each sample with a model rule names `chatgpt-webapp`, in each folder of the samples. A new sample in `refused/` has a model rule with `chatgpt`. A policy file with `formatVersion` 2 stays refused (M10). | `policy-file-check.ts` uses the list of row 3. Change `policy-file.tsp` and the policy file document. The document gets a section "Product IDs and earlier versions of the app". |
 | 7 | — | No test: a person reads the text. | The log structure tells that a query must accept `chatgpt` and `chatgpt-webapp`. The template of the release notes in `release/owner-steps.md` names the change: format version 2, and the value `chatgpt-webapp`. Thus a release from `main` after this ticket has correct notes. |
 | 8 | Unit and integration | The tests of the policy and of the OTEL records get the new values. Guard: a line of format version 1 with `chatgpt` in the send buffer goes to OTEL as it is. Guard: a line of `claude-webapp` goes to OTEL with the attribute `lucidio.product` `claude-webapp`. | The values in the tests. `Policy` and the sender need no change. |
 
@@ -564,7 +570,7 @@ They fail first because the app starts with `LUCIDIO_PRODUCT_URL`, and does not 
 
 ```gherkin
   Scenario: The capture uses the facts that a product declares
-    Given a test product with its own ID, sign-in header names and own request path
+    Given a test product with its own ID, API path, sign-in header names and own request path
     When the page of the test product sends a prompt
     And the reader of the test product asks for an own request
     Then each line has the ID of the test product
@@ -580,12 +586,12 @@ It fails first because `LineWriter` always writes the ID of ChatGPT, and because
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `line-writer.test.ts` (new): a `LineWriter` with the product `claude-webapp` writes it on each line. | Move `LineWriter`, the four other general classes and the interface `Exchange` from `chatgpt-exchange.ts` to `capture/`. `ChatGptReader` gets its ID from `ChatGptProduct`. |
-| 2 | Interface (Electron) | `signed-in-requests.electron-test.ts`: with other header names and another path, the request has these headers. | `SignedInRequests` gets the values of `ownRequests`. |
+| 1 | Unit | `line-writer.test.ts` (new): a `LineWriter` with the product `claude-webapp` writes it on each line. | Move the six general classes (`LineWriter` and five others) and the interface `Exchange` from `chatgpt-exchange.ts` to `capture/`. Delete `chatgpt-exchange.ts`: it has no other code. `ChatGptReader` gets its ID from `ChatGptProduct`. |
+| 2 | Interface (Electron) | `signed-in-requests.electron-test.ts`: with another start of the API paths, other header names and another request path, the request has these headers. | `SignedInRequests` gets the values of `ownRequests`. |
 | 3 | Unit | `traffic-recorder.test.ts`: the recorder drops the body of each path of `recordingRules`. It keeps the body of `/api/auth/session` for a product that does not name this path. | `TrafficRecorder` |
-| 4 | Unit | `chatgpt-product.test.ts` (new): the declaration of ChatGPT has the values of today: the sign-in hosts, the partition `persist:chatgpt`, the subagent path, the sign-in headers and the path with no body. | `ChatGptProduct` gets these members. `main.ts` reads them. |
+| 4 | Unit | `chatgpt-product.test.ts` (new): the declaration of ChatGPT has the values of today: the sign-in hosts, the partition `persist:chatgpt`, the start of the API paths `/backend-api/`, the subagent path, the sign-in headers and the path with no body. | `ChatGptProduct` gets these members. `main.ts` reads them. |
 
-**Refactor.** `chatgpt-exchange.ts` has only code of ChatGPT. Search `shell/` and `traffic-record/` for a host, a path or a header name of ChatGPT: there is none.
+**Refactor.** `chatgpt-exchange.ts` is gone. Search `shell/` and `traffic-record/` for a host, a path or a header name of ChatGPT: there is none.
 
 **Guard.** The scenarios of today pass with no change of their steps.
 
@@ -741,9 +747,9 @@ The first scenario fails first because a window has no bar. The second scenario 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
 | 1 | Unit | `product-bar-page.test.ts` (new): the HTML has one link for each product, in the order of the catalog, and marks the selected product. It writes a name with `<` as text. It has no script and no address of the network. | `shell/product-bar-page.ts` |
-| 2 | Interface (Electron) | `product-bar.electron-test.ts` (new): the bar loads its page with `javascript` off and with no preload. It sends no request to the network, refuses each permission, opens no window and has no developer tools. A click on a link gives one selection with the ID of the product, and the page of the bar does not go to another address. A click with Cmd does the same. | `shell/product-bar.ts`. If Electron cannot give the click with no script, stop. The manager changes rule 7 to a preload with one message first. |
+| 2 | Interface (Electron) | `product-bar.electron-test.ts` (new): the bar loads its page with `javascript` off and with no preload, in a session of its own. This session is not the default session, and it is not on disk. It sends no request to the network, refuses each permission, opens no window and has no developer tools. A click on a link gives one selection with the ID of the product, and the page of the bar does not go to another address. A click with Cmd, and a click with the middle button, do the same, and open no window. After a selection, the bar marks the selected product. | `shell/product-bar.ts`. Each link has an address of its own, and not only a `#` part: Electron sends no `will-navigate` for a navigation inside the page. The bar stops the navigation in `will-navigate`, and the new window in the window-open handler. It loads its page again after each selection. If Electron cannot give the click with no script, stop. The manager changes rule 7 to a preload with one message first. |
 | 3 | Interface (Electron) | `app-window.electron-test.ts`: with two products, the bar is at the top and the page is below it, also after a change of the size of the window. With one product, the window has no bar. | `AppWindow` |
-| 4 | Driver | The driver reads the names in the bar. It finds the page of a product by its address. Thus each method of the driver that uses a page uses the page of a product, and not the bar. | `main.ts` gives the offered products to the window. |
+| 4 | Driver | The driver reads the names in the bar. First, check that Playwright can read and click a page with `javascript` off. If it cannot, the driver reads the bar and sends the click through the main process. It finds the page of a product by its address. Thus each method of the driver that uses a page uses the page of a product, and not the bar. | `main.ts` gives the offered products to the window. |
 
 #### T09 · The employee selects another AI product
 
@@ -823,7 +829,7 @@ It fails first because the menu has no item for a product.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `app-menu.test.ts` (new): the menu has one item for each offered product, with the shortcuts Cmd+1, Cmd+2 and so on. The app sets no menu today, so it has the default menu of Electron. The new menu keeps Quit (Cmd+Q), the Edit items and the Window items. With one product, it has no product item. | `shell/app-menu.ts` |
+| 1 | Unit | `app-menu.test.ts` (new): the menu has one item for each offered product, with the shortcuts `CommandOrControl+1`, `CommandOrControl+2` and so on: Cmd on macOS, and Ctrl on Linux. The app sets no menu today, so it has the default menu of Electron. The new menu keeps Quit (Cmd+Q), Close Window (Cmd+W, the role `close`), the Edit items, Reload, the zoom items and the Window items. It has no item for developer tools. With one product, it has no product item. | `shell/app-menu.ts` |
 | 2 | Unit | `app-windows.test.ts` (new), with fake windows: the window in front is the window that had the focus last. When no window had the focus, it is the newest window. The tests start the app in the background, so no window has the focus there. | `shell/app-windows.ts` |
 | 3 | Interface (Electron) | `app-menu.electron-test.ts` (new): the app has this menu. A click on a product item selects the product in the window in front. | `AppMenu` and `AppWindows` |
 | 4 | Driver | The driver selects a menu item. | — |
@@ -858,7 +864,7 @@ They fail first because the menu has no "New Window".
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `app-menu.test.ts`: the menu has "New Window" with the shortcut Cmd+N. With the traffic recorder on, it does not have this item (rule 10). | `AppMenu` |
+| 1 | Unit | `app-menu.test.ts`: the menu has "New Window" with the shortcut `CommandOrControl+N`. With the traffic recorder on, it does not have this item (rule 10). | `AppMenu` |
 | 2 | Unit | `app-windows.test.ts`, with fake windows: a new window shows the product that the employee selected last. It opens as the first window did, in the background or not. When the last window closes, `AppWindows` calls the quit function that `main.ts` gave. Thus a test does not quit the test run. | `AppWindows` |
 | 3 | Interface (Electron) | `app-window.electron-test.ts`: the title of a window names its product. | `AppWindow` |
 | 4 | Integration (Electron) | `app-capture.electron-test.ts`: two pages of the same product have two sessions. A prompt on one page gives its lines one time. | `AppCapture` |
@@ -890,9 +896,10 @@ The first scenario fails first because a closed window is not a stop today: the 
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Interface (Electron) | `app-window.electron-test.ts`: when the employee closes a window, the window goes out of view, its sessions end, and then its pages close. `capture-session.electron-test.ts`: the session gives one quit stop to its reader, and no detach stop. The tap can still read the bodies from the page. Nothing starts the capture again. | `AppWindow` and `CaptureSession` |
+| 1 | Interface (Electron) | `app-window.electron-test.ts`: when the employee closes a window, the window goes out of view, its sessions end, and then its pages close. The window stops its close one time only, while its sessions still end. It does not stop the close after its sessions ended: in Electron, a window that stops its close also stops the quit of the app. `capture-session.electron-test.ts`: the session gives one quit stop to its reader, and no detach stop. The tap can still read the bodies from the page. Nothing starts the capture again. | `AppWindow` and `CaptureSession` |
 | 2 | Unit | `app-capture.test.ts`: a closed window ends only the sessions of that window. The event log stays open. A later quit ends the other sessions, and closes the log one time. No session ends two times. A quit that starts while a window ends its capture waits for that window. | `AppCapture` |
 | 3 | Integration (Electron) | `app-capture.electron-test.ts`: one of two windows closes while its page gets an answer. The response line that is not complete is in the log before the quit, and the other page is still recorded. | `AppWindows` tells `AppCapture`. |
+| 4 | Integration (Electron) | `app-capture.electron-test.ts`: the employee quits with two windows open. The app ends. Each session ended one time, and the event log closed one time. | At a quit, `AppCapture` ends each session first. Then no window stops its close. |
 
 **Guard.** The scenario "An answer that has not ended is recorded when the employee quits".
 

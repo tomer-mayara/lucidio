@@ -118,9 +118,12 @@ class ScenarioPolicy {
    * True when `text` has `value`, and not only as a part of a longer name. A
    * name has letters, digits, "_" and "-". For example, the rule
    * 'must be "chatgpt-webapp" or "claude-webapp"' does not show the value
-   * "chatgpt".
+   * "chatgpt". An empty value shows nothing. The function does not find a
+   * value that stands directly next to a name character, for example
+   * "gpt-6-2" in "gpt-6-2x".
    */
   static shows(text: string, value: string): boolean {
+    if (value === "") return false;
     const escaped = value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
     return new RegExp(String.raw`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`).test(text);
   }
