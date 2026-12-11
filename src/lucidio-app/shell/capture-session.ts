@@ -1,14 +1,7 @@
 import type { RenderProcessGoneDetails } from "electron";
-import type { EventLog } from "../audit-log/event-log.ts";
 import type { CaptureStop } from "../capture/network-event.ts";
 import type { NetworkTap } from "./network-tap.ts";
 import type { ProductView } from "./product-view.ts";
-
-/** The part of the Electron app that the capture session uses at quit. */
-export interface AppQuit {
-  on(event: "before-quit", listener: (event: { preventDefault(): void }) => void): unknown;
-  quit(): void;
-}
 
 /**
  * The tries to start the capture (plan, rule 14, and the owner decision of
@@ -99,9 +92,10 @@ class CaptureTries {
  *   the capture again: each period with no capture has one stop. A crash
  *   starts a new series of tries, also while a try waits. A try of an
  *   earlier series changes nothing when it ends.
- * - **The quit.** It stops the capture with the cause `quit`, once, and then
- *   closes the event log. A detach because the page closes is part of the
- *   quit. Hold the quit with `holdQuit()`.
+ * - **The end.** At its end, for example at the quit of the app, it stops
+ *   the capture with the cause `quit`, once. A detach because the page
+ *   closes is part of the end. It does not close the event log, and it does
+ *   not hold the quit of the app: `AppCapture` does this for all pages.
  *
  * Each stop has the time of the clock of the app, because no browser event
  * has it. The stop goes through the queue of the tap, so the reader first
@@ -116,11 +110,11 @@ export class CaptureSession {
    * - `new`: the first try did not end.
    * - `reading`: the tap reads the traffic of the page.
    * - `stopped`: the capture stopped, and the reader has the stop.
-   * - `ended`: the app quits. Nothing starts the capture again.
+   * - `ended`: the capture ended. Nothing starts it again.
    */
   private state: "new" | "reading" | "stopped" | "ended" = "new";
   private readonly tries: CaptureTries;
-  /** The result of the first `quit()`. */
+  /** The result of the first `end()`. */
   private ending: Promise<void> | undefined;
 
   /**
@@ -131,8 +125,6 @@ export class CaptureSession {
   constructor(
     private readonly page: ProductView,
     private readonly tap: NetworkTap,
-    /** The event log of the reader, or the traffic file of the recorder (plan, item 12). The session closes it at quit. */
-    private readonly log: Pick<EventLog, "close">,
     /** Writes a console error. */
     private readonly reportError: (message: string, error?: unknown) => void,
     waits: readonly number[] = CaptureSession.waits,
@@ -161,44 +153,19 @@ export class CaptureSession {
   }
 
   /**
-   * Holds the quit of the app until `quit()` has ended, and then quits the
-   * app again. The app quits when the employee presses Cmd+Q, and after the
-   * last window closes.
+   * Ends the capture for good: the reader gets the stop with the cause
+   * `quit`. Resolves when the reader has the stop. Never rejects. A second
+   * call gives the result of the first call.
    */
-  holdQuit(app: AppQuit): void {
-    let held = false;
-    let ended = false;
-    app.on("before-quit", (event) => {
-      if (ended) return;
-      event.preventDefault();
-      if (held) return;
-      held = true;
-      void this.quit().then(() => {
-        ended = true;
-        app.quit();
-      });
-    });
-  }
-
-  /**
-   * Stops the capture for good: the reader gets the stop with the cause
-   * `quit`, and then the event log closes. Resolves when the log is closed.
-   * Never rejects. A second call gives the result of the first call.
-   */
-  quit(): Promise<void> {
-    this.ending ??= this.end();
+  end(): Promise<void> {
+    this.ending ??= this.stopForGood();
     return this.ending;
   }
 
-  private async end(): Promise<void> {
+  private async stopForGood(): Promise<void> {
     this.state = "ended";
     this.tries.stop();
     await this.tap.stop(CaptureSession.now(), "quit");
-    try {
-      await this.log.close();
-    } catch (error) {
-      this.reportError("Lucidio could not close the event log or the traffic file.", error);
-    }
   }
 
   /**
@@ -226,7 +193,7 @@ export class CaptureSession {
    * true when no more tries are necessary.
    */
   private endTry(failure: CaptureStop | undefined): boolean {
-    // The app can quit, or the page can close, before or during the try.
+    // The capture can end, or the page can close, before or during the try.
     if (this.isOver()) return true;
     if (failure === undefined) {
       this.state = "reading";
@@ -252,14 +219,14 @@ export class CaptureSession {
       .catch((error: unknown) => this.reportError("Lucidio could not load the AI product again after a crash.", error));
   }
 
-  /** A detach when the page closes, for example with its window, or when the app quits, is not a stop. */
+  /** A detach when the page closes, for example with its window, or after the end of the capture, is not a stop. */
   private detached(): void {
     if (this.state !== "reading" || this.page.isClosed) return;
     this.stop("detach");
     void this.tries.start();
   }
 
-  /** True when the app quits, or the page is closed. Then nothing starts the capture again. */
+  /** True when the capture ended, or the page is closed. Then nothing starts the capture again. */
   private isOver(): boolean {
     return this.state === "ended" || this.page.isClosed;
   }
