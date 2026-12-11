@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { BaseWindow } from "electron";
+import { isDeepStrictEqual } from "node:util";
+import { BaseWindow, type Rectangle } from "electron";
 import { AppIcon } from "../../src/lucidio-app/shell/app-icon.ts";
 import type { WindowPresentation } from "../../src/lucidio-app/shell/app-window.ts";
 import type { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
+import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ProductWindow, type ProductWindowOptions } from "../fixtures/product-window.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
@@ -41,6 +43,18 @@ async function openOnlyWindow(t: TestContext, presentation: WindowPresentation):
   return window;
 }
 
+/**
+ * Checks that `page` has the bounds `fills`, by default the content of its
+ * window. Waits first until it has them, because on Linux the window lays out
+ * its content a short time after it is made: then the menu bar takes a part
+ * of the window.
+ */
+async function assertFills(page: ProductView, fills: () => Rectangle = () => ProductWindow.contentOf(page)): Promise<void> {
+  // A timeout is not the result: the check below shows the bounds.
+  await Poll.until("page that fills the window", () => (isDeepStrictEqual(page.view.getBounds(), fills()) ? true : undefined)).catch(() => undefined);
+  assert.deepEqual(page.view.getBounds(), fills());
+}
+
 /** The value of the `Cookie` header of the last request for the start page, or undefined when it has none. */
 function startPageCookie(requests: readonly ReceivedRequest[]): string | undefined {
   const startPage = requests.findLast(({ method, target }) => method === "GET" && target === "/");
@@ -64,7 +78,7 @@ test("A window shows one page and hides the other", async (t) => {
 
   // Then the page of the second product is visible and fills the window
   assert.equal(second.view.getVisible(), true);
-  assert.deepEqual(second.view.getBounds(), ProductWindow.contentOf(second));
+  await assertFills(second);
   assert.equal(second.webContents.getURL(), secondSite.url.href);
   // And the page of the first product is not visible, and keeps its document
   assert.equal(first.view.getVisible(), false);
@@ -103,16 +117,41 @@ test("the visible page fills the window, also after a change of the size of the 
   const { window, page: first } = productWindow;
   const second = ProductWindow.newPage(ProductWindow.newStorage(secondSite.url));
   window.show(second);
-  assert.deepEqual(second.view.getBounds(), ProductWindow.contentOf(second));
+  await assertFills(second);
 
   ProductWindow.electronWindowOf(second).setContentSize(900, 600);
 
   const fills = { x: 0, y: 0, width: 900, height: 600 };
-  await Poll.until("page that fills the window after the change of its size", () => (Object.is(JSON.stringify(second.view.getBounds()), JSON.stringify(fills)) ? true : undefined));
+  await assertFills(second, () => fills);
   assert.deepEqual(ProductWindow.contentOf(second), fills);
   // A page that was not visible during the change also fills the window when the window shows it.
   window.show(first);
-  assert.deepEqual(first.view.getBounds(), fills);
+  await assertFills(first, () => fills);
+});
+
+test("the one page of a window fills the window after it loads, with no change of the size of the window and no second show", async (t) => {
+  const site = await startSite(t);
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url));
+
+  // As at the start of the app: the window shows the page one time, and the page loads.
+  await page.load();
+
+  await assertFills(page);
+});
+
+test("the visible page fills the window when the content of the window changes, and the size of the window does not change", async (t) => {
+  const site = await startSite(t);
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url));
+  await assertFills(page);
+  const window = ProductWindow.electronWindowOf(page);
+  const size = window.getSize();
+  const { width, height } = window.contentView.getBounds();
+
+  // As on Linux, where the menu bar takes the top of the window after the window is made.
+  window.contentView.setBounds({ x: 0, y: 27, width, height: height - 27 });
+
+  await assertFills(page, () => ({ x: 0, y: 0, width, height: height - 27 }));
+  assert.deepEqual(window.getSize(), size);
 });
 
 test("a closed window closes each of its pages", async (t) => {

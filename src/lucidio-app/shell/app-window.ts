@@ -39,6 +39,12 @@ export class AppWindow {
       ...(options.icon === undefined ? {} : { icon: options.icon }),
       ...AppWindow.presentationOptions(presentation),
     });
+    // The content view has the pages. It changes its bounds when the window lays it out: after a change of
+    // the size of the window, and on Linux also a short time after the window is made, when the menu bar takes
+    // the top of the window. The size of the window does not change then.
+    this.window.contentView.on("bounds-changed", () => this.fitPages());
+    // On macOS the content view also changes its bounds for each change of the size of the window. No test
+    // shows this on Linux, so the window also fits its pages on "resize". The two read the same size.
     this.window.on("resize", () => this.fitPages());
     // A BaseWindow does not close the pages of its views.
     this.closed = new Promise((resolve) => {
@@ -75,12 +81,17 @@ export class AppWindow {
   }
 
   private fitPages(): void {
+    if (this.window.isDestroyed()) return;
     for (const page of this.pages) this.fit(page);
   }
 
-  /** Makes the page fill the window. */
+  /**
+   * Makes the page fill the content view of the window. The bounds of a page
+   * are relative to the content view. A change of the bounds of a page does
+   * not change the bounds of the content view, so it does not start a new fit.
+   */
   private fit(page: ProductView): void {
-    const { width, height } = this.window.getContentBounds();
+    const { width, height } = this.window.contentView.getBounds();
     page.view.setBounds({ x: 0, y: 0, width, height });
   }
 
