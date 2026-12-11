@@ -2,69 +2,12 @@ import { once } from "node:events";
 import type { TestContext } from "node:test";
 import { ChatGptProduct } from "../../src/lucidio-app/capture/chatgpt/chatgpt-product.ts";
 import type { ProductRequests } from "../../src/lucidio-app/capture/product-request.ts";
-import { type AppQuit, CaptureSession } from "../../src/lucidio-app/shell/capture-session.ts";
+import { CaptureSession } from "../../src/lucidio-app/shell/capture-session.ts";
 import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
 import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
 import { Poll } from "./poll.ts";
-import type { RecordingNetworkReader } from "./recording-network-reader.ts";
 import { TappedPageHarness, type TappedPageOptions } from "./tapped-page-harness.ts";
 import type { TestSite } from "./test-site/test-site.ts";
-
-/** The event that a listener of `before-quit` gets. */
-type QuitEvent = Parameters<Parameters<AppQuit["on"]>[1]>[0];
-
-/**
- * The Electron app of a test, at quit. The real app cannot quit in a test,
- * because the tests run in its main process. `quit()` gives `before-quit` to
- * each listener, as Electron does. The app ends when no listener holds the
- * quit.
- */
-export class FakeApp implements AppQuit {
-  /** The number of quits that a listener held. */
-  held = 0;
-  /** True when a quit went through. */
-  ended = false;
-  private readonly listeners: ((event: QuitEvent) => void)[] = [];
-
-  on(_event: "before-quit", listener: (event: QuitEvent) => void): this {
-    this.listeners.push(listener);
-    return this;
-  }
-
-  quit(): void {
-    let held = false;
-    for (const listener of this.listeners) {
-      listener({
-        preventDefault: () => {
-          held = true;
-        },
-      });
-    }
-    if (held) this.held += 1;
-    else this.ended = true;
-  }
-
-  /** Waits until a quit went through. */
-  async waitForEnd(): Promise<void> {
-    await Poll.until("end of the app", () => (this.ended ? true : undefined));
-  }
-}
-
-/** The event log of a test. It keeps when it closed. */
-class FakeEventLog {
-  /** The number of calls of `close()`. */
-  closes = 0;
-  /** The stops that the reader had when the log closed. Undefined while the log is open. */
-  stopsAtClose: number | undefined;
-
-  constructor(private readonly reader: RecordingNetworkReader) {}
-
-  close(): Promise<void> {
-    this.closes += 1;
-    this.stopsAtClose ??= this.reader.stops.length;
-    return Promise.resolve();
-  }
-}
 
 export interface CaptureSessionHarnessOptions extends TappedPageOptions {
   /** The waits before the second and the third try, in ms. The default is the default of the app. */
@@ -76,15 +19,12 @@ export interface CaptureSessionHarnessOptions extends TappedPageOptions {
 /**
  * A `CaptureSession` on a page that shows the test site, as in the
  * app: see `TappedPageHarness`. The session uses a `NetworkTap` on the
- * probe, a fake event log, and a fake app at quit. `SignedInRequests` listens
- * to the same debugger, as in the app, and may request the turns of a
- * subagent.
+ * probe. `SignedInRequests` listens to the same debugger, as in the app, and
+ * may request the turns of a subagent.
  */
 export class CaptureSessionHarness extends TappedPageHarness {
   readonly session: CaptureSession;
   readonly requests: ProductRequests;
-  readonly app = new FakeApp();
-  readonly log: FakeEventLog;
   /** The messages of the console errors of the session, in their order. */
   readonly consoleErrors: string[] = [];
   /** The addresses of the main frame of the page, at each navigation, in their order. */
@@ -98,18 +38,15 @@ export class CaptureSessionHarness extends TappedPageHarness {
     // As in the app, the requests listen to the debugger before the tap.
     this.requests = SignedInRequests.forPage(contents.debugger, contents.session, { product: site.url, ownRequests: new ChatGptProduct().ownRequests });
     const tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), options.timeLimit);
-    this.log = new FakeEventLog(this.reader);
     this.session = new CaptureSession(
       this.page,
       tap,
-      this.log,
       (message, error) => {
         this.consoleErrors.push(message);
         this.history.push(error === undefined ? `console error: ${message}` : `console error: ${message} ${String(error)}`);
       },
       options.waits,
     );
-    this.session.holdQuit(this.app);
     contents.on("did-navigate", (_event, url) => {
       this.navigations.push(url);
       this.history.push(`did-navigate ${url}`);

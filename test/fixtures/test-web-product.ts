@@ -1,22 +1,27 @@
 import { randomUUID } from "node:crypto";
 import type { Product, RecordSink, SeqCounter } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { LineWriter } from "../../src/lucidio-app/capture/line-writer.ts";
-import type { NetworkEvent, NetworkReader, ReadBodies } from "../../src/lucidio-app/capture/network-event.ts";
+import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies } from "../../src/lucidio-app/capture/network-event.ts";
 import type { ProductRequests, ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
 import type { OwnRequests, RecordingRules, WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 
 /**
- * The reader of the test product. It reads only the prompt request of the
- * page. For each prompt, it writes a prompt line with the body as the text,
- * and then asks for the own request of the product.
+ * The reader of the test product. It reads only the prompt request and the
+ * account request of the page. For each prompt, it writes a prompt line with
+ * the body as the text, and then asks for the own request of the product.
+ * The body of an account request is the email of the user of the page: the
+ * reader keeps it, and writes it on each next line.
  */
 export class TestProductReader implements NetworkReader {
   private static readonly threadId = "test-thread";
 
   /** The result of the own request of each prompt, in the order of the prompts. */
   readonly ownResponses: Promise<ProductResponse>[] = [];
+  /** The cause of each stop of the capture that the reader got, in their order. */
+  readonly stops: CaptureStop[] = [];
   private readonly lines: LineWriter;
   private readonly promptUrl: string;
+  private readonly accountUrl: string;
   private readonly ownRequestUrl: string;
 
   constructor(
@@ -28,11 +33,12 @@ export class TestProductReader implements NetworkReader {
   ) {
     this.lines = new LineWriter(sink, sequence, id);
     this.promptUrl = new URL(TestWebProduct.promptPath, address.origin).href;
+    this.accountUrl = new URL(TestWebProduct.accountPath, address.origin).href;
     this.ownRequestUrl = new URL(TestWebProduct.ownRequestPath, address.origin).href;
   }
 
   reads(method: string, url: string): ReadBodies | undefined {
-    return method === "POST" && url === this.promptUrl ? { requestBody: true, responseBody: false } : undefined;
+    return method === "POST" && (url === this.promptUrl || url === this.accountUrl) ? { requestBody: true, responseBody: false } : undefined;
   }
 
   readsSocket(): boolean {
@@ -41,11 +47,17 @@ export class TestProductReader implements NetworkReader {
 
   receive(event: NetworkEvent): void {
     if (event.kind !== "request") return;
+    if (event.url === this.accountUrl) {
+      this.lines.setUser(event.body ?? "");
+      return;
+    }
     this.lines.write({ ...this.lines.stamp(event.time), type: "prompt", threadId: TestProductReader.threadId, text: event.body });
     this.ownResponses.push(this.requests.get(this.ownRequestUrl));
   }
 
-  captureStopped(): void {}
+  captureStopped(_time: string, cause: CaptureStop): void {
+    this.stops.push(cause);
+  }
 }
 
 /**
@@ -60,6 +72,8 @@ export class TestWebProduct implements WebProduct {
   static readonly apiPath = "/test-api/";
   /** The path of a prompt of the page. */
   static readonly promptPath = "/test-api/prompt";
+  /** The path where the page tells the email of its user, in the body. */
+  static readonly accountPath = "/test-api/account";
   /** The only path that the app may request itself. */
   static readonly ownRequestPath = "/test-api/own-request";
   /** The path whose bodies the traffic recorder does not read. */

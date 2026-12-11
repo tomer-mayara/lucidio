@@ -274,19 +274,14 @@ test("a try from before a crash changes nothing when its Network.enable succeeds
   assert.match(harness.consoleErrors[0] ?? "", crashError);
 });
 
-test("holds the quit of the app until the reader has the quit stop and the event log is closed, also when the employee quits twice", async (t) => {
+test("at its end, gives the reader one quit stop, also when it ends twice", async (t) => {
   const harness = await CaptureSessionHarness.open(t);
   await harness.reader.waitForEnd(account);
 
-  // As Cmd+Q: the app quits while the window is open.
-  harness.app.quit();
-  harness.app.quit();
-  await harness.app.waitForEnd();
+  // As at Cmd+Q: the capture ends while the window is open.
+  await Promise.all([harness.session.end(), harness.session.end()]);
 
-  assert.equal(harness.app.held, 2);
   assert.deepEqual(causes(harness.reader.stops), ["quit"]);
-  assert.equal(harness.log.stopsAtClose, 1);
-  assert.equal(harness.log.closes, 1);
   // Then the window closes, and the debugger detaches. This is part of the quit.
   await harness.closeWindow();
   assert.deepEqual(harness.probe.detaches, ["target closed"]);
@@ -295,18 +290,16 @@ test("holds the quit of the app until the reader has the quit stop and the event
   assert.deepEqual(harness.consoleErrors, []);
 });
 
-test("gives no detach stop when the employee closes the window, and then gives the quit stop and closes the event log", async (t) => {
+test("gives no detach stop when the employee closes the window, and then gives the quit stop at its end", async (t) => {
   const harness = await CaptureSessionHarness.open(t);
   await harness.reader.waitForEnd(account);
 
-  // The last window closes. Then the app quits, as main.ts does at "window-all-closed".
+  // The last window closes. Then the capture ends, as at the quit after "window-all-closed".
   await harness.closeWindow();
   await Poll.until("detach of the closed page", () => (harness.probe.detaches.length > 0 ? true : undefined));
-  harness.app.quit();
-  await harness.app.waitForEnd();
+  await harness.session.end();
 
   assert.deepEqual(causes(harness.reader.stops), ["quit"]);
-  assert.equal(harness.log.stopsAtClose, 1);
   assert.equal(harness.probe.attaches.length, 1);
   assert.deepEqual(harness.consoleErrors, []);
 });
