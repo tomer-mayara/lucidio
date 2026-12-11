@@ -93,6 +93,8 @@ Plan: [The Lucidio app for macOS: installer, signed versions and download page](
 
 An extra step that is not in the brief: the [internal pre-MVP release](internal-pre-mvp/internal-pre-mvp-release.md) of the app of stage A to the owner's team, with personal ChatGPT accounts and a policy file with only the log sink. Planned on 9 December 2026. The owner decided R1 to R9 on the same day. It closes no item of this list.
 
+Another extra step that is not in the brief: the [Claude web app and more than one window](multi-product/multi-product-and-claude-web-app.md) in the Lucidio app, for the owner's team with personal Claude accounts. Planned on 10 December 2026. The owner decided M1 to M11 on the same day. It closes no item of this list.
+
 ## 6. Build item 3: the policy file, the checks and the records
 
 Source: [Build order](../../brief/product-brief.md#build-order), [How each check works](../../brief/product-brief.md#how-each-check-works) and [Observe mode](../../brief/product-brief.md#observe-mode). It needs build item 1, Phase 0 tasks 5, 11, 14 and 15, and open decision 16.
