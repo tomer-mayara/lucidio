@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 9 · 11 December 2026 · The owner decided M1 to M12. One point is open: the addresses of the Google sign-in window (see T26). Version 9 changed no code. It added one manual scenario to `claude-capture.feature`, and one sentence to rule 15 of the browser capture plan.
+Plan · Version 9 · 11 December 2026 · The owner decided M1 to M12. One point is open: the addresses of the Google sign-in window (see T26). Version 9 changed no code. It added two manual scenarios to `claude-capture.feature`, and one sentence to rule 15 of the browser capture plan.
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -166,7 +166,7 @@ The folders of `src/lucidio-app/` stay.
 | `shell/` | `ProductCatalog` (new) | The list of the products, in the order of the bar. |
 | `shell/` | `ProductStorage` (from `VendorWindow`) | The storage of one product: the session of its partition, with the permission rule. There is one for each product, because Electron keeps the permission rule on the session, and each page of a product uses that session. |
 | `shell/` | `ProductView` (from `VendorWindow`) | One page. It has the navigation rule and the load. |
-| `shell/` | `SignInWindow` (new) | The sign-in window of one page (rule 13). It has the window rules for the sign-in hosts of the product, and no capture. |
+| `shell/` | `SignInWindow` (new) | A sign-in window of one page (rule 13). The page opens it, and closes it. It has the window rules for the sign-in hosts of the product, and no capture. |
 | `shell/` | `AppWindow` (from `VendorWindow`) | One window. It has the bar at the top, and shows the page of the selected product below it. |
 | `shell/` | `AppWindows` (new) | The windows of the app. It opens each window, and knows the window in front. It quits the app with a function that `main.ts` gives, when the last window closes. |
 | `shell/` | `ProductBar`, `ProductBarPage` (new) | The bar. `ProductBarPage` makes its HTML from the catalog, with no input or output. |
@@ -227,9 +227,9 @@ This plan builds none of this. It only keeps the place for it.
 12. **The code that reads one request has no state.** Each product reads a prompt request in a class of its own. The class gets the request and gives the facts. ChatGPT has `ConversationRequest`. Claude gets the same kind of class.
 13. **A sign-in window (M12).** The page of a product can ask for one kind of new window: a window for an http or https address on a sign-in host of its product. The app opens it as a sign-in window. The app refuses each other new window, as today, also a new window for the host of the product.
     - **Storage.** The window uses the storage of the product, with its permission rule. Thus a cookie that the sign-in sets is also a cookie of the page. The window has no developer tools, no preload and no bar.
-    - **Addresses.** The window shows only the sign-in hosts of the product. It does not show the host of the product. The app stops each other navigation of the window, and opens the address in the default browser, as a page does. The app refuses each new window that the sign-in window asks for, and opens its link in the default browser.
+    - **Addresses.** The window shows only the sign-in hosts of the product. It does not show the host of the product. The app stops each other navigation and each other redirect of the window. It does not open that address in the default browser: the address at the end of a sign-in can have a one-time code or a token. A development build writes a console line with the host only. The app refuses each new window that the sign-in window asks for, and opens its link in the default browser, as a page does. Such a link is for example the privacy text of the sign-in host.
     - **No capture.** The app attaches no debugger to the window, and writes no line for it. The window shows no AI product, so the app has nothing to record there. The traffic recorder does not record it.
-    - **The end.** The window closes when its own page closes it, when the employee closes it, and when the page that opened it closes. It never stops a quit.
+    - **The end.** The window closes when its own page closes it, and when the employee closes it. A page can have more than one sign-in window. Each of them closes when the page closes, and when the window of the page starts to close. A sign-in window never stops its close or a quit, also when its page has a `beforeunload` listener.
     - **Not a window with pages.** The rules 5, 9 and 10 are about windows with pages. A sign-in window is not one of them: the app does not count it as the last window, and a product item of the menu does not change it.
 
 ## The contract
@@ -269,6 +269,7 @@ What these facts change in the design:
 - **The link in an email works,** as C1 says. The link opens in the default browser and gives a code. The owner types the code in the app.
 - **The Google sign-in fails because of the app.** "Continue with Google" asks for a new window. The app refused the window, and the default browser opened its address. Then the page of Claude showed an error for the sign-in. M12 and T26 are the answer.
 - **We did not see the addresses of the Google window,** because the app refused it. This is the open point of T26.
+- **G1 has no result for the sign-in after a restart.** Only the Google scenario has this step, and it failed before the restart. G2 checks it, with the partition `persist:claude`.
 
 ## The four constraints
 
@@ -283,7 +284,7 @@ The sign-in window (M12, T26) has its own decisions:
 
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
-| Behavior | A test site cannot act as a host of Google. Thus the specification of T26 is a test in Electron, with a test product whose sign-in host is a second local server. The acceptance test is one manual scenario of G2. | `test/interface/sign-in-window.electron-test.ts` (T26). `claude-capture.feature` has the manual scenario. | `bun run test:electron`. The live run (G2). |
+| Behavior | A test site cannot act as a host of Google. Thus the specification of T26 is a test in Electron, with a test product whose sign-in host is a second local server. The acceptance tests are two manual scenarios of G2: the sign-in, and the sign-in after a restart. | `test/interface/sign-in-window.electron-test.ts` (T26). `claude-capture.feature` has the manual scenarios. | `bun run test:electron`. The live run (G2). |
 | Observability | The event log gets no line: the app records no sign-in. A development build writes a console line when it opens a sign-in window. It also writes one when it refuses a window or stops a navigation, as today. Each message has the host only. | — | The tests of T26 read these messages. |
 | Architecture | No new rule. `SignInWindow` is in `shell/`, and gets the sign-in hosts from the page. Thus no file outside a product folder names a host (rule 2). | [.dependency-cruiser.json](../../../../.dependency-cruiser.json), with no change | `bun run boundaries` |
 | Interface | No change. A sign-in window gives no line, and the policy file has no value for it. | — | — |
@@ -383,9 +384,15 @@ Version 9 has the result of the sign-in check of G1, and the decision M12:
 
 - The Google sign-in of Claude asks for a new window, and the app refuses each new window. Thus the owner decided M12: the app allows a sign-in window.
 - Rule 13 is new, and rule 8 names it. `SignInWindow` is a new part.
-- T26 is a new ticket, after T13. G2 needs it, and has one more manual scenario.
+- T26 is a new ticket, after T13. G2 needs it, and has two more manual scenarios.
 - T06 takes the sign-in hosts of Claude from the console lines of G1. T24 tells the two ways to sign in to Claude.
 - One point is open: the addresses of the Google sign-in window. The owner's check before T26 closes it.
+- From the review of the pull request of version 9:
+  - A sign-in window does not open a stopped address in the default browser, because the address can have a one-time code.
+  - The check before T26 also reads the console line, which has the first host of the window.
+  - The sign-in hosts of Claude get `accounts.youtube.com` with `accounts.google.com`.
+  - T26 names the presentation, the permission rule, more than one sign-in window, and a `beforeunload` listener.
+  - G2 checks the sign-in after a restart.
 
 The changes of version 6:
 
@@ -509,6 +516,12 @@ LUCIDIO_PRODUCTS=chatgpt-webapp,claude-webapp bun run app
     And the owner signs in to the test account in the window that opens
     Then the window closes
     And Claude shows that the owner is signed in
+
+  @manual @wip
+  Scenario: The sign-in to Claude stays after a restart
+    Given the owner signed in to Claude with Google in a sign-in window
+    When the owner restarts the app
+    Then Claude shows that the owner is signed in
 
   @manual @wip
   Scenario: The log sink gets the lines of the two AI products
@@ -731,7 +744,7 @@ It fails first because the folder does not exist.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | The specification. | The worker writes each sample from the recording of G1, with fake values. The README tells the facts: the sign-in hosts, the paths, the form of each request and of the answer stream, and the paths whose body the recorder must not keep. The sign-in hosts come from the console lines of G1: the recording has no Google sign-in, because the app refused its window. |
+| 1 | Unit | The specification. | The worker writes each sample from the recording of G1, with fake values. The README tells the facts: the sign-in hosts, the paths, the form of each request and of the answer stream, and the paths whose body the recorder must not keep. The sign-in hosts come from the console lines of G1: the recording has no Google sign-in, because the app refused its window. G1 shows only the first host of the Google sign-in. Thus, with `accounts.google.com`, the sign-in hosts also have `accounts.youtube.com`: Google goes there after 2-Step Verification, as the declaration of ChatGPT says. |
 | 2 | Unit | `claude-fixtures.test.ts`: the loader gives each sample by its name, as the loader of the ChatGPT fixtures does. | `test/fixtures/claude/claude-fixtures.ts` |
 
 **Done when** the owner deleted the recording. Then the manager does three things:
@@ -962,11 +975,16 @@ The first scenario fails first because a closed window is not a stop today: the 
 **Before T26 starts: the open point.** The app of today refuses the Google window, so we did not see its addresses. The owner does this check with the app of today:
 
 1. The owner presses "Continue with Google" in Claude. The default browser opens the address of the Google window.
-2. The owner reads the value of `redirect_uri` in this address, and gives the manager only this value. The value has no token and no name of an account.
+2. The owner copies the console line of the development build for this window: `Lucidio refused a new window for <host>, and sent the link to the default browser.` The line has the host only.
+3. The owner reads the value of `redirect_uri` in the address of the default browser, and gives the manager only this value. The value has no token and no name of an account.
 
-The value tells where the window goes after the sign-in. It can be an address of `claude.ai`, or of a host that is not a sign-in host. Then the window must show that host to end the sign-in, and the manager changes rule 13 or the sign-in hosts first. Else rule 13 stays.
+The console line tells where the window starts. Claude can ask for a window on `claude.ai` that then goes to Google, and the default browser shows only the last address. The value of `redirect_uri` tells where the window goes after the sign-in.
 
-**Specification first.** A test site cannot act as a host of Google. Thus the specification is an interface test in Electron, `test/interface/sign-in-window.electron-test.ts` (new). Its test product has a second local server as its sign-in host. The acceptance test is the manual scenario "The owner signs in to Claude with Google in a sign-in window" of G2.
+The start or the end can be an address of `claude.ai`, or of a host that is not a sign-in host. Then rule 13 refuses the window, or stops its last page. In this case the manager changes rule 13 or the sign-in hosts first. Else rule 13 stays.
+
+**A fact of Electron.** Electron makes a `BrowserWindow` for a new window that the app allows. `AppWindow` is a `BaseWindow` with views. Thus the rows below name the presentation and the close of the sign-in window: they do not come from `AppWindow`.
+
+**Specification first.** A test site cannot act as a host of Google. Thus the specification is an interface test in Electron, `test/interface/sign-in-window.electron-test.ts` (new). Its test product has a second local server as its sign-in host. The acceptance test is the manual scenario "The owner signs in to Claude with Google in a sign-in window" of G2. The scenario after it checks the sign-in after a restart.
 
 ```gherkin
   Scenario: A page signs in with a sign-in window
@@ -980,16 +998,18 @@ The value tells where the window goes after the sign-in. It can be an address of
     Given a page of a test product with an open sign-in window
     When the sign-in window goes to an address of the AI product
     Then the sign-in window still shows the sign-in page
-    And the default browser gets the address
+    And the default browser gets no address
 ```
 
 They fail first because a page refuses each new window.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Interface (Electron) | The first scenario. The sign-in window uses the session of the product: a cookie that the sign-in page sets goes with the next request of the page. The sign-in page can send a message to the page that opened it. The window has no developer tools and no preload, and gets no permission. A development build writes one console line for the window, with the host only. | `shell/sign-in-window.ts` (new). `ProductView` allows the window. |
-| 2 | Interface (Electron) | The second scenario. The same result for a navigation and for a redirect to a host that is not a sign-in host. The app refuses a new window that the sign-in window asks for, and the default browser gets its link. The app attaches no debugger to the sign-in window. | `SignInWindow` |
-| 3 | Interface (Electron) | The sign-in window closes when the page that opened it closes, and when the window of that page closes. A sign-in window never stops its close: in Electron, a window that stops its close also stops the quit of the app. | `SignInWindow` and `AppWindow` |
+| 1 | Interface (Electron) | The first scenario. The sign-in window uses the session of the product: a cookie that the sign-in page sets goes with the next request of the page. The sign-in page can send a message to the page that opened it. The window has no developer tools and no preload. The sign-in page gets no permission. The page of the product still has its clipboard writing after the sign-in window opens: the sign-in window does not change the permission rule of the session. A development build writes one console line for the window, with the host only. | `shell/sign-in-window.ts` (new). `ProductView` allows the window. |
+| 2 | Interface (Electron) | The window opens with the presentation of the app: `hidden` in the tests in Electron, `background` with `LUCIDIO_WINDOW=background`, and `normal` in other cases. Thus a test shows no window and takes no focus. | `ProductView` gets the presentation, and gives it to the sign-in window. |
+| 3 | Interface (Electron) | The second scenario. The address of the AI product has a code in the test, and the default browser gets no address. The same result for a navigation and for a redirect to a host that is not a sign-in host. A development build writes a console line with the host only. The app refuses a new window that the sign-in window asks for, and the default browser gets its link. The app attaches no debugger to the sign-in window. | `SignInWindow` |
+| 4 | Interface (Electron) | A page with two open sign-in windows closes: the two windows close. When the window of a page starts to close, the sign-in windows of its pages close at once, before the capture of the pages ends (T13). | `ProductView` keeps the sign-in windows that it opened, and closes them. `AppWindow` tells its pages when it starts to close. |
+| 5 | Interface (Electron) | The test sign-in page has a `beforeunload` listener. The sign-in window still closes, with no dialog. Thus it does not stop a quit: in Electron, a window that stops its close also stops the quit of the app. | `SignInWindow` stops the event `will-prevent-unload` of its page. |
 
 **Refactor.** A page and a sign-in window use one class for the navigation rule, with the hosts as its input. Do not copy the rule.
 

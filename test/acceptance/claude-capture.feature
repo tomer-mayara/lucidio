@@ -55,6 +55,12 @@ Feature: Capture of the Claude web app in the Lucidio app
     And Claude shows that the owner is signed in
 
   @manual @wip
+  Scenario: The sign-in to Claude stays after a restart
+    Given the owner signed in to Claude with Google in a sign-in window
+    When the owner restarts the app
+    Then Claude shows that the owner is signed in
+
+  @manual @wip
   Scenario: The log sink gets the lines of the two AI products
     Given the owner is signed in to ChatGPT in one window and to Claude in a second window
     When the owner does each step of the sample list in Claude
