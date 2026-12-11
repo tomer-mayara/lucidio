@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { gzipSync } from "node:zlib";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
-import type { CaptureStop, NetworkEvent, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
+import type { CaptureStop, NetworkEvent, ReadBodies, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
 import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
+import { BinaryBackend } from "../fixtures/binary-backend.ts";
 import type { DebuggerProbe } from "../fixtures/debugger-probe.ts";
 import { NetworkTapHarness } from "../fixtures/network-tap-harness.ts";
 import { Poll } from "../fixtures/poll.ts";
@@ -21,9 +23,10 @@ const answer = "Expenses rose by 4 % — Zwölf €. 😀";
 
 /** The fields that each event kind can have. An event has no other field, thus no header. */
 const fieldsOf: Readonly<Record<NetworkEvent["kind"], readonly string[]>> = {
-  request: ["kind", "requestId", "time", "method", "url", "body"],
+  request: ["kind", "requestId", "time", "method", "url", "body", "bytes"],
   response: ["kind", "requestId", "time", "status", "contentType"],
   data: ["kind", "requestId", "time", "data"],
+  bytes: ["kind", "requestId", "time", "bytes"],
   finished: ["kind", "requestId", "time"],
   failed: ["kind", "requestId", "time", "errorText"],
   lost: ["kind", "requestId", "time", "body"],
@@ -35,6 +38,8 @@ const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const otherPage = "/other";
 /** The time limit of each CDP command in the tests of the time limits, in ms. */
 const timeLimit = 200;
+/** The most bytes of a request body after the tap removes gzip (plan of more AI products, rule 14). */
+const gzipLimit = 16 * 1024 * 1024;
 /** A command that the browser never ends. */
 const never = new Promise<void>(() => {});
 
@@ -182,6 +187,88 @@ async function stopNow(harness: NetworkTapHarness, cause: CaptureStop): Promise<
 /** The methods of the commands that the tap sent for this request, in their order. */
 function commandsFor(harness: NetworkTapHarness, requestId: string): string[] {
   return harness.probe.commands.filter((command) => command.requestId === requestId).map(({ method }) => method);
+}
+
+/** The bodies of a request that a reader reads as bytes. */
+const bothBodiesAsBytes: ReadBodies = { requestBody: true, responseBody: true, bytes: true };
+
+/** A page whose reader reads both bodies of each POST to a binary backend as bytes. */
+interface BytesPage {
+  readonly harness: NetworkTapHarness;
+  readonly backend: BinaryBackend;
+}
+
+/**
+ * Starts a binary backend, and opens the start page with a reader that reads
+ * both bodies of each POST to the backend as bytes. Waits until the first
+ * account request of the page has ended, as `openIdle()` does.
+ */
+async function openForBytes(t: TestContext, options: TappedPageOptions = {}): Promise<BytesPage> {
+  const backend = await BinaryBackend.start(t);
+  const rpc = `POST ${backend.url}`;
+  const harness = await NetworkTapHarness.open(t, { requests: [rpc], bodies: { [rpc]: bothBodiesAsBytes }, ...options });
+  await harness.reader.waitForEnd(account);
+  return { harness, backend };
+}
+
+/** A POST from the page to the binary backend. */
+interface BinaryPost {
+  /** The code of the body in the page. See `bytesInPage()`. */
+  readonly body: string;
+  /** The headers of the request, with each name as the page writes it. */
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+/** The code of a Uint8Array with these bytes in the page. */
+function bytesInPage(bytes: Uint8Array): string {
+  return `Uint8Array.from(atob("${Buffer.from(bytes).toString("base64")}"), (character) => character.charCodeAt(0))`;
+}
+
+/**
+ * Sends the POSTs to the binary backend from the page, with `fetch`, one
+ * after the other: each POST goes when the page has the response of the POST
+ * before it. Thus their request events come in the order of the POSTs. The
+ * page reads each answer, but does not wait for its end. Resolves when the
+ * page has the response of the last POST.
+ */
+async function sendFromPage(harness: NetworkTapHarness, backend: BinaryBackend, posts: readonly BinaryPost[]): Promise<void> {
+  const sends = posts.map(
+    ({ body, headers = {} }) => `void (await fetch(${JSON.stringify(backend.url)}, { method: "POST", headers: ${JSON.stringify(headers)}, body: ${body} })).arrayBuffer();`,
+  );
+  await harness.runInPage(`(async () => { ${sends.join(" ")} })()`);
+}
+
+/** Sends the POSTs as `sendFromPage()` does. Resolves with their request events. */
+async function postFromPage(harness: NetworkTapHarness, backend: BinaryBackend, posts: readonly BinaryPost[]): Promise<RequestSent[]> {
+  await sendFromPage(harness, backend, posts);
+  return harness.reader.waitForRequests(BinaryBackend.path, posts.length);
+}
+
+/**
+ * Holds `Network.getRequestPostData` until `release` resolves, and sends a
+ * POST with a gzip body from the page to the binary backend. After the tap
+ * removes gzip, the body is 16 MiB of zeros: see `isLargeBody()`. Thus the
+ * tap needs some time to remove gzip. Resolves with the ID of the request,
+ * when the browser has ended it. The tap handles the events in order, so the
+ * held command also holds the events of the request after it.
+ */
+async function postHeldGzip({ harness, backend }: BytesPage, release: Promise<void>): Promise<string> {
+  harness.probe.hold("Network.getRequestPostData", release);
+  backend.sendRest();
+  await sendFromPage(harness, backend, [{ headers: { "Content-Encoding": "gzip" }, body: bytesInPage(gzipSync(new Uint8Array(gzipLimit))) }]);
+  const { requestId = "" } = await Poll.until("command for the gzip body", () => harness.probe.commands.find(({ method }) => method === "Network.getRequestPostData"));
+  await harness.probe.waitForEvent("end of the gzip request", (event) => event.method === "Network.loadingFinished" && event.requestId === requestId);
+  return requestId;
+}
+
+/** True when the request event has the body of `postHeldGzip()`, with gzip removed: 16 MiB of zeros, the limit. */
+function isLargeBody(event: NetworkEvent | undefined): boolean {
+  return event?.kind === "request" && event.bytes?.length === gzipLimit && event.bytes.every((byte) => byte === 0);
+}
+
+/** The bytes of the bytes events, in their order. */
+function piecesOf(events: readonly NetworkEvent[]): Uint8Array[] {
+  return events.flatMap((event) => (event.kind === "bytes" ? [event.bytes] : []));
 }
 
 test("gives the request, response, data and finished events of the first GET /backend-api/me", async (t) => {
@@ -792,4 +879,151 @@ test("gives no more events after the stop at quit, and stops to listen to the de
   assert.equal(harness.probe.debugger.listenerCount("message"), listeners - 1);
   assert.equal(harness.reader.events.length, before);
   assert.deepEqual(harness.reader.stops.map(({ cause }) => cause), ["quit"]);
+});
+
+test("A reader gets the exact bytes of a binary body", async (t) => {
+  // Given a reader that asks for the bytes of the bodies of a request
+  const { harness, backend } = await openForBytes(t);
+  // Bytes that are not UTF-8 text. UTF-8 text, whose text in the request event has other bytes. A Blob, whose request event has no body.
+  const [binary, text, blob] = [Uint8Array.of(0x0a, 0x05, 0xff, 0x00, 0x80, 0xfe, 0xc3), Uint8Array.of(0x0a, 0x02, 0xc3, 0xa9), Uint8Array.of(0x12, 0x03, 0xff, 0x00, 0xc0)];
+
+  // When the page sends the request with a binary body
+  const sent = await postFromPage(harness, backend, [{ body: bytesInPage(binary) }, { body: bytesInPage(text) }, { body: `new Blob([${bytesInPage(blob)}])` }]);
+  // Then the request event has the exact bytes of the request body
+  assert.deepEqual(
+    sent.map((request) => request.bytes),
+    [binary, text, blob],
+  );
+  // And the server answers with a binary body in two pieces
+  for (const { requestId } of sent) await Poll.until(`first piece of the answer to ${requestId}`, () => piecesOf(harness.reader.eventsOf(requestId))[0]);
+  backend.sendRest();
+
+  // And the bytes events have the exact bytes of the response body
+  for (const { requestId } of sent) {
+    const events = await harness.reader.waitForEnds(requestId, 1);
+    assert.deepEqual(kinds(events), ["request", "response", "bytes", "bytes", "finished"]);
+    const [, response] = events;
+    assert.deepEqual(response?.kind === "response" && [response.status, response.contentType], [200, "application/proto"]);
+    assert.deepEqual(piecesOf(events), BinaryBackend.answer);
+  }
+  // And no event has a body as text
+  const posts = new Set(sent.map(({ requestId }) => requestId));
+  const events = harness.reader.events.filter((event) => posts.has(event.requestId));
+  assert.deepEqual(
+    events.filter((event) => event.kind === "data" || (event.kind === "request" && "body" in event)),
+    [],
+  );
+  for (const event of events) {
+    for (const field of Object.keys(event)) assert.ok(fieldsOf[event.kind].includes(field), `A ${event.kind} event has ${field}`);
+  }
+  // The tap asks the browser for each request body, also when the request event has the body as text.
+  assert.deepEqual(
+    sent.map(({ requestId }) => commandsFor(harness, requestId)[0]),
+    sent.map(() => "Network.getRequestPostData"),
+  );
+  assert.deepEqual(harness.errors, []);
+});
+
+test("gives the bytes of a request body with the gzip encoding removed, and a lost event in the place of a body with another encoding, with gzip that is not correct, or of more than 16 MiB", async (t) => {
+  const { harness, backend } = await openForBytes(t);
+  backend.sendRest();
+  const bytes = Uint8Array.of(0x0a, 0x03, 0xff, 0xc3, 0xa9);
+  const gzip = gzipSync(bytes);
+
+  const sent = await postFromPage(harness, backend, [
+    { headers: { "content-encoding": "gzip" }, body: bytesInPage(gzip) },
+    { headers: { "Content-ENCODING": "GZIP" }, body: bytesInPage(gzip) },
+    { headers: { "Content-Encoding": "identity" }, body: bytesInPage(bytes) },
+    // Gzip that is not correct: it has no end.
+    { headers: { "Content-Encoding": "gzip" }, body: bytesInPage(gzip.subarray(0, 12)) },
+    { headers: { "Content-Encoding": "br" }, body: bytesInPage(bytes) },
+    // A small gzip body: about 16 KiB, but 1 byte more than 16 MiB after the tap removes gzip.
+    { headers: { "Content-Encoding": "gzip" }, body: bytesInPage(gzipSync(new Uint8Array(gzipLimit + 1))) },
+  ]);
+
+  assert.deepEqual(
+    sent.map((request) => request.bytes),
+    [bytes, bytes, bytes, undefined, undefined, undefined],
+  );
+  for (const request of sent.slice(3)) {
+    const [, lost] = await harness.reader.waitForEnds(request.requestId, 1);
+    assert.deepEqual(Object.keys(request).toSorted(), ["kind", "method", "requestId", "time", "url"]);
+    assert.deepEqual(lost, { kind: "lost", requestId: request.requestId, time: request.time, body: "request" });
+  }
+  // The test sends the name of the header as the page writes it: CDP gives it so.
+  const mixedCase = await harness.probe.waitForEvent("request event of the second POST", ({ method, requestId }) => method === "Network.requestWillBeSent" && requestId === sent[1]?.requestId);
+  assert.ok(JsonObject.from(mixedCase.params)?.object("request")?.object("headers")?.has("Content-ENCODING"), "The request event has no header Content-ENCODING");
+  assert.deepEqual(harness.errors.map(String), [
+    "Error: unexpected end of file",
+    "Error: The request body has a content encoding that the tap cannot remove.",
+    "RangeError [ERR_BUFFER_TOO_LARGE]: Cannot create a Buffer larger than 16777216 bytes",
+  ]);
+});
+
+for (const problem of bodyProblems) {
+  test(`gives a lost event in the place of each body of a reader that reads bytes, as for text, when the browser ${problem.name}`, async (t) => {
+    const { harness, backend } = await openForBytes(t, { timeLimit });
+    backend.sendRest();
+    for (const method of ["Network.getRequestPostData", "Network.streamResourceContent", "Network.getResponseBody"]) problem.make(harness.probe, method);
+
+    const [sent] = await postFromPage(harness, backend, [{ body: bytesInPage(Uint8Array.of(0x0a, 0x01, 0xff)) }]);
+
+    const events = await harness.reader.waitForEnds(sent?.requestId ?? "", 1);
+    assert.deepEqual(kinds(events), ["request", "lost", "response", "lost", "finished"]);
+    assert.deepEqual(Object.keys(sent ?? {}).toSorted(), ["kind", "method", "requestId", "time", "url"]);
+    assert.deepEqual(
+      events.map((event) => (event.kind === "lost" ? event.body : "")).filter((body) => body !== ""),
+      ["request", "response"],
+    );
+    assert.deepEqual(harness.errors.map(String), [problem.error("Network.getRequestPostData"), problem.error("Network.getResponseBody")]);
+  });
+}
+
+/** When a stop at a crash comes, while the tap gets the request body of a reader that reads bytes. */
+const crashMoments = [
+  { name: "while the browser does not give the request body", bodyGiven: false, kinds: [] },
+  { name: "while the tap removes gzip from the request body", bodyGiven: true, kinds: ["request", "response"] },
+] as const;
+
+for (const moment of crashMoments) {
+  test(`does not wait for a body of a reader that reads bytes at a crash ${moment.name}: gives the events of today, ${moment.kinds.join(" and ") || "no event"}, no lost event and no error`, async (t) => {
+    // The default time limit, so that a wait for a body shows.
+    const page = await openForBytes(t, { timeLimit: NetworkTap.timeLimit });
+    const { harness } = page;
+    // The response body commands never end. Thus the events do not depend on whether the stop comes while the tap removes gzip, or right after.
+    for (const method of ["Network.streamResourceContent", "Network.getResponseBody"]) harness.probe.hold(method, never);
+    const giveBody = Promise.withResolvers<void>();
+    const requestId = await postHeldGzip(page, giveBody.promise);
+    if (moment.bodyGiven) {
+      giveBody.resolve();
+      await harness.probe.waitForSettled("Network.getRequestPostData", requestId);
+    }
+
+    const waited = await stopNow(harness, "crash");
+
+    const events = harness.reader.eventsOf(requestId);
+    assert.deepEqual(kinds(events), moment.kinds);
+    assert.equal(isLargeBody(events[0]), moment.bodyGiven, "The request event does not have the body with gzip removed");
+    assert.equal(harness.reader.stops[0]?.eventsBefore, harness.reader.events.length, "The reader got an event after the stop");
+    assert.deepEqual(harness.errors, []);
+    assert.ok(waited < NetworkTap.timeLimit / 2, `The stop waited ${Math.round(waited)} ms for a body`);
+  });
+}
+
+test("waits at a quit while the tap removes gzip from a request body, and gives the stop after the end of the request", async (t) => {
+  const page = await openForBytes(t);
+  const { harness } = page;
+  const giveBody = Promise.withResolvers<void>();
+  const requestId = await postHeldGzip(page, giveBody.promise);
+
+  const stopped = harness.stop(new Date().toISOString(), "quit");
+  giveBody.resolve();
+  await stopped;
+
+  const events = harness.reader.eventsOf(requestId);
+  assert.match(kinds(events).join(), /^request,response,(bytes,)+finished$/);
+  assert.ok(isLargeBody(events[0]), "The request event does not have the body with gzip removed");
+  assert.deepEqual(Buffer.concat(piecesOf(events)), Buffer.concat(BinaryBackend.answer));
+  assert.equal(harness.reader.stops[0]?.eventsBefore, harness.reader.events.length, "The reader got an event after the stop");
+  assert.deepEqual(harness.errors, []);
 });

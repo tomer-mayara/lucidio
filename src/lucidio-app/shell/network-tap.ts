@@ -1,10 +1,18 @@
 import type { Debugger } from "electron";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import { JsonObject } from "../capture/json-object.ts";
-import type { CaptureStop, NetworkEvent, NetworkReader } from "../capture/network-event.ts";
+import type { CaptureStop, NetworkEvent, NetworkReader, RequestSent } from "../capture/network-event.ts";
 import { WebAddress } from "./web-address.ts";
 
 /** A response event of the tap. */
 type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
+
+/** An event with a piece of the response body: as text, or as bytes. */
+type ResponsePiece = Extract<NetworkEvent, { kind: "data" | "bytes" }>;
+
+/** The body of a request event: `body` with text, `bytes` with bytes, or neither. */
+type RequestBody = Pick<RequestSent, "body" | "bytes">;
 
 /**
  * The two clocks of the browser at the first event of a request or a
@@ -35,15 +43,19 @@ class BrowserClock {
 
 /** A request that the reader reads, while the tap follows it. */
 class TappedRequest extends BrowserClock {
-  private readonly decoder = new TextDecoder();
+  /** The UTF-8 decoder of the response body, or undefined when the reader reads the bodies as bytes. */
+  private readonly decoder: TextDecoder | undefined;
 
   constructor(
     wallTime: number,
     timestamp: number,
     /** True while the tap gives the response body to the reader. At first, it is true when the reader reads the body. */
     private givesResponseBody: boolean,
+    /** True when the reader reads the bodies as bytes. */
+    readsBytes: boolean,
   ) {
     super(wallTime, timestamp);
+    this.decoder = readsBytes ? undefined : new TextDecoder();
   }
 
   /** True while the tap gives the response body to the reader: the reader reads it, the tap does not ignore it, and the tap did not lose it. */
@@ -65,14 +77,25 @@ class TappedRequest extends BrowserClock {
     this.givesResponseBody = false;
   }
 
-  /** The text of the next bytes of the body. A character can start in one piece and end in the next. */
-  text(bytes: Uint8Array): string {
-    return this.decoder.decode(bytes, { stream: true });
+  /**
+   * The event of the next piece of the response body, or undefined when the
+   * piece gives nothing. For a reader that reads bytes, it is a bytes event
+   * with the bytes of the piece, with no decoder. Else it is a data event
+   * with text. A character of text can start in one piece and end in the
+   * next.
+   */
+  piece(requestId: string, time: string, bytes: Uint8Array): ResponsePiece | undefined {
+    if (this.decoder === undefined) return bytes.length === 0 ? undefined : { kind: "bytes", requestId, time, bytes };
+    return TappedRequest.data(requestId, time, this.decoder.decode(bytes, { stream: true }));
   }
 
-  /** The text of the bytes that the decoder holds at the end of the body. */
-  rest(): string {
-    return this.decoder.decode();
+  /** The data event of the text that the decoder holds at the end of the body, or undefined when it holds none. */
+  rest(requestId: string, time: string): ResponsePiece | undefined {
+    return TappedRequest.data(requestId, time, this.decoder?.decode() ?? "");
+  }
+
+  private static data(requestId: string, time: string, data: string): ResponsePiece | undefined {
+    return data === "" ? undefined : { kind: "data", requestId, time, data };
   }
 }
 
@@ -82,6 +105,59 @@ class LostBody {
     /** Why the tap does not have the body. */
     readonly error: unknown,
   ) {}
+}
+
+/**
+ * Removes the content encoding of a request body, for a reader that reads
+ * the bodies as bytes (plan of more AI products, rule 14). It reads one
+ * request header, `Content-Encoding`, and no other header. CDP gives the
+ * name of a header as the page wrote it. Thus it compares the name and the
+ * value with no regard to capital letters.
+ */
+class ContentEncoding {
+  /**
+   * The most bytes of a request body after the tap removes gzip: 16 MiB.
+   * The bytes come from the page, and a small gzip body can become very
+   * large.
+   */
+  private static readonly limit = 16 * 1024 * 1024;
+  private static readonly gunzip = promisify(gunzip);
+
+  /**
+   * The bytes of a request body with its content encoding removed. A request
+   * with no `Content-Encoding` header, or with the value `identity`, has no
+   * encoding: the bytes do not change. For the value `gzip`, it removes gzip
+   * with the asynchronous `gunzip` of `node:zlib`, so the main process does
+   * not wait for it. Gives a lost body for another value, for gzip that is
+   * not correct, and for a body of more than `limit` bytes after it removes
+   * gzip.
+   */
+  static async decoded(headers: unknown, bytes: Uint8Array): Promise<Uint8Array | LostBody> {
+    const encoding = ContentEncoding.of(headers);
+    if (encoding === undefined || encoding === "identity") return bytes;
+    if (encoding !== "gzip") return new LostBody(new Error("The request body has a content encoding that the tap cannot remove."));
+    try {
+      return new Uint8Array(await ContentEncoding.gunzip(bytes, { maxOutputLength: ContentEncoding.limit }));
+    } catch (error) {
+      return new LostBody(error);
+    }
+  }
+
+  /**
+   * The value of the `Content-Encoding` header, in lower case, or undefined
+   * when the request has no such header. When the headers have this name
+   * more than one time, with other capital letters, the value has each of
+   * their values, with commas between them. Such a value is another
+   * encoding.
+   */
+  private static of(headers: unknown): string | undefined {
+    if (typeof headers !== "object" || headers === null) return undefined;
+    const entries: [string, unknown][] = Object.entries(headers);
+    const values = entries.flatMap(([name, value]) =>
+      name.toLowerCase() === "content-encoding" && typeof value === "string" ? [value.trim().toLowerCase()] : [],
+    );
+    return values.length === 0 ? undefined : values.join(",");
+  }
 }
 
 /**
@@ -102,7 +178,19 @@ type CommandResult = { readonly ok: true; readonly result: JsonObject | undefine
  * - It enables only the `Network` domain, and adds no script to the page.
  * - It gives events only for the requests that the reader reads. For each of
  *   these requests, it gets only the bodies that the reader names: the
- *   request body, the response body, both or none. It keeps no header.
+ *   request body, the response body, both or none. It keeps no header, and
+ *   gives no header to the reader.
+ * - It gives the bodies as text, or as bytes to a reader that asks for bytes
+ *   (`ReadBodies.bytes`, plan of more AI products, rule 14). For such a
+ *   reader, the request event has the exact bytes of the request body, and
+ *   each piece of the response body comes in a bytes event, with no decoder,
+ *   in the order of the browser. It always asks the browser for such a
+ *   request body with `Network.getRequestPostData`, because the text of the
+ *   request event does not always tell the bytes. Only for such a reader, it
+ *   reads one request header, `Content-Encoding`, and removes gzip: see
+ *   `ContentEncoding`. A body with another encoding, with gzip that is not
+ *   correct, or of more than 16 MiB with gzip removed is a lost body. The
+ *   tap has one way to get a body, for text and for bytes.
  * - It reads each response body that the reader reads as it streams: it
  *   calls `Network.streamResourceContent` when the response starts, and uses
  *   the data that came before the call, and then the data of each later
@@ -233,6 +321,11 @@ export class NetworkTap {
    * stops to listen to the debugger, so it gives no more events. Resolves
    * when the reader has the stop. Never rejects: an error of the reader goes
    * to `reportError`.
+   *
+   * At each stop, the tap waits while it removes gzip from a request body
+   * that it has: see `ContentEncoding`. This work always ends, after 16 MiB
+   * at most. Thus the reader first gets the request event with the bytes, as
+   * for a body command that ended before the stop.
    */
   stop(time: string, cause: CaptureStop): Promise<void> {
     if (cause === "quit") {
@@ -312,13 +405,13 @@ export class NetworkTap {
     if (wallTime === undefined || timestamp === undefined) return;
     const bodies = this.reader.reads(method, url);
     if (bodies === undefined) return;
-    const body = bodies.requestBody ? await this.requestBody(requestId, request) : undefined;
+    const readsBytes = bodies.bytes === true;
+    const body = bodies.requestBody ? await this.requestBody(requestId, request, readsBytes) : undefined;
     if (body === stopped) return;
-    const tapped = new TappedRequest(wallTime, timestamp, bodies.responseBody);
+    const tapped = new TappedRequest(wallTime, timestamp, bodies.responseBody, readsBytes);
     this.requests.set(requestId, tapped);
     const time = tapped.time(timestamp);
-    const text = body instanceof LostBody ? undefined : body;
-    this.reader.receive({ kind: "request", requestId, time, method, url, ...(text === undefined ? {} : { body: text }) });
+    this.reader.receive({ kind: "request", requestId, time, method, url, ...NetworkTap.bodyOf(body) });
     if (body instanceof LostBody) this.lose(requestId, time, "request", body);
   }
 
@@ -415,16 +508,22 @@ export class NetworkTap {
   }
 
   /**
-   * The body of a request, as text. When the event does not include the body,
-   * for example a Blob, the tap asks the browser for it. Gives a lost body
-   * when the browser does not give it, and `stopped` when its command gives
-   * `stopped`.
+   * The body of a request: as text, or as its exact bytes for a reader that
+   * reads bytes. For text, the tap uses the body of the event when the event
+   * includes it. When the event does not include the body, for example a
+   * Blob, or when the reader reads bytes, the tap asks the browser for it:
+   * the text of the event does not always tell the bytes. For bytes, the tap
+   * then removes the content encoding: see `ContentEncoding`. Gives a lost
+   * body when the browser does not give it, or when the tap cannot remove its
+   * content encoding. Gives `stopped` when its command gives `stopped`.
    */
-  private async requestBody(requestId: string, request: JsonObject): Promise<string | undefined | LostBody | typeof stopped> {
-    const body = request.string("postData");
-    if (body !== undefined || request.field("hasPostData") !== true) return body;
+  private async requestBody(requestId: string, request: JsonObject, readsBytes: boolean): Promise<string | Uint8Array | undefined | LostBody | typeof stopped> {
+    const text = request.string("postData");
+    if (!readsBytes && text !== undefined) return text;
+    if (request.field("hasPostData") !== true) return undefined;
     const bytes = await this.askForBody("Network.getRequestPostData", requestId, "postData");
-    return bytes instanceof Uint8Array ? new TextDecoder().decode(bytes) : bytes;
+    if (!(bytes instanceof Uint8Array)) return bytes;
+    return readsBytes ? ContentEncoding.decoded(request.field("headers"), bytes) : new TextDecoder().decode(bytes);
   }
 
   /**
@@ -494,15 +593,21 @@ export class NetworkTap {
    */
   private giveData(requestId: string, request: TappedRequest, time: string, bytes: Uint8Array | undefined): void {
     if (!request.readsResponseBody || bytes === undefined) return;
-    const data = request.text(bytes);
-    if (data !== "") this.reader.receive({ kind: "data", requestId, time, data });
+    const piece = request.piece(requestId, time, bytes);
+    if (piece !== undefined) this.reader.receive(piece);
   }
 
   private end(requestId: string, request: TappedRequest, end: NetworkEvent): void {
     this.requests.delete(requestId);
-    const data = request.rest();
-    if (data !== "") this.reader.receive({ kind: "data", requestId, time: end.time, data });
+    const rest = request.rest(requestId, end.time);
+    if (rest !== undefined) this.reader.receive(rest);
     this.reader.receive(end);
+  }
+
+  /** The field of a request event with this body: `body` for text, `bytes` for bytes, and neither for no body or a lost body. */
+  private static bodyOf(body: string | Uint8Array | undefined | LostBody): RequestBody {
+    if (typeof body === "string") return { body };
+    return body instanceof Uint8Array ? { bytes: body } : {};
   }
 
   /** The response event of a CDP `Response`: its status and its media type, and no header. Undefined when it has no status. */
@@ -539,9 +644,14 @@ export class NetworkTap {
     return url === undefined ? undefined : `${url.origin}${url.pathname}`;
   }
 
-  /** The bytes of CDP data: base64, or text in UTF-8. */
+  /**
+   * The bytes of CDP data: base64, or text in UTF-8. The result has its own
+   * memory, and is not a Node.js `Buffer`, which can share its memory with
+   * other buffers. Thus a reader that reads bytes gets only the bytes of the
+   * body.
+   */
   private static bytes(data: string | undefined, base64: boolean): Uint8Array | undefined {
     if (data === undefined) return undefined;
-    return base64 ? Buffer.from(data, "base64") : Buffer.from(data, "utf8");
+    return base64 ? new Uint8Array(Buffer.from(data, "base64")) : new TextEncoder().encode(data);
   }
 }

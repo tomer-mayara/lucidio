@@ -8,16 +8,18 @@
  *
  * The events of a request come in this order: the request, the response,
  * the pieces of the response body, and then the end: `finished` or
- * `failed`. A request can end before its response. A redirect ends a
- * request with the response with the 3xx status and `finished`. Then the
- * request to the new address starts, with the same request ID. The tap
- * gives no data of an HTTP error, a status from 400 to 599: the end of the
- * request comes after the response. When the tap cannot get a body that the
- * reader names, `lost` comes in the place of that body. When the capture
- * stops for a cause other than "quit" before the tap has a body, no `lost`
- * comes: see `NetworkReader.captureStopped()`.
+ * `failed`. Each piece is a `data` event with text, or a `bytes` event for a
+ * reader that reads the bodies as bytes (`ReadBodies.bytes`). No event has a
+ * body as text and as bytes. A request can end before its response. A
+ * redirect ends a request with the response with the 3xx status and
+ * `finished`. Then the request to the new address starts, with the same
+ * request ID. The tap gives no data of an HTTP error, a status from 400 to
+ * 599: the end of the request comes after the response. When the tap cannot
+ * get a body that the reader names, `lost` comes in the place of that body.
+ * When the capture stops for a cause other than "quit" before the tap has a
+ * body, no `lost` comes: see `NetworkReader.captureStopped()`.
  */
-export type NetworkEvent = RequestSent | ResponseStarted | ResponseData | ResponseFinished | RequestFailed | BodyLost | FrameReceived;
+export type NetworkEvent = RequestSent | ResponseStarted | ResponseData | ResponseBytes | ResponseFinished | RequestFailed | BodyLost | FrameReceived;
 
 interface RequestEvent {
   /** The browser's ID of the request, or of the WebSocket for a frame. */
@@ -35,8 +37,18 @@ export interface RequestSent extends RequestEvent {
   readonly method: string;
   /** The origin and the path of the address, with no query. */
   readonly url: string;
-  /** The body, as text. Absent when the request has no body, or when the reader does not read it. */
+  /**
+   * The body, as text. Absent when the request has no body, when the reader
+   * does not read it, or when the reader reads the bodies as bytes.
+   */
   readonly body?: string;
+  /**
+   * The exact bytes of the body, for a reader that reads the bodies as bytes
+   * (`ReadBodies.bytes`). Such a request event has `bytes` in the place of
+   * `body`. Absent when the request has no body, or when the reader does not
+   * read it.
+   */
+  readonly bytes?: Uint8Array;
 }
 
 /**
@@ -51,10 +63,20 @@ interface ResponseStarted extends RequestEvent {
   readonly contentType: string;
 }
 
-/** The next piece of the response body, as text. */
+/** The next piece of the response body, as text. A reader that reads the bodies as bytes never gets this event. */
 interface ResponseData extends RequestEvent {
   readonly kind: "data";
   readonly data: string;
+}
+
+/**
+ * The next piece of the response body, as its exact bytes, for a reader that
+ * reads the bodies as bytes (`ReadBodies.bytes`). It comes in the place of
+ * the data event. The pieces come in the order of the browser.
+ */
+interface ResponseBytes extends RequestEvent {
+  readonly kind: "bytes";
+  readonly bytes: Uint8Array;
 }
 
 /** The response body is complete. A redirect also ends a request with this event. */
@@ -71,7 +93,9 @@ interface RequestFailed extends RequestEvent {
 
 /**
  * The tap could not get a body that the reader names, because its CDP
- * command failed or did not end in 5 seconds. For the request body, this
+ * command failed or did not end in 5 seconds. For a reader that reads the
+ * bodies as bytes, a request body is also lost when the tap cannot remove
+ * its content encoding: see `ReadBodies.bytes`. For the request body, this
  * event comes right after the request event, which then has no body. For the
  * response body, it comes after the response event, and no data of the
  * response comes. The end of the request comes as usual. When the capture
@@ -105,6 +129,18 @@ export interface ReadBodies {
    * gets the response and the end of the request, with no data.
    */
   readonly responseBody: boolean;
+  /**
+   * True when the reader reads the bodies as bytes (plan of more AI
+   * products, rule 14). Then the request event has `bytes` in the place of
+   * `body`, and each piece of the response body comes in a bytes event in the
+   * place of a data event. No event then has a body as text. The bytes are
+   * the exact bytes that the page sent and received. When the request has
+   * the header `Content-Encoding: gzip`, the request event has the bytes with
+   * gzip removed. A request body with another content encoding, with gzip
+   * that is not correct, or of more than 16 MiB with gzip removed, is lost.
+   * The default is false: the bodies come as text.
+   */
+  readonly bytes?: boolean;
 }
 
 /**
