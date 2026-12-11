@@ -1,13 +1,89 @@
-import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
-import type { NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
-import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
+import { randomUUID } from "node:crypto";
+import type { Product, RecordSink, SeqCounter } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { LineWriter } from "../../src/lucidio-app/capture/line-writer.ts";
+import type { NetworkEvent, NetworkReader, ReadBodies } from "../../src/lucidio-app/capture/network-event.ts";
+import type { ProductRequests, ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
+import type { OwnRequests, RecordingRules, WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 
 /**
- * An AI product for the tests of the catalog and of the settings, with an ID
- * of the contract, and its own name and start page. It makes no reader.
+ * The reader of the test product. It reads only the prompt request of the
+ * page. For each prompt, it writes a prompt line with the body as the text,
+ * and then asks for the own request of the product.
+ */
+export class TestProductReader implements NetworkReader {
+  private static readonly threadId = "test-thread";
+
+  /** The result of the own request of each prompt, in the order of the prompts. */
+  readonly ownResponses: Promise<ProductResponse>[] = [];
+  private readonly lines: LineWriter;
+  private readonly promptUrl: string;
+  private readonly ownRequestUrl: string;
+
+  constructor(
+    id: Product,
+    address: URL,
+    sink: RecordSink,
+    sequence: SeqCounter,
+    private readonly requests: ProductRequests,
+  ) {
+    this.lines = new LineWriter(sink, sequence, id);
+    this.promptUrl = new URL(TestWebProduct.promptPath, address.origin).href;
+    this.ownRequestUrl = new URL(TestWebProduct.ownRequestPath, address.origin).href;
+  }
+
+  reads(method: string, url: string): ReadBodies | undefined {
+    return method === "POST" && url === this.promptUrl ? { requestBody: true, responseBody: false } : undefined;
+  }
+
+  readsSocket(): boolean {
+    return false;
+  }
+
+  receive(event: NetworkEvent): void {
+    if (event.kind !== "request") return;
+    this.lines.write({ ...this.lines.stamp(event.time), type: "prompt", threadId: TestProductReader.threadId, text: event.body });
+    this.ownResponses.push(this.requests.get(this.ownRequestUrl));
+  }
+
+  captureStopped(): void {}
+}
+
+/**
+ * An AI product for the tests, with an ID of the contract, and its own name
+ * and start page. Its other facts are not the facts of ChatGPT: the start of
+ * its API paths, the names of its sign-in headers, the path of its own
+ * request and its path with no body. Each instance has a new storage
+ * partition, in memory only. Its reader is a `TestProductReader`.
  */
 export class TestWebProduct implements WebProduct {
+  /** The start of the paths of the API. The page sends its sign-in on its requests to these paths. */
+  static readonly apiPath = "/test-api/";
+  /** The path of a prompt of the page. */
+  static readonly promptPath = "/test-api/prompt";
+  /** The only path that the app may request itself. */
+  static readonly ownRequestPath = "/test-api/own-request";
+  /** The path whose bodies the traffic recorder does not read. */
+  static readonly sessionPath = "/test-api/session";
+  /**
+   * The names of the sign-in headers, as the page writes them: the header
+   * with the Bearer token, a header with its full name, and a header whose
+   * name starts with `test-`.
+   */
+  static readonly signInHeaders = { token: "X-Test-Token", account: "X-Test-Account", device: "Test-Device" };
+
   readonly startPage: URL;
+  readonly partition = `test-product-${randomUUID()}`;
+  readonly signInHosts: readonly string[] = [];
+  readonly ownRequests: OwnRequests = {
+    apiPath: TestWebProduct.apiPath,
+    paths: [TestWebProduct.ownRequestPath],
+    tokenHeader: TestWebProduct.signInHeaders.token,
+    signInHeaders: [TestWebProduct.signInHeaders.account],
+    signInHeaderStarts: ["test-"],
+  };
+  readonly recordingRules: RecordingRules = { pathsWithNoBody: [TestWebProduct.sessionPath] };
+  /** The readers that the product made, in their order. */
+  readonly readers: TestProductReader[] = [];
 
   constructor(
     readonly id: Product,
@@ -17,7 +93,9 @@ export class TestWebProduct implements WebProduct {
     this.startPage = new URL(startPage);
   }
 
-  reader(): NetworkReader {
-    throw new Error(`The test product ${this.id} makes no reader.`);
+  reader(address: URL, sink: RecordSink, sequence: SeqCounter, requests: ProductRequests): NetworkReader {
+    const reader = new TestProductReader(this.id, address, sink, sequence, requests);
+    this.readers.push(reader);
+    return reader;
   }
 }

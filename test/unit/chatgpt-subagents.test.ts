@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
-import { LineWriter } from "../../src/lucidio-app/capture/chatgpt/chatgpt-exchange.ts";
+import { LineWriter } from "../../src/lucidio-app/capture/line-writer.ts";
 import { SubagentLines, SubagentMarker, SubagentResponses } from "../../src/lucidio-app/capture/chatgpt/chatgpt-subagents.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import type { ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
@@ -472,7 +472,7 @@ test("the lines of one answer request the final response of each subagent once, 
   const markers = (["started", "completed"] as const).map((kind) => markerOf(markerMessage(kind, storyReview.subagent, subagentThread)));
   for (const conversationId of [threadId, undefined]) {
     const sink = new RecordingRecordSink();
-    const lines = new LineWriter(sink, new RecordSequence());
+    const lines = new LineWriter(sink, new RecordSequence(), "chatgpt-webapp");
     const requests = new FakeProductRequests();
     const answer = new SubagentLines({ subagentMarkers: markers }, lines, new SubagentResponses(ChatGptReaderHarness.product, requests, lines, () => {}));
     answer.stamp(requestEnded);

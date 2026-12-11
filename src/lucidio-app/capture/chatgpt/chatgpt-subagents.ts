@@ -2,7 +2,7 @@ import type { CaptureRecord, RecordBase } from "../../audit-log/capture-record.t
 import { JsonObject } from "../json-object.ts";
 import type { ProductRequests, ProductResponse } from "../product-request.ts";
 import { RequestFailure } from "../request-failure.ts";
-import type { LineWriter } from "./chatgpt-exchange.ts";
+import type { LineWriter } from "../line-writer.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
 
 /** The kind of a marker: the start or the end of a subagent. */

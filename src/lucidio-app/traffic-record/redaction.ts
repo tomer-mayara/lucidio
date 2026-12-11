@@ -55,9 +55,9 @@ export class NumberedPlaceholderNames implements PlaceholderNames {
  * 9. Another string of 32 or more of `[A-Za-z0-9+/_-]`, with a letter and a
  *    digit: `<secret-1>`. A string with no capital letter and with `/`, `_`
  *    or `-` is a path or a name, for example
- *    `/backend-api/connectors/v2/check_auth`. Then each part between these
- *    signs is checked alone. In a web address, each part of the host and of
- *    the path is checked alone.
+ *    `/backend-api/connectors/v2/check_auth`, a path of ChatGPT. Then each
+ *    part between these signs is checked alone. In a web address, each part
+ *    of the host and of the path is checked alone.
  *
  * Each rule also finds its value in the JSON form of a text, at each depth
  * of JSON in a JSON string: `\"token\":\"…\"`, `https:\/\/host\/path?sig=…`.

@@ -26,14 +26,6 @@ import { VendorWindow } from "./vendor-window.ts";
 // The main process of the Lucidio app. It starts the app and connects the parts.
 
 /**
- * The hosts that the sign-in to ChatGPT uses. The person who signs in to
- * chatgpt.com in the app completes this list. "Continue with Google" goes to
- * accounts.google.com, and after 2-Step Verification to accounts.youtube.com
- * (seen on 1 December 2026).
- */
-const chatGptSignInHosts = ["auth.openai.com", "accounts.google.com", "accounts.youtube.com"];
-
-/**
  * Stops the start of the app, for example after a wrong development setting
  * (plan, rule 17): the app writes the error to the console, and exits with
  * code 1. Before "ready", `app.exit()` ends the process at once. Thus no code
@@ -96,12 +88,6 @@ app.on("window-all-closed", () => app.quit());
 const trafficFile = settings.trafficRecordFolder === undefined ? undefined : openTrafficFile(settings.trafficRecordFolder);
 
 /**
- * The only address that the app requests itself, with the page's sign-in:
- * the final response of a subagent (plan, rules 1 and 18).
- */
-const ownRequestPaths = ["/backend-api/flora/subagent/thread/turns"];
-
-/**
  * Opens the capture of the page: the event log, the reader, the policy, the
  * sender, the tap, and the session that keeps the capture on (plan, rule
  * 14). The traffic goes from the tap to the reader, then to
@@ -115,9 +101,9 @@ const ownRequestPaths = ["/backend-api/flora/subagent/thread/turns"];
  * line from it, and the event log takes the seq of each gap line from it
  * (plan of the policy file and the OTEL records, rule 9).
  *
- * The reader asks for the final response of a subagent through
- * `SignedInRequests`, which listens to the same debugger. It must listen
- * before the tap attaches, so that it sees the first requests.
+ * The reader sends its own requests, if the AI product declares some,
+ * through `SignedInRequests`, which listens to the same debugger. It must
+ * listen before the tap attaches, so that it sees the first requests.
  */
 function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
   try {
@@ -126,10 +112,10 @@ function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
     const sequence = new RecordSequence();
     const eventLog = BufferedEventLog.open(settings.eventLogFolder ?? join(app.getPath("userData"), BufferedEventLog.folderName), run, sequence);
     const { webContents } = vendorWindow;
-    const requests = new SignedInRequests(webContents.debugger, webContents.session, { product: productUrl, paths: ownRequestPaths });
+    const requests = SignedInRequests.forPage(webContents.debugger, webContents.session, { product: productUrl, ownRequests: product.ownRequests });
     const policy = new ObserveModePolicy(eventLog);
     const reader = product.reader(productUrl, policy, sequence, requests, (error) => {
-      console.error("Lucidio could not write a line of a subagent.", error);
+      console.error("Lucidio could not write a line after an own request of the reader.", error);
     });
     return captureSession(vendorWindow, reader, followPolicyFile(policy, eventLog));
   } catch (error) {
@@ -182,7 +168,7 @@ function followPolicyFile(policy: ObserveModePolicy, eventLog: BufferedEventLog)
  * names (plan of Phase 0 task 6, rule 10).
  */
 function recordTraffic(vendorWindow: VendorWindow, file: TrafficFile): CaptureSession {
-  const recorder = new TrafficRecorder(productUrl, chatGptSignInHosts, file, new Redaction(settings.placeholderNames));
+  const recorder = new TrafficRecorder(productUrl, product.signInHosts, product.recordingRules.pathsWithNoBody, file, new Redaction(settings.placeholderNames));
   return captureSession(vendorWindow, recorder, file);
 }
 
@@ -263,10 +249,10 @@ app
     if (!settings.backgroundWindow) appIcon.applyDockIcon(app.dock, app.isPackaged);
     const vendorWindow = new VendorWindow({
       product: productUrl,
-      signInHosts: chatGptSignInHosts,
-      // The partition is on disk, in the data folder of the app, and separate from
-      // the employee's usual browser. The sign-in state stays after a restart.
-      partition: "persist:chatgpt",
+      signInHosts: product.signInHosts,
+      // The partition of the product. A partition with "persist:" is on disk, in the data folder of
+      // the app, and separate from the employee's usual browser. The sign-in state stays after a restart.
+      partition: product.partition,
       externalLinks: new DefaultBrowser(),
       icon: appIcon.windowIcon(),
       presentation: settings.backgroundWindow ? "background" : "normal",

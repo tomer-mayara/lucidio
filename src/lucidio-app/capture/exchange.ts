@@ -1,34 +1,6 @@
-import type { CaptureRecord, RecordBase, RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
-import type { ErrorLinks } from "../request-failure.ts";
-
-/**
- * Gives each line its time, seq and user when its event occurs, and writes
- * the lines. The seq comes from `sequence`, the counter of the app.
- */
-export class LineWriter {
-  private static readonly unknownUser = "unknown";
-
-  private user = LineWriter.unknownUser;
-
-  constructor(
-    private readonly sink: RecordSink,
-    private readonly sequence: SeqCounter,
-  ) {}
-
-  /** The email of the account. An empty email gives "unknown". */
-  setUser(email: string): void {
-    this.user = email === "" ? LineWriter.unknownUser : email;
-  }
-
-  /** The fields of a line whose event occurs now, at `time`. The line takes the next seq of the counter now. */
-  stamp(time: string): RecordBase {
-    return { formatVersion: 2, time, seq: this.sequence.next(), product: "chatgpt-webapp", source: "browser", user: this.user };
-  }
-
-  write(record: CaptureRecord): void {
-    this.sink.write(record);
-  }
-}
+import { RequestGap } from "./gap-line.ts";
+import type { LineWriter } from "./line-writer.ts";
+import type { ErrorLinks } from "./request-failure.ts";
 
 /** The HTTP status and the media type of a response. */
 export class ResponseHead {
@@ -103,56 +75,6 @@ export interface Exchange extends ErrorLinks {
    * writes the lines that it holds (plan, rule 14).
    */
   captureStopped(time: string): void;
-}
-
-/** A gap line. */
-type GapRecord = Extract<CaptureRecord, { type: "gap" }>;
-
-/**
- * A gap line about a request that the reader cannot read (plan, rules 13 and
- * 14): its reason, and its message for people. The message is a fixed text.
- * It names field names and URL paths only, never a value from the traffic.
- */
-export class RequestGap {
-  /**
-   * The gap lines of a body that the tap could not get (plan, rule 14): its
-   * CDP command failed or did not end in 5 seconds. The line takes the place
-   * of the lines that the reader cannot write without the body.
-   */
-  static readonly lostRequest = new RequestGap("not-available", "The browser did not give the request body in 5 seconds.");
-  static readonly lostResponse = new RequestGap("not-available", "The browser did not give the response body in 5 seconds.");
-
-  constructor(
-    private readonly reason: Exclude<GapRecord["reason"], "capture-stopped">,
-    private readonly message: string,
-  ) {}
-
-  /** The gap line about the request `endpoint`, with the fields of `stamp`, and with the thread ID and the file ID when the reader knows them. */
-  line(stamp: RecordBase, endpoint: string, { threadId, fileId }: Pick<ErrorLinks, "threadId" | "fileId"> = {}): GapRecord {
-    return {
-      ...stamp,
-      type: "gap",
-      reason: this.reason,
-      message: this.message,
-      ...(threadId === undefined ? {} : { threadId }),
-      endpoint,
-      ...(fileId === undefined ? {} : { fileId }),
-    };
-  }
-}
-
-/**
- * A capture-stopped gap line (plan, rule 14): the capture stopped, so the
- * reader did not get all the events. Its message is a fixed text. The line
- * has no thread and no endpoint.
- */
-export class StopGap {
-  constructor(private readonly message: string) {}
-
-  /** The gap line with the fields of `stamp`, and with the file ID when the gap is about an upload. */
-  line(stamp: RecordBase, fileId?: string): GapRecord {
-    return { ...stamp, type: "gap", reason: "capture-stopped", message: this.message, ...(fileId === undefined ? {} : { fileId }) };
-  }
 }
 
 /**

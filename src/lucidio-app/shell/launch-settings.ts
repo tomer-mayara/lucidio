@@ -21,11 +21,12 @@ type OfferedProducts = readonly [OfferedProduct, ...OfferedProduct[]];
  * packaged reads these development settings from the environment:
  *
  * - `LUCIDIO_PRODUCTS`: the IDs of the AI products that the app offers, with
- *   commas, for example `chatgpt-webapp`. The app offers these products, in
- *   this order. The default is each product of the catalog, in the order of
- *   the catalog (plan of more AI products, rules 3 and 10). Each product of
- *   the catalog is released today. An empty ID, an ID that the catalog does
- *   not have, or the same ID two times stops the start of the app.
+ *   commas, for example `chatgpt-webapp`, the ID of ChatGPT. The app offers
+ *   these products, in this order. The default is each product of the
+ *   catalog, in the order of the catalog (plan of more AI products, rules 3
+ *   and 10). Each product of the catalog is released today. An empty ID, an
+ *   ID that the catalog does not have, or the same ID two times stops the
+ *   start of the app.
  * - `LUCIDIO_PRODUCT_URL_<ID>`: another address for one AI product. The name
  *   has the ID in capital letters, with `_` for `-`: for ChatGPT,
  *   `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP`. The default is the start page of
