@@ -77,8 +77,8 @@ export class TestWebProduct implements WebProduct {
   readonly ownRequests: OwnRequests = {
     apiPath: TestWebProduct.apiPath,
     paths: [TestWebProduct.ownRequestPath],
-    tokenHeader: TestWebProduct.signInHeaders.token.toLowerCase(),
-    signInHeaders: [TestWebProduct.signInHeaders.account.toLowerCase()],
+    tokenHeader: TestWebProduct.signInHeaders.token,
+    signInHeaders: [TestWebProduct.signInHeaders.account],
     signInHeaderStarts: ["test-"],
   };
   readonly recordingRules: RecordingRules = { pathsWithNoBody: [TestWebProduct.sessionPath] };

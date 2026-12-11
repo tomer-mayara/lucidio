@@ -4,6 +4,10 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { inspect } from "node:util";
 import type { ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
+import type { OwnRequests } from "../../src/lucidio-app/capture/web-product.ts";
+import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
+import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
+import { FakeExternalLinkOpener } from "../fixtures/fake-external-link-opener.ts";
 import { FakeSignIn, HeldAnswers, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
 
 // A failed check must show no token, header value, cookie or query, so the checks compare names and numbers.
@@ -22,6 +26,12 @@ const notAllowed = { kind: "not-sent", reason: "not-allowed" };
 const failed = (errorText: string) => ({ kind: "failed", errorText });
 const turns = ServerAnswer.json(200, SignedInRequestsHarness.turns);
 const refusal = ServerAnswer.json(401, '{"detail":"Unauthorized"}');
+/** The path that the app may request in a product other than ChatGPT. */
+const ownPath = "/api/v2/own";
+/** The own requests of a product other than ChatGPT: another start of the API paths, other header names and another path. */
+const otherOwnRequests: OwnRequests = { apiPath: "/api/v2/", paths: [ownPath], tokenHeader: "x-api-token", signInHeaders: ["x-api-account"], signInHeaderStarts: ["api-"] };
+/** The headers of the sign-in of that product, as its page writes them. */
+const otherHeaderNames = { token: "X-Api-Token", account: "X-Api-Account", device: "Api-Device" };
 
 /** The result with no time, after a check of the format of the time. */
 function withoutTime(result: ProductResponse): object {
@@ -221,11 +231,8 @@ test("keeps no sign-in of a request to another origin, or to a path outside /bac
 });
 
 test("with another start of the API paths, other header names and another request path, the request has these headers", async (t) => {
-  const ownPath = "/api/v2/own";
-  const ownRequests = { apiPath: "/api/v2/", paths: [ownPath], tokenHeader: "x-api-token", signInHeaders: ["x-api-account"], signInHeaderStarts: ["api-"] };
-  const harness = await SignedInRequestsHarness.open(t, { declaration: { ownRequests } });
-  const names = { token: "X-Api-Token", account: "X-Api-Account", device: "Api-Device" };
-  const [kept, other] = [new FakeSignIn(names), new FakeSignIn(names)];
+  const harness = await SignedInRequestsHarness.open(t, { declaration: { ownRequests: otherOwnRequests } });
+  const [kept, other] = [new FakeSignIn(otherHeaderNames), new FakeSignIn(otherHeaderNames)];
   const chatGpt = new FakeSignIn();
   await harness.sendFromPage(harness.product.page("/api/v2/me"), { ...chatGpt.headers(), ...kept.headers() });
   // A request to the API of ChatGPT is not a request to the API of this product.
@@ -252,20 +259,42 @@ test("a product with no own requests: the app keeps no header of the page, and e
   assert.equal(harness.product.receivedAt(turnsPath).length, 0);
 });
 
-test("an empty start of a header name names no header: the request has the declared headers, and no other header of the page", async (t) => {
-  const ownPath = "/api/v2/own";
-  const ownRequests = { apiPath: "/api/v2/", paths: [ownPath], tokenHeader: "x-api-token", signInHeaders: ["x-api-account"], signInHeaderStarts: ["", "api-"] };
-  const harness = await SignedInRequestsHarness.open(t, { declaration: { ownRequests } });
-  const signIn = new FakeSignIn({ token: "X-Api-Token", account: "X-Api-Account", device: "Api-Device" });
-  // A header that the declaration does not name.
-  await harness.sendFromPage(harness.product.page("/api/v2/me"), { ...signIn.headers(), "X-Page-Language": "en-US" });
+const declaredHeaders: readonly { readonly name: string; readonly ownRequests: OwnRequests }[] = [
+  { name: "an empty start of a header name names no header", ownRequests: { ...otherOwnRequests, signInHeaderStarts: ["", "api-"] } },
+  {
+    name: "the declared header names can have capital letters",
+    ownRequests: { ...otherOwnRequests, tokenHeader: "X-Api-Token", signInHeaders: ["X-Api-Account"], signInHeaderStarts: ["Api-"] },
+  },
+];
+for (const { name, ownRequests } of declaredHeaders) {
+  test(`${name}: the request has the declared headers, and no other header of the page`, async (t) => {
+    const harness = await SignedInRequestsHarness.open(t, { declaration: { ownRequests } });
+    const signIn = new FakeSignIn(otherHeaderNames);
+    // A header that the declaration does not name.
+    await harness.sendFromPage(harness.product.page("/api/v2/me"), { ...signIn.headers(), "X-Page-Language": "en-US" });
 
-  const result = await harness.requests.get(harness.product.page(`${ownPath}?thread=1`).href);
+    const result = await harness.requests.get(harness.product.page(`${ownPath}?thread=1`).href);
 
-  assert.equal(result.kind, "response");
-  const names = [...signIn.headerNames(), "x-page-language"];
-  const sent = harness.product.receivedAt(ownPath).map(({ headers }) => Object.keys(headers).filter((name) => names.includes(name)).toSorted());
-  assert.deepEqual(sent, [signIn.headerNames()]);
+    assert.equal(result.kind, "response");
+    const names = [...signIn.headerNames(), "x-page-language"];
+    const sent = harness.product.receivedAt(ownPath).map(({ headers }) => Object.keys(headers).filter((name) => names.includes(name)).toSorted());
+    assert.deepEqual(sent, [signIn.headerNames()]);
+  });
+}
+
+test("refuses a declaration with an empty token header, or with an API path or a path that does not start with /, and does not listen to the debugger", (t) => {
+  const product = new URL("http://127.0.0.1/");
+  const window = new VendorWindow({ product, signInHosts: [], partition: `signed-in-requests-test-${randomUUID()}`, externalLinks: new FakeExternalLinkOpener(), presentation: "hidden" });
+  t.after(() => window.close());
+  const { debugger: pageDebugger, session } = window.webContents;
+  const wrongValues: readonly Partial<OwnRequests>[] = [{ tokenHeader: "" }, { apiPath: "" }, { apiPath: "api/v2/" }, { paths: [ownPath, "api/v2/own"] }, { paths: [""] }];
+
+  for (const wrong of wrongValues) {
+    const ownRequests = { ...otherOwnRequests, ...wrong };
+    assert.throws(() => SignedInRequests.forPage(pageDebugger, session, { product, ownRequests }), /own requests/, `${Object.keys(wrong).join()} is not refused`);
+  }
+
+  assert.equal(pageDebugger.listenerCount("message"), 0);
 });
 
 test("forgets a sign-in that the AI product refuses with HTTP 401 or 403, until the page sends a token again", async (t) => {

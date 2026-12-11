@@ -5,14 +5,17 @@ import type { ProductRequests } from "./product-request.ts";
 /**
  * The requests that the app may send itself to a web app, with the sign-in
  * of its page (browser capture plan, rules 1 and 18). `SignedInRequests` in
- * `shell/` sends them. The names of the headers are in lower case.
+ * `shell/` sends them. A header name can have capital letters:
+ * `SignedInRequests` compares the names in lower case. It refuses a
+ * declaration with an empty token header, or with a path that does not start
+ * with `/`.
  */
 export interface OwnRequests {
-  /** The start of the paths of the API of the product. The page sends its sign-in on its requests to these paths. */
+  /** The start of the paths of the API of the product, for example `/backend-api/`. The page sends its sign-in on its requests to these paths. */
   readonly apiPath: string;
-  /** The paths that the app may request. */
+  /** The paths that the app may request. Each path starts with `/`. */
   readonly paths: readonly string[];
-  /** The header whose value is the Bearer token of the sign-in. A request of the page with no Bearer token in it has no sign-in. */
+  /** The header whose value is the Bearer token of the sign-in. It is not empty. A request of the page with no Bearer token in it has no sign-in. */
   readonly tokenHeader: string;
   /** The names of the other headers of the sign-in. */
   readonly signInHeaders: readonly string[];

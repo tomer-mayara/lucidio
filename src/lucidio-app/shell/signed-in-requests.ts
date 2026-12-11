@@ -65,7 +65,7 @@ class RequestQueue {
  *   declares. For each such request with a Bearer token in the token header,
  *   it keeps the token header, the other sign-in headers that the product
  *   names, and each header whose name starts as the product declares. It
- *   keeps no other header. Each such request replaces all of the kept
+ *   compares the names in lower case. It keeps no other header. Each such request replaces all of the kept
  *   headers. It never reads a response, a cookie or another CDP event.
  * - A Bearer token is `Bearer `, and then a token with no white space. A
  *   request with another value in the token header does not replace the
@@ -117,7 +117,13 @@ export class SignedInRequests implements ProductRequests {
   #signIn: SignIn | undefined;
   private readonly queue = new RequestQueue(SignedInRequests.openLimit);
   private readonly origin: string;
+  private readonly apiPath: string;
   private readonly paths: ReadonlySet<string>;
+  /** The names of the declared headers, in lower case, as `#signInOf()` compares them. */
+  private readonly tokenHeader: string;
+  private readonly signInHeaders: ReadonlySet<string>;
+  /** The declared starts of header names, in lower case. An empty start names no header, thus it is not here. */
+  private readonly signInHeaderStarts: readonly string[];
   private readonly timeLimit: number;
 
   /** Starts to listen to the debugger of the page. See `forPage()`. */
@@ -125,11 +131,20 @@ export class SignedInRequests implements ProductRequests {
     pageDebugger: Debugger,
     private readonly session: Pick<Session, "fetch">,
     product: URL,
-    private readonly ownRequests: OwnRequests,
+    ownRequests: OwnRequests,
     timeLimit: number | undefined,
   ) {
+    const { apiPath, paths, tokenHeader, signInHeaders, signInHeaderStarts } = ownRequests;
+    // The path of each http or https address starts with "/". A path with no "/" at the start matches no address, and an empty API path matches each path.
+    if (tokenHeader === "" || ![apiPath, ...paths].every((path) => path.startsWith("/"))) {
+      throw new Error("The own requests of the AI product are wrong: the token header is empty, or a path does not start with /.");
+    }
     this.origin = product.origin;
-    this.paths = new Set(ownRequests.paths);
+    this.apiPath = apiPath;
+    this.paths = new Set(paths);
+    this.tokenHeader = tokenHeader.toLowerCase();
+    this.signInHeaders = new Set(signInHeaders.map((name) => name.toLowerCase()));
+    this.signInHeaderStarts = signInHeaderStarts.filter((start) => start !== "").map((start) => start.toLowerCase());
     this.timeLimit = timeLimit ?? SignedInRequests.timeLimit;
     pageDebugger.on("message", (_event, method: string, params: unknown) => this.#keep(method, params));
   }
@@ -142,6 +157,10 @@ export class SignedInRequests implements ProductRequests {
    * A product that declares no own requests gets requests that do not listen
    * to the debugger. Thus the app keeps no header of the page. Each request
    * then gives `not-sent` with the reason `not-allowed`, and sends nothing.
+   *
+   * Throws, and does not listen to the debugger, when the declaration is
+   * wrong: the token header is empty, or the API path or a path does not
+   * start with `/`.
    */
   static forPage(pageDebugger: Debugger, session: Pick<Session, "fetch">, options: SignedInRequestsOptions): ProductRequests {
     const { product, ownRequests, timeLimit } = options;
@@ -168,7 +187,7 @@ export class SignedInRequests implements ProductRequests {
     if (method !== "Network.requestWillBeSent") return;
     const request = JsonObject.from(params)?.object("request");
     const url = WebAddress.parse(request?.string("url"));
-    if (url?.origin !== this.origin || !url.pathname.startsWith(this.ownRequests.apiPath)) return;
+    if (url?.origin !== this.origin || !url.pathname.startsWith(this.apiPath)) return;
     const signIn = this.#signInOf(request?.field("headers"));
     if (signIn !== undefined) this.#signIn = signIn;
   }
@@ -224,12 +243,11 @@ export class SignedInRequests implements ProductRequests {
       const lowerName = name.toLowerCase();
       if (typeof value === "string" && this.isSignInHeader(lowerName)) signIn.set(lowerName, value);
     }
-    return SignedInRequests.bearerToken.test(signIn.get(this.ownRequests.tokenHeader) ?? "") ? Object.fromEntries(signIn) : undefined;
+    return SignedInRequests.bearerToken.test(signIn.get(this.tokenHeader) ?? "") ? Object.fromEntries(signIn) : undefined;
   }
 
   private isSignInHeader(name: string): boolean {
-    const { tokenHeader, signInHeaders, signInHeaderStarts } = this.ownRequests;
-    return name === tokenHeader || signInHeaders.includes(name) || signInHeaderStarts.some((start) => start !== "" && name.startsWith(start));
+    return name === this.tokenHeader || this.signInHeaders.has(name) || this.signInHeaderStarts.some((start) => name.startsWith(start));
   }
 
   /**
