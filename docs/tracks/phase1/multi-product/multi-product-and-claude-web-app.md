@@ -216,7 +216,7 @@ This plan builds none of this. It only keeps the place for it.
    - A second app with the same data folder still stops, as today.
 10. **The development settings.** A packaged app ignores them, as today. A wrong value stops the start, as today.
     - `LUCIDIO_PRODUCTS` is a list of product IDs with commas, for example `chatgpt-webapp,claude-webapp`. The app offers these products, in this order. The default is the released products.
-    - `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP` and `LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP` set another address for one product. The name has the ID in capital letters, with `_` for `-`. The tests use these settings for the test sites.
+    - `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP` and `LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP` set another address for one product. The name has the ID in capital letters, with `_` for `-`. The tests use these settings for the test sites. An address that is not http or https stops the start, also for a product that the app does not offer. A name of this form with an ID that the catalog does not have also stops the start, for example `LUCIDIO_PRODUCT_URL_CHATGPT`. Thus a wrong name does not open the real AI product in the place of a test site.
     - `LUCIDIO_PRODUCT_URL` is gone. When it is set, the start stops, and the message names the new settings. Without this stop, an old command opens the real `chatgpt.com`, not a test site.
     - `LUCIDIO_CAPTURE=off` turns off the capture of each page.
     - `LUCIDIO_TRAFFIC_RECORD` records the traffic of one page. With it, the app must offer exactly one product, or the start stops. The app then opens no second window.
