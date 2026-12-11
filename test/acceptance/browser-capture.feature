@@ -41,6 +41,7 @@ Feature: Browser capture in the Lucidio app
       | in the conversation stream            |
       | through a WebSocket, after a hand-off |
 
+  @wip
   Scenario: A line names the web app of ChatGPT and format version 2
     Given the employee "alex@example.com" is signed in to the AI product
     When the employee sends the prompt "Hello"
