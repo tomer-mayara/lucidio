@@ -40,10 +40,12 @@ Feature: Capture of the Claude web app in the Lucidio app
   @manual @wip
   Scenario: The owner records a traffic sample of Claude
     Given the owner is signed in to the test account of Claude
-    And the owner started a development build with the address of Claude, with the traffic recorder on
+    And the owner started a development build that offers only Claude, with the traffic recorder on
     When the owner does each step of the sample list
     Then the traffic file has the requests of each step
-    And the traffic file has no token, no cookie and no email of a real person
+    And the traffic file has the text of each prompt and of each answer
+    And the traffic file has a body only for the paths that Claude lists
+    And the traffic file has no token, no cookie, and no name or email of a real person
 
   @manual @wip
   Scenario: The owner signs in to Claude with Google in a sign-in window

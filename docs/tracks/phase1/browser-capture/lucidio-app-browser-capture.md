@@ -241,6 +241,7 @@ Item 0 used a HAR file from Chrome. A HAR file has the headers and the cookies, 
    - **Static files.** The recorder asks for no response body of an address that ends in the type of a static file, for example `.js`, `.css`, `.woff2` or `.png`. It reads the request body, as for the other addresses of the AI product. It writes a response body only when its media type is `application/json`, a type that ends in `+json`, `text/event-stream` or `text/plain`. For another media type, the line has only the size of the body.
    - **The size.** The recorder cuts a body or a frame of more than 1 MiB after it replaces the values, and the line has `truncated: true`.
    - **What the tap never gives:** the headers, the cookies and the query of an address. Also the frames that the page sends, and the body of an HTTP error (400 to 599). The recorder reads no body of a request to another host. Thus it keeps no file that the page uploads to the storage host. When a fact of Phase 0 can be only in these parts, the result of the task must say so.
+   - **A product with listed paths.** The [plan of more AI products](../multi-product/multi-product-and-claude-web-app.md#rules) changes this list for a product that lists its paths with a body, and adds a form for a protobuf body (its rule 15).
 4. **The values that the recorder replaces.** The same value gets the same placeholder in one file, so a person can follow an ID from one request to the next. The recorder keeps the values only in memory.
 
    | Value | Placeholder |
