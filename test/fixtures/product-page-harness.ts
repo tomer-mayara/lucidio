@@ -28,6 +28,8 @@ export class ProductPageHarness {
   private readonly window: VendorWindow;
   private tap: NetworkTap | undefined;
   private file: TrafficFile | undefined;
+  /** The first call of `quit()`. Undefined before it. */
+  private quitting: Promise<void> | undefined;
 
   private constructor(
     /** The test product, which records each request that it receives. */
@@ -64,6 +66,8 @@ export class ProductPageHarness {
     const harness = new ProductPageHarness(await RecordingServer.start(t), product);
     const file = TrafficFile.open(folder, new Date());
     harness.file = file;
+    // Also when the test fails before quit(): the tap stops one time, and the file closes.
+    t.after(() => harness.quit());
     await harness.open(t, new TrafficRecorder(harness.site.url, product.signInHosts, product.recordingRules.pathsWithNoBody, file));
     return harness;
   }
@@ -74,8 +78,13 @@ export class ProductPageHarness {
     await this.window.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, ${init}).then((response) => response.text())`, true);
   }
 
-  /** Stops the capture as the app does at quit, and closes the traffic file. */
-  async quit(): Promise<void> {
+  /** Stops the capture as the app does at quit, and closes the traffic file. A second call does not stop the capture again. */
+  quit(): Promise<void> {
+    this.quitting ??= this.stopAndClose();
+    return this.quitting;
+  }
+
+  private async stopAndClose(): Promise<void> {
     await this.tap?.stop(new Date().toISOString(), "quit");
     await this.file?.close();
   }
