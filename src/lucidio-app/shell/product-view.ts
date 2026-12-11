@@ -11,7 +11,7 @@ export interface ExternalLinkOpener {
 export interface ProductViewOptions {
   /** The storage of the AI product. The page uses its session, and loads its address. */
   readonly storage: ProductStorage;
-  /** The hosts, other than the host of the AI product, that its sign-in uses. */
+  /** The hosts, other than the host of the AI product, that its sign-in uses. Capital letters have no effect. */
   readonly signInHosts: readonly string[];
   /** Opens the links that the page keeps out of the app. */
   readonly externalLinks: ExternalLinkOpener;
@@ -56,7 +56,8 @@ export class ProductView {
   private closing = false;
 
   constructor(private readonly options: ProductViewOptions) {
-    this.allowedHosts = new Set([options.storage.product.host, ...options.signInHosts]);
+    // A parsed address has its host in small letters. The traffic recorder also compares the hosts so.
+    this.allowedHosts = new Set([options.storage.product.host, ...options.signInHosts.map((host) => host.toLowerCase())]);
     this.contentsView = new WebContentsView({
       webPreferences: {
         session: options.storage.session,

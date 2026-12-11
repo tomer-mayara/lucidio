@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { Poll } from "../fixtures/poll.ts";
 import { ProductViewHarness } from "../fixtures/product-view-harness.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
 
@@ -139,6 +140,17 @@ test("keeps navigations to the AI product and its sign-in hosts in the app", asy
 
   assert.deepEqual(harness.opener.links, []);
   assert.deepEqual(harness.messages, []);
+});
+
+test("keeps a navigation to a sign-in host in the app, also when the product gives the host in capital letters", async (t) => {
+  const harness = await ProductViewHarness.open(t, { capitalSignInHost: true });
+
+  await harness.startNavigation(harness.signInPage);
+
+  // The page goes to the sign-in page, or the app sends the link to the default browser.
+  await Poll.until("navigation to the sign-in page, or link to the default browser", () => (harness.currentUrl() === harness.signInPage.href || harness.opener.links.length > 0 ? true : undefined));
+  assert.equal(harness.currentUrl(), harness.signInPage.href);
+  assert.deepEqual(harness.opener.links, []);
 });
 
 test("keeps DevTools closed", async (t) => {

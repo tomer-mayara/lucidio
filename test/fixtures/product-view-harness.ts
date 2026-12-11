@@ -9,7 +9,8 @@ import { TestSite } from "./test-site/test-site.ts";
  * The page of a product that shows the test site, in a hidden window of the
  * app, with a fake default browser. Runs only in Electron. The AI product is
  * the test site at 127.0.0.1, and the same site at localhost is its sign-in
- * host.
+ * host. With `capitalSignInHost`, the product gives its sign-in host in
+ * capital letters.
  */
 export class ProductViewHarness {
   readonly opener = new FakeExternalLinkOpener();
@@ -21,11 +22,15 @@ export class ProductViewHarness {
   private readonly window: ProductWindow;
   private readonly sitePage: TestSitePage;
 
-  private constructor(readonly site: TestSite) {
+  private constructor(
+    readonly site: TestSite,
+    capitalSignInHost: boolean,
+  ) {
     this.signInPage = site.page("/other");
     this.signInPage.hostname = "localhost";
+    const signInHost = this.signInPage.host;
     this.window = new ProductWindow(ProductWindow.newStorage(site.url), {
-      signInHosts: [this.signInPage.host],
+      signInHosts: [capitalSignInHost ? signInHost.toUpperCase() : signInHost],
       externalLinks: this.opener,
       log: (message) => this.messages.push(message),
     });
@@ -34,8 +39,8 @@ export class ProductViewHarness {
   }
 
   /** Opens the page on the start page. The window closes when the test ends. */
-  static async open(t: TestContext): Promise<ProductViewHarness> {
-    const harness = new ProductViewHarness(await TestSite.start());
+  static async open(t: TestContext, { capitalSignInHost = false } = {}): Promise<ProductViewHarness> {
+    const harness = new ProductViewHarness(await TestSite.start(), capitalSignInHost);
     t.after(() => harness.close());
     await harness.page.load();
     return harness;
