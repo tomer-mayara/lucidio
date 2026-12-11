@@ -29,8 +29,10 @@ type OfferedProducts = readonly [OfferedProduct, ...OfferedProduct[]];
  * - `LUCIDIO_PRODUCT_URL_<ID>`: another address for one AI product. The name
  *   has the ID in capital letters, with `_` for `-`: for ChatGPT,
  *   `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP`. The default is the start page of
- *   the product. The app reads this setting only of the products that it
- *   offers. An address that is not http or https stops the start of the app.
+ *   the product. An address that is not http or https stops the start of the
+ *   app, also for a product that the app does not offer. A name of this form
+ *   with an ID that the catalog does not have also stops the start. Thus a
+ *   wrong name does not open the real AI product in the place of a test site.
  * - `LUCIDIO_PRODUCT_URL` is gone. When it has a value, the start of the app
  *   stops, and the message names the setting of each product. Without this
  *   stop, an old command would open the real AI product, not a test site.
@@ -80,6 +82,8 @@ type OfferedProducts = readonly [OfferedProduct, ...OfferedProduct[]];
 export class LaunchSettings {
   /** The earlier address setting, for one product only. Its value stops the start of the app. */
   private static readonly earlierAddressSetting = "LUCIDIO_PRODUCT_URL";
+  /** The start of the name of the address setting of each product. The ID of the product comes after it. */
+  private static readonly addressSettingStart = "LUCIDIO_PRODUCT_URL_";
   /** The data folder of a packaged app, in the folder of the app data. */
   private static readonly packagedDataFolder = "Lucidio";
   /** The data folder of an app that is not packaged, in the folder of the app data (macOS plan, rule 7, decision I6). */
@@ -215,29 +219,48 @@ export class LaunchSettings {
 
   /**
    * The products of the development settings, each with its address. The
-   * earlier address setting stops the start first, so that its message
-   * comes also with a wrong value of another setting.
+   * address settings stop the start first, so that their message comes also
+   * with a wrong value of another setting. The address setting of each
+   * product of the catalog must be correct, also when the app does not offer
+   * the product.
    */
   private static productsFrom(environment: Environment, catalog: ProductCatalog): OfferedProducts {
-    if (LaunchSettings.value(environment, LaunchSettings.earlierAddressSetting) !== undefined) {
-      const settings = catalog.products.map((product) => `${LaunchSettings.addressSetting(product)} for ${product.name}`);
-      throw new Error(`${LaunchSettings.earlierAddressSetting} is gone. Give the address of each AI product in its own setting: ${settings.join(", ")}.`);
-    }
+    LaunchSettings.refuseWrongAddressSettings(environment, catalog);
+    const all = catalog.products.map((product) => ({ product, address: LaunchSettings.addressFrom(environment, product) }));
     const list = LaunchSettings.value(environment, "LUCIDIO_PRODUCTS");
-    const products = list === undefined ? catalog.products : LaunchSettings.listedProducts(list, catalog);
-    return LaunchSettings.atLeastOne(products.map((product) => ({ product, address: LaunchSettings.addressFrom(environment, product) })));
+    return LaunchSettings.atLeastOne(list === undefined ? all : LaunchSettings.listedProducts(list, all));
   }
 
-  /** The products of the IDs in `LUCIDIO_PRODUCTS`, in their order. */
-  private static listedProducts(list: string, catalog: ProductCatalog): WebProduct[] {
+  /**
+   * Stops the start when the earlier address setting has a value, or an
+   * address setting whose ID the catalog does not have, for example a name
+   * with a wrong ID. Without this stop, the app would open the real AI
+   * product, not the test site of the setting. The message names the
+   * address setting of each product of the catalog.
+   */
+  private static refuseWrongAddressSettings(environment: Environment, catalog: ProductCatalog): void {
+    const settings = catalog.products.map((product) => `${LaunchSettings.addressSetting(product)} for ${product.name}`).join(", ");
+    if (LaunchSettings.value(environment, LaunchSettings.earlierAddressSetting) !== undefined) {
+      throw new Error(`${LaunchSettings.earlierAddressSetting} is gone. Give the address of each AI product in its own setting: ${settings}.`);
+    }
+    const known = new Set(catalog.products.map((product) => LaunchSettings.addressSetting(product)));
+    for (const name of Object.keys(environment).sort()) {
+      if (name.startsWith(LaunchSettings.addressSettingStart) && !known.has(name) && LaunchSettings.value(environment, name) !== undefined) {
+        throw new Error(`${name} is not the address setting of an AI product of this app. The address settings are: ${settings}.`);
+      }
+    }
+  }
+
+  /** The products of the IDs in `LUCIDIO_PRODUCTS`, in their order. `all` has each product of the catalog, with its address. */
+  private static listedProducts(list: string, all: readonly OfferedProduct[]): OfferedProduct[] {
     const ids = list.split(",");
-    const known = `The IDs of this app are: ${catalog.products.map((product) => product.id).join(", ")}.`;
+    const known = `The IDs of this app are: ${all.map(({ product }) => product.id).join(", ")}.`;
     return ids.map((id, index) => {
       if (id === "") throw new Error(`LUCIDIO_PRODUCTS has an empty product ID. Give the IDs with commas, and with no spaces. ${known}`);
       if (ids.indexOf(id) !== index) throw new Error(`LUCIDIO_PRODUCTS has the product ID ${JSON.stringify(id)} two times.`);
-      const product = catalog.find(id);
-      if (product === undefined) throw new Error(`LUCIDIO_PRODUCTS has the product ID ${JSON.stringify(id)}, which this app does not have. ${known}`);
-      return product;
+      const offered = all.find(({ product }) => product.id === id);
+      if (offered === undefined) throw new Error(`LUCIDIO_PRODUCTS has the product ID ${JSON.stringify(id)}, which this app does not have. ${known}`);
+      return offered;
     });
   }
 
@@ -253,7 +276,7 @@ export class LaunchSettings {
 
   /** The name of the address setting of a product: its ID in capital letters, with `_` for `-`. */
   private static addressSetting(product: WebProduct): string {
-    return `LUCIDIO_PRODUCT_URL_${product.id.toUpperCase().replaceAll("-", "_")}`;
+    return `${LaunchSettings.addressSettingStart}${product.id.toUpperCase().replaceAll("-", "_")}`;
   }
 
   /** The list, with its type of a list with at least one product. A catalog with no product stops the start. */

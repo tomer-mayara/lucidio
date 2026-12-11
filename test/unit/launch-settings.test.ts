@@ -74,11 +74,12 @@ test("a packaged app does not stop on wrong development settings: it offers each
   assertDefaultSettings(read(true, { LUCIDIO_CAPTURE: "banana", LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP: "not an address", LUCIDIO_WINDOW: "banana" }, []));
 });
 
-test("a packaged app ignores LUCIDIO_PRODUCTS, the address setting of each product and the earlier setting LUCIDIO_PRODUCT_URL, also with wrong values", () => {
+test("a packaged app ignores LUCIDIO_PRODUCTS, the address setting of each product, an address setting with an ID that the catalog does not have, and the earlier setting LUCIDIO_PRODUCT_URL, also with wrong values", () => {
   const environments = [
     { LUCIDIO_PRODUCTS: "claude-webapp", LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP: "http://127.0.0.1:8080/", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "http://127.0.0.1:8081/" },
     { LUCIDIO_PRODUCTS: "other-webapp,,chatgpt-webapp,chatgpt-webapp", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "javascript:alert(1)" },
     { LUCIDIO_PRODUCT_URL: "http://127.0.0.1:8080/" },
+    { LUCIDIO_PRODUCT_URL_CHATGPT: "http://127.0.0.1:8080/", LUCIDIO_PRODUCT_URL_OTHER_WEBAPP: "not an address" },
   ];
   for (const environment of environments) assertDefaultSettings(read(true, environment, []));
 });
@@ -257,10 +258,30 @@ test("in development, LUCIDIO_PRODUCTS gives the products that the app offers, i
   }
 });
 
-test("the app reads the address setting only of the products that it offers", () => {
-  const settings = read(false, { LUCIDIO_PRODUCTS: "chatgpt-webapp", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "not an address" }, []);
+test("the address setting of a product that the app does not offer must also be an http or https address, and a correct one does not change the products that the app offers", () => {
+  assert.throws(() => read(false, { LUCIDIO_PRODUCTS: "chatgpt-webapp", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "not an address" }, []), {
+    message: "LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP must be an http or https address.",
+  });
+
+  const settings = read(false, { LUCIDIO_PRODUCTS: "chatgpt-webapp", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "http://127.0.0.1:8081/" }, []);
 
   assert.deepEqual(offered(settings), [["chatgpt-webapp", "https://chatgpt.example/"]]);
+});
+
+test("an address setting with an ID that the catalog does not have stops the start, and the message names the address setting of each product of the catalog", () => {
+  const settingsOfCatalog = "The address settings are: LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP for ChatGPT, LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP for Claude.";
+  for (const name of ["LUCIDIO_PRODUCT_URL_CHATGPT", "LUCIDIO_PRODUCT_URL_CHATGPT_WEBAP", "LUCIDIO_PRODUCT_URL_OTHER_WEBAPP", "LUCIDIO_PRODUCT_URL_chatgpt_webapp", "LUCIDIO_PRODUCT_URL_"]) {
+    assert.throws(() => read(false, { LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP: "http://127.0.0.1:8080/", [name]: "http://127.0.0.1:8080/" }, []), {
+      message: `${name} is not the address setting of an AI product of this app. ${settingsOfCatalog}`,
+    });
+  }
+  assert.throws(() => read(false, { LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "http://127.0.0.1:8081/" }, [], new ProductCatalog([chatGpt])), {
+    message: "LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP is not the address setting of an AI product of this app. The address settings are: LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP for ChatGPT.",
+  });
+});
+
+test("an empty address setting with an ID that the catalog does not have does not stop the start, because an empty setting gives the default", () => {
+  assertDefaultSettings(read(false, { LUCIDIO_PRODUCT_URL_CHATGPT: "" }, []));
 });
 
 test("an ID in LUCIDIO_PRODUCTS that the catalog does not have stops the start, and the message names the setting, the ID and the IDs of the catalog", () => {
@@ -315,6 +336,12 @@ test("the earlier setting LUCIDIO_PRODUCT_URL stops the start, also with the new
 
 test("an empty LUCIDIO_PRODUCT_URL does not stop the start, because an empty setting gives the default", () => {
   assertDefaultSettings(read(false, { LUCIDIO_PRODUCT_URL: "" }, []));
+});
+
+test("a catalog with no AI product stops a packaged start and a development start", () => {
+  for (const isPackaged of [true, false]) {
+    assert.throws(() => read(isPackaged, {}, [], new ProductCatalog([])), { message: "The catalog has no AI product." }, `isPackaged: ${isPackaged}`);
+  }
 });
 
 test("in development, LUCIDIO_POLICY_FILE names the policy file, and LUCIDIO_POLICY_CHECK_MS the time between two checks of it", () => {
