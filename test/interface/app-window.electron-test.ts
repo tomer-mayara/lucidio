@@ -1,0 +1,230 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { isDeepStrictEqual } from "node:util";
+import { BaseWindow, type Rectangle } from "electron";
+import { AppIcon } from "../../src/lucidio-app/shell/app-icon.ts";
+import type { WindowPresentation } from "../../src/lucidio-app/shell/app-window.ts";
+import type { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
+import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
+import { Poll } from "../fixtures/poll.ts";
+import { ProductWindow, type ProductWindowOptions } from "../fixtures/product-window.ts";
+import { RepositoryFolder } from "../fixtures/repository-folder.ts";
+import { TestSitePage } from "../fixtures/test-site-page.ts";
+import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
+import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.ts";
+
+/** Starts a test site, which acts as an AI product. The site closes when the test ends. */
+async function startSite(t: TestContext, options: TestSiteOptions = {}): Promise<TestSite> {
+  const site = await TestSite.start(options);
+  t.after(() => site.close());
+  return site;
+}
+
+/** Opens a window with a page of the product of `storage`. The window closes when the test ends. */
+function openWindow(t: TestContext, storage: ProductStorage, options: ProductWindowOptions = {}): ProductWindow {
+  const productWindow = new ProductWindow(storage, options);
+  t.after(() => productWindow.close());
+  return productWindow;
+}
+
+/**
+ * Opens a window that appears on screen as `presentation`, with the start
+ * page of a test site. Gives the Electron window, and checks that it is the
+ * only window of the app.
+ */
+async function openOnlyWindow(t: TestContext, presentation: WindowPresentation): Promise<BaseWindow> {
+  const site = await startSite(t);
+  await openWindow(t, ProductWindow.newStorage(site.url), { presentation }).page.load();
+
+  const windows = BaseWindow.getAllWindows();
+  assert.equal(windows.length, 1);
+  const [window] = windows;
+  assert.ok(window);
+  return window;
+}
+
+/**
+ * Checks that `page` has the bounds `fills`, by default the content of its
+ * window. Waits first until it has them, because on Linux the window lays out
+ * its content a short time after it is made: then the menu bar takes a part
+ * of the window.
+ */
+async function assertFills(page: ProductView, fills: () => Rectangle = () => ProductWindow.contentOf(page)): Promise<void> {
+  // A timeout is not the result: the check below shows the bounds.
+  await Poll.until("page that fills the window", () => (isDeepStrictEqual(page.view.getBounds(), fills()) ? true : undefined)).catch(() => undefined);
+  assert.deepEqual(page.view.getBounds(), fills());
+}
+
+/** The value of the `Cookie` header of the last request for the start page, or undefined when it has none. */
+function startPageCookie(requests: readonly ReceivedRequest[]): string | undefined {
+  const startPage = requests.findLast(({ method, target }) => method === "GET" && target === "/");
+  return startPage?.headers.find(([name]) => name.toLowerCase() === "cookie")?.[1];
+}
+
+test("A window shows one page and hides the other", async (t) => {
+  // Given a window with the pages of two AI products
+  const [firstSite, secondSite] = [await startSite(t), await startSite(t)];
+  const productWindow = openWindow(t, ProductWindow.newStorage(firstSite.url));
+  const { window, page: first } = productWindow;
+  const second = ProductWindow.newPage(ProductWindow.newStorage(secondSite.url));
+  window.show(second);
+  window.show(first);
+  await Promise.all([first.load(), second.load()]);
+  const firstPage = new TestSitePage(first.webContents);
+  await firstPage.runInPage(`document.querySelector("textarea").value = "Hello"`);
+
+  // When the window shows the page of the second product
+  window.show(second);
+
+  // Then the page of the second product is visible and fills the window
+  assert.equal(second.view.getVisible(), true);
+  await assertFills(second);
+  assert.equal(second.webContents.getURL(), secondSite.url.href);
+  // And the page of the first product is not visible, and keeps its document
+  assert.equal(first.view.getVisible(), false);
+  assert.equal(first.webContents.getURL(), firstSite.url.href);
+  assert.equal(await firstPage.runInPage(`document.querySelector("textarea").value`), "Hello");
+});
+
+test("Two pages of one AI product use one storage", async (t) => {
+  // Given two windows, each with a page of the same AI product
+  const site = await startSite(t, { keepReceived: true });
+  const storage = ProductWindow.newStorage(site.url);
+  const [first, second] = [openWindow(t, storage).page, openWindow(t, storage).page];
+  await Promise.all([first.load(), second.load()]);
+  const [firstPage, secondPage] = [new TestSitePage(first.webContents), new TestSitePage(second.webContents)];
+
+  // When the first page gets a sign-in cookie
+  await firstPage.signIn();
+  const cookie = startPageCookie(await site.takeReceivedRequests());
+  assert.ok(cookie, "The first page has no cookie after the sign-in.");
+
+  // Then the second page sends this cookie with its next request
+  await secondPage.navigate(site.url);
+  assert.equal(startPageCookie(await site.takeReceivedRequests()), cookie);
+  assert.equal(await secondPage.runInPage(`document.querySelector('[role="status"]').textContent`), TestSite.signedInText);
+  // And each page has the permission rule of today
+  for (const page of [firstPage, secondPage]) {
+    assert.equal(await page.runInPage("Notification.requestPermission()"), "denied");
+    assert.equal(await page.permissionState("geolocation"), "denied");
+    assert.equal(await page.permissionState("clipboard-write"), "granted");
+  }
+});
+
+test("the visible page fills the window, also after a change of the size of the window", async (t) => {
+  const [firstSite, secondSite] = [await startSite(t), await startSite(t)];
+  const productWindow = openWindow(t, ProductWindow.newStorage(firstSite.url), { presentation: "background" });
+  const { window, page: first } = productWindow;
+  const second = ProductWindow.newPage(ProductWindow.newStorage(secondSite.url));
+  window.show(second);
+  await assertFills(second);
+
+  ProductWindow.electronWindowOf(second).setContentSize(900, 600);
+
+  const fills = { x: 0, y: 0, width: 900, height: 600 };
+  await assertFills(second, () => fills);
+  assert.deepEqual(ProductWindow.contentOf(second), fills);
+  // A page that was not visible during the change also fills the window when the window shows it.
+  window.show(first);
+  await assertFills(first, () => fills);
+});
+
+test("the one page of a window fills the window after it loads, with no change of the size of the window and no second show", async (t) => {
+  const site = await startSite(t);
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url));
+
+  // As at the start of the app: the window shows the page one time, and the page loads.
+  await page.load();
+
+  await assertFills(page);
+});
+
+test("the visible page fills the window when the content of the window changes, and the size of the window does not change", async (t) => {
+  const site = await startSite(t);
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url));
+  await assertFills(page);
+  const window = ProductWindow.electronWindowOf(page);
+  const size = window.getSize();
+  const { width, height } = window.contentView.getBounds();
+
+  // As on Linux, where the menu bar takes the top of the window after the window is made.
+  window.contentView.setBounds({ x: 0, y: 27, width, height: height - 27 });
+
+  await assertFills(page, () => ({ x: 0, y: 0, width, height: height - 27 }));
+  assert.deepEqual(window.getSize(), size);
+});
+
+test("a closed window closes each of its pages", async (t) => {
+  const [firstSite, secondSite] = [await startSite(t), await startSite(t)];
+  const productWindow = openWindow(t, ProductWindow.newStorage(firstSite.url));
+  const pages = [productWindow.page, ProductWindow.newPage(ProductWindow.newStorage(secondSite.url))];
+  productWindow.window.show(pages[1]);
+  await Promise.all(pages.map((page) => page.load()));
+  const closed = pages.map((page) => page.isClosed);
+
+  await productWindow.close();
+
+  assert.deepEqual(closed, [false, false]);
+  assert.deepEqual(
+    pages.map((page) => [page.isClosed, page.webContents.isDestroyed()]),
+    [
+      [true, true],
+      [true, true],
+    ],
+  );
+});
+
+test("a page that is not visible still gets a streamed answer", async (t) => {
+  const [chatSite, otherSite] = [await startSite(t), await startSite(t)];
+  // The window is on screen, so that only the page that it does not show is not visible.
+  const productWindow = openWindow(t, ProductWindow.newStorage(chatSite.url), { presentation: "background" });
+  const { window, page: chat } = productWindow;
+  const other = ProductWindow.newPage(ProductWindow.newStorage(otherSite.url));
+  window.show(other);
+  window.show(chat);
+  await Promise.all([chat.load(), other.load()]);
+  const chatPage = new TestSitePage(chat.webContents);
+  await chatPage.sendPrompt("Write a story");
+  const rest = Promise.withResolvers<void>();
+  const answered = chatSite.answer("Once upon a time.", { rest: rest.promise });
+
+  window.show(other);
+  // The window does not draw the page, and the page is in the background for the browser.
+  assert.equal(chat.view.getVisible(), false);
+  assert.equal(await chatPage.runInPage("document.visibilityState"), "hidden");
+  rest.resolve();
+
+  await answered;
+  await chatPage.waitForAnswer("Once upon a time.");
+  assert.equal(await chatPage.runInPage("document.visibilityState"), "hidden");
+});
+
+test("opens the window with the Lucidio app icon", async (t) => {
+  const icon = AppIcon.fromFolder(RepositoryFolder.path()).windowIcon();
+  assert.ok(icon);
+  const site = await startSite(t);
+
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { icon });
+  await page.load();
+
+  assert.equal(page.webContents.getURL(), site.url.href);
+  assert.equal(page.webContents.getTitle(), TestSite.startPageTitle);
+});
+
+test("keeps a hidden window off screen and unfocused", async (t) => {
+  const window = await openOnlyWindow(t, "hidden");
+
+  assert.equal(window.isVisible(), false);
+  assert.equal(window.isFocused(), false);
+});
+
+test("shows a background window without taking focus", async (t) => {
+  const window = await openOnlyWindow(t, "background");
+
+  assert.equal(window.isVisible(), true);
+  assert.equal(window.isFocused(), false);
+  if (process.platform === "darwin") {
+    assert.equal(window.getOpacity(), 0);
+    assert.equal(window.hasShadow(), false);
+  }
+});

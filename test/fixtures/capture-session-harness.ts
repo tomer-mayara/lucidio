@@ -74,7 +74,7 @@ export interface CaptureSessionHarnessOptions extends TappedPageOptions {
 }
 
 /**
- * A `CaptureSession` on a VendorWindow that shows the test site, as in the
+ * A `CaptureSession` on a page that shows the test site, as in the
  * app: see `TappedPageHarness`. The session uses a `NetworkTap` on the
  * probe, a fake event log, and a fake app at quit. `SignedInRequests` listens
  * to the same debugger, as in the app, and may request the turns of a
@@ -94,13 +94,13 @@ export class CaptureSessionHarness extends TappedPageHarness {
 
   private constructor(site: TestSite, options: CaptureSessionHarnessOptions) {
     super(site, options);
-    const contents = this.window.webContents;
+    const contents = this.page.webContents;
     // As in the app, the requests listen to the debugger before the tap.
     this.requests = SignedInRequests.forPage(contents.debugger, contents.session, { product: site.url, ownRequests: new ChatGptProduct().ownRequests });
     const tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), options.timeLimit);
     this.log = new FakeEventLog(this.reader);
     this.session = new CaptureSession(
-      this.window,
+      this.page,
       tap,
       this.log,
       (message, error) => {
@@ -120,7 +120,7 @@ export class CaptureSessionHarness extends TappedPageHarness {
     contents.on("render-process-gone", (_event, details) => this.history.push(`render-process-gone ${details.reason} ${details.exitCode}`));
   }
 
-  /** Opens the start page. `VendorWindow.load()` starts the session on a blank page, as in the app. */
+  /** Opens the start page. `ProductView.load()` starts the session on a blank page, as in the app. */
   static async open(t: TestContext, options: CaptureSessionHarnessOptions = {}): Promise<CaptureSessionHarness> {
     const harness = new CaptureSessionHarness(await TappedPageHarness.startSite(options.keepReceived), options);
     await harness.loadStartPage(t, options);
@@ -129,12 +129,12 @@ export class CaptureSessionHarness extends TappedPageHarness {
 
   /** The title of the page. */
   get title(): string {
-    return this.window.webContents.getTitle();
+    return this.page.webContents.getTitle();
   }
 
   /** True when the page can go back in its history. */
   get canGoBack(): boolean {
-    return this.window.webContents.navigationHistory.canGoBack();
+    return this.page.webContents.navigationHistory.canGoBack();
   }
 
   /**
@@ -151,7 +151,7 @@ export class CaptureSessionHarness extends TappedPageHarness {
   async crashPage(): Promise<string> {
     const start = this.navigations.length;
     const historyStart = this.history.length;
-    const contents = this.window.webContents;
+    const contents = this.page.webContents;
     const pid = contents.getOSProcessId();
     // On POSIX, the process ID 0 kills the process group, thus also the test runner. The ID -1 kills all processes of the user.
     if (pid <= 0) throw new Error(`The page has no process: its process ID is ${pid}.`);
@@ -174,14 +174,14 @@ export class CaptureSessionHarness extends TappedPageHarness {
 
   /** Loads the page again, as the employee does, and waits until it has loaded. */
   async reload(): Promise<void> {
-    const loaded = once(this.window.webContents, "did-finish-load");
+    const loaded = once(this.page.webContents, "did-finish-load");
     await this.runInPage("location.reload()");
     await loaded;
   }
 
   /** Detaches the debugger of the page, as another tool can do. */
   detachDebugger(): void {
-    this.window.webContents.debugger.detach();
+    this.page.webContents.debugger.detach();
   }
 
   /** Waits until the page has sent `Network.enable` `count` times, and each has its result or its error. */
@@ -197,11 +197,6 @@ export class CaptureSessionHarness extends TappedPageHarness {
   /** Waits until the page has sent `Network.enable` `count` times, also when the probe holds some of these commands. */
   async waitForSentEnables(count: number): Promise<void> {
     await Poll.until(`${count} sent Network.enable commands`, () => (this.sentEnables >= count ? true : undefined));
-  }
-
-  /** Closes the window, as the employee does. Resolves when the page is gone. */
-  async closeWindow(): Promise<void> {
-    await this.window.close();
   }
 
   protected startCapture(): Promise<void> {

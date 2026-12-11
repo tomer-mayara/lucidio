@@ -4,7 +4,7 @@ import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
 import { TappedPageHarness, type TappedPageOptions } from "./tapped-page-harness.ts";
 import type { TestSite } from "./test-site/test-site.ts";
 
-/** A NetworkTap on a VendorWindow that shows the test site: see `TappedPageHarness`. */
+/** A NetworkTap on a page that shows the test site: see `TappedPageHarness`. */
 export class NetworkTapHarness extends TappedPageHarness {
   private readonly tap: NetworkTap;
   /** The result of each attach of the tap: true when the Network domain is on. */
@@ -15,7 +15,7 @@ export class NetworkTapHarness extends TappedPageHarness {
     this.tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), options.timeLimit);
   }
 
-  /** Opens the start page. `VendorWindow.load()` attaches the tap on a blank page, as in the app. */
+  /** Opens the start page. `ProductView.load()` attaches the tap on a blank page, as in the app. */
   static async open(t: TestContext, options: TappedPageOptions = {}): Promise<NetworkTapHarness> {
     const harness = new NetworkTapHarness(await TappedPageHarness.startSite(), options);
     await harness.loadStartPage(t, options);

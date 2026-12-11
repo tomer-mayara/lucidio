@@ -3,20 +3,21 @@ import type { TestContext } from "node:test";
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 import type { NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
 import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
+import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
 import { TrafficFile } from "../../src/lucidio-app/shell/traffic-file.ts";
-import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
 import { TrafficRecorder } from "../../src/lucidio-app/traffic-record/traffic-recorder.ts";
-import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
+import { ProductWindow } from "./product-window.ts";
 import { RecordingRecordSink } from "./recording-record-sink.ts";
 import { RecordingServer } from "./signed-in-requests-harness.ts";
 import type { TestWebProduct } from "./test-web-product.ts";
 
 /**
  * The page of a test product, with the capture that `main.ts` connects to it:
- * a `VendorWindow` with the partition and the sign-in hosts of the product,
- * and a `NetworkTap` that gives the traffic of the page to the reader of the
- * product, or to the traffic recorder. Runs only in Electron. The product is
+ * a window of the app with a page in the partition of the product and with
+ * its sign-in hosts, and a `NetworkTap` that gives the traffic of the page to
+ * the reader of the product, or to the traffic recorder. Runs only in
+ * Electron. The product is
  * a local `RecordingServer`, at the address that a development setting gives
  * in the app. The page and the server close when the test ends.
  */
@@ -25,7 +26,7 @@ export class ProductPageHarness {
   readonly sink = new RecordingRecordSink();
   /** The errors that the capture reported. */
   readonly errors: unknown[] = [];
-  private readonly window: VendorWindow;
+  private readonly window: ProductWindow;
   private tap: NetworkTap | undefined;
   private file: TrafficFile | undefined;
   /** The first call of `quit()`. Undefined before it. */
@@ -37,13 +38,7 @@ export class ProductPageHarness {
     product: TestWebProduct,
   ) {
     site.answer("/", (response) => ProductPageHarness.startPage(response));
-    this.window = new VendorWindow({
-      product: site.url,
-      signInHosts: product.signInHosts,
-      partition: product.partition,
-      externalLinks: new FakeExternalLinkOpener(),
-      presentation: "hidden",
-    });
+    this.window = new ProductWindow(new ProductStorage(product.partition, site.url), { signInHosts: product.signInHosts });
   }
 
   /**
@@ -53,7 +48,7 @@ export class ProductPageHarness {
    */
   static async capture(t: TestContext, product: TestWebProduct): Promise<ProductPageHarness> {
     const harness = new ProductPageHarness(await RecordingServer.start(t), product);
-    const { debugger: pageDebugger, session } = harness.window.webContents;
+    const { debugger: pageDebugger, session } = harness.window.page.webContents;
     // As in the app, the own requests listen to the debugger before the tap.
     const requests = SignedInRequests.forPage(pageDebugger, session, { product: harness.site.url, ownRequests: product.ownRequests });
     const reader = product.reader(harness.site.url, harness.sink, new RecordSequence(), requests);
@@ -75,7 +70,7 @@ export class ProductPageHarness {
   /** Sends a POST from the page to the path, with these headers and this body. Resolves when the page has the response. */
   async post(path: string, headers: Readonly<Record<string, string>>, body: string): Promise<void> {
     const init = JSON.stringify({ method: "POST", headers, body });
-    await this.window.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, ${init}).then((response) => response.text())`, true);
+    await this.window.page.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, ${init}).then((response) => response.text())`, true);
   }
 
   /** Stops the capture as the app does at quit, and closes the traffic file. A second call does not stop the capture again. */
@@ -92,9 +87,9 @@ export class ProductPageHarness {
   /** Starts the tap on a blank page, and then loads the start page, as the app does. */
   private async open(t: TestContext, reader: NetworkReader): Promise<void> {
     t.after(() => this.window.close());
-    const tap = new NetworkTap(this.window.webContents.debugger, reader, (error) => this.errors.push(error));
+    const tap = new NetworkTap(this.window.page.webContents.debugger, reader, (error) => this.errors.push(error));
     this.tap = tap;
-    await this.window.load(async () => {
+    await this.window.page.load(async () => {
       await tap.attach();
     });
   }

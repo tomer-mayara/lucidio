@@ -1,5 +1,5 @@
 import { shell } from "electron";
-import type { ExternalLinkOpener } from "./vendor-window.ts";
+import type { ExternalLinkOpener } from "./product-view.ts";
 
 /** Opens links in the employee's default browser. */
 export class DefaultBrowser implements ExternalLinkOpener {

@@ -6,8 +6,7 @@ import { inspect } from "node:util";
 import type { ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
 import type { OwnRequests } from "../../src/lucidio-app/capture/web-product.ts";
 import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
-import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
-import { FakeExternalLinkOpener } from "../fixtures/fake-external-link-opener.ts";
+import { ProductWindow } from "../fixtures/product-window.ts";
 import { FakeSignIn, HeldAnswers, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
 
 // A failed check must show no token, header value, cookie or query, so the checks compare names and numbers.
@@ -284,9 +283,9 @@ for (const { name, ownRequests } of declaredHeaders) {
 
 test("refuses a declaration with an empty token header, or with an API path or a path that does not start with /, and does not listen to the debugger", (t) => {
   const product = new URL("http://127.0.0.1/");
-  const window = new VendorWindow({ product, signInHosts: [], partition: `signed-in-requests-test-${randomUUID()}`, externalLinks: new FakeExternalLinkOpener(), presentation: "hidden" });
+  const window = new ProductWindow(ProductWindow.newStorage(product));
   t.after(() => window.close());
-  const { debugger: pageDebugger, session } = window.webContents;
+  const { debugger: pageDebugger, session } = window.page.webContents;
   const wrongValues: readonly Partial<OwnRequests>[] = [{ tokenHeader: "" }, { apiPath: "" }, { apiPath: "api/v2/" }, { paths: [ownPath, "api/v2/own"] }, { paths: [""] }];
 
   for (const wrong of wrongValues) {

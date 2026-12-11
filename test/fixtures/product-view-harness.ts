@@ -1,80 +1,73 @@
-import { randomUUID } from "node:crypto";
-import { once } from "node:events";
 import type { TestContext } from "node:test";
-import type { NativeImage } from "electron";
-import { VendorWindow, type WindowPresentation } from "../../src/lucidio-app/shell/vendor-window.ts";
+import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
+import { ProductWindow } from "./product-window.ts";
+import { TestSitePage } from "./test-site-page.ts";
 import { TestSite } from "./test-site/test-site.ts";
 
-export interface VendorWindowHarnessOptions {
-  /** The app icon for the window on Linux and Windows. */
-  readonly icon?: NativeImage;
-  /** How the window appears on screen. The default is `"hidden"`. */
-  readonly presentation?: WindowPresentation;
-}
-
 /**
- * A VendorWindow that shows the test site, with a fake default browser. Runs
- * only in Electron. The AI product is the test site at 127.0.0.1, and the
- * same site at localhost is its sign-in host.
+ * The page of a product that shows the test site, in a hidden window of the
+ * app, with a fake default browser. Runs only in Electron. The AI product is
+ * the test site at 127.0.0.1, and the same site at localhost is its sign-in
+ * host. With `capitalSignInHost`, the product gives its sign-in host in
+ * capital letters.
  */
-export class VendorWindowHarness {
+export class ProductViewHarness {
   readonly opener = new FakeExternalLinkOpener();
-  /** The development messages of the window. */
+  /** The development messages of the page. */
   readonly messages: string[] = [];
-  readonly window: VendorWindow;
+  readonly page: ProductView;
   /** A page of the test site at the sign-in host. */
   readonly signInPage: URL;
+  private readonly window: ProductWindow;
+  private readonly sitePage: TestSitePage;
 
   private constructor(
     readonly site: TestSite,
-    options: VendorWindowHarnessOptions,
+    capitalSignInHost: boolean,
   ) {
     this.signInPage = site.page("/other");
     this.signInPage.hostname = "localhost";
-    this.window = new VendorWindow({
-      product: site.url,
-      signInHosts: [this.signInPage.host],
-      partition: `vendor-window-test-${randomUUID()}`,
+    const signInHost = this.signInPage.host;
+    this.window = new ProductWindow(ProductWindow.newStorage(site.url), {
+      signInHosts: [capitalSignInHost ? signInHost.toUpperCase() : signInHost],
       externalLinks: this.opener,
-      icon: options.icon,
-      presentation: options.presentation ?? "hidden",
       log: (message) => this.messages.push(message),
     });
+    this.page = this.window.page;
+    this.sitePage = new TestSitePage(this.page.webContents);
   }
 
-  /** Opens the window on the start page. The window closes when the test ends. */
-  static async open(t: TestContext, options: VendorWindowHarnessOptions = {}): Promise<VendorWindowHarness> {
-    const harness = new VendorWindowHarness(await TestSite.start(), options);
+  /** Opens the page on the start page. The window closes when the test ends. */
+  static async open(t: TestContext, { capitalSignInHost = false } = {}): Promise<ProductViewHarness> {
+    const harness = new ProductViewHarness(await TestSite.start(), capitalSignInHost);
     t.after(() => harness.close());
-    await harness.window.load();
+    await harness.page.load();
     return harness;
   }
 
   /** Runs a script in the page, as if the employee started it. */
   runInPage(script: string): Promise<unknown> {
-    return this.window.webContents.executeJavaScript(script, true);
+    return this.sitePage.runInPage(script);
   }
 
   /** The state that the page gets when it queries a permission. */
   permissionState(name: string): Promise<unknown> {
-    return this.runInPage(`navigator.permissions.query({ name: ${JSON.stringify(name)} }).then((status) => status.state)`);
+    return this.sitePage.permissionState(name);
   }
 
   /** Makes the page go to `url`, and waits until the page is there. */
-  async navigate(url: URL): Promise<void> {
-    const navigated = once(this.window.webContents, "did-navigate");
-    await this.startNavigation(url);
-    await navigated;
+  navigate(url: URL): Promise<void> {
+    return this.sitePage.navigate(url);
   }
 
   /** Makes the page go to `url`, and does not wait. */
-  async startNavigation(url: URL): Promise<void> {
-    await this.runInPage(`location.href = ${JSON.stringify(url.href)}`);
+  startNavigation(url: URL): Promise<void> {
+    return this.sitePage.startNavigation(url);
   }
 
   currentUrl(): string {
-    return this.window.webContents.getURL();
+    return this.page.webContents.getURL();
   }
 
   /**
@@ -85,7 +78,7 @@ export class VendorWindowHarness {
    */
   stopStartPageLoads(t: TestContext, loads = Number.POSITIVE_INFINITY): () => number {
     return this.onStartPageRequest(t, (count) => {
-      if (count <= loads) this.window.webContents.stop();
+      if (count <= loads) this.page.webContents.stop();
       return false;
     });
   }
@@ -106,7 +99,7 @@ export class VendorWindowHarness {
    */
   private onStartPageRequest(t: TestContext, cancel: (count: number) => boolean): () => number {
     // The page is closed when the hook below runs, but its session stays.
-    const { webRequest } = this.window.webContents.session;
+    const { webRequest } = this.page.webContents.session;
     let count = 0;
     webRequest.onBeforeRequest((details, callback) => {
       const startPage = details.resourceType === "mainFrame" && details.url === this.site.url.href;

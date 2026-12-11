@@ -1,14 +1,11 @@
-import { randomUUID } from "node:crypto";
-import { once } from "node:events";
 import type { TestContext } from "node:test";
 import type { ReadBodies } from "../../src/lucidio-app/capture/network-event.ts";
-import { VendorWindow } from "../../src/lucidio-app/shell/vendor-window.ts";
+import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { DebuggerProbe } from "./debugger-probe.ts";
-import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
-import { Poll } from "./poll.ts";
+import { ProductWindow } from "./product-window.ts";
 import { RecordingNetworkReader } from "./recording-network-reader.ts";
+import { TestSitePage } from "./test-site-page.ts";
 import { ChatBackend } from "./test-site/chat-backend.ts";
-import { ChatPage } from "./test-site/chat-page.ts";
 import { ChatSocket } from "./test-site/chat-socket.ts";
 import { TestSite } from "./test-site/test-site.ts";
 
@@ -32,13 +29,14 @@ export interface TappedPageOptions {
 }
 
 /**
- * A VendorWindow that shows the test site, as in the app. Runs only in
- * Electron. The AI product is the test site at 127.0.0.1, and the same site
- * at localhost is its sign-in host. A subclass reads the traffic of the page,
- * for example with a `NetworkTap`, through a probe on the real debugger of
- * the page. The reader reads the conversation request, the account request,
- * the requests that the test names, and the WebSocket of the page. It reads
- * both bodies of each request, unless the test names other bodies.
+ * A window of the app with a page that shows the test site, as in the app:
+ * see `ProductWindow`. Runs only in Electron. The AI product is the test site
+ * at 127.0.0.1, and the same site at localhost is its sign-in host. A
+ * subclass reads the traffic of the page, for example with a `NetworkTap`,
+ * through a probe on the real debugger of the page. The reader reads the
+ * conversation request, the account request, the requests that the test
+ * names, and the WebSocket of the page. It reads both bodies of each
+ * request, unless the test names other bodies.
  */
 export abstract class TappedPageHarness {
   static readonly account = "alex@example.com";
@@ -49,7 +47,10 @@ export abstract class TappedPageHarness {
   readonly errors: unknown[] = [];
   /** A page of the test site at the sign-in host. */
   readonly signInPage: URL;
-  protected readonly window: VendorWindow;
+  /** The page of the test site. */
+  protected readonly page: ProductView;
+  private readonly window: ProductWindow;
+  private readonly sitePage: TestSitePage;
 
   protected constructor(
     readonly site: TestSite,
@@ -57,14 +58,10 @@ export abstract class TappedPageHarness {
   ) {
     this.signInPage = site.page("/other");
     this.signInPage.hostname = "localhost";
-    this.window = new VendorWindow({
-      product: site.url,
-      signInHosts: [this.signInPage.host],
-      partition: `tapped-page-test-${randomUUID()}`,
-      externalLinks: new FakeExternalLinkOpener(),
-      presentation: "hidden",
-    });
-    this.probe = new DebuggerProbe(this.window.webContents.debugger);
+    this.window = new ProductWindow(ProductWindow.newStorage(site.url), { signInHosts: [this.signInPage.host] });
+    this.page = this.window.page;
+    this.sitePage = new TestSitePage(this.page.webContents);
+    this.probe = new DebuggerProbe(this.page.webContents.debugger);
     this.reader = new RecordingNetworkReader(
       site.url,
       [`POST ${ChatBackend.conversationPath}`, `GET ${ChatBackend.accountPath}`, ...(options.requests ?? [])],
@@ -82,7 +79,7 @@ export abstract class TappedPageHarness {
   }
 
   /**
-   * Opens the start page in the order of the app: `VendorWindow.load()`
+   * Opens the start page in the order of the app: `ProductView.load()`
    * starts the capture on a blank page, and then loads the start page. The
    * window closes when the test ends.
    */
@@ -90,43 +87,35 @@ export abstract class TappedPageHarness {
     t.after(() => this.close());
     if (options.holdEnable !== undefined) this.probe.hold("Network.enable", options.holdEnable(this.site));
     if (options.failEnable !== undefined) this.probe.fail("Network.enable", options.failEnable);
-    await this.window.load(() => this.startCapture());
+    await this.page.load(() => this.startCapture());
   }
 
   /** Starts to read the traffic of the page. The page is blank. */
   protected abstract startCapture(): Promise<void>;
 
   /** Makes the page go to `url`, and waits until the page is there. */
-  async navigate(url: URL): Promise<void> {
-    const navigated = once(this.window.webContents, "did-navigate");
-    await this.runInPage(`location.href = ${JSON.stringify(url.href)}`);
-    await navigated;
+  navigate(url: URL): Promise<void> {
+    return this.sitePage.navigate(url);
   }
 
   /** Runs a script in the page, as if the employee started it. */
   runInPage(script: string): Promise<unknown> {
-    return this.window.webContents.executeJavaScript(script, true);
+    return this.sitePage.runInPage(script);
   }
 
   /** Signs in with the sign-in form of the start page, and waits until the start page is there again. */
-  async signIn(): Promise<void> {
-    const loaded = once(this.window.webContents, "did-finish-load");
-    await this.runInPage(`document.querySelector('form[action="/sign-in"]').submit()`);
-    await loaded;
+  signIn(): Promise<void> {
+    return this.sitePage.signIn();
   }
 
   /** Sends a prompt with the chat of the start page. */
-  async sendPrompt(text: string): Promise<void> {
-    await this.runInPage(
-      `document.querySelector("textarea").value = ${JSON.stringify(text)};` +
-        `document.querySelector("#composer").requestSubmit();`,
-    );
+  sendPrompt(text: string): Promise<void> {
+    return this.sitePage.sendPrompt(text);
   }
 
   /** Waits until the page shows this answer. */
-  async waitForAnswer(text: string): Promise<void> {
-    const script = `document.getElementById(${JSON.stringify(ChatPage.answerId)}).textContent`;
-    await Poll.until(`answer "${text}" on the page`, async () => ((await this.runInPage(script)) === text ? true : undefined));
+  waitForAnswer(text: string): Promise<void> {
+    return this.sitePage.waitForAnswer(text);
   }
 
   /** Sends `GET /backend-api/me` from the page, and waits until the page has the response. */
@@ -134,8 +123,13 @@ export abstract class TappedPageHarness {
     await this.runInPage(`fetch("${ChatBackend.accountPath}").then((response) => response.text())`);
   }
 
-  private async close(): Promise<void> {
+  /** Closes the window, as the employee does. Resolves when the page is gone. */
+  async closeWindow(): Promise<void> {
     await this.window.close();
+  }
+
+  private async close(): Promise<void> {
+    await this.closeWindow();
     await this.site.close();
   }
 }
