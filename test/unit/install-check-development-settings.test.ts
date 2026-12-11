@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { ProductCatalog } from "../../src/lucidio-app/shell/product-catalog.ts";
 import { DevelopmentSettingsStart } from "../fixtures/macos-install-check/development-settings-start.ts";
 import { FakeInstallCheckFiles } from "../fixtures/macos-install-check/fake-install-check-files.ts";
 import { InstallCheckPaths } from "../fixtures/macos-install-check/install-check-paths.ts";
@@ -46,7 +47,8 @@ test("opens the app with a development value in each LUCIDIO variable, waits unt
   assert.deepEqual(commands.calls.filter((call) => call.startsWith("open")), [
     [
       "open -W",
-      "--env LUCIDIO_PRODUCT_URL=http://127.0.0.1:9/",
+      "--env LUCIDIO_PRODUCTS=claude-webapp",
+      "--env LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP=http://127.0.0.1:9/",
       `--env LUCIDIO_DATA_DIR=${folder}/data`,
       `--env LUCIDIO_EVENT_LOG=${folder}/event-log`,
       "--env LUCIDIO_CAPTURE=on",
@@ -65,7 +67,7 @@ test("opens the app with a development value in each LUCIDIO variable, waits unt
   assert.equal(files.facts(folder), undefined);
 });
 
-test("the development settings have each LUCIDIO variable of LaunchSettings", async () => {
+test("the development settings have each LUCIDIO variable of LaunchSettings, with the address setting of each product of the catalog", async () => {
   const source = readFileSync(RepositoryFolder.path("src", "lucidio-app", "shell", "launch-settings.ts"), "utf8");
   const commands = tools();
   const { start: command } = start(mac(), commands);
@@ -73,7 +75,13 @@ test("the development settings have each LUCIDIO variable of LaunchSettings", as
   await command.run();
 
   const given = new Set([...(commands.calls.find((call) => call.startsWith("open")) ?? "").matchAll(/LUCIDIO_[A-Z_]+(?==)/g)].map((match) => match[0]));
-  assert.deepEqual([...given].sort(), [...new Set(source.match(/LUCIDIO_[A-Z_]+/g))].sort());
+  // The source also names the earlier setting LUCIDIO_PRODUCT_URL, which stops a development build,
+  // and the start LUCIDIO_PRODUCT_URL_ of the address setting of each product.
+  const read = new Set(source.match(/LUCIDIO_[A-Z_]+/g));
+  read.delete("LUCIDIO_PRODUCT_URL");
+  read.delete("LUCIDIO_PRODUCT_URL_");
+  for (const { id } of ProductCatalog.ofTheApp().products) read.add(`LUCIDIO_PRODUCT_URL_${id.toUpperCase().replaceAll("-", "_")}`);
+  assert.deepEqual([...given].sort(), [...read].sort());
 });
 
 test("fails, and keeps the folder, when the app made an entry in the folder of the development settings", async () => {

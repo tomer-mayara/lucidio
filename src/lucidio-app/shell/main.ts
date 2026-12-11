@@ -6,7 +6,6 @@ import type { EventLog } from "../audit-log/event-log.ts";
 import { OtelSender } from "../audit-log/otel-sender.ts";
 import { OtlpLogExporter } from "../audit-log/otlp-log-exporter.ts";
 import { RecordSequence } from "../audit-log/record-sequence.ts";
-import { ChatGptReader } from "../capture/chatgpt/chatgpt-reader.ts";
 import type { NetworkReader } from "../capture/network-event.ts";
 import { ObserveModePolicy } from "../policy/observe-mode-policy.ts";
 import { Redaction } from "../traffic-record/redaction.ts";
@@ -19,6 +18,7 @@ import { ElectronLogTransport } from "./electron-log-transport.ts";
 import { LaunchSettings } from "./launch-settings.ts";
 import { NetworkTap } from "./network-tap.ts";
 import { PolicyFileSource } from "./policy-file-source.ts";
+import { ProductCatalog } from "./product-catalog.ts";
 import { SignedInRequests } from "./signed-in-requests.ts";
 import { TrafficFile } from "./traffic-file.ts";
 import { VendorWindow } from "./vendor-window.ts";
@@ -54,7 +54,7 @@ function stopStart(error: unknown): never {
  */
 function readSettings(): LaunchSettings {
   try {
-    return LaunchSettings.read(app.isPackaged, process.env, process.argv.slice(1));
+    return LaunchSettings.read(app.isPackaged, process.env, process.argv.slice(1), ProductCatalog.ofTheApp());
   } catch (error) {
     return stopStart(error);
   }
@@ -87,6 +87,8 @@ app.setPath("userData", settings.dataFolderIn(app.getPath("appData")));
 // OTEL records, "Risks"). The lock of Electron is on the data folder. A lock that a crash left does not
 // stop the next start. A second app with the same data folder stops before it captures or sends.
 if (!app.requestSingleInstanceLock()) stopStart(new Error("Another Lucidio app uses the same data folder."));
+/** The AI product of the window, and the address that its page opens. The app shows the first product that it offers. */
+const { product, address: productUrl } = settings.products[0];
 if (settings.backgroundWindow) app.dock?.hide();
 app.on("window-all-closed", () => app.quit());
 
@@ -124,9 +126,9 @@ function openCapture(vendorWindow: VendorWindow): CaptureSession | undefined {
     const sequence = new RecordSequence();
     const eventLog = BufferedEventLog.open(settings.eventLogFolder ?? join(app.getPath("userData"), BufferedEventLog.folderName), run, sequence);
     const { webContents } = vendorWindow;
-    const requests = new SignedInRequests(webContents.debugger, webContents.session, { product: settings.productUrl, paths: ownRequestPaths });
+    const requests = new SignedInRequests(webContents.debugger, webContents.session, { product: productUrl, paths: ownRequestPaths });
     const policy = new ObserveModePolicy(eventLog);
-    const reader = new ChatGptReader(settings.productUrl, policy, sequence, requests, (error) => {
+    const reader = product.reader(productUrl, policy, sequence, requests, (error) => {
       console.error("Lucidio could not write a line of a subagent.", error);
     });
     return captureSession(vendorWindow, reader, followPolicyFile(policy, eventLog));
@@ -180,7 +182,7 @@ function followPolicyFile(policy: ObserveModePolicy, eventLog: BufferedEventLog)
  * names (plan of Phase 0 task 6, rule 10).
  */
 function recordTraffic(vendorWindow: VendorWindow, file: TrafficFile): CaptureSession {
-  const recorder = new TrafficRecorder(settings.productUrl, chatGptSignInHosts, file, new Redaction(settings.placeholderNames));
+  const recorder = new TrafficRecorder(productUrl, chatGptSignInHosts, file, new Redaction(settings.placeholderNames));
   return captureSession(vendorWindow, recorder, file);
 }
 
@@ -260,7 +262,7 @@ app
     const appIcon = AppIcon.fromFolder(app.getAppPath(), (message) => console.error(message));
     if (!settings.backgroundWindow) appIcon.applyDockIcon(app.dock, app.isPackaged);
     const vendorWindow = new VendorWindow({
-      product: settings.productUrl,
+      product: productUrl,
       signInHosts: chatGptSignInHosts,
       // The partition is on disk, in the data folder of the app, and separate from
       // the employee's usual browser. The sign-in state stays after a restart.

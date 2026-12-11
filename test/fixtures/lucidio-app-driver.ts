@@ -69,8 +69,10 @@ export class LucidioAppDriver {
   /** The longest wait for a script in the page that reads its state, in ms. */
   private static readonly scriptTimeout = 1000;
   /**
-   * The variables of the person who runs the tests that the app does not get.
-   * Thus the app uses the default folder of the event log, captures unless the
+   * The variables of the person who runs the tests that the app does not get,
+   * and also each variable whose name starts with `droppedPrefix`. Thus the
+   * app offers only the products of the driver, at the addresses of the
+   * driver, uses the default folder of the event log, captures unless the
    * options turn the capture off, records the traffic only when the options
    * give a folder, has keyed placeholders only when the options give a key,
    * reads the policy file of the driver at the check time of the driver, and
@@ -85,6 +87,14 @@ export class LucidioAppDriver {
     "LUCIDIO_POLICY_CHECK_MS",
     "LUCIDIO_OTEL_RETRY_MS",
   ]);
+  /** The start of the names of the product settings: `LUCIDIO_PRODUCTS`, and the address setting of each product. */
+  private static readonly droppedPrefix = "LUCIDIO_PRODUCT";
+  /**
+   * The AI products that the app offers, with `LUCIDIO_PRODUCTS`: only
+   * ChatGPT. Thus the scenarios of today do not change when the catalog gets
+   * a second product.
+   */
+  private static readonly products = "chatgpt-webapp";
   /** The name of the policy file in the data folder. */
   private static readonly policyFileName = "policy.json";
   /** The usual mode of a policy file: only its owner can write to it. */
@@ -396,7 +406,8 @@ export class LucidioAppDriver {
       args: [LucidioAppDriver.appFolder],
       env: {
         ...LucidioAppDriver.inheritedEnvironment(),
-        LUCIDIO_PRODUCT_URL: productUrl.href,
+        LUCIDIO_PRODUCTS: LucidioAppDriver.products,
+        LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP: productUrl.href,
         LUCIDIO_DATA_DIR: dataFolder,
         LUCIDIO_WINDOW: process.env.LUCIDIO_WINDOW || "background",
         ...(options.capture === false ? { LUCIDIO_CAPTURE: "off" } : {}),
@@ -449,7 +460,7 @@ export class LucidioAppDriver {
   private static inheritedEnvironment(): Record<string, string> {
     const environment: Record<string, string> = {};
     for (const [name, value] of Object.entries(process.env)) {
-      if (value !== undefined && !LucidioAppDriver.droppedVariables.has(name)) environment[name] = value;
+      if (value !== undefined && !LucidioAppDriver.droppedVariables.has(name) && !name.startsWith(LucidioAppDriver.droppedPrefix)) environment[name] = value;
     }
     return environment;
   }

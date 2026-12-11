@@ -28,6 +28,20 @@
       "to": { "path": "^src/lucidio-app/capture/[^/]+/" }
     },
     {
+      "name": "lucidio-app-only-the-catalog-imports-a-product-folder",
+      "comment": "In src/, only shell/product-catalog.ts imports the folder of an AI product, for example capture/chatgpt/, from outside capture/. The other files get a product from the catalog (plan of more AI products, rule 1). Tests can import a product folder.",
+      "severity": "error",
+      "from": { "path": "^src/", "pathNot": "^src/lucidio-app/(capture/|shell/product-catalog[.]ts$)" },
+      "to": { "path": "^src/lucidio-app/capture/[^/]+/" }
+    },
+    {
+      "name": "lucidio-app-product-folder-imports-no-other-product-folder",
+      "comment": "The folder of an AI product imports no folder of another AI product. Code that two products need goes to capture/ (plan of more AI products, rule 1).",
+      "severity": "error",
+      "from": { "path": "^src/lucidio-app/capture/([^/]+)/" },
+      "to": { "path": "^src/lucidio-app/capture/[^/]+/", "pathNot": "^src/lucidio-app/capture/$1/" }
+    },
+    {
       "name": "lucidio-app-audit-log-uses-no-other-part-and-no-electron",
       "comment": "The audit log takes the lines. It does not use the capture, the policy, the shell, the traffic recorder or Electron, so its tests run in Node and Bun. main.ts gives it the settings of the policy as values.",
       "severity": "error",
