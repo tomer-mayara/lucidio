@@ -10,7 +10,7 @@ import type { OtlpRecord } from "../fixtures/otlp-logs-json.ts";
 // here are fake.
 
 const run = { id: "9d3c41a7-6e08-4f2b-b5d1-2a7e9c0f4b86", appVersion: "0.1.0" };
-const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "alex@example.com" } as const;
+const base = { formatVersion: 2, product: "chatgpt-webapp", source: "browser", user: "alex@example.com" } as const;
 const threadId = "11111111-1111-4111-8111-111111111111";
 const prompt: CaptureRecord = { ...base, time: "2026-12-01T14:03:07.412Z", seq: 1, type: "prompt", threadId, model: "gpt-6-2", text: "Zwölf € <b>&</b>" };
 const gap: CaptureRecord = { ...base, time: "2026-12-01T14:11:02.540Z", seq: 2, user: "unknown", type: "gap", reason: "capture-stopped", message: "The page crashed." };
@@ -26,11 +26,11 @@ function ruleTenRecords(): OtlpRecord[] {
       timeUnixNano: "1796133787412000000",
       severityNumber: 9,
       severityText: "INFO",
-      attributes: { "lucidio.type": "prompt", "user.email": "alex@example.com", "lucidio.product": "chatgpt" },
+      attributes: { "lucidio.type": "prompt", "user.email": "alex@example.com", "lucidio.product": "chatgpt-webapp" },
       resource,
       scope,
     },
-    { body: lines[1], timeUnixNano: "1796134262540000000", severityNumber: 13, severityText: "WARN", attributes: { "lucidio.type": "gap", "lucidio.product": "chatgpt" }, resource, scope },
+    { body: lines[1], timeUnixNano: "1796134262540000000", severityNumber: 13, severityText: "WARN", attributes: { "lucidio.type": "gap", "lucidio.product": "chatgpt-webapp" }, resource, scope },
   ];
 }
 
@@ -114,15 +114,15 @@ test("the severity must be 13 WARN for error and gap lines, and 9 INFO for the o
 
 test("the attributes must be lucidio.type, user.email and lucidio.product, with no user.email for the user unknown, and no other attribute", () => {
   const expected = new ExpectedRecords(lines, run);
-  const gapAttributes = { "lucidio.type": "gap", "lucidio.product": "chatgpt" };
+  const gapAttributes = { "lucidio.type": "gap", "lucidio.product": "chatgpt-webapp" };
 
   assert.deepEqual(expected.attributes(withChange(1, { attributes: { ...gapAttributes, "user.email": "unknown" } })), [
-    'record 2: the attributes are {"lucidio.type":"gap","lucidio.product":"chatgpt","user.email":"unknown"}, not {"lucidio.type":"gap","lucidio.product":"chatgpt"}',
+    'record 2: the attributes are {"lucidio.type":"gap","lucidio.product":"chatgpt-webapp","user.email":"unknown"}, not {"lucidio.type":"gap","lucidio.product":"chatgpt-webapp"}',
   ]);
   assert.deepEqual(expected.attributes(withChange(1, { attributes: { ...gapAttributes, "lucidio.other": "x" } })).length, 1);
-  assert.deepEqual(expected.attributes(withChange(0, { attributes: { "lucidio.type": "prompt", "lucidio.product": "chatgpt" } })).length, 1);
+  assert.deepEqual(expected.attributes(withChange(0, { attributes: { "lucidio.type": "prompt", "lucidio.product": "chatgpt-webapp" } })).length, 1);
   // The order of the attributes is not a rule.
-  assert.deepEqual(expected.attributes(withChange(1, { attributes: { "lucidio.product": "chatgpt", "lucidio.type": "gap" } })), []);
+  assert.deepEqual(expected.attributes(withChange(1, { attributes: { "lucidio.product": "chatgpt-webapp", "lucidio.type": "gap" } })), []);
 });
 
 test("the resource must have service.name, service.version and service.instance.id of the run, and no other attribute", () => {

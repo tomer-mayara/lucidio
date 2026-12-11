@@ -6,7 +6,7 @@ import { Policy } from "../../src/lucidio-app/policy/policy.ts";
 /** A placeholder key. No test writes it to a file. */
 const key = "Bearer test-key-0f6d2b8e7a10";
 /** The model rule of ChatGPT. */
-const rule = { id: "finance-chatgpt-models", product: "chatgpt", models: ["gpt-6-2", "gpt-6-mini"] };
+const rule = { id: "finance-chatgpt-models", product: "chatgpt-webapp", models: ["gpt-6-2", "gpt-6-mini"] };
 /** A policy file with each field of the contract. */
 const file = {
   formatVersion: 1,
@@ -55,7 +55,7 @@ test("check 2: the decision is permit, with the rule, when the model rule of the
   const policy = policyOf(file);
 
   for (const model of ["gpt-6-2", "gpt-6-mini"]) {
-    assert.deepEqual(policy.checkModel("chatgpt", model), { decision: "permit", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" });
+    assert.deepEqual(policy.checkModel("chatgpt-webapp", model), { decision: "permit", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" });
   }
 });
 
@@ -63,17 +63,33 @@ test("check 2: the decision is would-block, with the rule, when the model rule d
   const policy = policyOf(file);
 
   for (const model of ["gpt-6-pro", "GPT-6-2", "gpt-6-2 ", "gpt-6", "auto"]) {
-    assert.deepEqual(policy.checkModel("chatgpt", model), { decision: "would-block", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" }, model);
+    assert.deepEqual(policy.checkModel("chatgpt-webapp", model), { decision: "would-block", rule: "finance-chatgpt-models", policyId: "finance-2026-12-07" }, model);
   }
 });
 
-test("check 2: the decision is permit, with no rule field, when the line has no model or the policy has no model rule for the product", () => {
-  const noModel = policyOf(file).checkModel("chatgpt", undefined);
-  const noRule = policyOf(withRules()).checkModel("chatgpt", "gpt-6-pro");
+test("check 2: the decision is permit, with no rule field, when the line has no model or the policy has no model rule for the product, also when another product has one", () => {
+  const noModel = policyOf(file).checkModel("chatgpt-webapp", undefined);
+  const noRule = policyOf(withRules()).checkModel("chatgpt-webapp", "gpt-6-pro");
+  const ruleOfAnotherProduct = policyOf(file).checkModel("claude-webapp", "claude-opus-5");
 
-  for (const result of [noModel, noRule]) {
+  for (const result of [noModel, noRule, ruleOfAnotherProduct]) {
     assert.deepEqual(result, { decision: "permit", policyId: "finance-2026-12-07" });
     assert.equal(Object.hasOwn(result, "rule"), false);
+  }
+});
+
+test("check 2: when each AI product has a model rule, the app uses the file, and it checks the model of each product only with the rule of that product", () => {
+  const claudeRule = { id: "finance-claude-models", product: "claude-webapp", models: ["claude-opus-5"] };
+  const policy = policyOf(withRules(rule, claudeRule));
+  const checks = [
+    ["chatgpt-webapp", "gpt-6-2", "permit", rule.id],
+    ["chatgpt-webapp", "claude-opus-5", "would-block", rule.id],
+    ["claude-webapp", "claude-opus-5", "permit", claudeRule.id],
+    ["claude-webapp", "gpt-6-2", "would-block", claudeRule.id],
+  ] as const;
+
+  for (const [product, model, decision, ruleId] of checks) {
+    assert.deepEqual(policy.checkModel(product, model), { decision, rule: ruleId, policyId: "finance-2026-12-07" }, `${product} ${model}`);
   }
 });
 
@@ -283,16 +299,17 @@ test("the rules must be a list of model rules, each with an id, the AI product a
   assertErrors([withRules([rule]), withRules("rule")], ["rules[0] must be a JSON object"]);
   assertErrors([withRules({ ...rule, action: "block" })], ["rules[0] has a field that the app does not know"]);
   assertErrors([withRules({})], ["rules[0].id is missing", "rules[0].product is missing", "rules[0].models is missing"]);
-  assertErrors(["claude", "ChatGPT", 1].map((product) => withRules({ ...rule, product })), ['rules[0].product must be "chatgpt"']);
+  assertErrors(["chatgpt", "claude", "ChatGPT", 1].map((product) => withRules({ ...rule, product })), ['rules[0].product must be "chatgpt-webapp" or "claude-webapp"']);
   assertErrors([[], "gpt-6-2", null].map((models) => withRules({ ...rule, models })), ["rules[0].models must be a list with one model or more"]);
   assertErrors([withRules({ ...rule, models: [""] })], ["rules[0].models[0] must be a text with one character or more"]);
   assertErrors([withRules({ ...rule, models: ["gpt-6-2", 7] })], ["rules[0].models[1] must be a text with one character or more"]);
 });
 
-test("the app refuses two model rules for one AI product, and two rules with the same id", () => {
+test("the app refuses two model rules for one AI product, and two rules with the same id, also when the rules are for two AI products", () => {
   const other = { ...rule, id: "other-chatgpt-models" };
   assertErrors([withRules(rule, other)], ["rules must have at most one model rule for each AI product"]);
   assertErrors([withRules(rule, rule)], ["rules must have at most one model rule for each AI product", "rules must have a unique id for each rule"]);
+  assertErrors([withRules(rule, { ...rule, product: "claude-webapp" })], ["rules must have a unique id for each rule"]);
 });
 
 test("the errors name the field and the rule, never a value of the file", () => {

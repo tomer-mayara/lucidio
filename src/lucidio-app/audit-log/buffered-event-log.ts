@@ -1,6 +1,6 @@
 import { appendFileSync, closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CaptureRecord, RecordBase, SeqCounter } from "./capture-record.ts";
+import { type CaptureRecord, type Product, products, type RecordBase, type SeqCounter } from "./capture-record.ts";
 import { EventLog } from "./event-log.ts";
 import type { LogBatch } from "./otlp-log-exporter.ts";
 
@@ -130,6 +130,8 @@ export class BufferedEventLog extends EventLog {
   private static readonly logFullMessage = "The send buffer on the laptop was full. The app did not keep the next lines.";
   /** The message of a gap line `refused-by-otel`: a fixed text, with no value from OTEL. */
   private static readonly refusedMessage = "OTEL refused the lines. The app does not send them again.";
+  /** The product of a line of format version 1, which the versions up to 0.2.0 wrote, and its ID in format version 2. */
+  private static readonly formatVersion1Products: ReadonlyMap<unknown, Product> = new Map([["chatgpt", "chatgpt-webapp"]]);
   /** The end of the name of the new file of a remove with a count, after the name of the line file. */
   private static readonly newFileEnd = ".new";
   /** Only the employee's account can open a folder that `open()` makes. */
@@ -353,7 +355,7 @@ export class BufferedEventLog extends EventLog {
   private gapLine(reason: "log-full" | "refused-by-otel", lost: LostLines, seq: number): GapLine {
     const { product, source, user } = lost.origin;
     const message = reason === "log-full" ? BufferedEventLog.logFullMessage : BufferedEventLog.refusedMessage;
-    return { formatVersion: 1, time: this.now().toISOString(), seq, product, source, user, type: "gap", reason, message, lostLines: lost.count };
+    return { formatVersion: 2, time: this.now().toISOString(), seq, product, source, user, type: "gap", reason, message, lostLines: lost.count };
   }
 
   /**
@@ -383,10 +385,14 @@ export class BufferedEventLog extends EventLog {
 
   /**
    * The product, the user and the source of a line of the buffer, for a gap
-   * line that counts it. Format version 1 has one product and one source.
-   * The user is "unknown" when the line has no user of its own that is a
-   * string with 1 or more characters, because the contract of a gap line
-   * needs a user that is not empty.
+   * line that counts it. Each format version has one source.
+   *
+   * - A line of format version 1 has the product "chatgpt". It counts as
+   *   "chatgpt-webapp". When the app cannot read the product of the line,
+   *   the product is the first product of the list.
+   * - The user is "unknown" when the line has no user of its own that is a
+   *   string with 1 or more characters, because the contract of a gap line
+   *   needs a user that is not empty.
    */
   private static originOf(line: string): LineOrigin {
     let value: unknown;
@@ -395,8 +401,15 @@ export class BufferedEventLog extends EventLog {
     } catch {
       value = undefined;
     }
-    const user = typeof value === "object" && value !== null && Object.hasOwn(value, "user") ? (value as { user: unknown }).user : undefined;
-    return { product: "chatgpt", source: "browser", user: typeof user === "string" && user !== "" ? user : "unknown" };
+    const user = BufferedEventLog.fieldOf(value, "user");
+    const named = BufferedEventLog.fieldOf(value, "product");
+    const id = BufferedEventLog.formatVersion1Products.get(named) ?? named;
+    return { product: products.find((known) => known === id) ?? products[0], source: "browser", user: typeof user === "string" && user !== "" ? user : "unknown" };
+  }
+
+  /** The value of the field `name` of `value`, when `value` is a JSON object with this field of its own. Else undefined. */
+  private static fieldOf(value: unknown, name: string): unknown {
+    return typeof value === "object" && value !== null && Object.hasOwn(value, name) ? (value as Record<string, unknown>)[name] : undefined;
   }
 
   /** Writes the line at the end of the open file, or of a new file when the line does not fit in the open file. Closes the file when it is full. */

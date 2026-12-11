@@ -22,7 +22,7 @@ export class LineWriter {
 
   /** The fields of a line whose event occurs now, at `time`. The line takes the next seq of the counter now. */
   stamp(time: string): RecordBase {
-    return { formatVersion: 1, time, seq: this.sequence.next(), product: "chatgpt", source: "browser", user: this.user };
+    return { formatVersion: 2, time, seq: this.sequence.next(), product: "chatgpt-webapp", source: "browser", user: this.user };
   }
 
   write(record: CaptureRecord): void {

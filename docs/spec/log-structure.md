@@ -1,6 +1,6 @@
 # Lucidio app event log: line structure
 
-Draft · Format version 1 · 1 December 2026
+Draft · Format version 2 · 10 December 2026
 
 This document tells you how to read the event log of the Lucidio app. The app runs on the employee's laptop. It shows the AI products of your company in its own browser. It writes one line to the log for each event that it sees. It records only: it does not block an action.
 
@@ -23,7 +23,9 @@ This document tells you how to read the event log of the Lucidio app. The app ru
 - [Records in OTEL](#records-in-otel)
   - [Find lost lines](#find-lost-lines)
 - [What the log contains](#what-the-log-contains)
-- [Limits of format version 1](#limits-of-format-version-1)
+- [Limits of format version 2](#limits-of-format-version-2)
+- [Changes from format version 1](#changes-from-format-version-1)
+  - [Products that your program does not know](#products-that-your-program-does-not-know)
 - [The exact definition](#the-exact-definition)
 
 ## The files
@@ -54,16 +56,16 @@ This document tells you how to read the event log of the Lucidio app. The app ru
    - The error line of a failed upload has the `fileId` of the file, when the app knows it.
    - A subagent has its own thread. The tool-call and tool-response lines of its start and its end are in the conversation, and their `subagentThreadId` is the thread of the subagent. The lines in the thread of the subagent have a `parentThreadId`: the conversation.
 4. **No null values.** An optional field that has no value is absent. It is never `null`.
-5. **No other fields.** A line has only the fields in this document. A later format version can add fields or types, or change a meaning. It then changes `formatVersion`.
+5. **No other fields.** A line has only the fields in this document. A later format version can add fields or types, or change a meaning. It then changes `formatVersion`. A later version of the app can add a value of `product` with no new format version (see [Products that your program does not know](#products-that-your-program-does-not-know)).
 
 ## Fields on each line
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
-| `formatVersion` | number | Always | The version of the line format. Now `1`. |
+| `formatVersion` | number | Always | The version of the line format. Now `2`. The versions of the app up to 0.2.0 wrote `1` (see [Changes from format version 1](#changes-from-format-version-1)). |
 | `time` | string | Always | When the event occurred, in UTC, with milliseconds. Example: `"2026-12-01T14:03:07.412Z"`. Each line type says which moment this is. |
 | `seq` | number | Always | Goes up by one for each event, in the order of the events. It starts at 1 when the app starts. Use it to order lines that have the same time. |
-| `product` | string | Always | The AI product. Now always `"chatgpt"`. |
+| `product` | string | Always | The ID of the AI product and of its kind of app: `"chatgpt-webapp"` for the ChatGPT web app, or `"claude-webapp"` for the Claude web app. Now the app reads only ChatGPT. |
 | `source` | string | Always | Where the app saw the event. Now always `"browser"`: the app's browser saw what the page sent and received. |
 | `user` | string | Always | The email of the employee's account in the AI product. For an action of the AI agent, it is the employee whose agent did the action. The value is `"unknown"` when the app does not know the email yet. |
 | `type` | string | Always | The line type: `prompt`, `attachment`, `response`, `tool-call`, `tool-response`, `thinking`, `file-upload`, `error` or `gap`. |
@@ -87,7 +89,7 @@ The employee sends text to the AI product. The time is when the browser sent the
 | `textRemoved` | boolean | When the policy removed the text | Always `true`. The policy turned off the text of the records, so the line has no `text`. |
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:05:12.031Z","seq":21,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","model":"gpt-6-2","text":"Compare these files"}
+{"formatVersion":2,"time":"2026-12-01T14:05:12.031Z","seq":21,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","model":"gpt-6-2","text":"Compare these files"}
 ```
 
 The `policy` field has these fields:
@@ -103,7 +105,7 @@ The policy can have one model rule for each AI product: the models that the grou
 A prompt with a model that the policy does not permit. The policy also turned off the text:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:12:20.004Z","seq":50,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222209","model":"gpt-6-pro","policy":{"decision":"would-block","rule":"finance-chatgpt-models","policyId":"finance-2026-12-07"},"textRemoved":true}
+{"formatVersion":2,"time":"2026-12-01T14:12:20.004Z","seq":50,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222209","model":"gpt-6-pro","policy":{"decision":"would-block","rule":"finance-chatgpt-models","policyId":"finance-2026-12-07"},"textRemoved":true}
 ```
 
 ### attachment
@@ -124,7 +126,7 @@ Each item of `files` has these fields:
 | `fileId` | string | When known | The AI product's ID of the file. The file-upload line of the file has the same `fileId`. Use the `fileId`, not the name, to find the file-upload line. |
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:05:12.031Z","seq":22,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"attachment","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","files":[{"name":"expenses.csv","fileId":"file-AbC123"},{"name":"budget, final.xlsx","fileId":"file-DeF456"}]}
+{"formatVersion":2,"time":"2026-12-01T14:05:12.031Z","seq":22,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"attachment","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222203","files":[{"name":"expenses.csv","fileId":"file-AbC123"},{"name":"budget, final.xlsx","fileId":"file-DeF456"}]}
 ```
 
 ### response
@@ -144,7 +146,7 @@ The final response of a subagent is a response line in the thread of the subagen
 When `complete` is `false`, an error line in the same conversation can say why, for example `user-stopped` or `network`. When the employee reloads or closes the page, or quits the app, during an answer, there is no error line. When the page crashes during an answer, a `capture-stopped` gap line comes after the response line.
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:05:14.270Z","seq":23,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"expenses.csv has 54 data rows. budget, final.xlsx has 12.","complete":true}
+{"formatVersion":2,"time":"2026-12-01T14:05:14.270Z","seq":23,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"expenses.csv has 54 data rows. budget, final.xlsx has 12.","complete":true}
 ```
 
 ### tool-call
@@ -163,7 +165,7 @@ The AI agent calls a tool while it answers, for example a web search. The time i
 A subagent is a second AI agent that the AI agent starts. Its start is a tool-call line with the tool `subagent`, and its end is a tool-response line with the same `subagent` and `subagentThreadId`. ChatGPT does not give the task of a subagent, so its tool-call line has no `input`.
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","seq":12,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
+{"formatVersion":2,"time":"2026-12-01T14:03:09.105Z","seq":12,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
 ```
 
 ### tool-response
@@ -180,7 +182,7 @@ A tool gives its result to the AI agent. The time is when the result came. One t
 | `textRemoved` | boolean | When the policy removed the output | Always `true`. The policy turned off the text of the records, so the line has no `output`. |
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
+{"formatVersion":2,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
 ```
 
 ### thinking
@@ -195,9 +197,9 @@ One entry of the scratch pad that the AI product shows while it works on an answ
 | `textRemoved` | boolean | When the policy removed the text | Always `true`. The policy turned off the text of the records, so the line has no `text`. |
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:03:08.512Z","seq":10,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"note","text":"I'll search the web for today's weather in Paris."}
-{"formatVersion":1,"time":"2026-12-01T14:03:09.020Z","seq":11,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"thought","text":"Searched for the weather in Paris"}
-{"formatVersion":1,"time":"2026-12-01T14:03:11.004Z","seq":14,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"recap","text":"Worked for 4s"}
+{"formatVersion":2,"time":"2026-12-01T14:03:08.512Z","seq":10,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"note","text":"I'll search the web for today's weather in Paris."}
+{"formatVersion":2,"time":"2026-12-01T14:03:09.020Z","seq":11,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"thought","text":"Searched for the weather in Paris"}
+{"formatVersion":2,"time":"2026-12-01T14:03:11.004Z","seq":14,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"recap","text":"Worked for 4s"}
 ```
 
 ### file-upload
@@ -216,7 +218,7 @@ A file-upload line does not tell you that the upload was successful. When an upl
 | `mediaType` | string | When known | The media type, for example `"text/csv"`. |
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:04:51.884Z","seq":18,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"file-upload","fileId":"file-AbC123","name":"expenses.csv","sizeBytes":2048,"mediaType":"text/csv"}
+{"formatVersion":2,"time":"2026-12-01T14:04:51.884Z","seq":18,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"file-upload","fileId":"file-AbC123","name":"expenses.csv","sizeBytes":2048,"mediaType":"text/csv"}
 ```
 
 ### error
@@ -247,14 +249,14 @@ When an upload request fails, the error line has no thread ID. If the request se
 | `user-stopped` | The employee stopped the answer before its end. If the answer was already complete, there is no error line. |
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:07:30.016Z","seq":30,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"error","threadId":"11111111-1111-4111-8111-111111111111","category":"auth","endpoint":"POST https://chatgpt.com/backend-api/f/conversation","httpStatus":401}
+{"formatVersion":2,"time":"2026-12-01T14:07:30.016Z","seq":30,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"error","threadId":"11111111-1111-4111-8111-111111111111","category":"auth","endpoint":"POST https://chatgpt.com/backend-api/f/conversation","httpStatus":401}
 ```
 
 An upload that failed after the browser started to send the file:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:04:51.884Z","seq":18,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"file-upload","fileId":"file-AbC123","name":"expenses.csv","sizeBytes":2048,"mediaType":"text/csv"}
-{"formatVersion":1,"time":"2026-12-01T14:04:53.402Z","seq":19,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"error","category":"network","endpoint":"PUT https://files.example.com/files/00000000-0000-4000-8000-000000000001/raw","detail":"net::ERR_CONNECTION_RESET","fileId":"file-AbC123"}
+{"formatVersion":2,"time":"2026-12-01T14:04:51.884Z","seq":18,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"file-upload","fileId":"file-AbC123","name":"expenses.csv","sizeBytes":2048,"mediaType":"text/csv"}
+{"formatVersion":2,"time":"2026-12-01T14:04:53.402Z","seq":19,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"error","category":"network","endpoint":"PUT https://files.example.com/files/00000000-0000-4000-8000-000000000001/raw","detail":"net::ERR_CONNECTION_RESET","fileId":"file-AbC123"}
 ```
 
 ### gap
@@ -284,31 +286,31 @@ The app knows that it missed something. The page continued as usual, but the log
 The first three reasons can occur after the AI product changes its site. Many such gap lines in a short time tell you that the app needs an update.
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:09:15.402Z","seq":33,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"gap","reason":"unreadable-request","message":"The body has no messages[0].content.parts.","threadId":"11111111-1111-4111-8111-111111111111","endpoint":"POST https://chatgpt.com/backend-api/f/conversation"}
+{"formatVersion":2,"time":"2026-12-01T14:09:15.402Z","seq":33,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"gap","reason":"unreadable-request","message":"The body has no messages[0].content.parts.","threadId":"11111111-1111-4111-8111-111111111111","endpoint":"POST https://chatgpt.com/backend-api/f/conversation"}
 ```
 
 A claim of an upload whose body has no file name:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:09:40.118Z","seq":35,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"gap","reason":"unreadable-request","message":"The body has no file_name.","endpoint":"POST https://chatgpt.com/backend-api/files/upload_reservations/file-AbC123/claim_and_finish","fileId":"file-AbC123"}
+{"formatVersion":2,"time":"2026-12-01T14:09:40.118Z","seq":35,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"gap","reason":"unreadable-request","message":"The body has no file_name.","endpoint":"POST https://chatgpt.com/backend-api/files/upload_reservations/file-AbC123/claim_and_finish","fileId":"file-AbC123"}
 ```
 
 The page crashed. The app loaded the page again, and the next lines show when it started to read again:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:11:02.540Z","seq":48,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"gap","reason":"capture-stopped","message":"The page crashed."}
+{"formatVersion":2,"time":"2026-12-01T14:11:02.540Z","seq":48,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"gap","reason":"capture-stopped","message":"The page crashed."}
 ```
 
 The folder of the event log was full, and the app did not keep three lines. The gap line comes just before the next line that the app kept. Its `seq` is the next `seq` when the app wrote it, so it can be higher than the `seq` of the next line. Its `product`, `source` and `user` are those of the last line that the app did not keep:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:12:30.118Z","seq":55,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"gap","reason":"log-full","message":"The send buffer on the laptop was full. The app did not keep the next lines.","lostLines":3}
+{"formatVersion":2,"time":"2026-12-01T14:12:30.118Z","seq":55,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"gap","reason":"log-full","message":"The send buffer on the laptop was full. The app did not keep the next lines.","lostLines":3}
 ```
 
-Your log tool refused two lines. The gap line has the `product`, the `source` and the `user` of the last line of the refused request:
+Your log tool refused two lines. The gap line has the `product`, the `source` and the `user` of the last line of the refused request. A line of format version 1 with the product `"chatgpt"` counts as `"chatgpt-webapp"`. When the app cannot read the product of that line, the gap line has `"chatgpt-webapp"`:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:13:05.007Z","seq":57,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"gap","reason":"refused-by-otel","message":"OTEL refused the lines. The app does not send them again.","lostLines":2}
+{"formatVersion":2,"time":"2026-12-01T14:13:05.007Z","seq":57,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"gap","reason":"refused-by-otel","message":"OTEL refused the lines. The app does not send them again.","lostLines":2}
 ```
 
 ## How to read a conversation
@@ -318,35 +320,35 @@ Select the lines with its `threadId`, and sort them by `time` and then by `seq`.
 A prompt that made the AI agent do a web search:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:03:07.412Z","seq":11,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222201","model":"gpt-6-2","text":"@Web search What is the weather in Paris?"}
-{"formatVersion":1,"time":"2026-12-01T14:03:09.105Z","seq":12,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
-{"formatVersion":1,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
-{"formatVersion":1,"time":"2026-12-01T14:03:10.877Z","seq":14,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"Paris, France, is currently cloudy with a temperature of 45°F (7°C).","complete":true}
+{"formatVersion":2,"time":"2026-12-01T14:03:07.412Z","seq":11,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222201","model":"gpt-6-2","text":"@Web search What is the weather in Paris?"}
+{"formatVersion":2,"time":"2026-12-01T14:03:09.105Z","seq":12,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
+{"formatVersion":2,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
+{"formatVersion":2,"time":"2026-12-01T14:03:10.877Z","seq":14,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"Paris, France, is currently cloudy with a temperature of 45°F (7°C).","complete":true}
 ```
 
 An answer that the employee stopped:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:06:39.120Z","seq":25,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222205","model":"gpt-6-2","text":"Write a 3000-word story about a lighthouse keeper."}
-{"formatVersion":1,"time":"2026-12-01T14:06:40.508Z","seq":26,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"The Last Light of Blackwater Point","complete":false}
-{"formatVersion":1,"time":"2026-12-01T14:06:41.973Z","seq":27,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"error","threadId":"11111111-1111-4111-8111-111111111111","category":"user-stopped","endpoint":"POST https://chatgpt.com/backend-api/f/conversation"}
+{"formatVersion":2,"time":"2026-12-01T14:06:39.120Z","seq":25,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222205","model":"gpt-6-2","text":"Write a 3000-word story about a lighthouse keeper."}
+{"formatVersion":2,"time":"2026-12-01T14:06:40.508Z","seq":26,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"The Last Light of Blackwater Point","complete":false}
+{"formatVersion":2,"time":"2026-12-01T14:06:41.973Z","seq":27,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"error","threadId":"11111111-1111-4111-8111-111111111111","category":"user-stopped","endpoint":"POST https://chatgpt.com/backend-api/f/conversation"}
 ```
 
 A prompt that made the AI agent start a subagent. The subagent's lines have its own `threadId`, and their `parentThreadId` is the conversation. To read a conversation with its subagents, also select the lines whose `parentThreadId` is the conversation.
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:10:01.006Z","seq":40,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222207","model":"gpt-6-pro","text":"Write a 600-word story about a lighthouse keeper"}
-{"formatVersion":1,"time":"2026-12-01T14:10:05.118Z","seq":41,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"subagent","subagent":"/root/story_review","subagentThreadId":"66666666-6666-4666-8666-666666666601"}
-{"formatVersion":1,"time":"2026-12-01T14:10:05.118Z","seq":42,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"gap","reason":"not-available","message":"ChatGPT does not give the task and the steps of a subagent to the browser.","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111"}
-{"formatVersion":1,"time":"2026-12-01T14:10:31.904Z","seq":43,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"subagent","subagent":"/root/story_review","subagentThreadId":"66666666-6666-4666-8666-666666666601"}
-{"formatVersion":1,"time":"2026-12-01T14:10:31.904Z","seq":45,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"response","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111","text":"The story is clear and complete.","complete":true}
-{"formatVersion":1,"time":"2026-12-01T14:10:33.020Z","seq":44,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"Here is your story.","complete":true}
+{"formatVersion":2,"time":"2026-12-01T14:10:01.006Z","seq":40,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222207","model":"gpt-6-pro","text":"Write a 600-word story about a lighthouse keeper"}
+{"formatVersion":2,"time":"2026-12-01T14:10:05.118Z","seq":41,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"subagent","subagent":"/root/story_review","subagentThreadId":"66666666-6666-4666-8666-666666666601"}
+{"formatVersion":2,"time":"2026-12-01T14:10:05.118Z","seq":42,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"gap","reason":"not-available","message":"ChatGPT does not give the task and the steps of a subagent to the browser.","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111"}
+{"formatVersion":2,"time":"2026-12-01T14:10:31.904Z","seq":43,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"subagent","subagent":"/root/story_review","subagentThreadId":"66666666-6666-4666-8666-666666666601"}
+{"formatVersion":2,"time":"2026-12-01T14:10:31.904Z","seq":45,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"response","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111","text":"The story is clear and complete.","complete":true}
+{"formatVersion":2,"time":"2026-12-01T14:10:33.020Z","seq":44,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"Here is your story.","complete":true}
 ```
 
 If the app's request for the final response of a subagent fails, its thread always has an error line, not a response line. The time is when the request failed. Here, ChatGPT refused the request with HTTP 401:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:10:34.617Z","seq":45,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"error","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111","category":"auth","endpoint":"GET https://chatgpt.com/backend-api/flora/subagent/thread/turns","httpStatus":401}
+{"formatVersion":2,"time":"2026-12-01T14:10:34.617Z","seq":45,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"error","threadId":"66666666-6666-4666-8666-666666666601","parentThreadId":"11111111-1111-4111-8111-111111111111","category":"auth","endpoint":"GET https://chatgpt.com/backend-api/flora/subagent/thread/turns","httpStatus":401}
 ```
 
 More rules for the lines of a subagent:
@@ -417,11 +419,11 @@ When a new policy file keeps the text again, the lines that the app wrote with n
 The lines of a prompt with web search, when the policy turns off the text. The tool-call line had no `input`. Thus it has no `textRemoved`:
 
 ```json
-{"formatVersion":1,"time":"2026-12-01T14:13:02.118Z","seq":51,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222211","model":"gpt-6-2","policy":{"decision":"permit","rule":"finance-chatgpt-models","policyId":"finance-2026-12-07"},"textRemoved":true}
-{"formatVersion":1,"time":"2026-12-01T14:13:03.270Z","seq":52,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"note","textRemoved":true}
-{"formatVersion":1,"time":"2026-12-01T14:13:03.802Z","seq":53,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
-{"formatVersion":1,"time":"2026-12-01T14:13:05.016Z","seq":54,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","textRemoved":true}
-{"formatVersion":1,"time":"2026-12-01T14:13:06.430Z","seq":55,"product":"chatgpt","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","complete":true,"textRemoved":true}
+{"formatVersion":2,"time":"2026-12-01T14:13:02.118Z","seq":51,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"prompt","threadId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222211","model":"gpt-6-2","policy":{"decision":"permit","rule":"finance-chatgpt-models","policyId":"finance-2026-12-07"},"textRemoved":true}
+{"formatVersion":2,"time":"2026-12-01T14:13:03.270Z","seq":52,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"thinking","threadId":"11111111-1111-4111-8111-111111111111","kind":"note","textRemoved":true}
+{"formatVersion":2,"time":"2026-12-01T14:13:03.802Z","seq":53,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"tool-call","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run"}
+{"formatVersion":2,"time":"2026-12-01T14:13:05.016Z","seq":54,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","textRemoved":true}
+{"formatVersion":2,"time":"2026-12-01T14:13:06.430Z","seq":55,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","complete":true,"textRemoved":true}
 ```
 
 The app never copies:
@@ -430,7 +432,7 @@ The app never copies:
 - the content of a file,
 - the query string of the address of a request. Links in a prompt, an answer or a tool output, for example the address of a search result, stay as the text has them.
 
-## Limits of format version 1
+## Limits of format version 2
 
 - The app reads only ChatGPT, in its Chat mode.
 - `user` is the email of the ChatGPT account. A personal account and a company account with the same email look the same.
@@ -439,6 +441,24 @@ The app never copies:
 - The log does not have the task or the steps of a ChatGPT subagent, because ChatGPT does not give them to the browser. A gap line in the thread of each subagent shows this. To get the final response of a subagent, the app sends one request of its own to ChatGPT, with the page's sign-in. It never writes the sign-in.
 - The log has no fingerprint (hash) of a file's content.
 - The `time` comes from the laptop's clock. If that clock is wrong, all times on that laptop are wrong by the same amount.
+
+## Changes from format version 1
+
+The versions of the app up to 0.2.0 write format version 1. The later versions write format version 2. Format version 2 has the same fields and the same line types as format version 1. It has two changes:
+
+- **The values of `product`.** The value `"chatgpt"` is now `"chatgpt-webapp"`. The new value `"claude-webapp"` is the Claude web app. The ID of a web app ends in `-webapp`. A later local app of the same vendor gets an ID of its own.
+- **The product of a gap line of the send buffer.** A `log-full` or `refused-by-otel` gap line has the product of the last line that it counts. When the app lost lines of two products, the gap line names only one of them. In format version 1, a `refused-by-otel` gap line always had `"chatgpt"`.
+
+The app does not change the `formatVersion` or the `product` of a line that waits in the send buffer. Thus after an update of the app, your log tool can get lines of the two format versions. In an OTEL record, the `formatVersion` is in the body. The attribute `lucidio.product` and the resource attribute `service.version` also tell the two forms apart.
+
+**A query that counts the lines of ChatGPT must accept `"chatgpt"` and `"chatgpt-webapp"`.** The lines of format version 1 have `"chatgpt"`.
+
+### Products that your program does not know
+
+A later version of the app can add a value of `product`, with no new format version. The JSON Schema of a release has the products of that release. Thus a program that reads the log has two options:
+
+- It checks a line with the schema of the release that wrote the line.
+- It accepts a product that it does not know.
 
 ## The exact definition
 

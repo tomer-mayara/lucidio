@@ -20,7 +20,7 @@ const run = { id: "5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10", appVersion: "0.1.0" };
 /** The time of the fake clock of the exporter. */
 const now = Date.parse("2026-12-08T10:00:00.000Z");
 
-const base = { formatVersion: 1, time: "2026-12-08T09:31:00.250Z", product: "chatgpt", source: "browser", user: "alex@example.com" } as const;
+const base = { formatVersion: 2, time: "2026-12-08T09:31:00.250Z", product: "chatgpt-webapp", source: "browser", user: "alex@example.com" } as const;
 const threadId = "11111111-1111-4111-8111-111111111111";
 const promptLine: CaptureRecord = { ...base, seq: 1, type: "prompt", threadId, model: "gpt-6-2", text: "Zwölf € — 12 rows.\n😀" };
 const responseLine: CaptureRecord = { ...base, seq: 2, time: "2026-12-08T09:31:02.000Z", type: "response", threadId, text: "Here is the summary.", complete: true };
@@ -92,8 +92,8 @@ test("gives one record for each line, in the order of the lines: the line as the
   assert.deepEqual(
     records.map((record) => record.attributes),
     [
-      { "lucidio.type": "prompt", "user.email": "alex@example.com", "lucidio.product": "chatgpt" },
-      { "lucidio.type": "response", "user.email": "alex@example.com", "lucidio.product": "chatgpt" },
+      { "lucidio.type": "prompt", "user.email": "alex@example.com", "lucidio.product": "chatgpt-webapp" },
+      { "lucidio.type": "response", "user.email": "alex@example.com", "lucidio.product": "chatgpt-webapp" },
     ],
   );
 });
@@ -111,7 +111,7 @@ test("error and gap lines are WARN, and a line of the user unknown has no user.e
       [13, "WARN"],
     ],
   );
-  assert.deepEqual(records[1]?.attributes, { "lucidio.type": "gap", "lucidio.product": "chatgpt" });
+  assert.deepEqual(records[1]?.attributes, { "lucidio.type": "gap", "lucidio.product": "chatgpt-webapp" });
 });
 
 test("the resource and the scope are those of the run that wrote the lines: its ID and its app version", async () => {

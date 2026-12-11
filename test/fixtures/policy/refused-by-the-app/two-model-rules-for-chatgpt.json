@@ -14,14 +14,14 @@
   "rules": [
     {
       "id": "finance-chatgpt-models",
-      "product": "chatgpt",
+      "product": "chatgpt-webapp",
       "models": [
         "gpt-6-2"
       ]
     },
     {
       "id": "finance-chatgpt-more-models",
-      "product": "chatgpt",
+      "product": "chatgpt-webapp",
       "models": [
         "gpt-6-pro"
       ]

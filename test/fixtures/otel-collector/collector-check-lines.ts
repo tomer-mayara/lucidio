@@ -123,7 +123,7 @@ export class CollectorCheckLines {
 
   /** The fields of each line, with the next time and the next seq. */
   private base(user: string): RecordBase {
-    return { formatVersion: 1, time: this.clock.next().toISOString(), seq: this.sequence.next(), product: "chatgpt", source: "browser", user };
+    return { formatVersion: 2, time: this.clock.next().toISOString(), seq: this.sequence.next(), product: "chatgpt-webapp", source: "browser", user };
   }
 
   /** A prompt that the policy permits, or, at each fifth turn, a prompt that it would block, with no text. */

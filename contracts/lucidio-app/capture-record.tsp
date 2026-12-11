@@ -10,9 +10,16 @@ using JsonSchema;
 @jsonSchema
 namespace Lucidio.App.Capture;
 
-/** The AI products that the app can read. */
+/**
+ * The AI products that the app can read. The ID of a web app ends in "-webapp".
+ * A later version of the app can add a product with no new format version.
+ */
 enum Product {
-  chatgpt: "chatgpt",
+  /** The ChatGPT web app, chatgpt.com. The versions up to 0.2.0 wrote "chatgpt" in format version 1. */
+  chatgptWebapp: "chatgpt-webapp",
+
+  /** The Claude web app, claude.ai. */
+  claudeWebapp: "claude-webapp",
 }
 
 /** Where the app saw the event. */
@@ -44,8 +51,8 @@ scalar ThreadId extends string;
 
 /** The fields of each line. */
 model RecordBase {
-  /** The version of the line format. */
-  formatVersion: 1;
+  /** The version of the line format. The versions up to 0.2.0 wrote format version 1. */
+  formatVersion: 2;
 
   /** When the event occurred, in UTC, with milliseconds. */
   @format("date-time")

@@ -33,7 +33,7 @@ const turnsAddress = (subagentThreadId: string, conversationId = threadId) =>
   `https://chatgpt.com/backend-api/flora/subagent/thread/turns?conversationId=${conversationId}&threadId=${subagentThreadId}&limit=1`;
 
 /** The fields of each line that the reader writes in these tests. */
-const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "unknown" } as const;
+const base = { formatVersion: 2, product: "chatgpt-webapp", source: "browser", user: "unknown" } as const;
 const noTask = "ChatGPT does not give the task and the steps of a subagent to the browser.";
 /** When the app's own requests end in these tests: after all events of the feed. */
 const requestEnded = "2026-12-01T14:06:00.000Z";

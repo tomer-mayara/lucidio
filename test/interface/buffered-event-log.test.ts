@@ -3,7 +3,7 @@ import { chmodSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, w
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { type AppRun, BufferedEventLog } from "../../src/lucidio-app/audit-log/buffered-event-log.ts";
-import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { type CaptureRecord, type Product, products } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 import { ContractSchema } from "../fixtures/contract-schema.ts";
 import { EventLogCrash } from "../fixtures/event-log-crash.ts";
@@ -27,10 +27,10 @@ function lineFileName(number: number): string {
 /** A prompt line of the employee, with this seq and text. */
 function prompt(seq: number, text: string): CaptureRecord {
   return {
-    formatVersion: 1,
+    formatVersion: 2,
     time: "2026-12-07T09:31:00.000Z",
     seq,
-    product: "chatgpt",
+    product: "chatgpt-webapp",
     source: "browser",
     user: "alex@example.com",
     type: "prompt",
@@ -344,8 +344,8 @@ test("with a run file that is missing or not correct, a line file has the run ID
 test("gives only the complete lines of a file with a part of a line after a crash, and no line of a file with only a part", async (t) => {
   const folder = TemporaryFolder.create(t);
   await writeEarlierRun(folder);
-  writeFileSync(join(folder, firstFileName), `${linesText([prompt(1, "Before the crash")])}{"formatVersion":1,"time":"2026-12-07T09:31:00.000Z","seq":2,"te`);
-  writeFileSync(join(folder, lineFileName(2)), '{"formatVersion":1,"ti');
+  writeFileSync(join(folder, firstFileName), `${linesText([prompt(1, "Before the crash")])}{"formatVersion":2,"time":"2026-12-07T09:31:00.000Z","seq":2,"te`);
+  writeFileSync(join(folder, lineFileName(2)), '{"formatVersion":2,"ti');
   writeFileSync(join(folder, lineFileName(3)), "");
   const log = openLaterLog(t, folder);
 
@@ -410,7 +410,7 @@ test("remove refuses the open line file, and a file that is already gone changes
 test("remove with a count deletes the first lines of a closed line file: the other lines take the place of the file, in their order, with no part of a line", async (t) => {
   const folder = TemporaryFolder.create(t);
   await writeEarlierRun(folder);
-  writeFileSync(join(folder, firstFileName), `${linesText([prompt(1, "One"), prompt(2, "Two"), prompt(3, "Three")])}{"formatVersion":1,"ti`);
+  writeFileSync(join(folder, firstFileName), `${linesText([prompt(1, "One"), prompt(2, "Two"), prompt(3, "Three")])}{"formatVersion":2,"ti`);
   const log = openLaterLog(t, folder);
   const file = log.oldestClosedFile();
   assert.ok(file);
@@ -513,8 +513,8 @@ function sendAll(log: BufferedEventLog): void {
 }
 
 /** A log-full gap line with these fields. */
-function logFullGap(seq: number, lostLines: number, user: string, time: string): Record<string, unknown> {
-  return { formatVersion: 1, time, seq, product: "chatgpt", source: "browser", user, type: "gap", reason: "log-full", message: logFullMessage, lostLines };
+function logFullGap(seq: number, lostLines: number, user: string, time: string, product: Product = "chatgpt-webapp"): Record<string, unknown> {
+  return { formatVersion: 2, time, seq, product, source: "browser", user, type: "gap", reason: "log-full", message: logFullMessage, lostLines };
 }
 
 test("keeps the earlier lines when a line does not fit in the limit, counts the lines that do not fit, and writes the gap line log-full just before the next line that fits", (t) => {
@@ -572,10 +572,15 @@ test("the gap line has the product, the user and the source of the last line tha
   const { folder, log, sequence } = openLimitedLog(t, 8 * kibibyte);
   writePrompts(log, sequence, 1, 6 * kibibyte);
 
-  for (const user of ["unknown", "sam@example.com", "kim@example.com"]) log.write({ ...promptOfSize(sequence.next(), 2 * kibibyte), user });
+  const lost = [
+    { user: "unknown", product: "chatgpt-webapp" },
+    { user: "sam@example.com", product: "chatgpt-webapp" },
+    { user: "kim@example.com", product: "claude-webapp" },
+  ] as const;
+  for (const origin of lost) log.write({ ...promptOfSize(sequence.next(), 2 * kibibyte), ...origin });
   await log.close();
 
-  assert.deepEqual(linesInFolder(folder)[1], logFullGap(5, 3, "kim@example.com", "2026-12-07T09:40:00.000Z"));
+  assert.deepEqual(linesInFolder(folder)[1], logFullGap(5, 3, "kim@example.com", "2026-12-07T09:40:00.000Z", "claude-webapp"));
 });
 
 /**
@@ -669,8 +674,8 @@ test("the first lines that remove deletes give their space to the next lines", (
 });
 
 /** A gap line refused-by-otel with these fields. */
-function refusedGap(seq: number, lostLines: number, user: string, time: string): Record<string, unknown> {
-  return { formatVersion: 1, time, seq, product: "chatgpt", source: "browser", user, type: "gap", reason: "refused-by-otel", message: "OTEL refused the lines. The app does not send them again.", lostLines };
+function refusedGap(seq: number, lostLines: number, user: string, time: string, product: Product = "chatgpt-webapp"): Record<string, unknown> {
+  return { formatVersion: 2, time, seq, product, source: "browser", user, type: "gap", reason: "refused-by-otel", message: "OTEL refused the lines. The app does not send them again.", lostLines };
 }
 
 test("writeRefusedGap writes a gap line refused-by-otel with the count, the next seq, the time of the write, and the user of the last refused line", (t) => {
@@ -695,6 +700,40 @@ test("writeRefusedGap: with a last line that is not a line of the log, or that h
     ["unknown", "unknown", "unknown", "unknown"],
   );
   assert.equal(sequence.next(), 5);
+});
+
+test("writeRefusedGap: the gap line has the product of the last refused line", (t) => {
+  const { folder, log } = openLimitedLog(t, 100 * kibibyte);
+
+  for (const product of ["claude-webapp", "chatgpt-webapp"]) log.writeRefusedGap(1, JSON.stringify({ ...prompt(9, "Refused"), product }));
+
+  assert.deepEqual(
+    linesInFolder(folder).map((line) => (line as { product?: unknown }).product),
+    ["claude-webapp", "chatgpt-webapp"],
+  );
+});
+
+// The versions up to 0.2.0 wrote format version 1, with the product "chatgpt". Such a line can wait in the send buffer after an update.
+test("writeRefusedGap: a last line of format version 1 with the product chatgpt counts as chatgpt-webapp, and the gap line has format version 2", (t) => {
+  const { folder, log, sequence } = openLimitedLog(t, 100 * kibibyte);
+  const earlierLine = { ...prompt(9, "Refused"), formatVersion: 1, product: "chatgpt", user: "sam@example.com" };
+
+  log.writeRefusedGap(3, JSON.stringify(earlierLine));
+
+  assert.deepEqual(linesInFolder(folder), [refusedGap(1, 3, "sam@example.com", "2026-12-07T09:40:00.000Z")]);
+  assert.equal(sequence.next(), 2);
+});
+
+test("writeRefusedGap: when the app cannot read the product of the last line, the gap line has the first product of the list", (t) => {
+  const { folder, log } = openLimitedLog(t, 100 * kibibyte);
+
+  for (const lastLine of ["{not JSON", "[]", '{"user":"sam@example.com"}', '{"product":7}', '{"product":"other-webapp"}', '{"product":"ChatGPT"}']) log.writeRefusedGap(1, lastLine);
+
+  assert.deepEqual(
+    linesInFolder(folder).map((line) => (line as { product?: unknown }).product),
+    Array.from({ length: 6 }, () => products[0]),
+  );
+  assert.equal(products[0], "chatgpt-webapp");
 });
 
 test("a gap line refused-by-otel goes to the buffer also when it is full, just after the gap line log-full", (t) => {

@@ -10,7 +10,7 @@ const threadId = "11111111-1111-4111-8111-111111111111";
 const followUp = "conversation-follow-up.request.json";
 
 /** The fields of each line that the reader writes in these tests. */
-const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "unknown" } as const;
+const base = { formatVersion: 2, product: "chatgpt-webapp", source: "browser", user: "unknown" } as const;
 /** The fields of the file-upload line of the reservation flow of the fixtures, with no time and no seq. */
 const reservedFile = { ...base, type: "file-upload", fileId: ChatGptReaderHarness.reservedFileId, name: "minutes.txt", sizeBytes: 5625, mediaType: "text/plain" };
 /** The fields of the file-upload line of the create flow of the fixtures, with no time and no seq. */

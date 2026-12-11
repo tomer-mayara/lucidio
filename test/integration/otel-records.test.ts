@@ -27,7 +27,7 @@ const threadId = "11111111-1111-4111-8111-111111111111";
 
 /** A prompt line with the model gpt-6-2, and a response line, with these seqs. */
 function exchange(prompt: number, text: string): CaptureRecord[] {
-  const base = { formatVersion: 1, time: "2026-12-08T09:31:00.000Z", product: "chatgpt", source: "browser", user: "alex@example.com" } as const;
+  const base = { formatVersion: 2, time: "2026-12-08T09:31:00.000Z", product: "chatgpt-webapp", source: "browser", user: "alex@example.com" } as const;
   return [
     { ...base, seq: prompt, type: "prompt", threadId, model: "gpt-6-2", text },
     { ...base, seq: prompt + 1, type: "response", threadId, text: `The answer to ${text}`, complete: true },
@@ -48,7 +48,7 @@ function groupPolicy(receiver: OtelReceiver, records?: { readonly text: boolean 
     id: "finance-2026-12-07",
     ...(records === undefined ? {} : { records }),
     otel: { logsEndpoint: receiver.logsEndpoint, headers: { Authorization: key } },
-    rules: [{ id: "finance-chatgpt-models", product: "chatgpt", models: ["gpt-6-2"] }],
+    rules: [{ id: "finance-chatgpt-models", product: "chatgpt-webapp", models: ["gpt-6-2"] }],
   });
   assert.ok("policy" in reading, "The policy has errors");
   return reading.policy;
@@ -158,6 +158,39 @@ test("the lines of an earlier run go first, with the resource of their own run, 
   assert.deepEqual(await waitForEmptyBuffer(folder), [`2026-12-08T09-00-00.000Z_${run.id}.run.json`]);
 });
 
+// The versions up to 0.2.0 wrote format version 1, with the product "chatgpt". After an update, such lines can wait in the send buffer.
+test("a line of format version 1 with the product chatgpt, from an earlier run, goes to OTEL as it is", async (t) => {
+  const folder = TemporaryFolder.create(t);
+  const earlierLine = JSON.stringify({ ...exchange(1, "Earlier")[0], formatVersion: 1, product: "chatgpt" });
+  const earlier = BufferedEventLog.open(folder, earlierRun, new RecordSequence());
+  // The line type has only format version 2. The log writes the line with JSON.stringify(), so the file has the line as it is.
+  earlier.write(JSON.parse(earlierLine) as CaptureRecord);
+  await earlier.close();
+  const { receiver, sender } = await startApp(t, folder);
+
+  const current = groupPolicy(receiver);
+  sender.use(current.otel, current.records.text);
+  sender.start();
+
+  const [record] = await receiver.waitForRecords(1);
+  assert.equal(record?.body, earlierLine, "OTEL did not get the line of format version 1 as it is");
+  assert.equal(record?.attributes["lucidio.product"], "chatgpt");
+});
+
+test("a line of the Claude web app goes to OTEL with the attribute lucidio.product claude-webapp", async (t) => {
+  const app = await startApp(t);
+  const current = groupPolicy(app.receiver);
+  app.policy.use(current);
+  app.sender.use(current.otel, current.records.text);
+  app.sender.start();
+
+  const [, response] = exchange(1, "Hello");
+  app.policy.write({ ...response, product: "claude-webapp" });
+
+  const [record] = await app.receiver.waitForRecords(1);
+  assert.deepEqual(record?.attributes, { "lucidio.type": "response", "user.email": "alex@example.com", "lucidio.product": "claude-webapp" });
+});
+
 test("while OTEL cannot be reached, the lines stay; when it answers again, each line goes one time, in order", async (t) => {
   const { folder, receiver, sender, policy } = await startApp(t);
   receiver.stopAnswering();
@@ -220,9 +253,9 @@ test("after 400, the halves of the file go in order; a single line that OTEL sti
   const { time, ...gap } = lines[3] ?? {};
   assert.ok(typeof time === "string" && !Number.isNaN(Date.parse(time)), "The gap line has no time");
   assert.deepEqual(gap, {
-    formatVersion: 1,
+    formatVersion: 2,
     seq: 5,
-    product: "chatgpt",
+    product: "chatgpt-webapp",
     source: "browser",
     user: "alex@example.com",
     type: "gap",

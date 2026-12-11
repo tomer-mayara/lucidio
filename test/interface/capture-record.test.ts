@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { type CaptureRecord, products } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { RecordText } from "../../src/lucidio-app/audit-log/record-text.ts";
 import { ContractSchema } from "../fixtures/contract-schema.ts";
 import { SpecDocument } from "../fixtures/spec-document.ts";
 
 const schema = ContractSchema.load("CaptureRecord.json");
-const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "alex@example.com" } as const;
+const base = { formatVersion: 2, product: "chatgpt-webapp", source: "browser", user: "alex@example.com" } as const;
 const threadId = "11111111-1111-4111-8111-111111111111";
 const messageId = "22222222-2222-4222-8222-222222222203";
 const endpoint = "POST https://chatgpt.com/backend-api/f/conversation";
@@ -114,6 +114,20 @@ test("each line type, after the sender removed its text, matches the JSON Schema
   const changedTypes = new Set(records.filter((record, index) => removed[index] !== JSON.stringify(record)).map((record) => record.type));
   assert.deepEqual([...changedTypes].sort(), ["prompt", "response", "thinking", "tool-call", "tool-response"], "A line type with text did not lose its text");
   for (const line of removed) assert.equal(schema.errors(JSON.parse(line)), undefined, line);
+});
+
+test("the JSON Schema accepts the products chatgpt-webapp and claude-webapp with format version 2, and refuses the product chatgpt and format version 1", () => {
+  const [prompt] = records;
+
+  for (const product of ["chatgpt-webapp", "claude-webapp"]) assert.equal(schema.errors({ ...prompt, product }), undefined, product);
+  assert.notEqual(schema.errors({ ...prompt, product: "chatgpt" }), undefined);
+  assert.notEqual(schema.errors({ ...prompt, formatVersion: 1 }), undefined);
+  // A line of the versions up to 0.2.0.
+  assert.notEqual(schema.errors({ ...prompt, formatVersion: 1, product: "chatgpt" }), undefined);
+});
+
+test("the list of the AI products in the code is the list of the JSON Schema, in the same order", () => {
+  assert.deepEqual(products, ContractSchema.enumValues("Product.json"));
 });
 
 test("the JSON Schema refuses a null value, a field that the contract does not have, and a time with no milliseconds", () => {

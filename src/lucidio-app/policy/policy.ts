@@ -1,5 +1,5 @@
-import type { PolicyResult } from "../audit-log/capture-record.ts";
-import { type ModelRule, PolicyFileCheck, type OtelSettings, type Product, type RecordSettings } from "./policy-file-check.ts";
+import type { PolicyResult, Product } from "../audit-log/capture-record.ts";
+import { type ModelRule, PolicyFileCheck, type OtelSettings, type RecordSettings } from "./policy-file-check.ts";
 
 /**
  * The result of `Policy.read()`: the policy, or the errors of the document.

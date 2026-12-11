@@ -1,0 +1,30 @@
+{
+  "formatVersion": 1,
+  "id": "finance-2026-12-07",
+  "records": {
+    "text": false,
+    "localLimitMiB": 100
+  },
+  "otel": {
+    "logsEndpoint": "https://otel.example.com/v1/logs",
+    "headers": {
+      "Authorization": "Bearer <a key that can only add records>"
+    }
+  },
+  "rules": [
+    {
+      "id": "finance-models",
+      "product": "chatgpt-webapp",
+      "models": [
+        "gpt-6-2"
+      ]
+    },
+    {
+      "id": "finance-models",
+      "product": "claude-webapp",
+      "models": [
+        "claude-opus-5"
+      ]
+    }
+  ]
+}

@@ -91,13 +91,13 @@ class ScenarioPolicy {
     return { ...ScenarioPolicy.sendingTo(logsEndpoint), records: { text: false } };
   }
 
-  /** A policy file with one model rule for ChatGPT. */
+  /** A policy file with one model rule for the ChatGPT web app. */
   static withModelRule(id: string, rule: string, models: readonly string[]): Record<string, unknown> {
     return {
       formatVersion: 1,
       id,
       otel: { logsEndpoint: ScenarioPolicy.logsEndpoint },
-      rules: [{ id: rule, product: "chatgpt", models }],
+      rules: [{ id: rule, product: "chatgpt-webapp", models }],
     };
   }
 
@@ -112,6 +112,20 @@ class ScenarioPolicy {
       id: "finance-2026-12-08",
       otel: { logsEndpoint: ScenarioPolicy.logsEndpoint, headers: { Authorization: `Bearer test-key-${randomUUID()}` } },
     };
+  }
+
+  /**
+   * True when `text` has `value`, and not only as a part of a longer name. A
+   * name has letters, digits, "_" and "-". For example, the rule
+   * 'must be "chatgpt-webapp" or "claude-webapp"' does not show the value
+   * "chatgpt". An empty value shows nothing. The function does not find a
+   * value that stands directly next to a name character, for example
+   * "gpt-6-2" in "gpt-6-2x".
+   */
+  static shows(text: string, value: string): boolean {
+    if (value === "") return false;
+    const escaped = value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+    return new RegExp(String.raw`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`).test(text);
   }
 
   /** Each text value in `value`, also in its objects and lists, with the name of its field. */
@@ -182,11 +196,16 @@ When("the admin replaces the policy file with a file that other accounts can cha
   await replacePolicyFile(this, ScenarioPolicy.nextVersion(this.policyFile ?? {}), 0o666);
 });
 
+When("the admin replaces the policy file with a file that has a model rule for the product {string}", async function (this: PolicyWorld, product: string) {
+  const next = ScenarioPolicy.nextVersion(this.policyFile ?? {});
+  await replacePolicyFile(this, { ...next, rules: [{ id: "finance-chatgpt-models", product, models: ["gpt-6-2"] }] });
+});
+
 // The error names the path of the file, the field and the rule (plan of the policy file and the OTEL records, rule 4).
 Then("the app writes a console error about the policy file, with no value of the file", async function (this: PolicyWorld) {
   const app = this.runningApp;
   const error = await app.waitForConsoleLine("console error about the policy file", (line) => line.includes(app.policyFilePath), this.consoleLinesBefore);
-  const shown = ScenarioPolicy.textFields(this.newPolicyFile).filter(([, text]) => error.includes(text));
+  const shown = ScenarioPolicy.textFields(this.newPolicyFile).filter(([, text]) => ScenarioPolicy.shows(error, text));
   assert.deepEqual(
     shown.map(([field]) => field),
     [],

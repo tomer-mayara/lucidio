@@ -19,7 +19,7 @@ const firstTextFrame = handoffFrames.findIndex((frame) => frame.includes("/messa
 const recapFrame = handoffFrames.findIndex((frame) => frame.includes("reasoning_recap"));
 
 /** The fields of each line that the reader writes in these tests. */
-const base = { formatVersion: 1, product: "chatgpt", source: "browser", user: "unknown" } as const;
+const base = { formatVersion: 2, product: "chatgpt-webapp", source: "browser", user: "unknown" } as const;
 /** The response line of the answer in conversation-handoff.frames.json, with no time and no seq. */
 const handoffAnswer = { ...base, type: "response", threadId, text: "OK", complete: true };
 /** The thinking line of the recap in conversation-handoff.frames.json, with no time and no seq. */
@@ -161,10 +161,10 @@ test("the prompt line of a new conversation waits for the conversation ID from t
 
   assert.deepEqual(harness.sink.records, [
     {
-      formatVersion: 1,
+      formatVersion: 2,
       time: sent,
       seq: 1,
-      product: "chatgpt",
+      product: "chatgpt-webapp",
       source: "browser",
       user: "unknown",
       type: "prompt",
@@ -183,10 +183,10 @@ test("the prompt line of a next prompt has the conversation ID of the request at
 
   assert.deepEqual(harness.sink.records, [
     {
-      formatVersion: 1,
+      formatVersion: 2,
       time: sent,
       seq: 1,
-      product: "chatgpt",
+      product: "chatgpt-webapp",
       source: "browser",
       user: "unknown",
       type: "prompt",
@@ -210,10 +210,10 @@ test("the response line joins the patches of the answer, at the time of its firs
 
   const firstText = completeAnswer.findIndex((event) => event.includes('"v":"OK"'));
   assert.deepEqual(harness.sink.records[1], {
-    formatVersion: 1,
+    formatVersion: 2,
     time: times[firstText],
     seq: 2,
-    product: "chatgpt",
+    product: "chatgpt-webapp",
     source: "browser",
     user: "unknown",
     type: "response",
@@ -222,6 +222,20 @@ test("the response line joins the patches of the answer, at the time of its firs
     complete: true,
   });
   assert.deepEqual(harness.sink.types(), ["prompt", "response"]);
+});
+
+test("each line of the reader has the product chatgpt-webapp and the format version 2", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+
+  harness.stream("r1", completeAnswer);
+
+  const stamps = harness.sink.records.map(({ type, product, formatVersion }) => ({ type, product, formatVersion }));
+  assert.deepEqual(stamps, [
+    { type: "prompt", product: "chatgpt-webapp", formatVersion: 2 },
+    { type: "response", product: "chatgpt-webapp", formatVersion: 2 },
+  ]);
 });
 
 test("each line names the email from GET /backend-api/me, and keeps nothing else from it", () => {
@@ -443,10 +457,10 @@ test("a new conversation whose request ends before the conversation ID has the t
     };
     assert.deepEqual(harness.sink.records, [
       {
-        formatVersion: 1,
+        formatVersion: 2,
         time: sent,
         seq: 1,
-        product: "chatgpt",
+        product: "chatgpt-webapp",
         source: "browser",
         user: "unknown",
         type: "prompt",
@@ -466,7 +480,7 @@ test("a new answer to the same prompt gives a prompt line with no message ID and
   const sent = harness.sendPrompt("r1", "conversation-retry.request.json");
 
   assert.deepEqual(harness.sink.records, [
-    { formatVersion: 1, time: sent, seq: 1, product: "chatgpt", source: "browser", user: "unknown", type: "prompt", threadId, model: "gpt-6-2" },
+    { formatVersion: 2, time: sent, seq: 1, product: "chatgpt-webapp", source: "browser", user: "unknown", type: "prompt", threadId, model: "gpt-6-2" },
   ]);
 });
 

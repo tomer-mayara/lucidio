@@ -14,7 +14,7 @@ import { SpecDocument } from "../fixtures/spec-document.ts";
 
 const schema = ContractSchema.load("PolicyFile.json");
 /** A model rule of ChatGPT. */
-const rule = { id: "finance-chatgpt-models", product: "chatgpt", models: ["gpt-6-2"] };
+const rule = { id: "finance-chatgpt-models", product: "chatgpt-webapp", models: ["gpt-6-2"] };
 /** A policy file with each field of the contract. */
 const policy = {
   formatVersion: 1,
@@ -109,8 +109,14 @@ test("the JSON Schema and the app refuse a header value with a character that is
   assertUsable({ ...policy, otel: { ...policy.otel, headers: { Authorization: "Bearer\t<a key> ~!", "X-Empty": "" } } });
 });
 
-test("the JSON Schema and the app refuse a model rule with no models, an empty model, or another AI product", () => {
-  for (const changed of [{ ...rule, models: [] }, { ...rule, models: [""] }, { ...rule, product: "claude" }]) {
+test("the JSON Schema and the app accept a model rule for each AI product of the line contract: chatgpt-webapp and claude-webapp, also both in one file", () => {
+  for (const product of ["chatgpt-webapp", "claude-webapp"]) assertUsable({ ...policy, rules: [{ ...rule, product }] }, product);
+  assertUsable({ ...policy, rules: [rule, { ...rule, id: "finance-claude-models", product: "claude-webapp" }] }, "a model rule for each AI product");
+});
+
+// The versions up to 0.2.0 know only the product "chatgpt". This version of the app refuses it, as it refuses a product that it does not know.
+test("the JSON Schema and the app refuse a model rule with no models, an empty model, another AI product, or the product chatgpt", () => {
+  for (const changed of [{ ...rule, models: [] }, { ...rule, models: [""] }, { ...rule, product: "claude" }, { ...rule, product: "chatgpt" }]) {
     assertRefused({ ...policy, rules: [changed] }, JSON.stringify(changed));
   }
 });
@@ -130,6 +136,7 @@ const appErrors: Readonly<Record<string, string>> = {
   "header-name-that-is-not-valid.json": "otel.headers has a name that is not a valid HTTP header name",
   "header-that-the-app-sets.json": "otel.headers has a name that the app sets itself: Content-Type, Content-Encoding, Content-Length, Host or User-Agent",
   "http-to-another-host.json": "otel.logsEndpoint must be https, except for an address on the laptop: localhost, 127.0.0.1 or [::1]",
+  "same-rule-id-for-two-products.json": "rules must have a unique id for each rule",
   "two-header-names-that-differ-only-in-case.json": "otel.headers has two names that differ only in case",
   "two-model-rules-for-chatgpt.json": "rules must have at most one model rule for each AI product",
 };

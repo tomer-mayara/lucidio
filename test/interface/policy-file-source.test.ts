@@ -65,7 +65,7 @@ class SourceRun {
 
   /** The id of the policy: each result of check 2 has it. */
   private static idOf(policy: Policy): string {
-    return policy.checkModel("chatgpt", undefined).policyId;
+    return policy.checkModel("chatgpt-webapp", undefined).policyId;
   }
 }
 

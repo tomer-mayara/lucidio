@@ -203,7 +203,7 @@ See [Personal accounts are outside phase 1](#personal-accounts-are-outside-phase
 
   All of this goes to the sink, with the text of prompts, answers, notes and tools (R3). The owner can read each conversation that the person has in the Lucidio window. The notice says this first. See [What the log contains](../../../spec/log-structure.md#what-the-log-contains).
 - **What the app does not record.** ChatGPT in another browser or in the ChatGPT desktop app. The content of files. Cookies, tokens and the headers of requests.
-- **What the app does in ChatGPT.** It does not change what ChatGPT gets. For a subagent, it sends one request of its own to ChatGPT, with the sign-in of the page, to get the final answer ([limits of format version 1](../../../spec/log-structure.md#limits-of-format-version-1)).
+- **What the app does in ChatGPT.** It does not change what ChatGPT gets. For a subagent, it sends one request of its own to ChatGPT, with the sign-in of the page, to get the final answer ([limits of the line format](../../../spec/log-structure.md#limits-of-format-version-2)).
 - **Where the records go.** The sink of R4, and who can read them there. How long the sink keeps them.
 - **Where the records wait.** The folder `~/Library/Application Support/Lucidio/event-log/` keeps each line until the sink accepts it.
 - **How to keep a conversation private.** Use ChatGPT in another browser. The app does not record it.
