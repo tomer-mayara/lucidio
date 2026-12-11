@@ -154,7 +154,7 @@ page of Claude  → NetworkTap → ClaudeReader  ─┘
 - Each reader keeps its own user: the account that its page shows.
 - A page that is not visible keeps its capture. The employee can send a prompt in ChatGPT, go to Claude, and the app still records the answer of ChatGPT.
 - When the employee closes a window, the app first ends the capture of its pages, as at quit, and then closes the pages. Each reader writes the lines that it holds, and no gap line for the stop. The event log stays open for the other windows.
-- **The chat of Claude is binary.** The page of Claude sends a prompt as a protobuf message. It gets the answer as protobuf messages in an event stream (see [the first traffic sample](#the-claude-web-app-what-we-know)). Thus a reader can ask the tap for the bytes of a body (rule 14). `capture/` gets one general class, `ProtobufMessage`, which reads the fields of a message with no schema. The reader of Claude reads a field by its number. The traffic recorder uses the same class (rule 15).
+- **The chat of Claude is binary.** The page of Claude sends a prompt as a protobuf message. It gets the answer as protobuf messages in an event stream (see [the first traffic sample](#the-claude-web-app-what-we-know)). Thus a reader can ask the tap for the bytes of a body (rule 14). `capture/` gets two general classes, in one file. `ProtobufMessage` reads the fields of a message with no schema. `ProtobufFrame` reads a frame: 1 flag byte, 4 bytes of length, and a message. The reader of Claude reads a field by its number. The traffic recorder uses the same two classes (rule 15).
 
 ### The parts
 
@@ -164,7 +164,7 @@ The folders of `src/lucidio-app/` stay.
 |---|---|---|
 | `capture/` | `WebProduct` (new) | What each web app declares. |
 | `capture/` | `LineWriter`, `Exchange` and the other general classes (moved from `capture/chatgpt/`) | `LineWriter` gets the product ID, and writes it on each line. |
-| `capture/` | `ProtobufMessage` (new) | It reads the fields of a protobuf message from its bytes, with no schema. The reader of Claude and the traffic recorder use it. |
+| `capture/` | `ProtobufMessage` and `ProtobufFrame` (new) | `ProtobufMessage` reads the fields of a protobuf message from its bytes, with no schema. `ProtobufFrame` reads the flag and the message of a frame. The reader of Claude and the traffic recorder use them. |
 | `capture/chatgpt/` | `ChatGptProduct` (new) | The declaration of ChatGPT. The reader does not change. |
 | `capture/claude/` | `ClaudeProduct`, `ClaudeReader` (new) | The declaration and the reader of Claude. |
 | `shell/` | `ProductCatalog` (new) | The list of the products, in the order of the bar. |
@@ -189,7 +189,7 @@ The folders of `src/lucidio-app/` stay.
 |---|---|---|
 | Windows and pages | The window, the bar, the menu, the page rules, the sign-in window | The name, the start page, the sign-in hosts, the partition |
 | Reading the traffic | The tap, the capture session | Which requests and bodies the reader names, and if it reads a body as text or as bytes |
-| From traffic to lines | `LineWriter`, `Exchange`, the gap classes, `RequestFailure`, `EventStreamParser`, `ProtobufMessage` | The reader: the form of the requests, the answer stream, the tools, the uploads and the account |
+| From traffic to lines | `LineWriter`, `Exchange`, the gap classes, `RequestFailure`, `EventStreamParser`, `ProtobufMessage`, `ProtobufFrame` | The reader: the form of the requests, the answer stream, the tools, the uploads and the account |
 | The app's own requests | `SignedInRequests`: the queue and the limits | The paths and the header names, or none |
 | Lines, policy and output | The line contract, the policy file, the event log, the sender | The product ID on each line and in each model rule. The notes of the product in the log structure. |
 | Traffic recording | The recorder and the redaction | The paths with no body, or the paths with a body and the form of each body |
@@ -238,15 +238,22 @@ This plan builds none of this. It only keeps the place for it.
     - **The end.** The window closes when its own page closes it, and when the employee closes it. A page can have more than one sign-in window. Each of them closes when the page closes, and when the window of the page starts to close. A sign-in window never stops its close or a quit, also when its page has a `beforeunload` listener.
     - **Not a window with pages.** The rules 5, 9 and 10 are about windows with pages. A sign-in window is not one of them: the app does not count it as the last window, and a product item of the menu does not change it.
 14. **A reader can ask for the bytes of a body (T27).** A reader names the bodies that it reads. It can also ask for them as bytes. Then the tap gives the exact bytes of the request body and of the response data, and no text. A reader that does not ask gets text, as today. Thus nothing changes for the reader of ChatGPT.
-    - **A request body with gzip.** When the request has the header `content-encoding: gzip`, the tap gives the bytes after it removes this encoding. The tap does this because it is in `shell/`. `capture/` and `traffic-record/` have no input or output, and import no module of Node.js.
-    - **A body that the tap cannot give.** A body with another content encoding, or with gzip that is not correct, is a lost body. The tap gives the `lost` event, as today.
+    - **The events.** For a reader that asks for bytes, the request event has `bytes` in the place of `body`. Each piece of the response comes in a new event, `bytes`, in the place of the `data` event. The `data` event does not change: it always has text.
+    - **A request body with gzip.** For such a reader, the tap reads one request header, `Content-Encoding`. CDP gives the name of a header as the page wrote it. Thus the tap compares the name and the value with no regard to capital letters. When the value is `gzip`, the tap gives the bytes after it removes this encoding. A request with no such header, or with the value `identity`, has no encoding. The tap does this work because it is in `shell/`. `capture/` and `traffic-record/` have no input or output, and import no module of Node.js.
+    - **A limit for gzip.** The bytes come from the page, and a small gzip body can become very large. Thus the tap uses the asynchronous `gunzip` of `node:zlib`, with a `maxOutputLength` of 16 MiB. The main process does not wait for it, and such a body cannot fill the memory.
+    - **A body that the tap cannot give.** Three bodies are lost bodies: a body with another content encoding, a body with gzip that is not correct, and a body of more than 16 MiB after the tap removes gzip. The tap gives the `lost` event, as today.
     - The tap still gives no header, no cookie and no body of an HTTP error.
 15. **The traffic recorder reads only the listed paths of Claude (T28).** A product can list its paths with a body. Then the recorder reads a body only of a request to one of these paths, on the host of the product. Each other request gets its lines with no body. Claude lists its paths. ChatGPT lists none, so the recorder reads ChatGPT as today.
-    - **A listed path.** It can have `*` in the place of one part of the path, for an ID. It says if its bodies are text or protobuf.
+    - **A listed path.** It can have `*` in the place of one part of the path, for an ID. It names the bodies that the recorder reads: the request body, the response body, or the two. It says if they are text or protobuf.
+    - **An upload.** Claude lists only the response body of its upload path. Thus a recording has no bytes of a file, as a recording of ChatGPT has none.
     - **A text body** is recorded as today.
-    - **A protobuf body** is recorded as a tree, in the field `protobuf` of the line. A message is a JSON object, with one key for each field number. The recorder has no schema, so it cannot know the type of each value. It writes a text as text, and a message as a message. When a value can be the two, the tree has the two readings. The recorder replaces the tokens and the IDs in each text, with the rules of today. For a value that is not text and not a message, it writes only the count of the bytes.
-    - **The forms of a protobuf body.** A request body is one message, or one frame: 1 flag byte, 4 bytes of length, and the message. A response is one message (`application/proto`), or an event stream in which each `data` is base64 of a frame. For a stream, `protobuf` is the list of the trees, in the order of the events.
-    - **A body that the recorder cannot read as protobuf.** The line has the size of the body, and the cause in the field `unread`. It has no part of the body.
+    - **A protobuf body** is recorded as a tree, in the field `protobuf` of the line. A message is a JSON object, with one key for each field number. The recorder has no schema, so it cannot know the type of each value. It writes a text as text, and a message as a message. When a value can be the two, the tree has the two readings. For a value that is not text and not a message, it writes only the count of the bytes. The recorder replaces the tokens and the IDs in each text, with the rules of today.
+    - **Each form in a tree has one meaning.** A JSON number is a varint, a JSON string is a text, and an object with field numbers is a message. Each other form is an object with a key that is a word, for example `{ "bytes": 32 }`. A word is never a field number. Thus the test code of T06 can make the bytes of a message from a tree. T28 has the table of the forms.
+    - **The forms of a protobuf body.** A request body is one message, or one frame: 1 flag byte, 4 bytes of length, and the message. A response is one message (`application/proto`), or an event stream in which each `data` is base64 of a frame. For a stream, `protobuf` is the list of the trees, in the order of the events. A response of JSON on a protobuf path is recorded as text, as today.
+    - **A message or a frame.** No field has the number 0, so a correct message never starts with a byte from 0 to 7. A frame of the Connect protocol has a flag from 0 to 3, so it starts with such a byte. Thus the recorder reads a body as a message first. It reads the body as a frame only when the body is not a correct message.
+    - **A frame with another flag than 0.** The recorder reads the message only of a frame with the flag 0. In the Connect protocol, a frame with the flag 1 has a compressed message, and a frame with the flag 2 ends a response stream. The recorder writes only the flag and the size of such a frame. The frame that ends a Connect stream can have the trailers of the response, and a recording has no header.
+    - **An event of a stream that the recorder cannot read.** It stays in its place in the list, as `{ "unread": cause, "bytes": count }`. Examples are a frame with another flag than 0, base64 that is not correct, and a frame whose message is not correct. The other events of the stream stay in the recording.
+    - **A body of one message or one frame that the recorder cannot read.** The line has the size of the body, and the cause in the field `unread`. It has no part of the body.
     - **What the rules still cannot find.** They cannot find a name. They also cannot know that a short text is a token. Thus M7 stays: the test account, test prompts and test files only. Claude does not list the request with the account, so the response with the name of the account is not in a recording.
 
 ## The contract
@@ -341,9 +348,9 @@ The binary traffic of Claude (T27, T28) has its own decisions:
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
 | Behavior | T27 and T28 give no outcome for the employee: they change the tap and a development tool. Thus each has a specification, not an acceptance scenario. The specification of T27 is a test in Electron with a local page. The specifications of T28 are unit tests, with a protobuf message that the test makes. The acceptance test is the manual scenario of G1b. | `test/interface/network-tap.electron-test.ts`, `test/unit/protobuf-message.test.ts` (new) and `test/unit/traffic-recorder.test.ts`. `claude-capture.feature` has the manual scenario. | `bun run test`. The second sample (G1b). |
-| Observability | The event log does not change. When the tap cannot give the bytes of a body, it gives the `lost` event, and a reader writes a gap line, as today. A line of a recording tells when the recorder could not read a protobuf body: it has the size and the cause. | `traffic-record/traffic-line.ts` | The tests of T27 and T28 |
-| Architecture | One rule changes: the traffic recorder can import `capture/protobuf-message.ts`, next to the network events. `ProtobufMessage` has no input or output, and no import. The tap removes the gzip encoding, so `capture/` and `traffic-record/` still import no module of Node.js. No new package. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json) (T28) | `bun run boundaries`. T28 sees the changed rule fail one time. |
-| Interface | `ReadBodies` gets the optional member `bytes`. With it, the request event has `bytes` in the place of `body`, and a data event has `bytes` in the place of `data`. `RecordingRules` gets the optional member `pathsWithBody`. A line of a recording gets `protobuf` and `unread`. These types are inside the app, and the lines of a recording are a format for the team. Thus they have no TypeSpec contract. The line contract of the event log does not change. | `capture/network-event.ts`, `capture/web-product.ts` and `traffic-record/traffic-line.ts`. Item 12 of the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md) names rule 15. | The tests of T27 and T28. `bun run typecheck`. |
+| Observability | The event log does not change. When the tap cannot give the bytes of a body, it gives the `lost` event, and a reader writes a gap line, as today. A line of a recording tells when the recorder could not read a protobuf body: it has the size and the cause. In a stream, the list has the size and the cause in the place of each event that the recorder could not read. | `traffic-record/traffic-line.ts` | The tests of T27 and T28 |
+| Architecture | One rule changes. Today the traffic recorder can import one file of `capture/`: the network events. With T28 it can import four: the network events, the recording rules, `EventStreamParser`, and the file of `ProtobufMessage` and `ProtobufFrame`. Each of these files has no import, and no input or output. The rule also checks `import type`. The tap removes the gzip encoding, so `capture/` and `traffic-record/` still import no module of Node.js. No new package. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json) (T28) | `bun run boundaries`. T28 sees the changed rule fail one time. |
+| Interface | `ReadBodies` gets the optional member `bytes`. With it, the request event has `bytes` in the place of `body`, and each piece of the response comes in the new event `bytes`. The `data` event does not change. Thus `ChatGptReader` and `TrafficRecorder` need no change in T27. `RecordingRules` moves to its own file, and gets the optional member `pathsWithBody`. A line of a recording gets `protobuf` and `unread`. These types are inside the app, and the lines of a recording are a format for the team. Thus they have no TypeSpec contract. The line contract of the event log does not change. | `capture/network-event.ts`, `capture/recording-rules.ts` (new) and `traffic-record/traffic-line.ts`. Item 12 of the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md) names rule 15. | The tests of T27 and T28. `bun run typecheck`. |
 
 ## Work
 
@@ -405,7 +412,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **The Google sign-in window.** We did not see its addresses. If the window must show a page of `claude.ai` to end the sign-in, rule 13 stops that page, and the sign-in fails. The owner's check before T26 answers this. Google can also refuse a sign-in in the browser of an app. Only the manual scenario of G2 shows this. The Google sign-in can still fail after T26. Then the link in an email stays the way to sign in, and the team guide says so.
 - **A window with no capture.** A sign-in window has no tap. Rule 13 keeps the AI product out of it: it shows only the sign-in hosts. The tests of T26 check that it does not show the host of the product.
 - **The traffic of `claude.ai` has no contract, and its chat has no schema.** It can change on each day. The reader reads a protobuf field by its number. When Claude changes a number or a type, the reader must write a gap line, and not a line with a wrong value. Thus the reader checks the type of each field that it reads, and T19 tests a field of the wrong type. A person must then change the reader and the fixtures. Each new product adds this work, and Claude adds more of it than version 9 planned.
-- **We did not see an answer of Claude.** The first sample has no text of an answer, no tool and no thinking. The second sample can show that the app cannot read the answers, for example because each frame is compressed. Then the manager and the owner decide before T14. The product bar and the windows do not need the reader, so that work goes on.
+- **We did not see an answer of Claude.** The first sample has no text of an answer, no tool and no thinking. The second sample can show that the app cannot read the answers, for example because each frame is compressed. The recording then shows the flag and the size of each such frame (rule 15). Then the manager and the owner decide before T14. The product bar and the windows do not need the reader, so that work goes on.
 - **A token in a protobuf text.** The recorder cannot know that a short text is a token. The first sample had two such texts of an unknown kind. Thus the second sample comes from the test account, the owner signs out at its end, and the owner deletes the file after T06. No fixture has a value of the recording.
 - **The wrong account in a recording.** This occurred in the first sample. Rule 15 is the answer in the code: Claude lists its paths with a body, and the request with the account is not one of them. G1b is the answer in the steps: a new account, with no data of a person.
 - **The account request has no fixture from a sample.** The recorder keeps no body of this request (rule 15). T06 writes its fixture from the field names of F7. The live run (G2) checks the user of a line.
@@ -436,7 +443,8 @@ Read on 10 December 2026.
 - The code, the tests and the plans of this repository, at commit `f8231f1`.
 - G1: the sign-in check of the owner on 11 December 2026, with `main` at commit `9b2fd4d`. For version 9, also `shell/product-view.ts` at that commit.
 - The first traffic sample of G1, and the report of the worker of T06, on 11 December 2026. The report has forms only. The recording was never in the repository.
-- A check in Electron 45.5.0, with Chromium 156.0.8078.109, on 11 December 2026: what CDP gives for a binary request body (see T27). It used a local page and a local server.
+- Two checks in Electron 45.5.0, with Chromium 156.0.8078.109, on 11 December 2026 (see T27). They show what CDP gives for a binary request body, for the name of a request header, and for a form with a file. They used a local page and a local server.
+- The [Connect protocol](https://connectrpc.com/docs/protocol), read on 11 December 2026: the flags of a frame, and the frame that ends a response stream. The forms of F2 and F3 agree with this protocol. We did not see that Claude sends a frame with another flag than 0.
 - For version 10, the code at commit `b4d3c49`: `shell/network-tap.ts`, `capture/network-event.ts`, `capture/web-product.ts`, `traffic-record/` and `.dependency-cruiser.json`.
 
 ## Changes since version 5
@@ -471,6 +479,13 @@ Version 10 has the result of the first traffic sample of G1. The owner asked for
 - T27 and T28 are new tickets. G1b is a new step of the owner: the second sample, with a new test account.
 - T07 no longer needs T06, so the product bar and the windows do not wait for the second sample. T14 needs T06.
 - The drafts of T14 to T16, T18 and T19 changed. One more point is open: the form of the answers of Claude.
+
+The team did a review of version 10 on 11 December 2026. After it, version 10 also has:
+
+- Rule 14: the response data as bytes comes in a new event, so the `data` event does not change. The tap compares the name of the header with no regard to capital letters. A gzip body has a limit of 16 MiB.
+- Rule 15: an event of a stream that the recorder cannot read stays in its place, so the other events stay. Each form in a tree has one meaning. Claude lists only the response body of its upload path.
+- T28: `ProtobufMessage` accepts only a correct message, and gives a varint of 64 bits with no loss. `ProtobufFrame` is a second general class. A tree has a limit of 16 levels. The recorder can import four files of `capture/`.
+- T14 and T17: the cause of the first failure agrees with F2 and F3.
 
 The changes of version 6:
 
@@ -858,7 +873,7 @@ It fails first because the folder does not exist.
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
 | 1 | Unit | The specification. | The worker writes each sample from the recording of G1b, with fake values. A protobuf sample is a tree in the form of rule 15. Where the recording has two readings of a value, the worker selects one. The README tells the facts: the paths, and the form of each request and of the answer stream. It also tells the field numbers that the reader uses, and the event that ends an answer. It says for each fact of C1 to C5 and of F1 to F10 if the sample confirms it. The fixture of the account request comes from the field names of F7, and the README says so. The sign-in hosts are those of T07. |
-| 2 | Unit | `claude-fixtures.test.ts`: the loader gives each sample by its name, as the loader of the ChatGPT fixtures does. For a protobuf sample, it gives the bytes that the page sends or receives. It makes the message from the tree, and puts it in a frame or in an event stream when the sample has one. `ProtobufMessage` reads these bytes back to the same fields. | `test/fixtures/claude/claude-fixtures.ts`, with test code that makes the bytes of a message from a tree. The app has no such code. |
+| 2 | Unit | `claude-fixtures.test.ts`: the loader gives each sample by its name, as the loader of the ChatGPT fixtures does. For a protobuf sample, it gives the bytes that the page sends or receives. It makes the message from the tree, and puts it in a frame or in an event stream when the sample has one. Each form in a tree has one meaning (T28), so the test code knows the bytes of each value. `ProtobufMessage` reads these bytes back to the same fields. | `test/fixtures/claude/claude-fixtures.ts`, with test code that makes the bytes of a message from a tree. The app has no such code. |
 
 **Rules for the recording.**
 
@@ -911,12 +926,13 @@ They fail first because the catalog does not have `claude-webapp`, so the start 
 
 **Outcome.** A reader can ask for the bytes of the bodies of a request (rule 14). Then the tap gives the exact bytes of the request body and of the response data. A reader that does not ask gets text, as today. The reader of ChatGPT and the scenarios of today do not change.
 
-**Facts of CDP.** A check in Electron 45.5.0, with Chromium 156.0.8078.109, on 11 December 2026, with a local page and a local server:
+**Facts of CDP.** Two checks in Electron 45.5.0, with Chromium 156.0.8078.109, on 11 December 2026, with a local page and a local server:
 
 - The request event has the body as text, in `postData`. A body that is not UTF-8 text gave one character for each byte. The body `0a 02 c3 a9`, which is UTF-8 text, gave three characters: `0a`, `02` and `e9`. Thus the text does not always tell the bytes.
 - `Network.getRequestPostData` gave the exact bytes in each case. For a body that is not UTF-8 text, it gave base64, with `base64Encoded: true`. For a body that is UTF-8 text, it gave the text.
 - For a Blob body, the request event has no `postData`. `Network.getRequestPostData` gave its bytes in the same way.
-- The request event has the header `content-encoding`. A body with `content-encoding: gzip` came as the compressed bytes.
+- The request event has the headers of the request, with each name as the page wrote it. A header that `fetch` sent as `Content-Encoding` came with this name. A header that `XMLHttpRequest` sent as `Content-ENCODING` came with that name. The body of a request with the value `gzip` in this header came as the compressed bytes.
+- For a form with a file that the script of the page made, the request event has no `postData`. `Network.getRequestPostData` gave the body, with the bytes of the file. For a file from a file input, CDP gives no body: see "Where the facts are" in the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md).
 
 The tap of today uses `postData` when the request event has it. It makes text from each piece of the response data with a UTF-8 decoder, which changes bytes that are not UTF-8 text.
 
@@ -928,7 +944,7 @@ The tap of today uses `postData` when the request event has it. It makes text fr
     When the page sends the request with a binary body
     And the server answers with a binary body in two pieces
     Then the request event has the exact bytes of the request body
-    And the data events have the exact bytes of the response body
+    And the bytes events have the exact bytes of the response body
     And no event has a body as text
 ```
 
@@ -936,10 +952,10 @@ It fails first because `ReadBodies` has no member `bytes`, and the tap gives tex
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Interface, Electron | The specification, with three request bodies: bytes that are not UTF-8 text, the bytes `0a 02 c3 a9`, and a Blob. The response has the media type `application/proto`, and bytes that are not UTF-8 text. | `ReadBodies.bytes`. The request event and the data event get `bytes`. For a reader that asks for bytes, the tap asks `Network.getRequestPostData` for the body, and does not use `postData`. It gives each piece of the response data with no decoder. |
-| 2 | Interface, Electron | A request with the header `content-encoding: gzip`: the request event has the bytes with this encoding removed. A body that is not correct gzip, and a body with another content encoding, each give the `lost` event and no bytes. | The tap removes the encoding (rule 14). |
+| 1 | Interface, Electron | The specification, with three request bodies: bytes that are not UTF-8 text, the bytes `0a 02 c3 a9`, and a Blob. The response has the media type `application/proto`, and bytes that are not UTF-8 text. | `ReadBodies.bytes`. The request event gets `bytes`, and the new event `bytes` has a piece of the response data. The `data` event does not change. For a reader that asks for bytes, the tap asks `Network.getRequestPostData` for the body, and does not use `postData`. It gives each piece of the response data with no decoder. |
+| 2 | Interface, Electron | A request with the header `content-encoding: gzip`: the request event has the bytes with this encoding removed. The header `Content-ENCODING: GZIP` gives the same result. The value `identity` gives the bytes with no change. Three bodies each give the `lost` event and no bytes: a body that is not correct gzip, a body with another content encoding, and a gzip body of more than 16 MiB after the tap removes the encoding. | The tap removes the encoding (rule 14), with the asynchronous `gunzip` of `node:zlib` and `maxOutputLength`. The comments of `NetworkTap` and of `shell/signed-in-requests.ts` tell that the tap reads this one request header. Today the second comment says that `SignedInRequests` is the only code that reads a request header. |
 | 3 | Interface, Electron | A lost body and a stop of the capture give the same events as today, also for a reader that asks for bytes. | One function gives a body to the two kinds of reader. |
-| 4 | Guard | The tests of the tap of today, `chatgpt-reader.test.ts` and `traffic-recorder.test.ts` pass with no change. | — |
+| 4 | Guard | The tests of the tap of today, `chatgpt-reader.test.ts` and `traffic-recorder.test.ts` pass with no change. `chatgpt-reader.ts` and `traffic-recorder.ts` do not change. The `data` event has text as today, and a reader that does not ask for bytes never gets the `bytes` event. | — |
 
 **Refactor.** The tap has one way to get a body, for text and for bytes. Do not copy the body commands.
 
@@ -951,9 +967,11 @@ It fails first because `ReadBodies` has no member `bytes`, and the tap gives tex
 
 ```gherkin
   Scenario: A recording has a body only for the listed paths of the product
-    Given a product that lists the path "/rpc/Send" with protobuf bodies, and the path "/api/*/upload" with text bodies
+    Given a product that lists the path "/rpc/Send" with protobuf bodies
+    And the product lists the path "/api/*/upload" with only the response body, as text
     When the page sends a request to "/rpc/Send", to "/api/org-1/upload" and to "/api/org-1/account"
-    Then the lines of "/rpc/Send" and of "/api/org-1/upload" have their bodies
+    Then the lines of "/rpc/Send" have the request body and the response body
+    And the lines of "/api/org-1/upload" have the response body, and no request body
     And the lines of "/api/org-1/account" have no body
 
   Scenario: A protobuf body is recorded as a tree with no token and no ID
@@ -969,33 +987,53 @@ They fail first because `RecordingRules` has no `pathsWithBody`, and a line has 
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `protobuf-message.test.ts` (new): the class reads the fields of a message from its bytes: a varint, a 32-bit value, a 64-bit value and a value with a length. It gives a field by its number, also a field that occurs more than one time. Bytes that are not a correct message give a cause, and no field. | `capture/protobuf-message.ts`, with no import |
-| 2 | Unit | `protobuf-message.test.ts`: the readings of a value with a length. It is text when its bytes are UTF-8 text with no control character other than a tab and the end of a line. It is a message when all of its bytes parse as a message. The text `en-US` has the two readings. | `ProtobufMessage` |
-| 3 | Unit | The first scenario. A `*` in a listed path matches one part of a path, and not two. A listed path on another host gets no body. A product with no list is read as today. | `RecordingRules.pathsWithBody` and `TrafficRecorder.reads()`. `shell/app-capture.ts` gives the recording rules to the recorder. |
-| 4 | Unit | The second scenario. A field that occurs more than one time is a list. A value with two readings has the two readings in the tree. A 32-bit or 64-bit value is in the tree as hex digits. | `traffic-record/protobuf-tree.ts` (new). The recorder asks for bytes for a path with protobuf bodies. `RequestLine` and `ResponseLine` get `protobuf`. |
-| 5 | Unit | The forms of rule 15: a request body that is a frame, a response of `application/proto`, and an event stream in which each `data` is base64 of a frame. For a stream, the line has the list of the trees, in the order of the events. The same ID in two events gets the same placeholder. | `TrafficRecorder` |
-| 6 | Unit | Three bodies that the recorder cannot read: a body that is not a correct message, a frame with a flag that it does not know, and a tree of more than 1 MiB. For each, the line has the size of the body, and `unread` with the cause. It has no part of the body. A stream of more than 1 MiB keeps the trees that fit, and has `truncated`. | `TrafficRecorder` and `traffic-line.ts` |
-| 7 | Unit | `claude-product.test.ts`: Claude lists the paths of the table below, and no other path. | `ClaudeProduct.recordingRules` |
-| 8 | — | See the changed rule fail one time: import `capture/exchange.ts` in the recorder, run `bun run boundaries`, and remove the import. | `.dependency-cruiser.json`: the traffic recorder can import `capture/protobuf-message.ts`. |
-| 9 | — | No test: a person reads these texts. | The README tells that a recording of Claude has a body only for the listed paths. The comments of `TrafficRecorder` and of `traffic-line.ts` tell the new fields. |
+| 1 | Unit | `protobuf-message.test.ts` (new): the class reads the fields of a message from its bytes: a varint, a 32-bit value, a 64-bit value and a value with a length. It gives a field by its number, also a field that occurs more than one time. It gives a varint as a `bigint`, so a varint of 10 bytes is exact. Bytes that are not a correct message give a cause, and no field. A correct message has only field numbers from 1 to 536870911, and only the wire types 0, 1, 2 and 5. Each tag has 5 bytes or fewer, each varint has 10 bytes or fewer, and no value goes past the end of the bytes. Thus a frame, and bytes that start with zeros, are not a correct message. | `capture/protobuf-message.ts`, with no import |
+| 2 | Unit | `protobuf-message.test.ts`: the readings of a value with a length. It is text when its bytes are UTF-8 text with no control character other than a tab and the end of a line. It is a message when all of its bytes parse as a message. The text `en-US` has the two readings. `ProtobufFrame` gives the flag and the message of a frame. A frame whose length is not the count of its bytes gives a cause. | `ProtobufMessage` and `ProtobufFrame`, in the same file |
+| 3 | Unit | The first scenario. A `*` in a listed path matches one part of a path, and not two. A listed path on another host gets no body. A product with no list is read as today. | `RecordingRules` moves to `capture/recording-rules.ts` (new, with no import), and gets `pathsWithBody`. `TrafficRecorder.reads()`. `shell/app-capture.ts` gives the recording rules to the recorder. |
+| 4 | Unit | The second scenario, and each form of the table of the forms below. A field that occurs more than one time is a list. A value with two readings has the two readings. A varint of more than `Number.MAX_SAFE_INTEGER` has its exact digits. A message at level 17 is not read as a message. | `traffic-record/protobuf-tree.ts` (new). The recorder asks for bytes for a path with protobuf bodies, and reads the `bytes` events. `RequestLine` and `ResponseLine` get `protobuf`. |
+| 5 | Unit | The forms of rule 15: a request body that is a frame, a response of `application/proto`, and an event stream in which each `data` is base64 of a frame. For a stream, the line has the list of the trees, in the order of the events. The same ID in two events gets the same placeholder. A response of JSON on a protobuf path is recorded as text. | `TrafficRecorder`, with the general `ProtobufFrame` and `EventStreamParser` |
+| 6 | Unit | A stream with four events that the recorder cannot read: a frame with the flag 1, base64 that is not correct, a frame whose message is not correct, and a frame with the flag 2 at the end of the stream. Each of them is in its place in the list, with `unread` and its size. Each other event has its tree. | `TrafficRecorder` |
+| 7 | Unit | Three bodies of one message or one frame that the recorder cannot read: a body that is not a correct message and not a frame, a frame with another flag than 0, and a tree of more than 1 MiB. For each, the line has the size of the body, and `unread` with the cause. It has no part of the body. A stream of more than 1 MiB keeps the trees that fit, and has `truncated`. | `TrafficRecorder` and `traffic-line.ts` |
+| 8 | Unit | `claude-product.test.ts`: Claude lists the paths of the table below, with the bodies of the table, and no other path. | `ClaudeProduct.recordingRules` |
+| 9 | — | See the changed rule fail one time: import `capture/exchange.ts` in the recorder, run `bun run boundaries`, and remove the import. | `.dependency-cruiser.json`: the traffic recorder can import four files of `capture/`: `network-event.ts`, `recording-rules.ts`, `event-stream-parser.ts` and `protobuf-message.ts`. The rule also checks `import type`. |
+| 10 | — | No test: a person reads these texts. | The README tells that a recording of Claude has a body only for the listed paths. The comments of `TrafficRecorder` and of `traffic-line.ts` tell the new fields. |
+
+The forms of a tree. A key that is a word is never a field number, so each form has one meaning:
+
+| A value of the message | Its form in the tree |
+|---|---|
+| A message | A JSON object with one key for each field number: `{ "1": …, "2": … }` |
+| A field that occurs more than one time | A list of its values, in the order of the message |
+| A varint of `Number.MAX_SAFE_INTEGER` or less | A JSON number |
+| A larger varint | `{ "varint": "18446744073709551615" }`: the decimal digits of the value, with no sign |
+| A 32-bit value | `{ "fixed32": "0000803f" }`: its 4 bytes as hex digits, in the order of the message |
+| A 64-bit value | `{ "fixed64": "000000000000f03f" }`: its 8 bytes as hex digits, in the order of the message |
+| A value with a length that is text | A JSON string, after the redaction |
+| A value with a length that is a message | The form of a message |
+| A value with a length that can be the two | `{ "text": …, "message": … }` |
+| A value with a length of 0 | `{ "bytes": 0 }` |
+| Another value with a length | `{ "bytes": 32 }`: the count of its bytes |
+| In a stream, an event that the recorder cannot read | `{ "unread": "frame flag 2", "bytes": 2 }` |
+
+A tree has 16 levels of messages or fewer. At level 16, the recorder does not read a value with a length as a message: the value is text, or the count of its bytes. Thus bytes with many levels of lengths cannot make the recorder slow, and cannot stop it.
 
 The paths that Claude lists:
 
-| Path | Bodies | Why |
-|---|---|---|
-| `/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction` | protobuf | The prompt, the stop and the settings of a draft (F2, F4, F5) |
-| `/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline` | protobuf | The answers (F3) |
-| `/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/GetNewConversationDefaults` | protobuf | A new conversation. Its response can have the model. |
-| `/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/ReadConversation` | protobuf | A conversation that the person opens again. Its response can have the model. |
-| `/api/*/upload` | text | An upload (F8) |
-| `/api/organizations/*/model_selector_state/chat` | text | The model that the person selects (F6) |
-| `/api/auth/logout` | text | The sign-out (F10) |
+| Path | Request body | Response body | Why |
+|---|---|---|---|
+| `/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction` | protobuf | protobuf | The prompt, the stop and the settings of a draft (F2, F4, F5) |
+| `/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline` | protobuf | protobuf | The answers (F3) |
+| `/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/GetNewConversationDefaults` | protobuf | protobuf | A new conversation. Its response can have the model. |
+| `/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/ReadConversation` | protobuf | protobuf | A conversation that the person opens again. Its response can have the model. |
+| `/api/*/upload` | Not read | text | An upload (F8). The request has the bytes of the file, so the recorder does not read it. The reader needs only the response (T22). |
+| `/api/organizations/*/model_selector_state/chat` | text | text | The model that the person selects (F6) |
+| `/api/auth/logout` | text | text | The sign-out (F10) |
 
 Claude does not list the account request (F7), because its response has the name of the account. If T06 shows that the reader needs one more path, the manager adds it here first.
 
-**Refactor.** The recorder has one function for a text body, and one for a protobuf body. `ProtobufMessage` is the only code that reads the bytes of a message. The reader of Claude uses it from T14.
+**Refactor.** The recorder has one function for a text body, and one for a protobuf body. `ProtobufMessage` is the only code that reads the bytes of a message, and `ProtobufFrame` is the only code that reads a frame. The reader of Claude uses the first from T14, and the second from T15.
 
-**Guards.** `traffic-recorder.test.ts`: each test of today passes with no change, because ChatGPT lists no path. `traffic-redaction.test.ts` passes with no change, because the rules of the redaction do not change.
+**Guards.** `traffic-recorder.test.ts`: each test of today passes, because ChatGPT lists no path. Only the call that makes the recorder can change, because the recorder now gets the recording rules. `traffic-redaction.test.ts` passes with no change, because the rules of the redaction do not change.
 
 ### The product bar
 
@@ -1264,7 +1302,7 @@ These rules apply to T14 to T23:
     Then Claude received the same requests both times, apart from IDs and times
 ```
 
-The first two scenarios fail first because the app writes an `unknown-request` gap line for the prompt request, and no prompt line. The third scenario is a guard.
+The first two scenarios fail first because the app writes no prompt line. Before T14, the reader of T07 writes an `unknown-request` gap line only for the stream request (F3). The response of the prompt request is not an event stream (F2), so that request gets no line. The third scenario is a guard.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
@@ -1286,7 +1324,7 @@ It fails first because the app writes no response line for Claude.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `claude-answer-stream.test.ts` (new): the class reads each answer stream of the fixtures, and gives the parts of the text and the end of the answer. | A class in `capture/claude/`, with the general `EventStreamParser` and `ProtobufMessage`. |
+| 1 | Unit | `claude-answer-stream.test.ts` (new): the class reads each answer stream of the fixtures, and gives the parts of the text and the end of the answer. | A class in `capture/claude/`, with the general `EventStreamParser`, `ProtobufFrame` and `ProtobufMessage`. |
 | 2 | Unit | `claude-reader.test.ts`: at the end of the answer, the reader writes one response line with the complete text and the thread ID of its prompt. The stream can stay open after it (F3). | `ClaudeReader`, with the general `Exchange`. |
 
 #### T16 · The lines of Claude name the user
@@ -1317,7 +1355,7 @@ The fixture of this request comes from the field names of F7, because the record
     And the event log has an error line with the category "user-stopped"
 ```
 
-It fails first because the reader writes a response line only at the end of a stream.
+It fails first because the reader writes a response line only at the end of a complete answer.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
