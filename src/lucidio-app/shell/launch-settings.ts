@@ -1,14 +1,41 @@
 import { join, resolve } from "node:path";
 import { KeyedPlaceholderNames } from "../../shared/keyed-placeholder-names.ts";
+import type { WebProduct } from "../capture/web-product.ts";
+import type { ProductCatalog } from "./product-catalog.ts";
 import { WebAddress } from "./web-address.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
+
+/** An AI product that the app offers, and the address that its page opens. */
+interface OfferedProduct {
+  readonly product: WebProduct;
+  /** The address of the development setting of the product, or else its start page. */
+  readonly address: URL;
+}
+
+/** The products that the app offers, in their order. The list has at least one product. */
+type OfferedProducts = readonly [OfferedProduct, ...OfferedProduct[]];
 
 /**
  * The settings that the app reads when it starts. Only an app that is not
  * packaged reads these development settings from the environment:
  *
- * - `LUCIDIO_PRODUCT_URL`: the address of the AI product. The default is ChatGPT.
+ * - `LUCIDIO_PRODUCTS`: the IDs of the AI products that the app offers, with
+ *   commas, for example `chatgpt-webapp`. The app offers these products, in
+ *   this order. The default is each product of the catalog, in the order of
+ *   the catalog (plan of more AI products, rules 3 and 10). Each product of
+ *   the catalog is released today. An empty ID, an ID that the catalog does
+ *   not have, or the same ID two times stops the start of the app.
+ * - `LUCIDIO_PRODUCT_URL_<ID>`: another address for one AI product. The name
+ *   has the ID in capital letters, with `_` for `-`: for ChatGPT,
+ *   `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP`. The default is the start page of
+ *   the product. An address that is not http or https stops the start of the
+ *   app, also for a product that the app does not offer. A name of this form
+ *   with an ID that the catalog does not have also stops the start. Thus a
+ *   wrong name does not open the real AI product in the place of a test site.
+ * - `LUCIDIO_PRODUCT_URL` is gone. When it has a value, the start of the app
+ *   stops, and the message names the setting of each product. Without this
+ *   stop, an old command would open the real AI product, not a test site.
  * - `LUCIDIO_DATA_DIR`: the data folder of the app. The default is the folder
  *   `Lucidio Development` in the folder of the app data, not the folder
  *   `Lucidio` of the installed app (macOS plan, rule 7).
@@ -43,8 +70,9 @@ type Environment = Readonly<Record<string, string | undefined>>;
  *   (rules 11 and 13). The default is 300000, 5 minutes. Another value stops
  *   the start of the app.
  *
- * An empty variable gives the default. A packaged app always captures, never
- * records the traffic, uses a normal window and the data folder `Lucidio`,
+ * An empty variable gives the default. A packaged app offers each product of
+ * the catalog at its start page, always captures, never records the
+ * traffic, uses a normal window and the data folder `Lucidio`,
  * reads the policy file of the system each 60 seconds, and waits up to 5
  * minutes before it sends again.
  *
@@ -52,7 +80,10 @@ type Environment = Readonly<Record<string, string | undefined>>;
  * app that is not packaged accepts arguments.
  */
 export class LaunchSettings {
-  private static readonly chatGpt = "https://chatgpt.com/";
+  /** The earlier address setting, for one product only. Its value stops the start of the app. */
+  private static readonly earlierAddressSetting = "LUCIDIO_PRODUCT_URL";
+  /** The start of the name of the address setting of each product. The ID of the product comes after it. */
+  private static readonly addressSettingStart = "LUCIDIO_PRODUCT_URL_";
   /** The data folder of a packaged app, in the folder of the app data. */
   private static readonly packagedDataFolder = "Lucidio";
   /** The data folder of an app that is not packaged, in the folder of the app data (macOS plan, rule 7, decision I6). */
@@ -71,8 +102,12 @@ export class LaunchSettings {
   private static readonly longestTimer = 2_147_483_647;
 
   private constructor(
-    /** The start page of the AI product. */
-    readonly productUrl: URL,
+    /**
+     * The AI products that the app offers, in their order, each with the
+     * address that its page opens. A packaged app offers each product of the
+     * catalog, at its start page.
+     */
+    readonly products: OfferedProducts,
     /** The folder of `LUCIDIO_DATA_DIR` as an absolute path, or undefined for the default data folder. Use `dataFolderIn()`. */
     readonly dataFolder: string | undefined,
     /** An absolute path, or undefined for the usual folder in the data folder. */
@@ -106,15 +141,16 @@ export class LaunchSettings {
 
   /**
    * The settings of this start. `args` are the command-line arguments after
-   * the path of the executable: `process.argv.slice(1)`. Throws an error with
-   * the reason when the start must stop: a wrong development setting, or an
-   * argument of a packaged app.
+   * the path of the executable: `process.argv.slice(1)`. `catalog` has the AI
+   * products that the settings can name. Throws an error with the reason
+   * when the start must stop: a wrong development setting, or an argument of
+   * a packaged app.
    */
-  static read(isPackaged: boolean, environment: Environment, args: readonly string[]): LaunchSettings {
+  static read(isPackaged: boolean, environment: Environment, args: readonly string[], catalog: ProductCatalog): LaunchSettings {
     if (isPackaged) {
       LaunchSettings.refuseArguments(args);
       return new LaunchSettings(
-        new URL(LaunchSettings.chatGpt),
+        LaunchSettings.atLeastOne(catalog.products.map((product) => ({ product, address: new URL(product.startPage) }))),
         undefined,
         undefined,
         true,
@@ -127,11 +163,11 @@ export class LaunchSettings {
         LaunchSettings.defaultOtelRetryMs,
       );
     }
-    const productUrl = LaunchSettings.productUrlFrom(LaunchSettings.value(environment, "LUCIDIO_PRODUCT_URL") ?? LaunchSettings.chatGpt);
+    const products = LaunchSettings.productsFrom(environment, catalog);
     const capture = LaunchSettings.captureFrom(LaunchSettings.value(environment, "LUCIDIO_CAPTURE"));
     const trafficRecordFolder = LaunchSettings.trafficRecordFolderFrom(LaunchSettings.path(environment, "LUCIDIO_TRAFFIC_RECORD"), capture);
     return new LaunchSettings(
-      productUrl,
+      products,
       LaunchSettings.path(environment, "LUCIDIO_DATA_DIR"),
       LaunchSettings.path(environment, "LUCIDIO_EVENT_LOG"),
       capture,
@@ -181,10 +217,73 @@ export class LaunchSettings {
     return value === undefined ? undefined : resolve(value);
   }
 
-  private static productUrlFrom(address: string): URL {
-    const url = WebAddress.parse(address);
-    if (url === undefined) throw new Error("LUCIDIO_PRODUCT_URL must be an http or https address.");
+  /**
+   * The products of the development settings, each with its address. The
+   * address settings stop the start first, so that their message comes also
+   * with a wrong value of another setting. The address setting of each
+   * product of the catalog must be correct, also when the app does not offer
+   * the product.
+   */
+  private static productsFrom(environment: Environment, catalog: ProductCatalog): OfferedProducts {
+    LaunchSettings.refuseWrongAddressSettings(environment, catalog);
+    const all = catalog.products.map((product) => ({ product, address: LaunchSettings.addressFrom(environment, product) }));
+    const list = LaunchSettings.value(environment, "LUCIDIO_PRODUCTS");
+    return LaunchSettings.atLeastOne(list === undefined ? all : LaunchSettings.listedProducts(list, all));
+  }
+
+  /**
+   * Stops the start when the earlier address setting has a value, or an
+   * address setting whose ID the catalog does not have, for example a name
+   * with a wrong ID. Without this stop, the app would open the real AI
+   * product, not the test site of the setting. The message names the
+   * address setting of each product of the catalog.
+   */
+  private static refuseWrongAddressSettings(environment: Environment, catalog: ProductCatalog): void {
+    const settings = catalog.products.map((product) => `${LaunchSettings.addressSetting(product)} for ${product.name}`).join(", ");
+    if (LaunchSettings.value(environment, LaunchSettings.earlierAddressSetting) !== undefined) {
+      throw new Error(`${LaunchSettings.earlierAddressSetting} is gone. Give the address of each AI product in its own setting: ${settings}.`);
+    }
+    const known = new Set(catalog.products.map((product) => LaunchSettings.addressSetting(product)));
+    for (const name of Object.keys(environment).sort()) {
+      if (name.startsWith(LaunchSettings.addressSettingStart) && !known.has(name) && LaunchSettings.value(environment, name) !== undefined) {
+        throw new Error(`${name} is not the address setting of an AI product of this app. The address settings are: ${settings}.`);
+      }
+    }
+  }
+
+  /** The products of the IDs in `LUCIDIO_PRODUCTS`, in their order. `all` has each product of the catalog, with its address. */
+  private static listedProducts(list: string, all: readonly OfferedProduct[]): OfferedProduct[] {
+    const ids = list.split(",");
+    const known = `The IDs of this app are: ${all.map(({ product }) => product.id).join(", ")}.`;
+    return ids.map((id, index) => {
+      if (id === "") throw new Error(`LUCIDIO_PRODUCTS has an empty product ID. Give the IDs with commas, and with no spaces. ${known}`);
+      if (ids.indexOf(id) !== index) throw new Error(`LUCIDIO_PRODUCTS has the product ID ${JSON.stringify(id)} two times.`);
+      const offered = all.find(({ product }) => product.id === id);
+      if (offered === undefined) throw new Error(`LUCIDIO_PRODUCTS has the product ID ${JSON.stringify(id)}, which this app does not have. ${known}`);
+      return offered;
+    });
+  }
+
+  /** The address of the development setting of `product`, or else its start page. */
+  private static addressFrom(environment: Environment, product: WebProduct): URL {
+    const name = LaunchSettings.addressSetting(product);
+    const value = LaunchSettings.value(environment, name);
+    if (value === undefined) return new URL(product.startPage);
+    const url = WebAddress.parse(value);
+    if (url === undefined) throw new Error(`${name} must be an http or https address.`);
     return url;
+  }
+
+  /** The name of the address setting of a product: its ID in capital letters, with `_` for `-`. */
+  private static addressSetting(product: WebProduct): string {
+    return `${LaunchSettings.addressSettingStart}${product.id.toUpperCase().replaceAll("-", "_")}`;
+  }
+
+  /** The list, with its type of a list with at least one product. A catalog with no product stops the start. */
+  private static atLeastOne(products: readonly OfferedProduct[]): OfferedProducts {
+    const [first, ...others] = products;
+    if (first === undefined) throw new Error("The catalog has no AI product.");
+    return [first, ...others];
   }
 
   /** True when the app captures. Only `off` turns the capture off. */

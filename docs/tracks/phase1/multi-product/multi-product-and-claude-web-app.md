@@ -216,7 +216,7 @@ This plan builds none of this. It only keeps the place for it.
    - A second app with the same data folder still stops, as today.
 10. **The development settings.** A packaged app ignores them, as today. A wrong value stops the start, as today.
     - `LUCIDIO_PRODUCTS` is a list of product IDs with commas, for example `chatgpt-webapp,claude-webapp`. The app offers these products, in this order. The default is the released products.
-    - `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP` and `LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP` set another address for one product. The name has the ID in capital letters, with `_` for `-`. The tests use these settings for the test sites.
+    - `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP` and `LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP` set another address for one product. The name has the ID in capital letters, with `_` for `-`. The tests use these settings for the test sites. An address that is not http or https stops the start, also for a product that the app does not offer. A name of this form with an ID that the catalog does not have also stops the start, for example `LUCIDIO_PRODUCT_URL_CHATGPT`. Thus a wrong name does not open the real AI product in the place of a test site.
     - `LUCIDIO_PRODUCT_URL` is gone. When it is set, the start stops, and the message names the new settings. Without this stop, an old command opens the real `chatgpt.com`, not a test site.
     - `LUCIDIO_CAPTURE=off` turns off the capture of each page.
     - `LUCIDIO_TRAFFIC_RECORD` records the traffic of one page. With it, the app must offer exactly one product, or the start stops. The app then opens no second window.
@@ -347,6 +347,7 @@ Version 6 is the result of a review of version 5 against the code and the other 
 - `chatgpt-exchange.ts` has six general classes, and T03 deletes the file. `ownRequests` has the start of the API paths.
 - T08, T11 and T13 name three facts of Electron. A link in the bar needs an address of its own, and the bar has a session of its own. The menu keeps Close Window, Reload and the zoom items, and uses `CommandOrControl`. A window does not stop its close at a quit.
 - Two risks that said the same thing are one risk.
+- Rule 10: a wrong name of an address setting stops the start, and the app checks the address of each product of the catalog. This came from the review of the pull request of T02.
 
 The changes of version 6:
 
@@ -424,14 +425,14 @@ These rules apply to each ticket:
     And the traffic file has no token, no cookie and no email of a real person
 ```
 
-The commands, in the folder of the repository. The data folder is new, so the check does not change the data of the installed app:
+The commands, in the folder of the repository. The data folder is new, so the check does not change the data of the installed app. The address setting of ChatGPT gives the address of Claude, so the app opens Claude in the place of ChatGPT. A build from before T02 has the setting `LUCIDIO_PRODUCT_URL` in its place:
 
 ```bash
-LUCIDIO_PRODUCT_URL=https://claude.ai/ LUCIDIO_CAPTURE=off LUCIDIO_DATA_DIR="$HOME/lucidio-claude-check" bun run app
+LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP=https://claude.ai/ LUCIDIO_CAPTURE=off LUCIDIO_DATA_DIR="$HOME/lucidio-claude-check" bun run app
 ```
 
 ```bash
-LUCIDIO_PRODUCT_URL=https://claude.ai/ LUCIDIO_TRAFFIC_RECORD="$HOME/lucidio-claude-check/traffic" LUCIDIO_DATA_DIR="$HOME/lucidio-claude-check" bun run app
+LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP=https://claude.ai/ LUCIDIO_TRAFFIC_RECORD="$HOME/lucidio-claude-check/traffic" LUCIDIO_DATA_DIR="$HOME/lucidio-claude-check" bun run app
 ```
 
 The sample list:

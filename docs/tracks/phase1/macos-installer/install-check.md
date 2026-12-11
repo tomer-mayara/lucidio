@@ -300,7 +300,7 @@ Decision P12 of the [policy plan](../policy-and-otel/policy-file-and-otel-record
 
 Scenario "The installed app does not use the development settings". The app made the key of the cookies in step 6.
 
-1. **Who:** the helper, in terminal 1. The helper makes a new folder. It opens the app with a development value in each of the ten LUCIDIO variables. Then it waits until the app stops:
+1. **Who:** the helper, in terminal 1. The helper makes a new folder. It opens the app with a development value in each LUCIDIO variable. Then it waits until the app stops:
 
    ```bash
    node dist/test/manual/macos-install-check.js dev-settings

@@ -22,10 +22,10 @@ export interface DevelopmentSettingsParts {
  * It makes a new folder, opens the installed app with `open -W --env`, with a
  * development value in each LUCIDIO variable, and waits until the person
  * quits the app. A packaged app ignores each variable (README). If the app
- * used one, it would make an entry in the folder, open the address
- * of `LUCIDIO_PRODUCT_URL`, where no server listens, open its window in the
- * background, or send its records to port 9 of the policy file in the
- * folder. After the app stops, the helper checks that the folder has only
+ * used one, it would make an entry in the folder, not offer ChatGPT, open
+ * the address of `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP`, where no server
+ * listens, open its window in the background, or send its records to port 9
+ * of the policy file in the folder. After the app stops, the helper checks that the folder has only
  * that policy file, and shows the runs of the event log of the check.
  */
 export class DevelopmentSettingsStart {
@@ -72,10 +72,15 @@ export class DevelopmentSettingsStart {
     return made.length === 0 && result.exitCode === 0 ? 0 : 1;
   }
 
-  /** The name and the development value of each LUCIDIO variable (`LaunchSettings`). */
+  /**
+   * The name and the development value of each LUCIDIO variable
+   * (`LaunchSettings`). With `LUCIDIO_PRODUCTS=claude-webapp`, a development
+   * build does not offer ChatGPT.
+   */
   private settings(folder: string): [string, string][] {
     return [
-      ["LUCIDIO_PRODUCT_URL", "http://127.0.0.1:9/"],
+      ["LUCIDIO_PRODUCTS", "claude-webapp"],
+      ["LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP", "http://127.0.0.1:9/"],
       ["LUCIDIO_DATA_DIR", join(folder, "data")],
       ["LUCIDIO_EVENT_LOG", join(folder, "event-log")],
       ["LUCIDIO_CAPTURE", "on"],

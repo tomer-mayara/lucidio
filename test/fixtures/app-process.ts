@@ -12,7 +12,7 @@ import { RepositoryFolder } from "./repository-folder.ts";
  * runs the Electron of the test, with the app of the repository.
  *
  * The app gets the development settings of the test, and no other `LUCIDIO_`
- * variable of the person who runs the tests: the AI product at `productUrl`,
+ * variable of the person who runs the tests: only ChatGPT, at `productUrl`,
  * the data folder, a window in the background, and the policy file
  * `policy.json` in the data folder. Thus a real policy file on the Mac of a
  * developer changes no test. The class keeps each line of the error output of
@@ -44,16 +44,22 @@ export class AppProcess {
     this.outputEnded = Promise.all([this.exited, once(stderr, "close")]).then(() => undefined);
   }
 
-  /** Starts the app with the AI product at `productUrl`, and the data folder `dataFolder`. */
-  static start(productUrl: URL, dataFolder: string): AppProcess {
+  /**
+   * Starts the app with ChatGPT at `productUrl`, and the data folder
+   * `dataFolder`. The development settings in `settings` come last, so a
+   * test can add a setting, or give another value to a setting of the class.
+   */
+  static start(productUrl: URL, dataFolder: string, settings: Readonly<Record<string, string>> = {}): AppProcess {
     const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("LUCIDIO_"));
     const child = spawn(process.execPath, [RepositoryFolder.path()], {
       env: {
         ...Object.fromEntries(inherited),
-        LUCIDIO_PRODUCT_URL: productUrl.href,
+        LUCIDIO_PRODUCTS: "chatgpt-webapp",
+        LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP: productUrl.href,
         LUCIDIO_DATA_DIR: dataFolder,
         LUCIDIO_WINDOW: "background",
         LUCIDIO_POLICY_FILE: join(dataFolder, "policy.json"),
+        ...settings,
       },
       stdio: ["ignore", "ignore", "pipe"],
     });

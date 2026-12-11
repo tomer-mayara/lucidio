@@ -21,9 +21,10 @@ The app writes its event log to the folder `event-log/` in its data folder. On m
 
 Only one app at a time can use a data folder. When a second app starts with the same data folder, it writes an error to the console and stops with exit code 1.
 
-When the app is not packaged, for example with `bun run app`, ten environment variables change how it starts:
+When the app is not packaged, for example with `bun run app`, these environment variables change how it starts:
 
-- `LUCIDIO_PRODUCT_URL` sets another address for the AI product.
+- `LUCIDIO_PRODUCTS=<product IDs>` sets the AI products that the app offers, as product IDs with commas, for example `chatgpt-webapp`. The app offers them in this order. The default is the released products. An empty ID, an ID that the app does not have, or the same ID two times stops the start of the app with exit code 1.
+- `LUCIDIO_PRODUCT_URL_<ID>=<address>` sets another address for one AI product. The name has the product ID in capital letters, with `_` for `-`: for ChatGPT, `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP`. An address that is not http or https stops the start of the app with exit code 1, also for a product that the app does not offer. A name of this form with an ID that the app does not have, for example `LUCIDIO_PRODUCT_URL_CHATGPT`, also stops the start. Thus a wrong name does not open the real AI product in the place of a test site.
 - `LUCIDIO_DATA_DIR` sets another data folder.
 - `LUCIDIO_EVENT_LOG` sets another folder for the event log. The single-instance lock is on the data folder, so do not give one event log folder to two apps with different data folders.
 - `LUCIDIO_CAPTURE=off` turns the capture off. The app then writes no event log. The value `on` keeps the capture on. The capture is on by default, also when the value is empty. Another value, for example `true` or `false`, stops the start of the app with exit code 1.
