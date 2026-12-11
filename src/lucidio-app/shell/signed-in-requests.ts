@@ -229,7 +229,7 @@ export class SignedInRequests implements ProductRequests {
 
   private isSignInHeader(name: string): boolean {
     const { tokenHeader, signInHeaders, signInHeaderStarts } = this.ownRequests;
-    return name === tokenHeader || signInHeaders.includes(name) || signInHeaderStarts.some((start) => name.startsWith(start));
+    return name === tokenHeader || signInHeaders.includes(name) || signInHeaderStarts.some((start) => start !== "" && name.startsWith(start));
   }
 
   /**

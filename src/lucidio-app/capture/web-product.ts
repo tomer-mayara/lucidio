@@ -16,7 +16,7 @@ export interface OwnRequests {
   readonly tokenHeader: string;
   /** The names of the other headers of the sign-in. */
   readonly signInHeaders: readonly string[];
-  /** The start of the name of each more header of the sign-in. An empty list adds no header. */
+  /** The start of the name of each more header of the sign-in. An empty list adds no header. An empty text names no header. */
   readonly signInHeaderStarts: readonly string[];
 }
 

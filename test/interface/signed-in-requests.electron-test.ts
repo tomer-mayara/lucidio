@@ -252,6 +252,22 @@ test("a product with no own requests: the app keeps no header of the page, and e
   assert.equal(harness.product.receivedAt(turnsPath).length, 0);
 });
 
+test("an empty start of a header name names no header: the request has the declared headers, and no other header of the page", async (t) => {
+  const ownPath = "/api/v2/own";
+  const ownRequests = { apiPath: "/api/v2/", paths: [ownPath], tokenHeader: "x-api-token", signInHeaders: ["x-api-account"], signInHeaderStarts: ["", "api-"] };
+  const harness = await SignedInRequestsHarness.open(t, { declaration: { ownRequests } });
+  const signIn = new FakeSignIn({ token: "X-Api-Token", account: "X-Api-Account", device: "Api-Device" });
+  // A header that the declaration does not name.
+  await harness.sendFromPage(harness.product.page("/api/v2/me"), { ...signIn.headers(), "X-Page-Language": "en-US" });
+
+  const result = await harness.requests.get(harness.product.page(`${ownPath}?thread=1`).href);
+
+  assert.equal(result.kind, "response");
+  const names = [...signIn.headerNames(), "x-page-language"];
+  const sent = harness.product.receivedAt(ownPath).map(({ headers }) => Object.keys(headers).filter((name) => names.includes(name)).toSorted());
+  assert.deepEqual(sent, [signIn.headerNames()]);
+});
+
 test("forgets a sign-in that the AI product refuses with HTTP 401 or 403, until the page sends a token again", async (t) => {
   const harness = await SignedInRequestsHarness.open(t);
   const account = harness.product.page(accountPath);
