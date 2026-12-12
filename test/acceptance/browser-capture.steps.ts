@@ -102,9 +102,9 @@ export class BrowserCaptureWorld extends World {
     return { "chatgpt-webapp": chatGpt.url, "claude-webapp": this.claudeSite.url };
   }
 
-  /** The next start of the app offers only `product` (plan of more AI products, rule 10). */
-  offerOnly(product: Product): void {
-    this.appOptions = { ...this.appOptions, products: [product] };
+  /** The next start of the app offers `products`, in this order (plan of more AI products, rule 10). */
+  offer(products: readonly [Product, ...Product[]]): void {
+    this.appOptions = { ...this.appOptions, products };
   }
 
   /**

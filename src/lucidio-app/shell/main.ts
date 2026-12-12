@@ -69,6 +69,8 @@ app.setPath("userData", settings.dataFolderIn(app.getPath("appData")));
 if (!app.requestSingleInstanceLock()) stopStart(new Error("Another Lucidio app uses the same data folder."));
 /** The AI product of the window, and the address that its page opens. The app shows the first product that it offers. */
 const { product, address: productUrl } = settings.products[0];
+/** The products that the app offers, in their order. With more than one, each window has a product bar (plan of more AI products, rule 7). */
+const offeredProducts = settings.products.map((offered) => offered.product);
 if (settings.backgroundWindow) app.dock?.hide();
 app.on("window-all-closed", () => app.quit());
 
@@ -129,7 +131,11 @@ app
       externalLinks: new DefaultBrowser(),
       log: settings.development ? (message) => console.error(message) : undefined,
     });
-    const appWindow = new AppWindow({ icon: appIcon.windowIcon(), presentation: settings.backgroundWindow ? "background" : "normal" });
+    const appWindow = new AppWindow({
+      icon: appIcon.windowIcon(),
+      presentation: settings.backgroundWindow ? "background" : "normal",
+      products: { offered: offeredProducts, selected: product.id },
+    });
     appWindow.show(page);
     // The parts that all pages share. The first check of the policy file is now, before the capture of the page starts.
     const capture = AppCapture.open(settings, {

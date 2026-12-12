@@ -18,14 +18,12 @@ Feature: The product bar in the Lucidio app
     When the employee starts the Lucidio app
     Then the app shows the start page of Claude
 
-  @wip
   Scenario: The app shows a bar with each AI product
     Given the Lucidio app offers ChatGPT and Claude
     When the employee starts the Lucidio app
     Then the product bar shows "ChatGPT" and "Claude"
     And the app shows the start page of ChatGPT
 
-  @wip
   Scenario: An app with one AI product shows no product bar
     Given the Lucidio app offers only ChatGPT
     When the employee starts the Lucidio app

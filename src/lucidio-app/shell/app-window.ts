@@ -1,4 +1,7 @@
 import { BaseWindow, type BaseWindowConstructorOptions, type NativeImage } from "electron";
+import type { Product } from "../audit-log/capture-record.ts";
+import { ProductBar } from "./product-bar.ts";
+import type { BarProduct } from "./product-bar-page.ts";
 import type { ProductView } from "./product-view.ts";
 
 /**
@@ -9,24 +12,41 @@ import type { ProductView } from "./product-view.ts";
  */
 export type WindowPresentation = "normal" | "background" | "hidden";
 
+/** The AI products that the app offers, in their order, and the product that a window shows first. */
+export interface WindowProducts {
+  readonly offered: readonly BarProduct[];
+  readonly selected: Product;
+}
+
 export interface AppWindowOptions {
   /** The app icon for the window on Linux and Windows. */
   readonly icon?: NativeImage;
   /** How the window appears on screen. The default is `"normal"`. */
   readonly presentation?: WindowPresentation;
+  /**
+   * The products that the app offers. With more than one, the window has a
+   * product bar (plan of more AI products, rule 7). The default is none: the
+   * window has no bar.
+   */
+  readonly products?: WindowProducts;
 }
 
 /**
  * One window of the app (plan of more AI products, "Windows, the product bar
  * and pages"). It wraps the window APIs of Electron. It has its pages, and
- * shows one of them: the visible page fills the window, also after a change
- * of the size of the window. A page that is not visible keeps its document
- * and its capture. When the window closes, it closes each of its pages.
+ * shows one of them. A page that is not visible keeps its document and its
+ * capture. When the app offers more than one product, the window has a
+ * product bar at the top, and the visible page fills the rest of the window.
+ * Else the visible page fills the window. The views keep these places after
+ * a change of the size of the window. When the window closes, it closes each
+ * of its pages and its bar.
  */
 export class AppWindow {
   private readonly window: BaseWindow;
   /** The pages of the window, in the order of their first `show()`. */
   private readonly pages: ProductView[] = [];
+  /** The product bar, or undefined when the app offers only one product. */
+  private readonly bar: ProductBar | undefined;
   /** Resolves when the window is closed, and each of its pages is gone. */
   private readonly closed: Promise<void>;
 
@@ -39,13 +59,21 @@ export class AppWindow {
       ...(options.icon === undefined ? {} : { icon: options.icon }),
       ...AppWindow.presentationOptions(presentation),
     });
-    // The content view has the pages. It changes its bounds when the window lays it out: after a change of
-    // the size of the window, and on Linux also a short time after the window is made, when the menu bar takes
-    // the top of the window. The size of the window does not change then.
-    this.window.contentView.on("bounds-changed", () => this.fitPages());
+    this.bar = AppWindow.barFor(options.products);
+    if (this.bar !== undefined) {
+      this.window.contentView.addChildView(this.bar.view);
+      this.fitBar(this.bar);
+      // The page of the bar is in its address, so its load does not wait for the network. The load stops only when
+      // the bar closes, or loads its page again, before the end of the load. Then no other step needs the page.
+      this.bar.load().catch(() => undefined);
+    }
+    // The content view has the bar and the pages. It changes its bounds when the window lays it out: after a
+    // change of the size of the window, and on Linux also a short time after the window is made, when the menu
+    // bar takes the top of the window. The size of the window does not change then.
+    this.window.contentView.on("bounds-changed", () => this.fitViews());
     // On macOS the content view also changes its bounds for each change of the size of the window. No test
-    // shows this on Linux, so the window also fits its pages on "resize". The two read the same size.
-    this.window.on("resize", () => this.fitPages());
+    // shows this on Linux, so the window also fits its views on "resize". The two read the same size.
+    this.window.on("resize", () => this.fitViews());
     // A BaseWindow does not close the pages of its views.
     this.closed = new Promise((resolve) => {
       this.window.once("closed", () => resolve(this.closePages()));
@@ -77,22 +105,41 @@ export class AppWindow {
   }
 
   private async closePages(): Promise<void> {
-    await Promise.all(this.pages.map((page) => page.close()));
+    await Promise.all([...this.pages.map((page) => page.close()), this.bar?.close()]);
   }
 
-  private fitPages(): void {
+  private fitViews(): void {
     if (this.window.isDestroyed()) return;
+    if (this.bar !== undefined) this.fitBar(this.bar);
     for (const page of this.pages) this.fit(page);
   }
 
+  /** Puts the bar at the top of the content view, with the width of the content view. */
+  private fitBar(bar: ProductBar): void {
+    const { width } = this.window.contentView.getBounds();
+    bar.view.setBounds({ x: 0, y: 0, width, height: ProductBar.height });
+  }
+
   /**
-   * Makes the page fill the content view of the window. The bounds of a page
-   * are relative to the content view. A change of the bounds of a page does
-   * not change the bounds of the content view, so it does not start a new fit.
+   * Makes the page fill the content view of the window, below the bar if the
+   * window has one. The bounds of a view are relative to the content view. A
+   * change of the bounds of a view does not change the bounds of the content
+   * view, so it does not start a new fit.
    */
   private fit(page: ProductView): void {
     const { width, height } = this.window.contentView.getBounds();
-    page.view.setBounds({ x: 0, y: 0, width, height });
+    const top = this.bar === undefined ? 0 : ProductBar.height;
+    page.view.setBounds({ x: 0, y: top, width, height: Math.max(height - top, 0) });
+  }
+
+  /**
+   * The product bar of a window, when the app offers more than one product.
+   * The window does not show another product yet after a selection: the
+   * bar only marks the selected product.
+   */
+  private static barFor(products: WindowProducts | undefined): ProductBar | undefined {
+    if (products === undefined || products.offered.length < 2) return undefined;
+    return new ProductBar({ products: products.offered, selected: products.selected, select: () => undefined });
   }
 
   private static presentationOptions(presentation: WindowPresentation): BaseWindowConstructorOptions {

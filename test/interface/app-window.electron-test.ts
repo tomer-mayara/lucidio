@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import { BaseWindow, type Rectangle } from "electron";
+import { BaseWindow, WebContentsView, type Rectangle } from "electron";
 import { AppIcon } from "../../src/lucidio-app/shell/app-icon.ts";
-import type { WindowPresentation } from "../../src/lucidio-app/shell/app-window.ts";
+import type { WindowPresentation, WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
 import type { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { Poll } from "../fixtures/poll.ts";
@@ -53,6 +53,43 @@ async function assertFills(page: ProductView, fills: () => Rectangle = () => Pro
   // A timeout is not the result: the check below shows the bounds.
   await Poll.until("page that fills the window", () => (isDeepStrictEqual(page.view.getBounds(), fills()) ? true : undefined)).catch(() => undefined);
   assert.deepEqual(page.view.getBounds(), fills());
+}
+
+/** ChatGPT and Claude, with ChatGPT first, as the app offers them by default in development with LUCIDIO_PRODUCTS. */
+const twoProducts: WindowProducts = {
+  offered: [
+    { id: "chatgpt-webapp", name: "ChatGPT" },
+    { id: "claude-webapp", name: "Claude" },
+  ],
+  selected: "chatgpt-webapp",
+};
+
+/** The views of the window of `page`, other than `page`. */
+function otherViews(page: ProductView): WebContentsView[] {
+  return ProductWindow.electronWindowOf(page).contentView.children.filter((view) => view !== page.view) as WebContentsView[];
+}
+
+/**
+ * Checks that the window of `page` has a product bar at the top, with the
+ * width of the content `content`, and that `page` fills the rest of the
+ * content below the bar. Waits first until the views have these bounds, as
+ * `assertFills()` does. Gives the bar.
+ */
+async function assertBarAbove(page: ProductView, content: () => Rectangle = () => ProductWindow.contentOf(page)): Promise<WebContentsView> {
+  const layout = (): { bar: Rectangle | undefined; page: Rectangle } => ({ bar: otherViews(page)[0]?.getBounds(), page: page.view.getBounds() });
+  const expected = (): { bar: Rectangle; page: Rectangle } => {
+    const { width, height } = content();
+    const barHeight = layout().bar?.height ?? 0;
+    return { bar: { x: 0, y: 0, width, height: barHeight }, page: { x: 0, y: barHeight, width, height: height - barHeight } };
+  };
+  // A timeout is not the result: the checks below show the bounds.
+  await Poll.until("bar above the page", () => (isDeepStrictEqual(layout(), expected()) ? true : undefined)).catch(() => undefined);
+  const [bar, ...others] = otherViews(page);
+  assert.ok(bar instanceof WebContentsView, "The window has no bar.");
+  assert.deepEqual(others, []);
+  assert.ok(bar.getBounds().height > 0, "The bar has no height.");
+  assert.deepEqual(layout(), expected());
+  return bar;
 }
 
 /** The value of the `Cookie` header of the last request for the start page, or undefined when it has none. */
@@ -152,6 +189,44 @@ test("the visible page fills the window when the content of the window changes, 
 
   await assertFills(page, () => ({ x: 0, y: 0, width, height: height - 27 }));
   assert.deepEqual(window.getSize(), size);
+});
+
+test("with two products, the window has the product bar at the top and the page below it, also after a change of the size of the window", async (t) => {
+  const site = await startSite(t);
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { presentation: "background", products: twoProducts });
+  await page.load();
+
+  const bar = await assertBarAbove(page);
+  await Poll.until("page of the bar", () => (bar.webContents.getURL().startsWith("data:text/html") ? true : undefined));
+
+  ProductWindow.electronWindowOf(page).setContentSize(900, 600);
+
+  const content = { x: 0, y: 0, width: 900, height: 600 };
+  await assertBarAbove(page, () => content);
+  assert.deepEqual(ProductWindow.contentOf(page), content);
+});
+
+test("with one product, the window has no product bar, and the page fills the window", async (t) => {
+  const site = await startSite(t);
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { products: { offered: [{ id: "chatgpt-webapp", name: "ChatGPT" }], selected: "chatgpt-webapp" } });
+
+  await page.load();
+
+  assert.deepEqual(otherViews(page), []);
+  await assertFills(page);
+});
+
+test("a closed window closes its product bar", async (t) => {
+  const site = await startSite(t);
+  const productWindow = openWindow(t, ProductWindow.newStorage(site.url), { products: twoProducts });
+  const [bar] = otherViews(productWindow.page);
+  assert.ok(bar, "The window has no bar.");
+  // A destroyed view has no page, so the test keeps the page of the bar.
+  const contents = bar.webContents;
+
+  await productWindow.close();
+
+  assert.equal(contents.isDestroyed(), true);
 });
 
 test("a closed window closes each of its pages", async (t) => {
