@@ -5,9 +5,12 @@ import type { OfferedProduct } from "./launch-settings.ts";
 
 /** A page of an AI product, as the pages of a window use it. `ProductView` is one. */
 export interface WindowPage {
+  /** True when the page is closed, or closes, for example because its window closed. */
+  readonly isClosed: boolean;
   /**
    * Loads an empty page, waits for `beforeProduct`, and then loads the AI
-   * product. Rejects when the AI product does not load.
+   * product. Rejects when the AI product does not load, and when the page
+   * closes before the AI product loads.
    */
   load(beforeProduct?: () => Promise<void>): Promise<void>;
 }
@@ -28,8 +31,8 @@ export interface ProductPages<Page> {
   newPage(offered: OfferedProduct): Page;
   /** The capture of the app, which makes the session of each page. Undefined when the app does not capture. */
   readonly capture: PageCaptures<Page> | undefined;
-  /** Writes a console error. */
-  readonly reportError: (message: string, error?: unknown) => void;
+  /** Writes a console error, with the error that caused it. */
+  readonly reportError: (message: string, error: unknown) => void;
 }
 
 /** A page of the window, and the result of its first load. */
@@ -75,8 +78,9 @@ export class WindowPages<Page extends WindowPage> {
    * focus. The first selection of the product makes its page and loads it.
    * Resolves when the first load of the page has ended, also for a later
    * selection while the page still loads. Never rejects: when the AI product
-   * does not load, it writes a console error. A product that the app does not
-   * offer changes nothing.
+   * does not load, it writes a console error. When the page closes before the
+   * AI product loads, the load did not fail, so it writes no console error. A
+   * product that the app does not offer changes nothing.
    */
   select(product: Product): Promise<void> {
     const selected = this.pages.get(product);
@@ -100,13 +104,17 @@ export class WindowPages<Page extends WindowPage> {
     return loaded;
   }
 
-  /** Opens the capture of `page`, and loads the page. Never rejects: when the AI product does not load, it writes a console error. */
+  /**
+   * Opens the capture of `page`, and loads the page. Never rejects: when the
+   * AI product does not load, it writes a console error. A page that closed,
+   * for example with its window, also stops its load: then it writes nothing.
+   */
   private async load(page: Page, { product, address }: OfferedProduct): Promise<void> {
     const session = this.products.capture?.session(page, product, address);
     try {
       await page.load(session === undefined ? undefined : () => session.start());
     } catch (error) {
-      this.products.reportError("Lucidio could not open the AI product.", error);
+      if (!page.isClosed) this.products.reportError("Lucidio could not open the AI product.", error);
     }
   }
 

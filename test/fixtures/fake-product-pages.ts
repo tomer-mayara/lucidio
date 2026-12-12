@@ -12,6 +12,8 @@ import type { PageCaptures, PageWindow, ProductPages, WindowPage } from "../../s
 export class FakeProductPage implements WindowPage {
   /** The number of calls of `load()`. */
   loads = 0;
+  /** True when the test closed the page, as the close of its window does. */
+  isClosed = false;
   /** The load fails with this error after the work before the product, when the test set one. */
   failure: Error | undefined;
   /** The load waits for this promise before it loads the AI product. */
@@ -64,7 +66,7 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
     this.capture = capture ? { session: (page, product, address) => this.session(page, product, address) } : undefined;
   }
 
-  readonly reportError = (message: string, error?: unknown): void => {
+  readonly reportError = (message: string, error: unknown): void => {
     this.errors.push(error instanceof Error ? `${message} ${error.message}` : message);
   };
 

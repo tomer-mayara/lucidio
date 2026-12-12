@@ -152,6 +152,18 @@ test("when the AI product does not load, the selection writes a console error an
   assert.equal(parts.pageOf("chatgpt-webapp").loads, 1);
 });
 
+test("when the page closes before the AI product loads, the selection writes no console error: the page did not fail, it closed", async () => {
+  const parts = new FakeProductPages();
+  parts.nextLoadFailure = new Error("ERR_FAILED");
+  const { pages } = windowPages(parts);
+
+  const selection = pages.select("chatgpt-webapp");
+  parts.pageOf("chatgpt-webapp").isClosed = true;
+  await selection;
+
+  assert.deepEqual(parts.errors, []);
+});
+
 test("a selection of a product that the app does not offer changes nothing", async () => {
   const { parts, pages } = windowPages(new FakeProductPages(), [chatGpt]);
 

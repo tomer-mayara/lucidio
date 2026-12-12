@@ -11,6 +11,7 @@ import { Poll } from "../fixtures/poll.ts";
 import { ProductWindow, type ProductWindowOptions } from "../fixtures/product-window.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 import { SelectionWindow } from "../fixtures/selection-window.ts";
+import { ServerAnswer } from "../fixtures/signed-in-requests-harness.ts";
 import { TestSitePage } from "../fixtures/test-site-page.ts";
 import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
 import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.ts";
@@ -320,3 +321,34 @@ for (const presentation of ["background", "hidden"] satisfies WindowPresentation
     assert.deepEqual(errors, []);
   });
 }
+
+/** Opens a window that offers ChatGPT and Claude, and shows ChatGPT. Each console error of the window goes to `errors`. */
+function openSelectionWindow(t: TestContext, errors: string[]): Promise<SelectionWindow> {
+  return SelectionWindow.open(t, undefined, [chatGpt.product, claude.product], (message, error) => errors.push(`${message} ${String(error)}`));
+}
+
+test("a window that closes while the page of a product loads writes no console error: the page did not fail, it closed", async (t) => {
+  const errors: string[] = [];
+  const window = await openSelectionWindow(t, errors);
+  const claudeSite = window.site("claude-webapp");
+  claudeSite.answer("/", ServerAnswer.none);
+
+  const selection = window.select("claude-webapp");
+  await Poll.until("request for the start page of Claude", () => (claudeSite.receivedAt("/").length > 0 ? true : undefined));
+  await window.close();
+  await selection;
+
+  assert.deepEqual(errors, []);
+});
+
+test("a selection after the window closed makes no page, sends no request and writes no console error", async (t) => {
+  const errors: string[] = [];
+  const window = await openSelectionWindow(t, errors);
+
+  await window.close();
+  await window.select("claude-webapp");
+
+  assert.throws(() => window.page("claude-webapp"), /no page of claude-webapp/);
+  assert.deepEqual(window.site("claude-webapp").received, []);
+  assert.deepEqual(errors, []);
+});

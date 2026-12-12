@@ -44,7 +44,7 @@ export class SelectionWindow {
     t: TestContext,
     capture: PageCaptures<ProductView> | undefined,
     products: readonly [WebProduct, ...WebProduct[]],
-    reportError: (message: string, error?: unknown) => void,
+    reportError: (message: string, error: unknown) => void,
     presentation: Exclude<WindowPresentation, "normal"> = "background",
   ): Promise<SelectionWindow> {
     const sites = new Map<Product, RecordingServer>();
@@ -83,6 +83,11 @@ export class SelectionWindow {
   /** Selects `product`, as a click on its name in the bar does. Resolves when the page of the product has loaded. */
   select(product: Product): Promise<void> {
     return this.window.select(product);
+  }
+
+  /** Closes the window and each of its pages. Resolves when the pages are gone. */
+  close(): Promise<void> {
+    return this.window.close();
   }
 
   /** The page of `product`. Throws when the window has no page of the product. */

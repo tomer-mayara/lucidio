@@ -114,14 +114,19 @@ export class AppWindow {
   }
 
   /**
-   * Shows the page of `product`, as a click on its name in the bar does, and
-   * in a `normal` window gives the page the keyboard focus. The first
-   * selection of a product makes its page, opens its capture, and loads the
-   * page. A later selection only shows the page. Resolves when the first load
-   * of the page has ended. Never rejects. Does nothing when the window has no
-   * `pages` option.
+   * Shows the page of `product`, and in a `normal` window gives the page the
+   * keyboard focus. A click on the name of a product in the bar calls it. The
+   * first selection of a product makes its page, opens its capture, and loads
+   * the page. A later selection only shows the page. Resolves when the first
+   * load of the page has ended. Never rejects. Does nothing when the window
+   * has no `pages` option, or is closed.
+   *
+   * It does not change the product that the bar marks: the bar marks a
+   * product only after a click in the bar. A selection from another place,
+   * such as the menu of ticket T11, must also mark the product in the bar.
    */
   async select(product: Product): Promise<void> {
+    if (this.window.isDestroyed()) return;
     await this.selection?.select(product);
   }
 
