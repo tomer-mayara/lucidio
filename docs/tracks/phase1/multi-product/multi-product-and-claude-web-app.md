@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 10 · 11 December 2026 · The owner decided M1 to M12. Two points are open: the addresses of the Google sign-in window (see T26), and the form of the answers of Claude (see T06). Version 10 changed no code. It changed one manual scenario of `claude-capture.feature`, and added one sentence to item 12 of the browser capture plan.
+Plan · Version 11 · 11 December 2026 · The owner decided M1 to M12. Two points are open: the addresses of the Google sign-in window (see T26), and the form of the answers of Claude (see T06). Version 11 has the changes from the review of T28: three points of rule 15, and rows 1 and 11 of T28. The pull request of T28 has the code.
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -247,13 +247,14 @@ This plan builds none of this. It only keeps the place for it.
     - **A listed path.** It can have `*` in the place of one part of the path, for an ID. It names the bodies that the recorder reads: the request body, the response body, or the two. It says if they are text or protobuf.
     - **An upload.** Claude lists only the response body of its upload path. Thus a recording has no bytes of a file, as a recording of ChatGPT has none.
     - **A text body** is recorded as today.
-    - **A protobuf body** is recorded as a tree, in the field `protobuf` of the line. A message is a JSON object, with one key for each field number. The recorder has no schema, so it cannot know the type of each value. It writes a text as text, and a message as a message. When a value can be the two, the tree has the two readings. For a value that is not text and not a message, it writes only the count of the bytes. The recorder replaces the tokens and the IDs in each text, with the rules of today.
+    - **A protobuf body** is recorded as a tree, in the field `protobuf` of the line. A message is a JSON object, with one key for each field number. The recorder has no schema, so it cannot know the type of each value. It writes a text as text, and a message as a message. When a value can be the two, the tree has the two readings. But a reading stays only when it shows no token and no ID that the rules find in one of the two readings, and no query that the rules remove in the other reading. For example, the bytes of an ID in a text can also be the 64-bit values of a message. And in the text reading, the byte of a tag or of a length can be a letter or a digit next to an ID, and then the rules do not find the ID. When no reading can stay, the tree has only the count of the bytes. For a value that is not text and not a message, it writes only the count of the bytes. The recorder replaces the tokens and the IDs in each text, with the rules of today. It gives each text to the rules as a JSON string, so a value gets the same placeholder in a tree and in a JSON body.
     - **Each form in a tree has one meaning.** A JSON number is a varint, a JSON string is a text, and an object with field numbers is a message. Each other form is an object with a key that is a word, for example `{ "bytes": 32 }`. A word is never a field number. Thus the test code of T06 can make the bytes of a message from a tree. T28 has the table of the forms.
     - **The forms of a protobuf body.** A request body is one message, or one frame: 1 flag byte, 4 bytes of length, and the message. A response is one message (`application/proto`), or an event stream in which each `data` is base64 of a frame. For a stream, `protobuf` is the list of the trees, in the order of the events. A response of JSON on a protobuf path is recorded as text, as today.
     - **A message or a frame.** No field has the number 0, so a correct message never starts with a byte from 0 to 7. A frame of the Connect protocol has a flag from 0 to 3, so it starts with such a byte. Thus the recorder reads a body as a message first. It reads the body as a frame only when the body is not a correct message.
     - **A frame with another flag than 0.** The recorder reads the message only of a frame with the flag 0. In the Connect protocol, a frame with the flag 1 has a compressed message, and a frame with the flag 2 ends a response stream. The recorder writes only the flag and the size of such a frame. The frame that ends a Connect stream can have the trailers of the response, and a recording has no header.
     - **An event of a stream that the recorder cannot read.** It stays in its place in the list, as `{ "unread": cause, "bytes": count }`. Examples are a frame with another flag than 0, base64 that is not correct, and a frame whose message is not correct. The other events of the stream stay in the recording.
     - **A body of one message or one frame that the recorder cannot read.** The line has the size of the body, and the cause in the field `unread`. It has no part of the body.
+    - **A frame of a WebSocket.** A listed path names the bodies of a request. It names no WebSocket. Thus, for a product that lists its paths, the line of a frame has the size of the frame, and no part of its text. For a product that lists no path, the line of a frame is as today.
     - **What the rules still cannot find.** They cannot find a name. They also cannot know that a short text is a token. Thus M7 stays: the test account, test prompts and test files only. Claude does not list the request with the account, so the response with the name of the account is not in a recording.
 
 ## The contract
@@ -486,6 +487,13 @@ The team did a review of version 10 on 11 December 2026. After it, version 10 al
 - Rule 15: an event of a stream that the recorder cannot read stays in its place, so the other events stay. Each form in a tree has one meaning. Claude lists only the response body of its upload path.
 - T28: `ProtobufMessage` accepts only a correct message, and gives a varint of 64 bits with no loss. `ProtobufFrame` is a second general class. A tree has a limit of 16 levels. The recorder can import four files of `capture/`.
 - T14 and T17: the cause of the first failure agrees with F2 and F3.
+
+Version 11 has the changes from the review of T28, on 11 December 2026:
+
+- Rule 15: for a product that lists its paths, the line of a frame of a WebSocket has the size of the frame, and no part of its text. The owner decided it. T28 has row 11 for it.
+- Rule 15 and the table of the forms: a value with two readings keeps a reading only when it shows no token and no ID that the rules find in one of the two readings. The recorder checks each place of such a value, so an ID that occurs two times must be hidden two times.
+- Rule 15: the recorder gives each text of a tree to the rules as a JSON string. For the rules, a bare text of 16 digits or more is a JSON number, and they do not replace it.
+- T28, row 1: a varint has 64 bits or fewer. `ProtobufMessage` does not accept a larger varint of 10 bytes.
 
 The changes of version 6:
 
@@ -987,7 +995,7 @@ They fail first because `RecordingRules` has no `pathsWithBody`, and a line has 
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `protobuf-message.test.ts` (new): the class reads the fields of a message from its bytes: a varint, a 32-bit value, a 64-bit value and a value with a length. It gives a field by its number, also a field that occurs more than one time. It gives a varint as a `bigint`, so a varint of 10 bytes is exact. Bytes that are not a correct message give a cause, and no field. A correct message has only field numbers from 1 to 536870911, and only the wire types 0, 1, 2 and 5. Each tag has 5 bytes or fewer, each varint has 10 bytes or fewer, and no value goes past the end of the bytes. Thus a frame, and bytes that start with zeros, are not a correct message. | `capture/protobuf-message.ts`, with no import |
+| 1 | Unit | `protobuf-message.test.ts` (new): the class reads the fields of a message from its bytes: a varint, a 32-bit value, a 64-bit value and a value with a length. It gives a field by its number, also a field that occurs more than one time. It gives a varint as a `bigint`, so a varint of 10 bytes is exact. Bytes that are not a correct message give a cause, and no field. A correct message has only field numbers from 1 to 536870911, and only the wire types 0, 1, 2 and 5. Each tag has 5 bytes or fewer, each varint has 10 bytes or fewer and 64 bits or fewer, and no value goes past the end of the bytes. Thus a frame, and bytes that start with zeros, are not a correct message. | `capture/protobuf-message.ts`, with no import |
 | 2 | Unit | `protobuf-message.test.ts`: the readings of a value with a length. It is text when its bytes are UTF-8 text with no control character other than a tab and the end of a line. It is a message when all of its bytes parse as a message. The text `en-US` has the two readings. `ProtobufFrame` gives the flag and the message of a frame. A frame whose length is not the count of its bytes gives a cause. | `ProtobufMessage` and `ProtobufFrame`, in the same file |
 | 3 | Unit | The first scenario. A `*` in a listed path matches one part of a path, and not two. A listed path on another host gets no body. A product with no list is read as today. | `RecordingRules` moves to `capture/recording-rules.ts` (new, with no import), and gets `pathsWithBody`. `TrafficRecorder.reads()`. `shell/app-capture.ts` gives the recording rules to the recorder. |
 | 4 | Unit | The second scenario, and each form of the table of the forms below. A field that occurs more than one time is a list. A value with two readings has the two readings. A varint of more than `Number.MAX_SAFE_INTEGER` has its exact digits. A message at level 17 is not read as a message. | `traffic-record/protobuf-tree.ts` (new). The recorder asks for bytes for a path with protobuf bodies, and reads the `bytes` events. `RequestLine` and `ResponseLine` get `protobuf`. |
@@ -997,6 +1005,7 @@ They fail first because `RecordingRules` has no `pathsWithBody`, and a line has 
 | 8 | Unit | `claude-product.test.ts`: Claude lists the paths of the table below, with the bodies of the table, and no other path. | `ClaudeProduct.recordingRules` |
 | 9 | — | See the changed rule fail one time: import `capture/exchange.ts` in the recorder, run `bun run boundaries`, and remove the import. | `.dependency-cruiser.json`: the traffic recorder can import four files of `capture/`: `network-event.ts`, `recording-rules.ts`, `event-stream-parser.ts` and `protobuf-message.ts`. The rule also checks `import type`. |
 | 10 | — | No test: a person reads these texts. | The README tells that a recording of Claude has a body only for the listed paths. The comments of `TrafficRecorder` and of `traffic-line.ts` tell the new fields. |
+| 11 | Unit | For a product that lists its paths, the line of a frame of a WebSocket has the size of the frame in `bytes`, and no `data`. No text of the frame is in the recording. For a product with no list, the line of a frame is as today. | `TrafficRecorder`, and `FrameLine` in `traffic-line.ts`. The README tells it. |
 
 The forms of a tree. A key that is a word is never a field number, so each form has one meaning:
 
@@ -1010,7 +1019,7 @@ The forms of a tree. A key that is a word is never a field number, so each form 
 | A 64-bit value | `{ "fixed64": "000000000000f03f" }`: its 8 bytes as hex digits, in the order of the message |
 | A value with a length that is text | A JSON string, after the redaction |
 | A value with a length that is a message | The form of a message |
-| A value with a length that can be the two | `{ "text": …, "message": … }` |
+| A value with a length that can be the two | `{ "text": …, "message": … }`. When one reading would show a token or an ID that the rules find in one of the two readings, the tree has only the other reading. When each reading would show such a value, the tree has `{ "bytes": … }`. |
 | A value with a length of 0 | `{ "bytes": 0 }` |
 | Another value with a length | `{ "bytes": 32 }`: the count of its bytes |
 | In a stream, an event that the recorder cannot read | `{ "unread": "frame flag 2", "bytes": 2 }` |

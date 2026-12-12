@@ -1,6 +1,7 @@
 import type { RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
 import type { NetworkReader } from "../network-event.ts";
-import type { RecordingRules, WebProduct } from "../web-product.ts";
+import type { RecordingRules } from "../recording-rules.ts";
+import type { WebProduct } from "../web-product.ts";
 import { ClaudeReader } from "./claude-reader.ts";
 
 /**
@@ -9,6 +10,9 @@ import { ClaudeReader } from "./claude-reader.ts";
  * cookie, and the app sends no request of its own to Claude.
  */
 export class ClaudeProduct implements WebProduct {
+  /** The start of the paths of the RPC service of the chat (fact F2). */
+  private static readonly conversationService = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService";
+
   readonly id = "claude-webapp";
   readonly name = "Claude";
   readonly startPage = new URL("https://claude.ai/");
@@ -28,11 +32,26 @@ export class ClaudeProduct implements WebProduct {
    */
   readonly signInHosts: readonly string[] = ["accounts.google.com", "accounts.youtube.com"];
   /**
-   * No path yet. Ticket T28 gives Claude its recording rules. Until then, the
-   * traffic recorder is not correct for Claude, and the owner does not record
-   * Claude.
+   * The traffic recorder reads the bodies of these paths only (plan of more
+   * AI products, rule 15, and the facts F2 to F10). The four RPC paths of
+   * the chat have protobuf bodies. Claude lists only the response body of
+   * the upload: the request body has the bytes of the file. Claude does not
+   * list the account request (fact F7): its response has the name of the
+   * account.
    */
-  readonly recordingRules: RecordingRules = { pathsWithNoBody: [] };
+  readonly recordingRules: RecordingRules = {
+    pathsWithNoBody: [],
+    pathsWithBody: [
+      ...["PerformAction", "StreamTimeline", "GetNewConversationDefaults", "ReadConversation"].map((method) => ({
+        path: `${ClaudeProduct.conversationService}/${method}`,
+        requestBody: "protobuf" as const,
+        responseBody: "protobuf" as const,
+      })),
+      { path: "/api/*/upload", responseBody: "text" },
+      { path: "/api/organizations/*/model_selector_state/chat", requestBody: "text", responseBody: "text" },
+      { path: "/api/auth/logout", requestBody: "text", responseBody: "text" },
+    ],
+  };
   /** A packaged app does not offer Claude (rule 3). Ticket T25 releases it. */
   readonly availability = "development";
 

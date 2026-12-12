@@ -57,10 +57,10 @@
     },
     {
       "name": "lucidio-app-traffic-record-is-pure",
-      "comment": "The traffic recorder has no input or output. It imports only its own files, and the network events of the capture.",
+      "comment": "The traffic recorder has no input or output. It imports only its own files and four files of the capture: the network events, the recording rules, the event stream parser and the protobuf message. The rule also checks an import of a type.",
       "severity": "error",
       "from": { "path": "^src/lucidio-app/traffic-record/" },
-      "to": { "pathNot": "^src/lucidio-app/(traffic-record/|capture/network-event[.]ts$)" }
+      "to": { "pathNot": "^src/lucidio-app/(traffic-record/|capture/(network-event|recording-rules|event-stream-parser|protobuf-message)[.]ts$)" }
     },
     {
       "name": "lucidio-app-uses-no-test-relay",

@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ProtobufFrame, ProtobufMessage } from "../../src/lucidio-app/capture/protobuf-message.ts";
+
+// The fields of a protobuf message, from its bytes (plan of more AI products,
+// rule 15, ticket T28). The bytes are written here in hex, so that the test
+// does not use the code that it checks. All values are test values.
+
+/** The bytes of these hex digits. Spaces are for the person who reads the test. */
+function hex(digits: string): Uint8Array {
+  const clean = digits.replaceAll(" ", "");
+  return Uint8Array.from({ length: clean.length / 2 }, (_, index) => Number.parseInt(clean.slice(index * 2, index * 2 + 2), 16));
+}
+
+/** The message of these bytes. Fails the test when the bytes are not a correct message. */
+function message(bytes: Uint8Array): ProtobufMessage {
+  const read = ProtobufMessage.read(bytes);
+  assert.ok(read instanceof ProtobufMessage, `not a message: ${"cause" in read ? read.cause : ""}`);
+  return read;
+}
+
+test("reads each field of a message in its order: a varint, a 64-bit value, a value with a length and a 32-bit value", () => {
+  const read = message(hex("08 96 01   11 01 02 03 04 05 06 07 08   1a 03 61 62 63   25 0a 0b 0c 0d"));
+
+  assert.deepEqual(read.fields, [
+    { number: 1, wireType: "varint", varint: 150n },
+    { number: 2, wireType: "fixed64", bytes: hex("01 02 03 04 05 06 07 08") },
+    { number: 3, wireType: "length", bytes: hex("61 62 63") },
+    { number: 4, wireType: "fixed32", bytes: hex("0a 0b 0c 0d") },
+  ]);
+});
+
+test("the bytes of a value are a part of the bytes of the message, so their offset gives the place of the value", () => {
+  const bytes = hex("08 96 01   1a 03 61 62 63   11 01 02 03 04 05 06 07 08");
+  const [, text, fixed64] = message(bytes).fields;
+  assert.ok(text?.wireType === "length" && fixed64?.wireType === "fixed64");
+
+  for (const [value, offset] of [
+    [text.bytes, 5],
+    [fixed64.bytes, 9],
+  ] as const) {
+    assert.equal(value.buffer, bytes.buffer);
+    assert.equal(value.byteOffset - bytes.byteOffset, offset);
+  }
+});
+
+test("gives a field by its number, with each value of a field that occurs more than one time, in the order of the message", () => {
+  const read = message(hex("08 01   10 02   08 03"));
+
+  assert.deepEqual(read.field(1), [
+    { number: 1, wireType: "varint", varint: 1n },
+    { number: 1, wireType: "varint", varint: 3n },
+  ]);
+  assert.deepEqual(read.field(2), [{ number: 2, wireType: "varint", varint: 2n }]);
+  assert.deepEqual(read.field(5), []);
+});
+
+test("gives a varint as a bigint, so a varint of 10 bytes is exact", () => {
+  const read = message(hex("08 ff ff ff ff ff ff ff ff ff 01"));
+
+  assert.deepEqual(read.field(1), [{ number: 1, wireType: "varint", varint: 18_446_744_073_709_551_615n }]);
+});
+
+test("a message of 0 bytes is a correct message with no field", () => {
+  assert.deepEqual(message(new Uint8Array(0)).fields, []);
+});
+
+test("a correct message has the field numbers from 1 to 536870911, a tag of 5 bytes or fewer, and a varint of 10 bytes or fewer and 64 bits or fewer", () => {
+  // The largest field number, with wire type 0, is the tag f8 ff ff ff 0f.
+  assert.deepEqual(message(hex("f8 ff ff ff 0f 00")).fields, [{ number: 536_870_911, wireType: "varint", varint: 0n }]);
+  // A tag of 5 bytes, for field 1, with wire type 0.
+  assert.deepEqual(message(hex("88 80 80 80 00 01")).fields, [{ number: 1, wireType: "varint", varint: 1n }]);
+});
+
+test("bytes that are not a correct message give a cause and no field", () => {
+  const cases: readonly { readonly name: string; readonly bytes: string; readonly cause: string }[] = [
+    { name: "field number 0", bytes: "00 00", cause: "field number not from 1 to 536870911" },
+    { name: "field number 536870912", bytes: "80 80 80 80 10 00", cause: "field number not from 1 to 536870911" },
+    { name: "wire type 3", bytes: "0b", cause: "wire type not 0, 1, 2 or 5" },
+    { name: "wire type 4", bytes: "0c", cause: "wire type not 0, 1, 2 or 5" },
+    { name: "wire type 6", bytes: "0e 00", cause: "wire type not 0, 1, 2 or 5" },
+    { name: "wire type 7", bytes: "0f 00", cause: "wire type not 0, 1, 2 or 5" },
+    { name: "a tag of 6 bytes", bytes: "88 80 80 80 80 00 01", cause: "tag longer than 5 bytes" },
+    { name: "a varint of 11 bytes", bytes: "08 ff ff ff ff ff ff ff ff ff ff 01", cause: "varint longer than 10 bytes" },
+    { name: "a tag that the bytes cut", bytes: "08 01 88", cause: "value past the end" },
+    { name: "a varint that the bytes cut", bytes: "08 ff", cause: "value past the end" },
+    { name: "a 64-bit value that the bytes cut", bytes: "09 01 02 03 04 05 06 07", cause: "value past the end" },
+    { name: "a 32-bit value that the bytes cut", bytes: "0d 01 02 03", cause: "value past the end" },
+    { name: "a value with a length that the bytes cut", bytes: "0a 05 61 62 63 64", cause: "value past the end" },
+    { name: "a length of 2^64 - 1", bytes: "0a ff ff ff ff ff ff ff ff ff 01 61", cause: "value past the end" },
+    { name: "a varint of 10 bytes larger than 64 bits", bytes: "08 ff ff ff ff ff ff ff ff ff 7f", cause: "varint larger than 64 bits" },
+    { name: "a varint of 2^64", bytes: "08 80 80 80 80 80 80 80 80 80 02", cause: "varint larger than 64 bits" },
+    { name: "a length of 10 bytes larger than 64 bits", bytes: "0a ff ff ff ff ff ff ff ff ff 7f 61", cause: "varint larger than 64 bits" },
+    { name: "a frame", bytes: "00 00 00 00 02 08 01", cause: "field number not from 1 to 536870911" },
+    { name: "a frame with the flag 1", bytes: "01 00 00 00 02 08 01", cause: "field number not from 1 to 536870911" },
+    { name: "bytes that start with zeros", bytes: "00 08 01", cause: "field number not from 1 to 536870911" },
+  ];
+  for (const { name, bytes, cause } of cases) {
+    const read = ProtobufMessage.read(hex(bytes));
+    assert.ok(!(read instanceof ProtobufMessage), name);
+    assert.deepEqual(read, { cause }, name);
+  }
+});
+
+test("a value with a length is text when its bytes are UTF-8 text with no control character other than a tab and the end of a line", () => {
+  const texts: readonly { readonly bytes: string; readonly text: string }[] = [
+    { bytes: "48 65 6c 6c 6f", text: "Hello" },
+    { bytes: "63 61 66 c3 a9", text: "café" },
+    { bytes: "61 09 62 0a 63 0d 0a", text: "a\tb\nc\r\n" },
+    // The byte order mark stays, so that the text has each byte of the value.
+    { bytes: "ef bb bf 41", text: "\uFEFFA" },
+    { bytes: "", text: "" },
+  ];
+  for (const { bytes, text } of texts) assert.equal(ProtobufMessage.text(hex(bytes)), text, bytes);
+
+  const notText = ["ff", "63 61 66 c3", "c0 80", "ed a0 80", "61 00 62", "01", "1b 5b 6d", "0b", "0c", "7f", "c2 80", "c2 9f"];
+  for (const bytes of notText) assert.equal(ProtobufMessage.text(hex(bytes)), undefined, bytes);
+});
+
+test("a value with a length is a message when all of its bytes parse as a message, and the text en-US has the two readings", () => {
+  const enUs = hex("65 6e 2d 55 53");
+
+  assert.equal(ProtobufMessage.text(enUs), "en-US");
+  assert.deepEqual(message(enUs).fields, [{ number: 12, wireType: "fixed32", bytes: hex("6e 2d 55 53") }]);
+  assert.deepEqual(ProtobufMessage.read(hex("48 65 6c 6c 6f")), { cause: "wire type not 0, 1, 2 or 5" }, "the text Hello is not a message");
+});
+
+test("ProtobufFrame gives the flag and the message of a frame: 1 flag byte, 4 bytes of length and the message", () => {
+  const cases: readonly { readonly bytes: string; readonly flag: number; readonly message: string }[] = [
+    { bytes: "00 00 00 00 02 08 01", flag: 0, message: "08 01" },
+    { bytes: "02 00 00 00 02 7b 7d", flag: 2, message: "7b 7d" },
+    { bytes: "01 00 00 00 00", flag: 1, message: "" },
+  ];
+  for (const { bytes, flag, message: expected } of cases) {
+    const frame = ProtobufFrame.read(hex(bytes));
+    assert.ok(frame instanceof ProtobufFrame, bytes);
+    assert.deepEqual({ flag: frame.flag, message: frame.message }, { flag, message: hex(expected) }, bytes);
+  }
+});
+
+test("a frame whose length is not the count of its bytes, or with fewer than 5 bytes, gives a cause", () => {
+  const cases: readonly { readonly bytes: string; readonly cause: string }[] = [
+    { bytes: "00 00 00 00 03 08 01", cause: "frame length not the count of its bytes" },
+    { bytes: "00 00 00 00 01 08 01", cause: "frame length not the count of its bytes" },
+    { bytes: "00 ff ff ff ff 08 01", cause: "frame length not the count of its bytes" },
+    { bytes: "00 00 00 00", cause: "frame shorter than 5 bytes" },
+    { bytes: "", cause: "frame shorter than 5 bytes" },
+  ];
+  for (const { bytes, cause } of cases) assert.deepEqual(ProtobufFrame.read(hex(bytes)), { cause }, bytes);
+});

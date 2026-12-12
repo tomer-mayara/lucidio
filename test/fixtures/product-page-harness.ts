@@ -105,10 +105,11 @@ export class ProductPageHarness {
     return harness;
   }
 
-  /** Sends a POST from the page to the path, with these headers and this body. Resolves when the page has the response. */
-  async post(path: string, headers: Readonly<Record<string, string>>, body: string): Promise<void> {
-    const init = JSON.stringify({ method: "POST", headers, body });
-    await this.window.page.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, ${init}).then((response) => response.text())`, true);
+  /** Sends a POST from the page to the path, with these headers and this body of text or of bytes. Resolves when the page has the response. */
+  async post(path: string, headers: Readonly<Record<string, string>>, body: string | Uint8Array): Promise<void> {
+    const bodyCode = typeof body === "string" ? JSON.stringify(body) : `new Uint8Array(${JSON.stringify([...body])})`;
+    const init = `{ method: "POST", headers: ${JSON.stringify(headers)}, body: ${bodyCode} }`;
+    await this.window.page.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, ${init}).then((response) => response.arrayBuffer())`, true);
   }
 
   /** Ends the traffic recording as the app does at quit, and closes the traffic file. A second call does not end it again. */

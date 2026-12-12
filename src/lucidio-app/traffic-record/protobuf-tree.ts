@@ -1,0 +1,449 @@
+import { type ProtobufField, ProtobufFrame, ProtobufMessage } from "../capture/protobuf-message.ts";
+import { type PlaceholderNames, Redaction } from "./redaction.ts";
+import type { MessageTree, UnreadEvent, ValueTree } from "./traffic-line.ts";
+
+/**
+ * A text of a tree as the rules of the redaction see it: in a JSON string,
+ * as in a JSON body of today. Thus a value gets the same placeholder in a
+ * tree and in a JSON string of a text body. The rules would read a bare text
+ * of digits as a JSON number, which they do not replace.
+ */
+class TreeText {
+  /**
+   * The text after the rules. The rules get the JSON form of the text, and
+   * then the text comes back from its JSON form. A placeholder has no quote
+   * and no backslash, so the JSON form still parses, and each character
+   * other than a replaced value stays.
+   */
+  static redacted(redaction: Redaction, text: string): string {
+    const redacted: unknown = JSON.parse(redaction.text(JSON.stringify(text)));
+    if (typeof redacted !== "string") throw new TypeError("The redaction of a JSON string gave no JSON string.");
+    return redacted;
+  }
+}
+
+/**
+ * What a reading of a value shows, in the form in which the two readings
+ * compare it with the values that the rules find. The rules see a text in
+ * its JSON form. They give a UUID, hex digits and an email in small letters,
+ * a secret with no backslash, and an email with `@` in the place of `%40`.
+ * Thus the form is the JSON form of the text, with small letters and with no
+ * backslash. A value is also looked for with `@` in the place of each `%40`,
+ * in the text and in the value.
+ */
+class ShownText {
+  private readonly form: string;
+  /** The form with `@` in the place of each `%40`, when the form has `%40`. */
+  private readonly formWithAt: string | undefined;
+
+  constructor(shown: string) {
+    this.form = ShownText.form(JSON.stringify(shown));
+    this.formWithAt = this.form.includes("%40") ? ShownText.withAt(this.form) : undefined;
+  }
+
+  /**
+   * The form of a text, or of a value that the rules find: small letters for
+   * the letters A to Z, and no backslash. A UUID, hex digits and an email have
+   * only these letters, so the other letters stay.
+   */
+  static form(text: string): string {
+    return text.replaceAll(/[A-Z]+/g, (letters) => letters.toLowerCase()).replaceAll("\\", "");
+  }
+
+  private static withAt(text: string): string {
+    return text.replaceAll("%40", "@");
+  }
+
+  /** True when the text shows none of these values, each in its form. */
+  showsNone(values: Iterable<string>): boolean {
+    for (const value of values) if (this.shows(value)) return false;
+    return true;
+  }
+
+  private shows(value: string): boolean {
+    if (this.form.includes(value)) return true;
+    const valueWithAt = ShownText.withAt(value);
+    // With no `%40` in the form and in the value, the search with `@` is the same search again.
+    if (this.formWithAt === undefined && valueWithAt === value) return false;
+    return (this.formWithAt ?? this.form).includes(valueWithAt);
+  }
+}
+
+/**
+ * The port of the placeholder names of the finder. It keeps each value that
+ * the rules of the redaction find, in its form (see `ShownText`), with no
+ * kind: the same value can have one kind in a text and another kind in
+ * another text. It does not keep an empty value: each text has the empty
+ * text, and an empty value shows nothing. The rules give a secret of only
+ * backslashes as an empty value, for example the escaped backslash in
+ * `{"token":"\\"}`.
+ */
+class FoundValues implements PlaceholderNames {
+  private found = new Set<string>();
+
+  name(kind: string, value: string, number: number): string {
+    const form = ShownText.form(value);
+    if (form !== "") this.found.add(form);
+    return `<${kind}-${number}>`;
+  }
+
+  /** The values that the rules found since the last call. */
+  take(): Set<string> {
+    const found = this.found;
+    this.found = new Set();
+    return found;
+  }
+}
+
+/** What the rules of the redaction do to one text of a tree. */
+interface TextFinding {
+  /** The values that the rules find in the text, each in its form. */
+  readonly found: ReadonlySet<string>;
+  /** How many times the rules write `?<query>` in the text. */
+  readonly queries: number;
+  /** The text after the rules, with the placeholders of the finder. */
+  readonly redacted: string;
+}
+
+/**
+ * Finds the values that the rules of the redaction replace in a text: each
+ * value that gets a placeholder, and the count of the queries that the rules
+ * remove. It has its own redaction, so it gives no number of the
+ * placeholders of the line.
+ */
+class ValueFinder {
+  /** What the rules write in the place of a query. They give no value for it. */
+  private static readonly query = "?<query>";
+
+  private readonly names = new FoundValues();
+  private readonly rules = new Redaction(this.names);
+
+  /** What the rules do to the text, which they see as a tree text. */
+  in(text: string): TextFinding {
+    const redacted = TreeText.redacted(this.rules, text);
+    const queries = Math.max(0, redacted.split(ValueFinder.query).length - text.split(ValueFinder.query).length);
+    return { found: this.names.take(), queries, redacted };
+  }
+}
+
+/** A value of a tree before the redaction, with the values that the rules find in it. */
+abstract class TreeNode {
+  /** Shows nothing: see `shown()`. */
+  protected static readonly nothing = new Uint8Array(0);
+
+  constructor(
+    /** The values that the rules find in this value, each in its form: in each reading, also in a reading that does not stay. */
+    readonly found: ReadonlySet<string>,
+    /** How many times the rules write `?<query>` in what this value shows. */
+    readonly queries: number,
+  ) {}
+
+  /** The tree of the value, with each text after the redaction. */
+  abstract tree(redaction: Redaction): ValueTree;
+
+  /**
+   * What a value with a length shows in the message reading of its message,
+   * in the place of its bytes: see `TwoReadings`. The message keeps the
+   * bytes of a value with no length.
+   */
+  abstract shown(): Uint8Array;
+}
+
+/** A value that the tree writes with no text: a varint, a 32-bit or a 64-bit value, or the count of the bytes of a value. */
+class PlainNode extends TreeNode {
+  constructor(
+    private readonly value: ValueTree,
+    found: ReadonlySet<string> = new Set(),
+    queries = 0,
+  ) {
+    super(found, queries);
+  }
+
+  tree(): ValueTree {
+    return this.value;
+  }
+
+  /** A value with a length that the tree writes as the count of its bytes shows nothing. */
+  shown(): Uint8Array {
+    return TreeNode.nothing;
+  }
+}
+
+/** A value with a length that is text. */
+class TextNode extends TreeNode {
+  private static readonly encoder = new TextEncoder();
+
+  constructor(
+    private readonly text: string,
+    readonly finding: TextFinding,
+  ) {
+    super(finding.found, finding.queries);
+  }
+
+  tree(redaction: Redaction): string {
+    return TreeText.redacted(redaction, this.text);
+  }
+
+  /** The text after the redaction. */
+  shown(): Uint8Array {
+    return TextNode.encoder.encode(this.finding.redacted);
+  }
+}
+
+/** One value of a field of a message: the field number, the node, and for a value with a length, its bytes in the bytes of the message. */
+interface MessageValue {
+  readonly number: number;
+  readonly node: TreeNode;
+  readonly lengthBytes?: Uint8Array;
+}
+
+/** A message: the values of its fields, in the order of the message. */
+class MessageNode extends TreeNode {
+  private shownBytes: Uint8Array | undefined;
+
+  constructor(
+    private readonly bytes: Uint8Array,
+    private readonly values: readonly MessageValue[],
+  ) {
+    super(new Set(values.flatMap(({ node }) => [...node.found])), values.reduce((sum, { node }) => sum + node.queries, 0));
+  }
+
+  tree(redaction: Redaction): MessageTree {
+    const fields = new Map<number, ValueTree[]>();
+    for (const { number, node } of this.values) {
+      const trees = fields.get(number) ?? [];
+      trees.push(node.tree(redaction));
+      fields.set(number, trees);
+    }
+    const tree: Record<string, ValueTree | ValueTree[]> = {};
+    for (const [number, trees] of fields) tree[String(number)] = trees.length === 1 && trees[0] !== undefined ? trees[0] : trees;
+    return tree;
+  }
+
+  /**
+   * The bytes of the message, with each value with a length replaced with
+   * what it shows. The tags, the lengths and the values with no length stay
+   * as their bytes. The bytes of a value with a length are a part of the
+   * bytes of the message, so their offset gives their place.
+   */
+  shown(): Uint8Array {
+    this.shownBytes ??= this.shownParts();
+    return this.shownBytes;
+  }
+
+  private shownParts(): Uint8Array {
+    const parts: Uint8Array[] = [];
+    let position = 0;
+    for (const { node, lengthBytes } of this.values) {
+      if (lengthBytes === undefined) continue;
+      const start = lengthBytes.byteOffset - this.bytes.byteOffset;
+      parts.push(this.bytes.subarray(position, start), node.shown());
+      position = start + lengthBytes.length;
+    }
+    parts.push(this.bytes.subarray(position));
+    const shown = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      shown.set(part, offset);
+      offset += part.length;
+    }
+    return shown;
+  }
+}
+
+/** One reading of a value with two readings, with the values that the rules find in the two readings. */
+class OneReading extends TreeNode {
+  constructor(
+    private readonly reading: TreeNode,
+    found: ReadonlySet<string>,
+  ) {
+    super(found, reading.queries);
+  }
+
+  tree(redaction: Redaction): ValueTree {
+    return this.reading.tree(redaction);
+  }
+
+  shown(): Uint8Array {
+    return this.reading.shown();
+  }
+}
+
+/** A value with a length that is text and a message, with the two readings in the tree. */
+class TwoReadings extends TreeNode {
+  /** Decodes what a message reading shows. A byte that is not UTF-8 becomes U+FFFD, and the other bytes stay. */
+  private static readonly utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+
+  private constructor(
+    private readonly text: TextNode,
+    private readonly message: MessageNode,
+    found: ReadonlySet<string>,
+  ) {
+    super(found, text.queries);
+  }
+
+  /**
+   * The value with the readings that the line can have. The found values
+   * are the values that the rules find in the text, and in each text of the
+   * message at each level, also in a reading of a value that does not stay.
+   * A reading stays only when what it shows has none of the found values,
+   * and when the rules write `?<query>` in it as many times as in the other
+   * reading, or more.
+   *
+   * The text reading shows its text after the redaction. The message reading
+   * shows the bytes of the value, with each value with a length replaced with
+   * what that value shows (see `shown()`). Thus a reading that stays shows no
+   * found value at any place: not after the bytes of a tag, where the rules
+   * do not find it, not in 64-bit values, and not across two fields. When no
+   * reading can stay, the line has the count of the bytes, and the value has
+   * the larger count of the queries of the two readings.
+   *
+   * The time of this check grows with the size of the value times the count
+   * of its found values. The code has no limit for it.
+   */
+  static of(text: TextNode, message: MessageNode, bytes: number): TreeNode {
+    const found = new Set([...text.found, ...message.found]);
+    const keepText = text.queries >= message.queries && new ShownText(text.finding.redacted).showsNone(found);
+    const keepMessage = message.queries >= text.queries && new ShownText(TwoReadings.utf8.decode(message.shown())).showsNone(found);
+    if (keepText && keepMessage) return new TwoReadings(text, message, found);
+    if (keepText) return new OneReading(text, found);
+    if (keepMessage) return new OneReading(message, found);
+    return new PlainNode({ bytes }, found, Math.max(text.queries, message.queries));
+  }
+
+  tree(redaction: Redaction): ValueTree {
+    return { text: this.text.tree(redaction), message: this.message.tree(redaction) };
+  }
+
+  /** The text reading: the two readings show no found value. */
+  shown(): Uint8Array {
+    return this.text.shown();
+  }
+}
+
+/**
+ * Makes the tree of a protobuf body, which a person can read (plan of more
+ * AI products, rule 15). The recorder has no schema, so it does not know the
+ * type of a value with a length: it reads such a value as text and as a
+ * message. `traffic-line.ts` has the forms of a tree. Each text of a tree
+ * goes through the redaction of the recording as a JSON string (see
+ * `TreeText`), so the same value gets the same placeholder in a tree and in
+ * the other lines. A value with two readings keeps only the readings that
+ * show no token and no ID that the rules find in one of the two readings
+ * (see `TwoReadings`).
+ */
+export class ProtobufTrees {
+  /**
+   * A tree has this number of levels of messages, or fewer. In the last
+   * level, the recorder does not read a value with a length as a message.
+   * Thus bytes with many levels of lengths cannot make the recorder slow.
+   */
+  private static readonly maxLevels = 16;
+  private static readonly encoder = new TextEncoder();
+
+  private readonly finder = new ValueFinder();
+
+  constructor(private readonly redaction: Redaction) {}
+
+  /**
+   * The tree of a body of one message, or of one frame. The recorder reads
+   * the body as a message first, and as a frame only when the body is not a
+   * correct message: no field has the number 0, so a correct message never
+   * starts with a byte from 0 to 7, as a frame does. For a body that the
+   * recorder cannot read: the cause.
+   */
+  body(bytes: Uint8Array): { readonly protobuf: MessageTree } | { readonly unread: string } {
+    const message = ProtobufMessage.read(bytes);
+    if (message instanceof ProtobufMessage) return { protobuf: this.tree(message, bytes) };
+    const frame = ProtobufFrame.read(bytes);
+    if (!(frame instanceof ProtobufFrame)) return { unread: `not a message (${message.cause}) and not a frame (${frame.cause})` };
+    const tree = this.frameTree(frame);
+    return ProtobufTrees.isUnread(tree) ? { unread: tree.unread } : { protobuf: tree };
+  }
+
+  /**
+   * The tree of an event of a stream, whose data is base64 of a frame. For
+   * an event that the recorder cannot read: the cause, and the count of the
+   * bytes that it did not read.
+   */
+  event(data: string): MessageTree | UnreadEvent {
+    const bytes = ProtobufTrees.base64(data);
+    if (bytes === undefined) return { unread: "not base64", bytes: ProtobufTrees.encoder.encode(data).length };
+    const frame = ProtobufFrame.read(bytes);
+    return frame instanceof ProtobufFrame ? this.frameTree(frame) : { unread: frame.cause, bytes: bytes.length };
+  }
+
+  /**
+   * The tree of the message of a frame with the flag 0. The recorder does
+   * not read the message of another frame: in the Connect protocol, the flag
+   * 1 is a compressed message, and the frame with the flag 2, at the end of a
+   * stream, can have the trailers of the response.
+   */
+  private frameTree(frame: ProtobufFrame): MessageTree | UnreadEvent {
+    const bytes = frame.message.length;
+    if (frame.flag !== 0) return { unread: `frame flag ${frame.flag}`, bytes };
+    const message = ProtobufMessage.read(frame.message);
+    return message instanceof ProtobufMessage ? this.tree(message, frame.message) : { unread: `frame message: ${message.cause}`, bytes };
+  }
+
+  /** True for an event that the recorder cannot read. A message never has the key `unread`: each key of a message is a field number. */
+  private static isUnread(tree: MessageTree | UnreadEvent): tree is UnreadEvent {
+    return "unread" in tree;
+  }
+
+  /** The tree of a message of a body, or of an event, from these bytes: the first level of the tree. */
+  private tree(message: ProtobufMessage, bytes: Uint8Array): MessageTree {
+    return this.messageNode(message, bytes, 1).tree(this.redaction);
+  }
+
+  /** The node of a message from these bytes, at this level: the first level is the body. */
+  private messageNode(message: ProtobufMessage, bytes: Uint8Array, level: number): MessageNode {
+    return new MessageNode(
+      bytes,
+      message.fields.map((field) => ({ number: field.number, node: this.valueNode(field, level), ...(field.wireType === "length" ? { lengthBytes: field.bytes } : {}) })),
+    );
+  }
+
+  /** The node of the value of a field of a message at this level. */
+  private valueNode(field: ProtobufField, level: number): TreeNode {
+    switch (field.wireType) {
+      case "varint":
+        return new PlainNode(field.varint <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(field.varint) : { varint: field.varint.toString() });
+      case "fixed32":
+        return new PlainNode({ fixed32: ProtobufTrees.hex(field.bytes) });
+      case "fixed64":
+        return new PlainNode({ fixed64: ProtobufTrees.hex(field.bytes) });
+      case "length":
+        return this.lengthNode(field.bytes, level);
+    }
+  }
+
+  /** The node of a value with a length: text, a message, the two, or the count of its bytes. */
+  private lengthNode(bytes: Uint8Array, level: number): TreeNode {
+    if (bytes.length === 0) return new PlainNode({ bytes: 0 });
+    const read = level < ProtobufTrees.maxLevels ? ProtobufMessage.read(bytes) : undefined;
+    const message = read instanceof ProtobufMessage ? this.messageNode(read, bytes, level + 1) : undefined;
+    const text = ProtobufMessage.text(bytes);
+    if (text === undefined) return message ?? new PlainNode({ bytes: bytes.length });
+    const textNode = new TextNode(text, this.finder.in(text));
+    return message === undefined ? textNode : TwoReadings.of(textNode, message, bytes.length);
+  }
+
+  /**
+   * The bytes of base64, or undefined when the text is not base64. It also
+   * reads base64 with `-` and `_`, base64 with no `=` at the end, and white
+   * space.
+   */
+  private static base64(text: string): Uint8Array | undefined {
+    try {
+      return Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (character) => character.charCodeAt(0));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The bytes as hex digits, two for each byte, in their order. */
+  private static hex(bytes: Uint8Array): string {
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+}

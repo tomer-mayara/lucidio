@@ -308,7 +308,7 @@ class TrafficOutput implements CaptureOutput<ProductView>, PageReaders {
   }
 
   reader(product: WebProduct, address: URL): NetworkReader {
-    return new TrafficRecorder(address, product.signInHosts, product.recordingRules.pathsWithNoBody, this.file, this.redaction);
+    return new TrafficRecorder(address, product.signInHosts, product.recordingRules, this.file, this.redaction);
   }
 
   /** Closes the traffic file. */

@@ -12,6 +12,58 @@ import type { CaptureStop } from "../capture/network-event.ts";
  */
 export type TrafficLine = RequestLine | ResponseLine | FailedLine | LostLine | FrameLine | CaptureStoppedLine;
 
+/**
+ * A protobuf message in a line (plan of more AI products, rule 15): a JSON
+ * object with one key for each field number, for example `{ "1": "Hello" }`.
+ * The key of a field is never a word, so each form of a value has one
+ * meaning. See `ValueTree`.
+ */
+export interface MessageTree {
+  readonly [fieldNumber: string]: ValueTree | readonly ValueTree[];
+}
+
+/**
+ * The form of one value of a field in a tree. A field that occurs more than
+ * one time has a list of its values, in the order of the message.
+ *
+ * - A JSON number: a varint of `Number.MAX_SAFE_INTEGER` or less.
+ * - `{ "varint": "18446744073709551615" }`: a larger varint, as its decimal digits.
+ * - `{ "fixed32": "0000803f" }` and `{ "fixed64": "000000000000f03f" }`: a
+ *   32-bit or a 64-bit value, as the hex digits of its bytes, in the order of
+ *   the message.
+ * - A JSON string: a value with a length that is text, after the redaction.
+ * - A `MessageTree`: a value with a length that is a message.
+ * - `{ "text": …, "message": … }`: a value with a length that has the two
+ *   readings. A reading stays only when it shows no token and no ID that the
+ *   redaction finds in one of the two readings, at any place, and when the
+ *   redaction removes a query in it as many times as in the other reading, or
+ *   more. The text reading shows its text after the redaction. The message
+ *   reading shows the bytes of the value, with each text in it after the
+ *   redaction. When only one reading stays, the tree has only that reading.
+ *   When no reading stays, the tree has `{ "bytes": … }`.
+ * - `{ "bytes": 32 }`: another value with a length, as the count of its
+ *   bytes. A value of 0 bytes is `{ "bytes": 0 }`.
+ */
+export type ValueTree =
+  | number
+  | string
+  | MessageTree
+  | { readonly varint: string }
+  | { readonly fixed32: string }
+  | { readonly fixed64: string }
+  | { readonly text: string; readonly message: MessageTree }
+  | { readonly bytes: number };
+
+/**
+ * An event of a stream that the recorder cannot read, in the list of the
+ * trees: the cause, and the count of the bytes that the recorder did not
+ * read. For example `{ "unread": "frame flag 2", "bytes": 2 }`.
+ */
+export interface UnreadEvent {
+  readonly unread: string;
+  readonly bytes: number;
+}
+
 /** The browser sent a request. */
 export interface RequestLine {
   readonly kind: "request";
@@ -20,10 +72,16 @@ export interface RequestLine {
   readonly method: string;
   /** The origin and the path of the address, with no query. */
   readonly url: string;
-  /** The body, when the recorder reads it. */
+  /** The body, when the recorder reads it as text. */
   readonly body?: string;
   /** True when the recorder cut the body at 1 MiB. */
   readonly truncated?: true;
+  /** The size of a protobuf body, in bytes. Only with `protobuf` or `unread`. */
+  readonly bytes?: number;
+  /** The tree of a protobuf body (plan of more AI products, rule 15). */
+  readonly protobuf?: MessageTree;
+  /** Why the recorder cannot read a protobuf body. Then the line has the size of the body, and no part of it. */
+  readonly unread?: string;
 }
 
 /** A request ended after its response came. The recorder writes this line at the end of the request. */
@@ -37,12 +95,25 @@ export interface ResponseLine {
   readonly status: number;
   /** The media type of the body, with no parameters. */
   readonly contentType: string;
-  /** The size of the body in UTF-8 bytes, before a cut. Only when the recorder reads the body. */
+  /**
+   * The size of the body, before a cut: the count of the bytes when the
+   * recorder gets the body as bytes, and the count of the UTF-8 bytes of the
+   * text when it gets the body as text. Only when the recorder reads the body.
+   */
   readonly bytes?: number;
-  /** The body, or the data so far, when the recorder reads the body and keeps its media type. */
+  /** The body, or the data so far, when the recorder reads the body as text and keeps its media type. */
   readonly body?: string;
-  /** True when the recorder cut the body at 1 MiB. */
+  /** True when the recorder cut the body at 1 MiB, or kept only the trees of a stream that fit in 1 MiB. */
   readonly truncated?: true;
+  /**
+   * The tree of a protobuf body, or of the data so far (plan of more AI
+   * products, rule 15). For an event stream, the list of the trees of its
+   * events, in their order, with an `UnreadEvent` in the place of each event
+   * that the recorder cannot read.
+   */
+  readonly protobuf?: MessageTree | readonly (MessageTree | UnreadEvent)[];
+  /** Why the recorder cannot read a protobuf body of one message or one frame. Then the line has the size of the body, and no part of it. */
+  readonly unread?: string;
   /** The browser's error text when the request failed after its status, or `capture stopped`. */
   readonly errorText?: string;
 }
@@ -63,14 +134,37 @@ export interface LostLine {
   readonly body: "request" | "response";
 }
 
-/** The page received a text frame on a WebSocket. `id` is the ID of the WebSocket. */
-export interface FrameLine {
+/**
+ * The page received a text frame on a WebSocket. For a product that lists
+ * no path with a body, the line has the text of the frame. For a product
+ * that lists its paths, the line has only the size of the frame: a listed
+ * path names the bodies of a request, and no WebSocket (plan of more AI
+ * products, rule 15).
+ */
+export type FrameLine = FrameTextLine | FrameSizeLine;
+
+/** The fields of each frame line. `id` is the ID of the WebSocket. */
+interface FrameLineHead {
   readonly kind: "frame";
   readonly time: string;
   readonly id: string;
+}
+
+/** The frame line of a product that lists no path with a body. */
+interface FrameTextLine extends FrameLineHead {
+  /** The text of the frame, with its tokens and its IDs replaced. */
   readonly data: string;
   /** True when the recorder cut the frame at 1 MiB. */
   readonly truncated?: true;
+  readonly bytes?: never;
+}
+
+/** The frame line of a product that lists its paths. */
+interface FrameSizeLine extends FrameLineHead {
+  /** The size of the text of the frame, in UTF-8 bytes. */
+  readonly bytes: number;
+  readonly data?: never;
+  readonly truncated?: never;
 }
 
 /** The tap stopped (plan, rule 14). The cause `quit` also gives this line. */

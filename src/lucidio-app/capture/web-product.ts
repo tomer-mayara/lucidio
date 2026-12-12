@@ -1,6 +1,7 @@
 import type { Product, RecordSink, SeqCounter } from "../audit-log/capture-record.ts";
 import type { NetworkReader } from "./network-event.ts";
 import type { ProductRequests } from "./product-request.ts";
+import type { RecordingRules } from "./recording-rules.ts";
 
 /**
  * The requests that the app may send itself to a web app, with the sign-in
@@ -21,16 +22,6 @@ export interface OwnRequests {
   readonly signInHeaders: readonly string[];
   /** The start of the name of each more header of the sign-in. An empty list adds no header. An empty text names no header. */
   readonly signInHeaderStarts: readonly string[];
-}
-
-/** What the traffic recorder does not read of a web app (development only). */
-export interface RecordingRules {
-  /**
-   * The paths on the host of the product whose bodies the traffic recorder
-   * does not read, for example a path whose response has the sign-in token
-   * of the page.
-   */
-  readonly pathsWithNoBody: readonly string[];
 }
 
 /**
@@ -64,7 +55,7 @@ export interface WebProduct {
   readonly signInHosts: readonly string[];
   /** The requests that the app may send itself with the sign-in of the page. Absent when the app sends none. */
   readonly ownRequests?: OwnRequests;
-  /** What the traffic recorder does not read of the product. */
+  /** What the traffic recorder reads of the product. */
   readonly recordingRules: RecordingRules;
   /** Which builds of the app offer the product. */
   readonly availability: Availability;
