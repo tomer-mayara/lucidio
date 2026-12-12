@@ -1,5 +1,5 @@
-import { once } from "node:events";
 import { WebContentsView, type WebContents } from "electron";
+import { PageClose } from "./page-close.ts";
 import type { ProductStorage } from "./product-storage.ts";
 import { WebAddress } from "./web-address.ts";
 
@@ -119,11 +119,7 @@ export class ProductView {
   /** Closes the page, and resolves when the page is gone. */
   async close(): Promise<void> {
     this.closing = true;
-    const { contents } = this;
-    if (contents.isDestroyed()) return;
-    const destroyed = once(contents, "destroyed");
-    contents.close();
-    await destroyed;
+    await PageClose.close(this.contents);
   }
 
   /**

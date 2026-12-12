@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import type { WebContents } from "electron";
 import { _electron, type ElectronApplication, type Page } from "playwright";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
@@ -149,11 +150,6 @@ export class LucidioAppDriver {
     }
   }
 
-  /** The page of the AI product, in the vendor view of the app. */
-  vendorPage(): Promise<Page> {
-    return this.application.firstWindow();
-  }
-
   /**
    * Replaces the policy file of the app with `document`, as JSON, as an admin
    * or MDM replaces it: the new file takes the place of the old file in one
@@ -189,8 +185,14 @@ export class LucidioAppDriver {
    * product that it offers.
    */
   async startPage(product: Product = this.shownProduct): Promise<Page> {
-    const page = await this.vendorPage();
-    await page.waitForURL(this.addresses[product].href, { waitUntil: "load" });
+    const address = this.addresses[product];
+    // The window can also have the product bar. The page of the product is the page on the origin of its test site.
+    const page = await Poll.until(
+      `page of ${product}`,
+      () => this.application.windows().find((each) => LucidioAppDriver.originOf(each.url()) === address.origin),
+      LucidioAppDriver.startTimeout,
+    );
+    await page.waitForURL(address.href, { waitUntil: "load" });
     return page;
   }
 
@@ -207,9 +209,7 @@ export class LucidioAppDriver {
    * `CaptureSessionHarness.crashPage()`.
    */
   async crashPage(): Promise<void> {
-    await this.application.evaluate(async ({ webContents }) => {
-      const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
-      if (page === undefined) throw new Error("The app has no page.");
+    await this.inProductPage(async (page) => {
       const pid = page.getOSProcessId();
       // On POSIX, the process ID 0 kills the process group, thus also the app. The ID -1 kills all processes of the user.
       if (pid <= 0) throw new Error(`The page has no process: its process ID is ${pid}.`);
@@ -230,7 +230,7 @@ export class LucidioAppDriver {
       const gone = new Promise<void>((resolve) => page.once("render-process-gone", () => resolve()));
       process.kill(pid, "SIGKILL");
       await gone;
-    });
+    }, undefined);
   }
 
   /**
@@ -260,11 +260,7 @@ export class LucidioAppDriver {
    * that can run the script, for example after a crash.
    */
   async runInPage(script: string): Promise<unknown> {
-    return this.application.evaluate(async ({ webContents }, code) => {
-      const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
-      if (page === undefined) throw new Error("The app has no page.");
-      return page.executeJavaScript(code, true);
-    }, script);
+    return this.inProductPage((page, code) => page.executeJavaScript(code, true) as Promise<unknown>, script);
   }
 
   /**
@@ -283,6 +279,23 @@ export class LucidioAppDriver {
     const [url, title, heading] = [state?.string("url"), state?.string("title"), state?.string("heading")];
     if (url === undefined || title === undefined || heading === undefined) return undefined;
     return { url, title, heading, loaded: state?.field("loaded") === true };
+  }
+
+  /**
+   * The names of the links of the product bar, in their order (plan of more
+   * AI products, rule 7). Waits until the app shows the bar, and rejects
+   * when it shows none. The bar has no script, but Playwright can read it:
+   * it reads a page in a world of its own.
+   */
+  async productBarNames(): Promise<string[]> {
+    const bar = await Poll.until("product bar", () => this.productBarPage());
+    await bar.waitForLoadState("load");
+    return bar.getByRole("link").allTextContents();
+  }
+
+  /** True when the app shows a product bar now. */
+  showsProductBar(): boolean {
+    return this.productBarPage() !== undefined;
   }
 
   /** The number of app windows that the employee can see. */
@@ -341,11 +354,7 @@ export class LucidioAppDriver {
    * app stops, and attaches the debugger again: see `waitForCapture()`.
    */
   async detachDebugger(): Promise<void> {
-    await this.application.evaluate(({ webContents }) => {
-      const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
-      if (page === undefined) throw new Error("The app has no page.");
-      page.debugger.detach();
-    });
+    await this.inProductPage((page) => page.debugger.detach(), undefined);
   }
 
   /**
@@ -359,10 +368,8 @@ export class LucidioAppDriver {
   async waitForCapture(path: string): Promise<void> {
     await Poll.until("attached debugger of the page", async () => ((await this.debuggerAttached()) ? true : undefined));
     const probe = `${path}?capture-check=${Date.now()}`;
-    await this.application.evaluate(
-      async ({ webContents }, { probe, timeout }) => {
-        const page = webContents.getAllWebContents().find((contents) => !contents.isDestroyed());
-        if (page === undefined) throw new Error("The app has no page.");
+    await this.inProductPage(
+      async (page, { probe, timeout }) => {
         let seen = false;
         const listener = (_event: unknown, method: string, params: { request?: { url?: string } }): void => {
           if (method === "Network.requestWillBeSent" && params.request?.url?.endsWith(probe) === true) seen = true;
@@ -383,9 +390,47 @@ export class LucidioAppDriver {
     );
   }
 
+  /**
+   * Runs `action` in the main process of the app, with the page of the AI
+   * product that the app shows, and resolves with its result. The page of
+   * the product is the page on the origin of its test site. Thus the action
+   * never gets the product bar. Rejects when the app has no such page, for
+   * example while the page loads the empty page again after a crash.
+   */
+  private async inProductPage<Result, Argument>(action: (page: WebContents, argument: Argument) => Result | Promise<Result>, argument: Argument): Promise<Result> {
+    const page = await this.application.evaluateHandle(({ webContents }, origin) => {
+      const found = webContents
+        .getAllWebContents()
+        .find((contents) => !contents.isDestroyed() && URL.canParse(contents.getURL()) && new URL(contents.getURL()).origin === origin);
+      if (found === undefined) throw new Error("The app has no page of the AI product.");
+      return found;
+    }, this.addresses[this.shownProduct].origin);
+    try {
+      // Playwright gives the action the argument with each handle in it unboxed. TypeScript cannot compare that type
+      // with a type parameter. The arguments of the driver have no handle, so the action gets the argument as it is.
+      return await page.evaluate(action as (page: WebContents, argument: unknown) => Result | Promise<Result>, argument);
+    } finally {
+      await page.dispose();
+    }
+  }
+
+  /**
+   * The page of the product bar, or undefined when the app shows no bar. The
+   * bar is the one page of the app with a `data:` address: it loads nothing
+   * from the network.
+   */
+  private productBarPage(): Page | undefined {
+    return this.application.windows().find((page) => page.url().startsWith("data:"));
+  }
+
   /** The AI product that the app shows: the first product that it offers. */
   private get shownProduct(): Product {
     return (this.options.products ?? ProductSettings.onlyChatGpt)[0];
+  }
+
+  /** The origin of `address`, or undefined when it is not an address with an origin. */
+  private static originOf(address: string): string | undefined {
+    return URL.canParse(address) ? new URL(address).origin : undefined;
   }
 
   /** Quits the app, if it still runs, and deletes its data folder. */

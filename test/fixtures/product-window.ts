@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { BaseWindow, type NativeImage, type Rectangle } from "electron";
-import { AppWindow, type WindowPresentation } from "../../src/lucidio-app/shell/app-window.ts";
+import { AppWindow, type WindowPresentation, type WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
 import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import { ProductView, type ExternalLinkOpener } from "../../src/lucidio-app/shell/product-view.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
@@ -20,6 +20,8 @@ export interface ProductWindowOptions extends ProductPageOptions {
   readonly icon?: NativeImage;
   /** How the window appears on screen. The default is `"hidden"`. */
   readonly presentation?: WindowPresentation;
+  /** The products that the app offers, and the product that the window shows first. The default is none: the window has no product bar. */
+  readonly products?: WindowProducts;
 }
 
 /**
@@ -34,7 +36,7 @@ export class ProductWindow {
 
   constructor(storage: ProductStorage, options: ProductWindowOptions = {}) {
     this.page = ProductWindow.newPage(storage, options);
-    this.window = new AppWindow({ icon: options.icon, presentation: options.presentation ?? "hidden" });
+    this.window = new AppWindow({ icon: options.icon, presentation: options.presentation ?? "hidden", products: options.products });
     this.window.show(this.page);
   }
 
