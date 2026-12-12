@@ -632,6 +632,46 @@ test("a value with two readings keeps the two readings when the redaction finds 
   assert.deepEqual(tree, { "1": { text: "\n$<uuid-1>", message: { "1": "<uuid-1>" } } });
 });
 
+// 19 digits, as an ID can be. In a JSON string of a text body, rule 8 of the redaction gives them a placeholder.
+const digits = "1234567890123456789";
+
+test("a text of a tree with only 19 digits gets a placeholder, as in a JSON string of a text body", () => {
+  assert.deepEqual(treeOf(ProtobufBytes.message(ProtobufBytes.text(1, digits))), { "1": "<hex-1>" });
+});
+
+test("a text of a tree that ends in a colon and 19 digits gets a placeholder in the place of the digits", () => {
+  assert.deepEqual(treeOf(ProtobufBytes.message(ProtobufBytes.text(1, `user:${digits}`))), { "1": "user:<hex-1>" });
+});
+
+test("the same digits in a JSON string of a text body and in a tree of another request get the same placeholder", () => {
+  const { sink, feed } = listedRecording({
+    pathsWithNoBody: [],
+    pathsWithBody: [
+      { path: "/api/settings", requestBody: "text" },
+      { path: "/rpc/Send", requestBody: "protobuf", responseBody: "protobuf" },
+    ],
+  });
+
+  feed.request("r1", "POST", "/api/settings", JSON.stringify({ id: digits }));
+  feed.requestBytes("r2", "POST", "/rpc/Send", ProtobufBytes.message(ProtobufBytes.text(1, digits)));
+
+  assert.deepEqual(
+    sink.lines.map((line) => (line.kind === "request" ? (line.body ?? line.protobuf) : line.kind)),
+    ['{"id":"<hex-1>"}', { "1": "<hex-1>" }],
+  );
+});
+
+test("a text of a tree keeps a quote, a backslash, a line end, a letter that is not ASCII and an emoji", () => {
+  const text = 'Say "hi" \\ to\nJosé 🙂';
+
+  assert.deepEqual(treeOf(ProtobufBytes.message(ProtobufBytes.text(1, text))), { "1": text });
+});
+
+test("a value of 18 digits that is also a message keeps only the text, with a placeholder, because the message reading would show the digits", () => {
+  // The byte "1" is field 6 with a 64-bit value. Thus "123456789" two times is a message with the 64-bit values "23456789" and "23456789".
+  assert.deepEqual(treeOf(ProtobufBytes.message(ProtobufBytes.text(1, "123456789123456789"))), { "1": "<hex-1>" });
+});
+
 /**
  * The response line of an event stream on "/rpc/Send", whose body comes in
  * these pieces, and the fields of that line before its body.

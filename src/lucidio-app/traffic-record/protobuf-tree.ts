@@ -3,6 +3,26 @@ import { type PlaceholderNames, Redaction } from "./redaction.ts";
 import type { MessageTree, UnreadEvent, ValueTree } from "./traffic-line.ts";
 
 /**
+ * A text of a tree as the rules of the redaction see it: in a JSON string,
+ * as in a JSON body of today. Thus a value gets the same placeholder in a
+ * tree and in a JSON string of a text body. The rules would read a bare text
+ * of digits as a JSON number, which they do not replace.
+ */
+class TreeText {
+  /**
+   * The text after the rules. The rules get the JSON form of the text, and
+   * then the text comes back from its JSON form. A placeholder has no quote
+   * and no backslash, so the JSON form still parses, and each character
+   * other than a replaced value stays.
+   */
+  static redacted(redaction: Redaction, text: string): string {
+    const redacted: unknown = JSON.parse(redaction.text(JSON.stringify(text)));
+    if (typeof redacted !== "string") throw new TypeError("The redaction of a JSON string gave no JSON string.");
+    return redacted;
+  }
+}
+
+/**
  * The port of the placeholder names of the finder. It keeps each value that
  * the rules of the redaction find, as its kind and its value.
  */
@@ -34,9 +54,9 @@ class ValueFinder {
   private readonly names = new FoundValues();
   private readonly rules = new Redaction(this.names);
 
-  /** The values that the rules find in the text. A query is the value `query`. */
+  /** The values that the rules find in the text, which they see as a tree text. A query is the value `query`. */
   in(text: string): ReadonlySet<string> {
-    const redacted = this.rules.text(text);
+    const redacted = TreeText.redacted(this.rules, text);
     const found = this.names.take();
     if (redacted.split(ValueFinder.query).length > text.split(ValueFinder.query).length) found.add("query");
     return found;
@@ -83,7 +103,7 @@ class TextNode extends TreeNode {
   }
 
   tree(redaction: Redaction): string {
-    return redaction.text(this.text);
+    return TreeText.redacted(redaction, this.text);
   }
 }
 
@@ -139,8 +159,9 @@ class TwoReadings extends TreeNode {
  * AI products, rule 15). The recorder has no schema, so it does not know the
  * type of a value with a length: it reads such a value as text and as a
  * message. `traffic-line.ts` has the forms of a tree. Each text of a tree
- * goes through the redaction of the recording, so the same value gets the
- * same placeholder in a tree and in the other lines.
+ * goes through the redaction of the recording as a JSON string (see
+ * `TreeText`), so the same value gets the same placeholder in a tree and in
+ * the other lines.
  */
 export class ProtobufTrees {
   /**
