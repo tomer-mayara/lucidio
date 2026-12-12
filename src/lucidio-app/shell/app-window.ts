@@ -60,6 +60,12 @@ export interface AppWindowOptions {
  * page, because that also asks for the focus of the window.
  */
 export class AppWindow {
+  /**
+   * Resolves when the first load of the page that the window shows first has
+   * ended. Never rejects. A window with no `pages` option shows no page at
+   * its start: then it is resolved at once.
+   */
+  readonly started: Promise<void>;
   private readonly window: BaseWindow;
   /** How the window appears on screen. Only a `normal` window gives the keyboard focus to its pages. */
   private readonly presentation: WindowPresentation;
@@ -111,7 +117,7 @@ export class AppWindow {
       this.window.showInactive();
     }
     // The window shows the product that the employee selected last (rule 5). This is not a selection of the employee.
-    void this.selection?.start();
+    this.started = this.selection?.start() ?? Promise.resolve();
   }
 
   /**

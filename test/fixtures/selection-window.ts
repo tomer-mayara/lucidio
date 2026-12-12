@@ -80,11 +80,9 @@ export class SelectionWindow {
     });
     // At once, so that the window also closes when the start of the test fails: the tests after it share the Electron app.
     t.after(() => window.close());
-    const selection = new SelectionWindow(window, sites, pages, focused);
-    // The window shows the product at once. A selection of the product that it shows only shows it again, and
-    // resolves when its first load has ended.
-    await selection.select(lastProduct);
-    return selection;
+    // The window shows the product at once, as at the start of the app. This is not a selection: it saves nothing.
+    await window.started;
+    return new SelectionWindow(window, sites, pages, focused);
   }
 
   /** Selects `product`, as a click on its name in the bar does. Resolves when the page of the product has loaded. */

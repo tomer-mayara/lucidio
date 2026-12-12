@@ -336,7 +336,11 @@ test("a window starts with the product that the employee selected last: the bar 
   const page = window.page("claude-webapp");
   const [bar] = otherViews(page);
   assert.ok(bar instanceof WebContentsView, "The window has no bar.");
-  await Poll.until("bar that has loaded its page", () => (bar.webContents.isLoading() ? undefined : true));
+  // The window starts the load of the bar, and does not wait for it. Before the navigation starts, the bar has no
+  // address, and it does not load.
+  await Poll.until("bar that has loaded its page", () =>
+    bar.webContents.getURL().startsWith("data:text/html") && !bar.webContents.isLoading() ? true : undefined,
+  );
 
   assert.deepEqual(await ProductBarHarness.linksOf(bar.webContents), [
     { name: "ChatGPT", selected: false },
