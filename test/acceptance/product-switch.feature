@@ -66,7 +66,6 @@ Feature: The product bar in the Lucidio app
     When the employee restarts the Lucidio app
     Then the Lucidio app shows Claude
 
-  @wip
   Scenario: The employee selects an AI product in the menu
     Given the Lucidio app offers ChatGPT and Claude
     And the Lucidio app shows ChatGPT

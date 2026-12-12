@@ -1,5 +1,6 @@
 import { BaseWindow, type BaseWindowConstructorOptions, type NativeImage } from "electron";
 import type { Product } from "../audit-log/capture-record.ts";
+import type { WindowWithPages } from "./app-windows.ts";
 import type { OfferedProduct } from "./launch-settings.ts";
 import { ProductBar } from "./product-bar.ts";
 import type { ProductView } from "./product-view.ts";
@@ -59,7 +60,7 @@ export interface AppWindowOptions {
  * bar. A window in the `background` or `hidden` does not give the focus to a
  * page, because that also asks for the focus of the window.
  */
-export class AppWindow {
+export class AppWindow implements WindowWithPages {
   /**
    * Resolves when the first load of the page that the window shows first has
    * ended. Never rejects. A window with no `pages` option shows no page at
@@ -121,21 +122,30 @@ export class AppWindow {
   }
 
   /**
-   * Shows the page of `product`, and in a `normal` window gives the page the
-   * keyboard focus. A click on the name of a product in the bar calls it. The
-   * first selection of a product makes its page, opens its capture, and loads
-   * the page. A later selection only shows the page. Each selection saves the
+   * The selection of the employee, in the product bar or in the menu of the
+   * app (ticket T11): the bar marks `product`, and the window shows its page.
+   * In a `normal` window, the page gets the keyboard focus. The first
+   * selection of a product makes its page, opens its capture, and loads the
+   * page. A later selection only shows the page. Each selection saves the
    * product as the product that the employee selected last (ticket T10).
    * Resolves when the first load of the page has ended. Never rejects. Does
-   * nothing when the window has no `pages` option, or is closed.
-   *
-   * It does not change the product that the bar marks: the bar marks a
-   * product only after a click in the bar. A selection from another place,
-   * such as the menu of ticket T11, must also mark the product in the bar.
+   * nothing when the window is closed. A window with no `pages` option only
+   * marks the product.
    */
   async select(product: Product): Promise<void> {
     if (this.window.isDestroyed()) return;
+    this.bar?.mark(product);
     await this.selection?.select(product);
+  }
+
+  /** Calls `listener` each time the window gets the focus. A window in the `background` or `hidden` never asks for it. */
+  onFocus(listener: () => void): void {
+    this.window.on("focus", listener);
+  }
+
+  /** Calls `listener` when the window has closed. */
+  onClosed(listener: () => void): void {
+    this.window.once("closed", listener);
   }
 
   /**

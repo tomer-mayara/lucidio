@@ -320,13 +320,57 @@ export class LucidioAppDriver {
    * again after a selection.
    */
   async selectInProductBar(product: Product): Promise<void> {
-    const name = LucidioAppDriver.catalog.find(product)?.name;
-    if (name === undefined) throw new Error(`The catalog has no product ${product}.`);
+    const name = LucidioAppDriver.nameOf(product);
     const bar = await Poll.until("product bar", () => this.productBarPage());
     await bar.waitForLoadState("load");
     await bar.getByRole("link", { name, exact: true }).click();
-    await Poll.until(`window that shows ${product}`, async () => (isDeepStrictEqual(await this.shownProducts(), [product]) ? true : undefined));
-    this.shownProduct = product;
+    await this.waitForShownProduct(product);
+  }
+
+  /**
+   * Clicks the item of `product` in the menu of the app, and waits until the
+   * window shows the page of the product (plan of more AI products, ticket
+   * T11). Rejects when the menu has no item with the name of the product, or
+   * the window does not show it. Playwright cannot click a menu of the
+   * system, and the window of a test has no keyboard focus. Thus the main
+   * process of the app clicks the item, as the menu does after a click of the
+   * employee: Electron calls the click function of the item.
+   */
+  async selectInMenu(product: Product): Promise<void> {
+    const name = LucidioAppDriver.nameOf(product);
+    const clicked = await this.application.evaluate(({ Menu }, label) => {
+      const items = (Menu.getApplicationMenu()?.items ?? []).flatMap((menu) => menu.submenu?.items ?? []);
+      const item = items.find((each) => each.label === label);
+      item?.click();
+      return item !== undefined;
+    }, name);
+    if (!clicked) throw new Error(`The menu of the app has no item ${name}.`);
+    await this.waitForShownProduct(product);
+  }
+
+  /** True when the app offers more than one AI product. Then each window has a product bar (plan of more AI products, rule 7). */
+  get offersMoreThanOneProduct(): boolean {
+    return (this.options.products ?? ProductSettings.onlyChatGpt).length > 1;
+  }
+
+  /**
+   * Waits until the product bar marks only `product`, as the employee sees
+   * it. The bar loads its page again after each selection, so the mark comes
+   * a short time after the window shows the product. Rejects with the names
+   * that the bar marks when it does not mark `product` in 10 seconds.
+   */
+  async waitForProductBarMark(product: Product): Promise<void> {
+    const name = LucidioAppDriver.nameOf(product);
+    // While the bar loads its page again, Playwright cannot read the page. Then the poll reads again.
+    const marked = async (): Promise<string[] | undefined> =>
+      this.productBarPage()
+        ?.locator('a[aria-current="page"]')
+        .allTextContents()
+        .catch(() => undefined);
+    // A timeout is not the result: the check below names the marked products.
+    await Poll.until(`product bar that marks ${name}`, async () => (isDeepStrictEqual(await marked(), [name]) ? true : undefined)).catch(() => undefined);
+    const last = await marked();
+    if (!isDeepStrictEqual(last, [name])) throw new Error(`The product bar marks ${JSON.stringify(last)}, not ${name}.`);
   }
 
   /**
@@ -470,6 +514,19 @@ export class LucidioAppDriver {
    */
   private productBarPage(): Page | undefined {
     return this.application.windows().find((page) => page.url().startsWith("data:"));
+  }
+
+  /** Waits until the window shows the page of `product`, and no other page, after a selection of the employee. */
+  private async waitForShownProduct(product: Product): Promise<void> {
+    await Poll.until(`window that shows ${product}`, async () => (isDeepStrictEqual(await this.shownProducts(), [product]) ? true : undefined));
+    this.shownProduct = product;
+  }
+
+  /** The name of `product` in the product bar and in the menu of the app. */
+  private static nameOf(product: Product): string {
+    const name = LucidioAppDriver.catalog.find(product)?.name;
+    if (name === undefined) throw new Error(`The catalog has no product ${product}.`);
+    return name;
   }
 
   /** The AI product that the window shows at the first start of the app, with a new data folder: the first product that the app offers. */
