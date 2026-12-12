@@ -28,9 +28,18 @@ class StopScenario {
   }
 }
 
+/**
+ * The site sees the WebSocket before the app can have the debugger events of
+ * the WebSocket: they come to the app on another path. When the debugger
+ * detaches before the tap has these events, the tap does not know the
+ * WebSocket, and ignores its frames. Thus the step also waits for the
+ * capture: the event of the probe request comes after the events of the
+ * WebSocket on the same debugger, so the tap then has them.
+ */
 Given("the page of the AI product opened its WebSocket", async function (this: BrowserCaptureWorld) {
   await this.startPage();
   await this.runningSite.waitForSocket();
+  await this.runningApp.waitForCapture(TestSite.otherPath);
 });
 
 When("the page crashes", async function (this: BrowserCaptureWorld) {
