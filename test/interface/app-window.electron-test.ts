@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { BaseWindow, WebContentsView, type Rectangle } from "electron";
 import { AppIcon } from "../../src/lucidio-app/shell/app-icon.ts";
 import type { WindowPresentation, WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
+import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import type { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { Poll } from "../fixtures/poll.ts";
@@ -12,6 +13,7 @@ import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 import { TestSitePage } from "../fixtures/test-site-page.ts";
 import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
 import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.ts";
+import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
 /** Starts a test site, which acts as an AI product. The site closes when the test ends. */
 async function startSite(t: TestContext, options: TestSiteOptions = {}): Promise<TestSite> {
@@ -55,14 +57,13 @@ async function assertFills(page: ProductView, fills: () => Rectangle = () => Pro
   assert.deepEqual(page.view.getBounds(), fills());
 }
 
+/** ChatGPT, as a test product. The window with no `pages` option does not load its address. */
+const chatGpt: OfferedProduct = { product: new TestWebProduct("chatgpt-webapp", "ChatGPT", "https://chatgpt.test.example/"), address: new URL("https://chatgpt.test.example/") };
+/** Claude, as a test product. The window with no `pages` option does not load its address. */
+const claude: OfferedProduct = { product: new TestWebProduct("claude-webapp", "Claude", "https://claude.test.example/"), address: new URL("https://claude.test.example/") };
+
 /** ChatGPT and Claude, with ChatGPT first, as the app offers them by default in development with LUCIDIO_PRODUCTS. */
-const twoProducts: WindowProducts = {
-  offered: [
-    { id: "chatgpt-webapp", name: "ChatGPT" },
-    { id: "claude-webapp", name: "Claude" },
-  ],
-  selected: "chatgpt-webapp",
-};
+const twoProducts: WindowProducts = { offered: [chatGpt, claude], selected: "chatgpt-webapp" };
 
 /** The views of the window of `page`, other than `page`. */
 function otherViews(page: ProductView): WebContentsView[] {
@@ -208,7 +209,7 @@ test("with two products, the window has the product bar at the top and the page 
 
 test("with one product, the window has no product bar, and the page fills the window", async (t) => {
   const site = await startSite(t);
-  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { products: { offered: [{ id: "chatgpt-webapp", name: "ChatGPT" }], selected: "chatgpt-webapp" } });
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { products: { offered: [chatGpt], selected: "chatgpt-webapp" } });
 
   await page.load();
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { Given, Then } from "@cucumber/cucumber";
+import { Given, Then, When } from "@cucumber/cucumber";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
 // The AI products that the app offers (plan of more AI products, rule 10). The driver gives the address of the test
@@ -25,3 +26,47 @@ Then("the app shows no product bar", async function (this: BrowserCaptureWorld) 
   await this.runningApp.startPage();
   assert.equal(await this.runningApp.showsProductBar(), false);
 });
+
+// The selection of a product (plan of more AI products, rules 4, 5 and 6). Each product has its own page, its own
+// sign-in and its own capture. A page that the window does not show keeps its document and its capture.
+
+// If no step before started the AI products and the app, the start page starts them.
+Given("the Lucidio app shows {product}", async function (this: BrowserCaptureWorld, product: Product) {
+  await this.startPage(product);
+  assert.deepEqual(await this.runningApp.shownProducts(), [product]);
+});
+
+// The name in quotes is the name of the product in the bar. The step ends when the window shows the page of the product.
+When("the employee selects/selected {string} in the product bar", async function (this: BrowserCaptureWorld, name: string) {
+  await this.runningApp.selectInProductBar(this.productNamed(name));
+});
+
+Then("{product} received no request", async function (this: BrowserCaptureWorld, product: Product) {
+  assert.equal(product, "claude-webapp", "Only the test site of Claude keeps the requests that it received");
+  // The window loads the page of the product that it shows first at the start of the app. When that page has loaded,
+  // a page that the app loads at its start had the same time to send its first request.
+  await this.runningApp.startPage();
+  assert.deepEqual(this.runningClaudeSite.receivedRequests(), []);
+});
+
+// If no step before started the AI products and the app, the start page starts them.
+Given("the employee typed the draft {string} in {product}", async function (this: BrowserCaptureWorld, draft: string, product: Product) {
+  const page = await this.startPage(product);
+  await page.getByLabel(ChatPage.promptLabel).fill(draft);
+});
+
+Then("{product} still shows the draft {string}", async function (this: BrowserCaptureWorld, product: Product, draft: string) {
+  const page = await this.runningApp.startPage(product);
+  assert.equal(await page.getByLabel(ChatPage.promptLabel).inputValue(), draft);
+  assert.deepEqual(await this.runningApp.shownProducts(), [product]);
+});
+
+Then(
+  "the event log has a response line with the product {string} and the complete text {string}",
+  async function (this: BrowserCaptureWorld, product: string, text: string) {
+    const [response] = await this.runningApp.eventLog.waitForLines(`response line of ${product}`, [(line) => line.type === "response" && line.product === product]);
+    assert.ok(response);
+    assert.equal(response.text, text);
+    assert.equal(response.complete, true);
+  },
+);
