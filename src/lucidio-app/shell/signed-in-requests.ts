@@ -54,8 +54,11 @@ class RequestQueue {
  * Sends the app's own requests to the AI product, with the sign-in of the
  * page (plan, rules 1 and 18, the security review of item 5b, and the review
  * of 6 December 2026). It wraps `fetch` of the session of the page, and the
- * CDP event `Network.requestWillBeSent`. It is the only code that reads a
- * request header. The AI product declares its paths and the names of its
+ * CDP event `Network.requestWillBeSent`. It is the only code that reads the
+ * sign-in headers of a request of the page. The app reads one other header
+ * of such a request: `NetworkTap` reads `Content-Encoding`, only when the
+ * reader reads the bodies of the request as bytes (plan of more AI products,
+ * rule 14). The AI product declares its paths and the names of its
  * headers (`OwnRequests`, plan of more AI products, rule 2):
  *
  * - It listens to the debugger of the page, but does not attach it.
