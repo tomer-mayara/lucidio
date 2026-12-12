@@ -37,7 +37,10 @@ Given("the Lucidio app shows {product}", async function (this: BrowserCaptureWor
 });
 
 // The name in quotes is the name of the product in the bar. The step ends when the window shows the page of the product.
+// If no step before started the AI products and the app, the start page starts them: the employee selects the product
+// in a window that shows the start page of its first product.
 When("the employee selects/selected {string} in the product bar", async function (this: BrowserCaptureWorld, name: string) {
+  if (this.app === undefined) await this.startPage();
   await this.runningApp.selectInProductBar(this.productNamed(name));
 });
 

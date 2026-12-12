@@ -6,6 +6,7 @@ import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings
 import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import type { PageCaptures } from "../../src/lucidio-app/shell/window-pages.ts";
+import { FakeAppState } from "./fake-app-state.ts";
 import { ProductPageHarness } from "./product-page-harness.ts";
 import { ProductWindow } from "./product-window.ts";
 import { RecordingServer } from "./signed-in-requests-harness.ts";
@@ -35,10 +36,12 @@ export class SelectionWindow {
 
   /**
    * Opens a window that offers `products`, in their order, with `capture`,
-   * or with no capture when it is undefined. The window shows the first
-   * product. Resolves when its page has loaded. `reportError` gets each
-   * console error of the window. The window appears on screen as
-   * `presentation`, which is never `normal`.
+   * or with no capture when it is undefined. The state of the app is in
+   * memory, with `lastProduct` as the product that the employee selected
+   * last. The default is the first product, as at the first start of the
+   * app. The window shows that product first. Resolves when its page has
+   * loaded. `reportError` gets each console error of the window. The window
+   * appears on screen as `presentation`, which is never `normal`.
    */
   static async open(
     t: TestContext,
@@ -46,6 +49,7 @@ export class SelectionWindow {
     products: readonly [WebProduct, ...WebProduct[]],
     reportError: (message: string, error: unknown) => void,
     presentation: Exclude<WindowPresentation, "normal"> = "background",
+    lastProduct: Product = products[0].id,
   ): Promise<SelectionWindow> {
     const sites = new Map<Product, RecordingServer>();
     const offered: OfferedProduct[] = [];
@@ -59,7 +63,7 @@ export class SelectionWindow {
     const focused: Product[] = [];
     const window = new AppWindow({
       presentation,
-      products: { offered, selected: products[0].id },
+      products: { offered },
       pages: {
         newPage: ({ product, address }) => {
           const page = ProductWindow.newPage(new ProductStorage(product.partition, address), { signInHosts: product.signInHosts });
@@ -70,14 +74,15 @@ export class SelectionWindow {
           return page;
         },
         capture,
+        state: new FakeAppState(lastProduct),
         reportError,
       },
     });
     // At once, so that the window also closes when the start of the test fails: the tests after it share the Electron app.
     t.after(() => window.close());
-    const selection = new SelectionWindow(window, sites, pages, focused);
-    await selection.select(products[0].id);
-    return selection;
+    // The window shows the product at once, as at the start of the app. This is not a selection: it saves nothing.
+    await window.started;
+    return new SelectionWindow(window, sites, pages, focused);
   }
 
   /** Selects `product`, as a click on its name in the bar does. Resolves when the page of the product has loaded. */

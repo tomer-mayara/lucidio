@@ -60,7 +60,6 @@ Feature: The product bar in the Lucidio app
     When ChatGPT answers "Once upon a time."
     Then the event log has a response line with the product "chatgpt-webapp" and the complete text "Once upon a time."
 
-  @wip
   Scenario: The app starts with the product that the employee used last
     Given the Lucidio app offers ChatGPT and Claude
     And the employee selected "Claude" in the product bar

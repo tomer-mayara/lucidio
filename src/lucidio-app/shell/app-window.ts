@@ -14,11 +14,10 @@ import { type ProductPages, WindowPages } from "./window-pages.ts";
  */
 export type WindowPresentation = "normal" | "background" | "hidden";
 
-/** The AI products that the app offers, in their order, and the product that a window shows first. */
+/** The AI products that the app offers, in their order. */
 export interface WindowProducts {
   /** The products that the app offers, in their order, each with the address of its page in this run. */
   readonly offered: readonly OfferedProduct[];
-  readonly selected: Product;
 }
 
 export interface AppWindowOptions {
@@ -33,10 +32,11 @@ export interface AppWindowOptions {
    */
   readonly products?: WindowProducts;
   /**
-   * Makes the page of a product, and its capture. With `products`, the
-   * window shows the product `selected` at once, and each product that the
-   * employee selects in the bar (rule 5). The default is none: then the
-   * window shows only the pages that `show()` gets, and a selection in the
+   * Makes the page of a product, and its capture, and keeps the product that
+   * the employee selected last. With `products`, the window shows that
+   * product at once, and each product that the employee selects in the bar
+   * (rule 5). The default is none: then the window shows only the pages that
+   * `show()` gets, the bar marks the first product, and a selection in the
    * bar only marks the product.
    */
   readonly pages?: ProductPages<ProductView>;
@@ -60,6 +60,12 @@ export interface AppWindowOptions {
  * page, because that also asks for the focus of the window.
  */
 export class AppWindow {
+  /**
+   * Resolves when the first load of the page that the window shows first has
+   * ended. Never rejects. A window with no `pages` option shows no page at
+   * its start: then it is resolved at once.
+   */
+  readonly started: Promise<void>;
   private readonly window: BaseWindow;
   /** How the window appears on screen. Only a `normal` window gives the keyboard focus to its pages. */
   private readonly presentation: WindowPresentation;
@@ -82,11 +88,11 @@ export class AppWindow {
       ...(options.icon === undefined ? {} : { icon: options.icon }),
       ...AppWindow.presentationOptions(presentation),
     });
-    this.bar = AppWindow.barFor(options.products, (product) => void this.select(product));
     this.selection =
       options.products === undefined || options.pages === undefined
         ? undefined
         : new WindowPages(options.products.offered, options.pages, { show: (page) => this.show(page), focus: (page) => this.focus(page) });
+    this.bar = AppWindow.barFor(options.products, this.selection?.first, (product) => void this.select(product));
     if (this.bar !== undefined) {
       this.window.contentView.addChildView(this.bar.view);
       this.fitBar(this.bar);
@@ -110,16 +116,18 @@ export class AppWindow {
       this.window.setIgnoreMouseEvents(true);
       this.window.showInactive();
     }
-    if (options.products !== undefined) void this.select(options.products.selected);
+    // The window shows the product that the employee selected last (rule 5). This is not a selection of the employee.
+    this.started = this.selection?.start() ?? Promise.resolve();
   }
 
   /**
    * Shows the page of `product`, and in a `normal` window gives the page the
    * keyboard focus. A click on the name of a product in the bar calls it. The
    * first selection of a product makes its page, opens its capture, and loads
-   * the page. A later selection only shows the page. Resolves when the first
-   * load of the page has ended. Never rejects. Does nothing when the window
-   * has no `pages` option, or is closed.
+   * the page. A later selection only shows the page. Each selection saves the
+   * product as the product that the employee selected last (ticket T10).
+   * Resolves when the first load of the page has ended. Never rejects. Does
+   * nothing when the window has no `pages` option, or is closed.
    *
    * It does not change the product that the bar marks: the bar marks a
    * product only after a click in the bar. A selection from another place,
@@ -187,10 +195,16 @@ export class AppWindow {
     page.view.setBounds({ x: 0, y: top, width, height: Math.max(height - top, 0) });
   }
 
-  /** The product bar of a window, when the app offers more than one product. The bar gives each selection to `select`. */
-  private static barFor(products: WindowProducts | undefined, select: (product: Product) => void): ProductBar | undefined {
+  /**
+   * The product bar of a window, when the app offers more than one product.
+   * It marks `first`, the product that the window shows first, or the first
+   * product that the app offers when the window shows no product. The bar
+   * gives each selection to `select`.
+   */
+  private static barFor(products: WindowProducts | undefined, first: Product | undefined, select: (product: Product) => void): ProductBar | undefined {
     if (products === undefined || products.offered.length < 2) return undefined;
-    return new ProductBar({ products: products.offered.map(({ product }) => product), selected: products.selected, select });
+    const offered = products.offered.map(({ product }) => product);
+    return new ProductBar({ products: offered, selected: first ?? offered[0].id, select });
   }
 
   private static presentationOptions(presentation: WindowPresentation): BaseWindowConstructorOptions {

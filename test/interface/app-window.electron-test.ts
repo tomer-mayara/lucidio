@@ -8,6 +8,7 @@ import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings
 import type { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { Poll } from "../fixtures/poll.ts";
+import { ProductBarHarness } from "../fixtures/product-bar-harness.ts";
 import { ProductWindow, type ProductWindowOptions } from "../fixtures/product-window.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 import { SelectionWindow } from "../fixtures/selection-window.ts";
@@ -65,7 +66,7 @@ const chatGpt: OfferedProduct = { product: new TestWebProduct("chatgpt-webapp", 
 const claude: OfferedProduct = { product: new TestWebProduct("claude-webapp", "Claude", "https://claude.test.example/"), address: new URL("https://claude.test.example/") };
 
 /** ChatGPT and Claude, with ChatGPT first, as the app offers them by default in development with LUCIDIO_PRODUCTS. */
-const twoProducts: WindowProducts = { offered: [chatGpt, claude], selected: "chatgpt-webapp" };
+const twoProducts: WindowProducts = { offered: [chatGpt, claude] };
 
 /** The views of the window of `page`, other than `page`. */
 function otherViews(page: ProductView): WebContentsView[] {
@@ -211,7 +212,7 @@ test("with two products, the window has the product bar at the top and the page 
 
 test("with one product, the window has no product bar, and the page fills the window", async (t) => {
   const site = await startSite(t);
-  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { products: { offered: [chatGpt], selected: "chatgpt-webapp" } });
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { products: { offered: [chatGpt] } });
 
   await page.load();
 
@@ -321,6 +322,37 @@ for (const presentation of ["background", "hidden"] satisfies WindowPresentation
     assert.deepEqual(errors, []);
   });
 }
+
+test("a window starts with the product that the employee selected last: the bar marks it, the window shows its page, and the other product gets no request", async (t) => {
+  const errors: string[] = [];
+  const window = await SelectionWindow.open(
+    t,
+    undefined,
+    [chatGpt.product, claude.product],
+    (message, error) => errors.push(`${message} ${String(error)}`),
+    "background",
+    "claude-webapp",
+  );
+  const page = window.page("claude-webapp");
+  const [bar] = otherViews(page);
+  assert.ok(bar instanceof WebContentsView, "The window has no bar.");
+  // The window starts the load of the bar, and does not wait for it. Before the navigation starts, the bar has no
+  // address, and it does not load.
+  await Poll.until("bar that has loaded its page", () =>
+    bar.webContents.getURL().startsWith("data:text/html") && !bar.webContents.isLoading() ? true : undefined,
+  );
+
+  assert.deepEqual(await ProductBarHarness.linksOf(bar.webContents), [
+    { name: "ChatGPT", selected: false },
+    { name: "Claude", selected: true },
+  ]);
+  assert.equal(page.view.getVisible(), true);
+  // The window made no page of ChatGPT, so ChatGPT got no request (plan of more AI products, rule 5).
+  assert.throws(() => window.page("chatgpt-webapp"), /no page of chatgpt-webapp/);
+  assert.deepEqual(window.site("chatgpt-webapp").received, []);
+  assert.deepEqual(window.focusRequests(), []);
+  assert.deepEqual(errors, []);
+});
 
 /** Opens a window that offers ChatGPT and Claude, and shows ChatGPT. Each console error of the window goes to `errors`. */
 function openSelectionWindow(t: TestContext, errors: string[]): Promise<SelectionWindow> {
