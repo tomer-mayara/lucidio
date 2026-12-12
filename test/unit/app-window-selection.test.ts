@@ -6,9 +6,11 @@ import { FakeProductPages, type FakeProductPage } from "../fixtures/fake-product
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
 // The selection of an AI product in a window (plan of more AI products, rules
-// 4, 5 and 6, ticket T09). A window has one page for each product that the
-// employee selected in it. Here the pages, the capture and the window are
-// fakes: see FakeProductPages.
+// 4, 5 and 6, tickets T09 and T10). A window has one page for each product
+// that the employee selected in it. Each selection saves the product, and a
+// window starts with the product that the employee selected last. Here the
+// pages, the capture, the state of the app and the window are fakes: see
+// FakeProductPages.
 
 const chatGpt: OfferedProduct = {
   product: new TestWebProduct("chatgpt-webapp", "Test ChatGPT", "https://chatgpt.test.example/"),
@@ -164,11 +166,90 @@ test("when the page closes before the AI product loads, the selection writes no 
   assert.deepEqual(parts.errors, []);
 });
 
-test("a selection of a product that the app does not offer changes nothing", async () => {
+test("a selection of a product that the app does not offer changes nothing, and does not save the product", async () => {
   const { parts, pages } = windowPages(new FakeProductPages(), [chatGpt]);
 
   await pages.select("claude-webapp");
 
   assert.deepEqual(parts.events, []);
   assert.deepEqual(parts.errors, []);
+  assert.deepEqual(parts.state.saved, []);
+});
+
+test("each selection saves the product, also a selection of the product that the window shows: the next start and each new window show it", async () => {
+  const { parts, pages } = windowPages();
+
+  await pages.select("claude-webapp");
+  await pages.select("chatgpt-webapp");
+  await pages.select("chatgpt-webapp");
+
+  assert.deepEqual(parts.state.saved, ["claude-webapp", "chatgpt-webapp", "chatgpt-webapp"]);
+  assert.equal(parts.state.lastProduct, "chatgpt-webapp");
+});
+
+test("a window starts with the product that the employee selected last, and makes only the page of that product", async () => {
+  const parts = new FakeProductPages();
+  parts.state.lastProduct = "claude-webapp";
+  const { pages } = windowPages(parts);
+
+  assert.equal(pages.first, "claude-webapp");
+  await pages.start();
+
+  assert.deepEqual(parts.events, [
+    "new page of claude-webapp at http://127.0.0.1:8002/",
+    "the window shows claude-webapp",
+    "claude-webapp gets the focus",
+    "the capture opens the session of claude-webapp for claude-webapp at http://127.0.0.1:8002/",
+    "claude-webapp: the empty page loads",
+    "claude-webapp: the capture starts",
+    "claude-webapp: the AI product loads",
+  ]);
+  // ChatGPT gets no page, so it gets no request (rule 5).
+  assert.deepEqual(
+    parts.pages.map(({ product }) => product),
+    ["claude-webapp"],
+  );
+  assert.deepEqual(parts.sessionProducts, [claude.product]);
+});
+
+test("the start of a window does not save the product: the employee did not select it", async () => {
+  const { parts, pages } = windowPages();
+
+  await pages.start();
+
+  assert.deepEqual(parts.state.saved, []);
+});
+
+test("when the app cannot save the product, the selection still shows and loads the page, and writes a console error", async () => {
+  const parts = new FakeProductPages();
+  parts.state.failure = new Error("ENOSPC: no space left on device");
+  const { pages } = windowPages(parts);
+
+  await pages.select("claude-webapp");
+
+  assert.deepEqual(parts.events, [
+    "new page of claude-webapp at http://127.0.0.1:8002/",
+    "the window shows claude-webapp",
+    "claude-webapp gets the focus",
+    "the capture opens the session of claude-webapp for claude-webapp at http://127.0.0.1:8002/",
+    "claude-webapp: the empty page loads",
+    "claude-webapp: the capture starts",
+    "claude-webapp: the AI product loads",
+  ]);
+  assert.deepEqual(parts.errors, ["Lucidio could not save the AI product that the employee selected. ENOSPC: no space left on device"]);
+  // The state keeps the product in memory, so a new window still shows it.
+  assert.equal(parts.state.lastProduct, "claude-webapp");
+});
+
+test("when the app cannot save the product, a later selection only shows the page, and writes a console error again", async () => {
+  const parts = new FakeProductPages();
+  parts.state.failure = new Error("EACCES: permission denied");
+  const { pages } = windowPages(parts);
+  await pages.select("claude-webapp");
+  const start = parts.events.length;
+
+  await pages.select("claude-webapp");
+
+  assert.deepEqual(parts.events.slice(start), ["the window shows claude-webapp", "claude-webapp gets the focus"]);
+  assert.equal(parts.errors.length, 2);
 });

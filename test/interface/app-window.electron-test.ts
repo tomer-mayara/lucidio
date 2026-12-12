@@ -65,7 +65,7 @@ const chatGpt: OfferedProduct = { product: new TestWebProduct("chatgpt-webapp", 
 const claude: OfferedProduct = { product: new TestWebProduct("claude-webapp", "Claude", "https://claude.test.example/"), address: new URL("https://claude.test.example/") };
 
 /** ChatGPT and Claude, with ChatGPT first, as the app offers them by default in development with LUCIDIO_PRODUCTS. */
-const twoProducts: WindowProducts = { offered: [chatGpt, claude], selected: "chatgpt-webapp" };
+const twoProducts: WindowProducts = { offered: [chatGpt, claude] };
 
 /** The views of the window of `page`, other than `page`. */
 function otherViews(page: ProductView): WebContentsView[] {
@@ -211,7 +211,7 @@ test("with two products, the window has the product bar at the top and the page 
 
 test("with one product, the window has no product bar, and the page fills the window", async (t) => {
   const site = await startSite(t);
-  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { products: { offered: [chatGpt], selected: "chatgpt-webapp" } });
+  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { products: { offered: [chatGpt] } });
 
   await page.load();
 

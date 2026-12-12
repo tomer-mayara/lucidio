@@ -6,6 +6,7 @@ import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings
 import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import type { PageCaptures } from "../../src/lucidio-app/shell/window-pages.ts";
+import { FakeAppState } from "./fake-app-state.ts";
 import { ProductPageHarness } from "./product-page-harness.ts";
 import { ProductWindow } from "./product-window.ts";
 import { RecordingServer } from "./signed-in-requests-harness.ts";
@@ -36,8 +37,9 @@ export class SelectionWindow {
   /**
    * Opens a window that offers `products`, in their order, with `capture`,
    * or with no capture when it is undefined. The window shows the first
-   * product. Resolves when its page has loaded. `reportError` gets each
-   * console error of the window. The window appears on screen as
+   * product: the state of the app is in memory, and the employee selected no
+   * product before. Resolves when its page has loaded. `reportError` gets
+   * each console error of the window. The window appears on screen as
    * `presentation`, which is never `normal`.
    */
   static async open(
@@ -59,7 +61,7 @@ export class SelectionWindow {
     const focused: Product[] = [];
     const window = new AppWindow({
       presentation,
-      products: { offered, selected: products[0].id },
+      products: { offered },
       pages: {
         newPage: ({ product, address }) => {
           const page = ProductWindow.newPage(new ProductStorage(product.partition, address), { signInHosts: product.signInHosts });
@@ -70,6 +72,7 @@ export class SelectionWindow {
           return page;
         },
         capture,
+        state: new FakeAppState(products[0].id),
         reportError,
       },
     });

@@ -121,9 +121,11 @@ export class LucidioAppDriver {
   /** False after a quit, until a restart. */
   private running = true;
   /**
-   * The AI product that the window shows: at each start the first product
-   * that the app offers, and then the product that the employee selected
-   * last (plan of more AI products, rule 5).
+   * The AI product that the window shows: the product that the employee
+   * selected last, or the first product that the app offers when the
+   * employee selected none (plan of more AI products, rule 5). A restart
+   * keeps it, because the app keeps the product that the employee selected
+   * last in its data folder (ticket T10).
    */
   private shownProduct: Product;
   /**
@@ -354,13 +356,14 @@ export class LucidioAppDriver {
    * Quits the app, and starts it again with the same data folder. The quit is
    * clean: Playwright calls `app.quit()` in the app, and waits until the app
    * process stops. A clean quit writes the cookies to disk. A killed process
-   * does not write the cookies that are still in memory.
+   * does not write the cookies that are still in memory. After the restart,
+   * the app shows the product that the employee selected last, as before the
+   * restart.
    */
   async restart(): Promise<void> {
     await this.quit();
     this.application = await LucidioAppDriver.launch(this.addresses, this.dataFolder, this.options);
     this.running = true;
-    this.shownProduct = this.firstProduct;
     this.keepOutput(this.application);
   }
 
@@ -469,7 +472,7 @@ export class LucidioAppDriver {
     return this.application.windows().find((page) => page.url().startsWith("data:"));
   }
 
-  /** The AI product that the window shows at the start of the app: the first product that the app offers. */
+  /** The AI product that the window shows at the first start of the app, with a new data folder: the first product that the app offers. */
   private get firstProduct(): Product {
     return (this.options.products ?? ProductSettings.onlyChatGpt)[0];
   }

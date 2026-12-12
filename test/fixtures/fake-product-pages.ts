@@ -3,6 +3,7 @@ import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 import type { PageCapture } from "../../src/lucidio-app/shell/app-capture.ts";
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import type { PageCaptures, PageWindow, ProductPages, WindowPage } from "../../src/lucidio-app/shell/window-pages.ts";
+import { FakeAppState } from "./fake-app-state.ts";
 
 /**
  * A page of a product in a test of the pages of a window. It writes each
@@ -43,9 +44,12 @@ export class FakeProductPage implements WindowPage {
 
 /**
  * The parts of a window in a test of its pages: the maker of the pages, the
- * capture of the app and the window. Each part writes each call to one list,
- * `events`, so that a test can check their order. A test can make the app
- * capture nothing, and refuse the session of a page.
+ * capture of the app, the state of the app and the window. Each part other
+ * than the state writes each call to one list, `events`, so that a test can
+ * check their order. The state keeps the saved products in a list of its
+ * own. A test can make the app capture nothing, and refuse the session of a
+ * page. At the start, the product that the employee selected last is
+ * ChatGPT, as at the first start of an app that offers ChatGPT first.
  */
 export class FakeProductPages implements ProductPages<FakeProductPage>, PageWindow<FakeProductPage> {
   /** Each call of the parts, in their order. */
@@ -57,6 +61,7 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
   /** The product of each session that the capture opened, in their order. */
   readonly sessionProducts: WebProduct[] = [];
   readonly capture: PageCaptures<FakeProductPage> | undefined;
+  readonly state = new FakeAppState("chatgpt-webapp");
   /** True when the capture cannot open the session of a page. */
   refuseSessions = false;
   /** The page that `newPage()` makes next does not load: its load fails with this error. */

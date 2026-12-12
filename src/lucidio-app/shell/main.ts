@@ -1,6 +1,7 @@
 import { app } from "electron";
 import { AppCapture } from "./app-capture.ts";
 import { AppIcon } from "./app-icon.ts";
+import { AppState } from "./app-state.ts";
 import { AppWindow } from "./app-window.ts";
 import { BundleWatch } from "./bundle-watch.ts";
 import { DefaultBrowser } from "./default-browser.ts";
@@ -146,14 +147,19 @@ app
     // The capture of each page stops, and then the event log or the traffic file closes, before the app quits.
     capture?.holdQuit(app);
     if (app.isPackaged) watchBundle(capture);
-    // The window shows the first product that the app offers. It makes the page of a product at the first selection of
-    // the product. The capture of the page starts on a blank page, before the AI product loads, so that the tap sees
-    // the first requests. With no capture, the page loads in the same way, with the empty page first.
+    // The product that the employee selected last, from the state file in the data folder (plan of more AI products,
+    // rule 5). At the first start, and after a file that is not correct, it is the first product that the app offers.
+    const [first, ...others] = settings.products;
+    const state = AppState.open(app.getPath("userData"), [first.product.id, ...others.map(({ product }) => product.id)]);
+    // The window shows the product that the employee selected last, and saves each selection in the state file. It
+    // makes the page of a product at the first selection of the product. The capture of the page starts on a blank
+    // page, before the AI product loads, so that the tap sees the first requests. With no capture, the page loads in
+    // the same way, with the empty page first.
     new AppWindow({
       icon: appIcon.windowIcon(),
       presentation: settings.backgroundWindow ? "background" : "normal",
-      products: { offered: settings.products, selected: settings.products[0].product.id },
-      pages: { newPage, capture, reportError: (message, error) => console.error(message, error) },
+      products: { offered: settings.products },
+      pages: { newPage, capture, state, reportError: (message, error) => console.error(message, error) },
     });
   })
   .catch((error: unknown) => {
