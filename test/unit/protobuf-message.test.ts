@@ -30,6 +30,20 @@ test("reads each field of a message in its order: a varint, a 64-bit value, a va
   ]);
 });
 
+test("the bytes of a value are a part of the bytes of the message, so their offset gives the place of the value", () => {
+  const bytes = hex("08 96 01   1a 03 61 62 63   11 01 02 03 04 05 06 07 08");
+  const [, text, fixed64] = message(bytes).fields;
+  assert.ok(text?.wireType === "length" && fixed64?.wireType === "fixed64");
+
+  for (const [value, offset] of [
+    [text.bytes, 5],
+    [fixed64.bytes, 9],
+  ] as const) {
+    assert.equal(value.buffer, bytes.buffer);
+    assert.equal(value.byteOffset - bytes.byteOffset, offset);
+  }
+});
+
 test("gives a field by its number, with each value of a field that occurs more than one time, in the order of the message", () => {
   const read = message(hex("08 01   10 02   08 03"));
 
@@ -51,7 +65,7 @@ test("a message of 0 bytes is a correct message with no field", () => {
   assert.deepEqual(message(new Uint8Array(0)).fields, []);
 });
 
-test("a correct message has the field numbers from 1 to 536870911, a tag of 5 bytes or fewer, and a varint of 10 bytes or fewer", () => {
+test("a correct message has the field numbers from 1 to 536870911, a tag of 5 bytes or fewer, and a varint of 10 bytes or fewer and 64 bits or fewer", () => {
   // The largest field number, with wire type 0, is the tag f8 ff ff ff 0f.
   assert.deepEqual(message(hex("f8 ff ff ff 0f 00")).fields, [{ number: 536_870_911, wireType: "varint", varint: 0n }]);
   // A tag of 5 bytes, for field 1, with wire type 0.
@@ -74,6 +88,9 @@ test("bytes that are not a correct message give a cause and no field", () => {
     { name: "a 32-bit value that the bytes cut", bytes: "0d 01 02 03", cause: "value past the end" },
     { name: "a value with a length that the bytes cut", bytes: "0a 05 61 62 63 64", cause: "value past the end" },
     { name: "a length of 2^64 - 1", bytes: "0a ff ff ff ff ff ff ff ff ff 01 61", cause: "value past the end" },
+    { name: "a varint of 10 bytes larger than 64 bits", bytes: "08 ff ff ff ff ff ff ff ff ff 7f", cause: "varint larger than 64 bits" },
+    { name: "a varint of 2^64", bytes: "08 80 80 80 80 80 80 80 80 80 02", cause: "varint larger than 64 bits" },
+    { name: "a length of 10 bytes larger than 64 bits", bytes: "0a ff ff ff ff ff ff ff ff ff 7f 61", cause: "varint larger than 64 bits" },
     { name: "a frame", bytes: "00 00 00 00 02 08 01", cause: "field number not from 1 to 536870911" },
     { name: "a frame with the flag 1", bytes: "01 00 00 00 02 08 01", cause: "field number not from 1 to 536870911" },
     { name: "bytes that start with zeros", bytes: "00 08 01", cause: "field number not from 1 to 536870911" },

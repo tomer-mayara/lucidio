@@ -632,6 +632,103 @@ test("a value with two readings keeps the two readings when the redaction finds 
   assert.deepEqual(tree, { "1": { text: "\n$<uuid-1>", message: { "1": "<uuid-1>" } } });
 });
 
+// A value with two readings keeps a reading only when it shows no value that the rules find in one of the two readings, at
+// each place of the value. The value is field 7 of the body. The bytes of this UUID are also a correct message: field 12 with
+// the 64-bit value of the bytes "1f8fb24-", and more. So its bytes, after a field, are fields with 64-bit values.
+const messageUuid = "a1f8fb24-0557-4616-8893-8aa63d13bd0b";
+const messageUuidBytes = new TextEncoder().encode(messageUuid);
+// 97 bytes. The tag of field 12 is the byte "b", and the length 97 is the byte "a". After "ba", the rules do not find the UUID.
+const uuidAndMore = `${messageUuid} and ${"x".repeat(56)}`;
+
+/** The tree of a body whose field 7 is a value with a length: these parts, one after the other. */
+function treeOfField7(...parts: readonly Uint8Array[]): unknown {
+  return treeOf(ProtobufBytes.message(ProtobufBytes.length(7, ProtobufBytes.message(...parts))));
+}
+
+test("a value with two readings keeps only the message when the text reading shows an ID after the bytes of a tag, also when the rules find the same ID before", () => {
+  const tree = treeOfField7(ProtobufBytes.text(1, messageUuid), ProtobufBytes.varint(4, 32), ProtobufBytes.text(12, uuidAndMore));
+
+  assert.deepEqual(tree, { "7": { "1": "<uuid-1>", "4": 32, "12": `<uuid-1> and ${"x".repeat(56)}` } });
+});
+
+test("a value with two readings keeps only the text when the message reading shows the bytes of an ID that the rules find in a text of the message, also in capital letters", () => {
+  // The bytes 20 20 are the text "  ", and field 4 with the varint 32. The UUID in capital letters is also a correct message.
+  const upperUuid = messageUuid.toUpperCase();
+  const tree = treeOfField7(ProtobufBytes.text(1, messageUuid), ProtobufBytes.varint(4, 32), messageUuidBytes);
+  const upperTree = treeOfField7(ProtobufBytes.text(1, upperUuid), ProtobufBytes.varint(4, 32), new TextEncoder().encode(upperUuid));
+
+  assert.deepEqual(tree, { "7": "\n$<uuid-1>  <uuid-1>" });
+  assert.deepEqual(upperTree, { "7": "\n$<uuid-1>  <uuid-1>" });
+});
+
+test("a value with two readings has only the count of its bytes when each reading shows an ID, also when the two readings show it the same number of times", () => {
+  const once = treeOfField7(ProtobufBytes.text(12, uuidAndMore), ProtobufBytes.varint(4, 32), messageUuidBytes);
+  const twice = treeOfField7(ProtobufBytes.text(1, messageUuid), ProtobufBytes.varint(4, 32), messageUuidBytes, ProtobufBytes.varint(4, 32), ProtobufBytes.text(12, uuidAndMore));
+
+  assert.deepEqual(once, { "7": { bytes: 137 } });
+  assert.deepEqual(twice, { "7": { bytes: 177 } });
+});
+
+test("a value with two readings keeps only the message when the text reading shows an ID before the bytes of a tag", () => {
+  // The bytes 32 24 are the text "2$", and the tag and the length of field 6. The rules do not find a UUID before a digit.
+  const tree = treeOfField7(ProtobufBytes.text(1, messageUuid), ProtobufBytes.text(6, messageUuid));
+
+  assert.deepEqual(tree, { "7": { "1": "<uuid-1>", "6": "<uuid-1>" } });
+});
+
+// 40 bytes: a query with no address before it. Its length is the byte "(".
+const lonelyQuery = `?k=two ${"and more words".padEnd(33, ".")}`;
+
+test("a value with two readings keeps a reading only when the rules remove a query in it as many times as in the other reading", () => {
+  // In the text reading, the address of the second query goes on across the tag "*" and the length "(" of field 5.
+  const twoQueries = treeOfField7(ProtobufBytes.text(1, "https://h.test/a?k=one https://h.test/b"), ProtobufBytes.text(5, lonelyQuery));
+  const oneQuery = treeOfField7(ProtobufBytes.text(1, "https://h.test/a?k=one and some words"));
+
+  assert.deepEqual(twoQueries, { "7": `\n'https://h.test/a?<query> https://h.test/b*(?<query> ${lonelyQuery.slice(7)}` });
+  assert.deepEqual(oneQuery, { "7": { text: "\n%https://h.test/a?<query> and some words", message: { "1": "https://h.test/a?<query> and some words" } } });
+});
+
+test("a value that has only the count of its bytes keeps the larger count of the queries of its two readings, so the outer message can still stay", () => {
+  // 119 bytes. The text reading shows the UUID after "b0". In it, the address goes on across the tag "*" and the length "!" of
+  // field 5, so it removes one query more than the message reading.
+  const inner = ProtobufBytes.message(ProtobufBytes.text(12, `${messageUuid} ${"x".repeat(11)}`), ProtobufBytes.text(13, "and then https://h.test/bb/cc/dd"), ProtobufBytes.text(5, lonelyQuery.slice(0, 33)));
+  assert.equal(inner.length, 119);
+
+  const tree = treeOfField7(ProtobufBytes.length(1, inner));
+
+  assert.deepEqual(tree, { "7": { "1": { bytes: 119 } } });
+});
+
+test("a value with two readings keeps only the message when the text reading shows an email with %40 that the rules find with @ in the message", () => {
+  // The digit "2", the tag of field 6, ends the domain in the text reading, so the rules do not find the email there.
+  const tree = treeOfField7(ProtobufBytes.text(1, "please contact bob%40example.com"), ProtobufBytes.text(6, lonelyQuery));
+
+  assert.deepEqual(tree, { "7": { "1": "please contact <email-1>", "6": lonelyQuery } });
+});
+
+test("a value with two readings in a value with two readings can have only the count of its bytes, and the outer message still stays", () => {
+  // 86 bytes: field 12 with a text of 48 bytes, "b0" and then the UUID, and the bytes of the UUID after "x". The rules find the UUID
+  // only in the text of field 12, and each reading of the inner value shows it. The text reading of the outer value shows the UUID
+  // after "x" too. The outer message shows the tag and the length of field 1, and nothing of the inner value.
+  const inner = ProtobufBytes.message(ProtobufBytes.text(12, `${messageUuid} ${"x".repeat(11)}`), messageUuidBytes);
+  assert.equal(inner.length, 86);
+
+  const tree = treeOfField7(ProtobufBytes.length(1, inner));
+
+  assert.deepEqual(tree, { "7": { "1": { bytes: 86 } } });
+});
+
+test("a value with two readings keeps only the text when the rules find a long string in the text across a tag", () => {
+  // The tag "Z" and the length "0" of field 11 join the end of field 1 and the start of field 11 in one string of 34 characters.
+  const start = `filler words go ${"Ab3kEm5nPq7rSt9uVw2xYz4gHj"}`;
+  const end = `Kw4zQ8 ${"and some more words in the filler".padEnd(41, ".")}`;
+  assert.deepEqual([start.length, end.length], [42, 48]);
+
+  const tree = treeOfField7(ProtobufBytes.text(1, start), ProtobufBytes.text(11, end));
+
+  assert.deepEqual(tree, { "7": `\n*filler words go <secret-1> ${"and some more words in the filler".padEnd(41, ".")}` });
+});
+
 // 19 digits, as an ID can be. In a JSON string of a text body, rule 8 of the redaction gives them a placeholder.
 const digits = "1234567890123456789";
 

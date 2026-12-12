@@ -21,6 +21,8 @@ export interface NotRead {
 class WireReader {
   /** The cause when a value goes past the end of the bytes. */
   private static readonly pastTheEnd: NotRead = { cause: "value past the end" };
+  /** The largest varint of protobuf: 64 bits. */
+  private static readonly maxVarint = 2n ** 64n - 1n;
 
   private position = 0;
 
@@ -31,8 +33,9 @@ class WireReader {
   }
 
   /**
-   * A varint of `maxBytes` bytes or fewer: 7 bits in each byte, the low bits
-   * first. The high bit of each byte but the last is 1.
+   * A varint of `maxBytes` bytes or fewer, and of 64 bits or fewer: 7 bits
+   * in each byte, the low bits first. The high bit of each byte but the last
+   * is 1. The last of 10 bytes can have more bits than the 64th bit.
    */
   varint(maxBytes: number, longer: string): bigint | NotRead {
     let value = 0n;
@@ -41,7 +44,7 @@ class WireReader {
       if (byte === undefined) return WireReader.pastTheEnd;
       this.position += 1;
       value |= BigInt(byte & 0x7f) << BigInt(7 * index);
-      if (byte < 0x80) return value;
+      if (byte < 0x80) return value > WireReader.maxVarint ? { cause: "varint larger than 64 bits" } : value;
     }
     return { cause: longer };
   }
@@ -65,7 +68,8 @@ class WireReader {
  * - only the wire types 0 (a varint), 1 (64 bits), 2 (a value with a length)
  *   and 5 (32 bits). The wire types 3 and 4 are the groups of the old
  *   protobuf 2, and no message of today has them;
- * - a tag of 5 bytes or fewer, and a varint of 10 bytes or fewer;
+ * - a tag of 5 bytes or fewer, and a varint of 10 bytes or fewer and of 64
+ *   bits or fewer. A length is also a varint;
  * - no value past the end of the bytes.
  *
  * Thus a frame of the Connect protocol, and bytes that start with zeros, are

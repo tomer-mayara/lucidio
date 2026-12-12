@@ -34,9 +34,13 @@ export interface MessageTree {
  * - A JSON string: a value with a length that is text, after the redaction.
  * - A `MessageTree`: a value with a length that is a message.
  * - `{ "text": …, "message": … }`: a value with a length that has the two
- *   readings. When one reading can show a token or an ID that the redaction
- *   finds only in the other reading, the tree has only the other reading. When
- *   each reading can show such a value, the tree has `{ "bytes": … }`.
+ *   readings. A reading stays only when it shows no token and no ID that the
+ *   redaction finds in one of the two readings, at any place, and when the
+ *   redaction removes a query in it as many times as in the other reading, or
+ *   more. The text reading shows its text after the redaction. The message
+ *   reading shows the bytes of the value, with each text in it after the
+ *   redaction. When only one reading stays, the tree has only that reading.
+ *   When no reading stays, the tree has `{ "bytes": … }`.
  * - `{ "bytes": 32 }`: another value with a length, as the count of its
  *   bytes. A value of 0 bytes is `{ "bytes": 0 }`.
  */
@@ -91,7 +95,11 @@ export interface ResponseLine {
   readonly status: number;
   /** The media type of the body, with no parameters. */
   readonly contentType: string;
-  /** The size of the body in UTF-8 bytes, before a cut. Only when the recorder reads the body. */
+  /**
+   * The size of the body, before a cut: the count of the bytes when the
+   * recorder gets the body as bytes, and the count of the UTF-8 bytes of the
+   * text when it gets the body as text. Only when the recorder reads the body.
+   */
   readonly bytes?: number;
   /** The body, or the data so far, when the recorder reads the body as text and keeps its media type. */
   readonly body?: string;
