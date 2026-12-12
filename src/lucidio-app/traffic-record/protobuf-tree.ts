@@ -73,13 +73,17 @@ class ShownText {
  * The port of the placeholder names of the finder. It keeps each value that
  * the rules of the redaction find, in its form (see `ShownText`), with no
  * kind: the same value can have one kind in a text and another kind in
- * another text.
+ * another text. It does not keep an empty value: each text has the empty
+ * text, and an empty value shows nothing. The rules give a secret of only
+ * backslashes as an empty value, for example the escaped backslash in
+ * `{"token":"\\"}`.
  */
 class FoundValues implements PlaceholderNames {
   private found = new Set<string>();
 
   name(kind: string, value: string, number: number): string {
-    this.found.add(ShownText.form(value));
+    const form = ShownText.form(value);
+    if (form !== "") this.found.add(form);
     return `<${kind}-${number}>`;
   }
 
@@ -293,6 +297,9 @@ class TwoReadings extends TreeNode {
    * do not find it, not in 64-bit values, and not across two fields. When no
    * reading can stay, the line has the count of the bytes, and the value has
    * the larger count of the queries of the two readings.
+   *
+   * The time of this check grows with the size of the value times the count
+   * of its found values. The code has no limit for it.
    */
   static of(text: TextNode, message: MessageNode, bytes: number): TreeNode {
     const found = new Set([...text.found, ...message.found]);

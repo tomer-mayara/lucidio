@@ -706,6 +706,15 @@ test("a value with two readings keeps only the message when the text reading sho
   assert.deepEqual(tree, { "7": { "1": "please contact <email-1>", "6": lonelyQuery } });
 });
 
+test("a value with two readings keeps the two readings when the rules find a secret of only a backslash, which they give as an empty value", () => {
+  // The value of the key is one escaped backslash. The rules give a secret with no backslash, so they give the empty text.
+  const filler = " and some more filler words here";
+
+  const tree = treeOfField7(ProtobufBytes.text(1, String.raw`{"token":"\\"}` + filler));
+
+  assert.deepEqual(tree, { "7": { text: `\n.{"token":"<secret-1>"}${filler}`, message: { "1": `{"token":"<secret-1>"}${filler}` } } });
+});
+
 test("a value with two readings in a value with two readings can have only the count of its bytes, and the outer message still stays", () => {
   // 86 bytes: field 12 with a text of 48 bytes, "b0" and then the UUID, and the bytes of the UUID after "x". The rules find the UUID
   // only in the text of field 12, and each reading of the inner value shows it. The text reading of the outer value shows the UUID
