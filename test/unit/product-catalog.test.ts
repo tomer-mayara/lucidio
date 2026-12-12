@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-reader.ts";
+import { ClaudeReader } from "../../src/lucidio-app/capture/claude/claude-reader.ts";
 import { LaunchSettings } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { ProductCatalog } from "../../src/lucidio-app/shell/product-catalog.ts";
 import { FakeProductRequests } from "../fixtures/fake-product-requests.ts";
@@ -86,6 +87,26 @@ test("ChatGPT in the catalog makes a reader of ChatGPT that reads the requests t
   assert.deepEqual(
     sink.records.map(({ type, product, seq }) => ({ type, product, seq })),
     [{ type: "gap", product: "chatgpt-webapp", seq: 1 }],
+  );
+});
+
+test("Claude in the catalog makes a reader of Claude that names the POST requests to the address that it gets, not to the start page, and takes its seq from the counter that it gets", () => {
+  const sink = new RecordingRecordSink();
+  const sequence = new RecordSequence();
+  // The event log took the first seq, so the first line of the reader has seq 2.
+  sequence.next();
+  const claude = ProductCatalog.ofTheApp().find("claude-webapp");
+  const address = new URL("http://127.0.0.1:8081/");
+
+  const reader = claude?.reader(address, sink, sequence, new FakeProductRequests(), () => undefined);
+
+  assert.ok(claude !== undefined && reader instanceof ClaudeReader);
+  assert.deepEqual(reader.reads("POST", new URL("/api/stream", address).href), { requestBody: false, responseBody: false });
+  assert.equal(reader.reads("POST", new URL("/api/stream", claude.startPage).href), undefined);
+  reader.captureStopped("2026-12-10T10:00:00.000Z", "enable");
+  assert.deepEqual(
+    sink.records.map((record) => [record.type, record.product, record.seq]),
+    [["gap", "claude-webapp", 2]],
   );
 });
 

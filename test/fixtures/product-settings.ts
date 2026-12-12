@@ -19,9 +19,11 @@ export class ProductSettings {
   /**
    * `LUCIDIO_PRODUCTS` with the IDs of `offered`, in their order, and the
    * address setting of each product of `addresses`. The name of an address
-   * setting has the ID in capital letters, with `_` for `-`.
+   * setting has the ID in capital letters, with `_` for `-`. `offered` has at
+   * least one product: an empty `LUCIDIO_PRODUCTS` would give the default,
+   * the released products.
    */
-  static of(addresses: ProductAddresses, offered: readonly Product[] = ProductSettings.onlyChatGpt): Record<string, string> {
+  static of(addresses: ProductAddresses, offered: readonly [Product, ...Product[]] = ProductSettings.onlyChatGpt): Record<string, string> {
     const settings: Record<string, string> = { LUCIDIO_PRODUCTS: offered.join(",") };
     for (const [id, address] of Object.entries(addresses)) settings[`LUCIDIO_PRODUCT_URL_${id.toUpperCase().replaceAll("-", "_")}`] = address.href;
     return settings;

@@ -68,13 +68,23 @@ test("a streamed answer with a status from 200 to 299 gives one unknown-request 
   }
 });
 
-test("an answer that does not stream, a redirect, an HTTP error, a failure and an abort give no line", () => {
+test("an answer that does not stream, a redirect, an HTTP error, a failure and an abort give no line, and the reader forgets the request at its end", () => {
   const { sink, feed } = claudeReader();
+  // Each end is the last event of the request, as the tap gives it: `finished` after a response, the redirect, or `failed`.
   const ends: readonly ((requestId: string) => void)[] = [
-    (requestId) => feed.response(requestId, 200, "application/json"),
-    (requestId) => feed.response(requestId, 204, ""),
+    (requestId) => {
+      feed.response(requestId, 200, "application/json");
+      feed.finished(requestId);
+    },
+    (requestId) => {
+      feed.response(requestId, 204, "");
+      feed.finished(requestId);
+    },
     (requestId) => feed.redirect(requestId, 303),
-    (requestId) => feed.response(requestId, 500, "text/event-stream"),
+    (requestId) => {
+      feed.response(requestId, 500, "text/event-stream");
+      feed.finished(requestId);
+    },
     (requestId) => feed.failed(requestId, "net::ERR_CONNECTION_RESET"),
     (requestId) => feed.failed(requestId, "net::ERR_ABORTED"),
   ];
@@ -82,7 +92,8 @@ test("an answer that does not stream, a redirect, an HTTP error, a failure and a
   for (const [index, end] of ends.entries()) {
     feed.request(`c${index}`, "POST", path);
     end(`c${index}`);
-    feed.finished(`c${index}`);
+    // A streamed response with the ID of a request that ended gives no line: the reader forgot the request.
+    feed.response(`c${index}`);
   }
 
   assert.deepEqual(sink.records, []);
