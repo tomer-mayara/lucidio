@@ -56,9 +56,9 @@ class RequestQueue {
  * of 6 December 2026). It wraps `fetch` of the session of the page, and the
  * CDP event `Network.requestWillBeSent`. It is the only code that reads the
  * sign-in headers of a request of the page. The app reads one other header
- * of such a request: `NetworkTap` reads `Content-Encoding`, only for a
- * reader that reads the bodies as bytes (plan of more AI products, rule 14).
- * The AI product declares its paths and the names of its
+ * of such a request: `NetworkTap` reads `Content-Encoding`, only when the
+ * reader reads the bodies of the request as bytes (plan of more AI products,
+ * rule 14). The AI product declares its paths and the names of its
  * headers (`OwnRequests`, plan of more AI products, rule 2):
  *
  * - It listens to the debugger of the page, but does not attach it.

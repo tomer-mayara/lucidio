@@ -43,7 +43,7 @@ class BrowserClock {
 
 /** A request that the reader reads, while the tap follows it. */
 class TappedRequest extends BrowserClock {
-  /** The UTF-8 decoder of the response body, or undefined when the reader reads the bodies as bytes. */
+  /** The UTF-8 decoder of the response body, or undefined when the reader reads the bodies of this request as bytes. */
   private readonly decoder: TextDecoder | undefined;
 
   constructor(
@@ -51,7 +51,7 @@ class TappedRequest extends BrowserClock {
     timestamp: number,
     /** True while the tap gives the response body to the reader. At first, it is true when the reader reads the body. */
     private givesResponseBody: boolean,
-    /** True when the reader reads the bodies as bytes. */
+    /** True when the reader reads the bodies of this request as bytes. */
     readsBytes: boolean,
   ) {
     super(wallTime, timestamp);
@@ -79,10 +79,10 @@ class TappedRequest extends BrowserClock {
 
   /**
    * The event of the next piece of the response body, or undefined when the
-   * piece gives nothing. For a reader that reads bytes, it is a bytes event
-   * with the bytes of the piece, with no decoder. Else it is a data event
-   * with text. A character of text can start in one piece and end in the
-   * next.
+   * piece gives nothing. When the reader reads the bodies of this request as
+   * bytes, it is a bytes event with the bytes of the piece, with no decoder.
+   * Else it is a data event with text. A character of text can start in one
+   * piece and end in the next.
    */
   piece(requestId: string, time: string, bytes: Uint8Array): ResponsePiece | undefined {
     if (this.decoder === undefined) return bytes.length === 0 ? undefined : { kind: "bytes", requestId, time, bytes };
@@ -108,9 +108,9 @@ class LostBody {
 }
 
 /**
- * Removes the content encoding of a request body, for a reader that reads
- * the bodies as bytes (plan of more AI products, rule 14). It reads one
- * request header, `Content-Encoding`, and no other header. CDP gives the
+ * Removes the content encoding of a request body, when the reader reads the
+ * bodies of the request as bytes (plan of more AI products, rule 14). It reads
+ * one request header, `Content-Encoding`, and no other header. CDP gives the
  * name of a header as the page wrote it. Thus it compares the name and the
  * value with no regard to capital letters.
  */
@@ -180,17 +180,19 @@ type CommandResult = { readonly ok: true; readonly result: JsonObject | undefine
  *   these requests, it gets only the bodies that the reader names: the
  *   request body, the response body, both or none. It keeps no header, and
  *   gives no header to the reader.
- * - It gives the bodies as text, or as bytes to a reader that asks for bytes
- *   (`ReadBodies.bytes`, plan of more AI products, rule 14). For such a
- *   reader, the request event has the exact bytes of the request body, and
- *   each piece of the response body comes in a bytes event, with no decoder,
- *   in the order of the browser. It always asks the browser for such a
- *   request body with `Network.getRequestPostData`, because the text of the
- *   request event does not always tell the bytes. Only for such a reader, it
- *   reads one request header, `Content-Encoding`, and removes gzip: see
- *   `ContentEncoding`. A body with another encoding, with gzip that is not
- *   correct, or of more than 16 MiB with gzip removed is a lost body. The
- *   tap has one way to get a body, for text and for bytes.
+ * - It gives the bodies as text, or as bytes when the reader asks for the
+ *   bytes of a request (`ReadBodies.bytes`, plan of more AI products, rule
+ *   14). The reader asks for each request, so one reader can get text for
+ *   one request and bytes for another. For such a request, the request event
+ *   has the exact bytes of the request body, and each piece of the response
+ *   body comes in a bytes event, with no decoder, in the order of the
+ *   browser. A body of 0 bytes is no body. The tap always asks the browser
+ *   for such a request body with `Network.getRequestPostData`, because the
+ *   text of the request event does not always tell the bytes. Only for such
+ *   a request, it reads one request header, `Content-Encoding`, and removes
+ *   gzip: see `ContentEncoding`. A body with another encoding, with gzip that
+ *   is not correct, or of more than 16 MiB with gzip removed is a lost body.
+ *   The tap has one way to get a body, for text and for bytes.
  * - It reads each response body that the reader reads as it streams: it
  *   calls `Network.streamResourceContent` when the response starts, and uses
  *   the data that came before the call, and then the data of each later
@@ -508,12 +510,12 @@ export class NetworkTap {
   }
 
   /**
-   * The body of a request: as text, or as its exact bytes for a reader that
-   * reads bytes. For text, the tap uses the body of the event when the event
-   * includes it. When the event does not include the body, for example a
-   * Blob, or when the reader reads bytes, the tap asks the browser for it:
-   * the text of the event does not always tell the bytes. For bytes, the tap
-   * then removes the content encoding: see `ContentEncoding`. Gives a lost
+   * The body of a request: as text, or as its exact bytes when the reader
+   * reads the bodies of this request as bytes. For text, the tap uses the body
+   * of the event when the event includes it. When the event does not include
+   * the body, for example a Blob, or for bytes, the tap asks the browser for
+   * it: the text of the event does not always tell the bytes. For bytes, the
+   * tap then removes the content encoding: see `ContentEncoding`. Gives a lost
    * body when the browser does not give it, or when the tap cannot remove its
    * content encoding. Gives `stopped` when its command gives `stopped`.
    */
@@ -604,10 +606,16 @@ export class NetworkTap {
     this.reader.receive(end);
   }
 
-  /** The field of a request event with this body: `body` for text, `bytes` for bytes, and neither for no body or a lost body. */
+  /**
+   * The field of a request event with this body: `body` for text, `bytes`
+   * for bytes, and neither for no body or a lost body. Bytes of length 0 are
+   * no body. Thus a body of 0 bytes, also after the tap removes gzip, gives
+   * the same request event as a request with no body, for which the browser
+   * gives no body.
+   */
   private static bodyOf(body: string | Uint8Array | undefined | LostBody): RequestBody {
     if (typeof body === "string") return { body };
-    return body instanceof Uint8Array ? { bytes: body } : {};
+    return body instanceof Uint8Array && body.length > 0 ? { bytes: body } : {};
   }
 
   /** The response event of a CDP `Response`: its status and its media type, and no header. Undefined when it has no status. */
@@ -647,7 +655,7 @@ export class NetworkTap {
   /**
    * The bytes of CDP data: base64, or text in UTF-8. The result has its own
    * memory, and is not a Node.js `Buffer`, which can share its memory with
-   * other buffers. Thus a reader that reads bytes gets only the bytes of the
+   * other buffers. Thus a reader that gets bytes gets only the bytes of the
    * body.
    */
   private static bytes(data: string | undefined, base64: boolean): Uint8Array | undefined {

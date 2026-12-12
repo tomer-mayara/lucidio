@@ -1027,3 +1027,27 @@ test("waits at a quit while the tap removes gzip from a request body, and gives 
   assert.equal(harness.reader.stops[0]?.eventsBefore, harness.reader.events.length, "The reader got an event after the stop");
   assert.deepEqual(harness.errors, []);
 });
+
+test("gives a request body of 0 bytes as no body, also after the tap removes gzip", async (t) => {
+  const { harness, backend } = await openForBytes(t);
+  backend.sendRest();
+
+  const sent = await postFromPage(harness, backend, [
+    { body: "undefined" },
+    { body: bytesInPage(new Uint8Array(0)) },
+    { headers: { "Content-Encoding": "gzip" }, body: bytesInPage(gzipSync(new Uint8Array(0))) },
+  ]);
+
+  for (const request of sent) assert.deepEqual(Object.keys(request).toSorted(), ["kind", "method", "requestId", "time", "url"]);
+  // The browser has a body of 0 bytes for the empty body and for the gzip body, so the tap asks for them.
+  assert.deepEqual(
+    sent.map(({ requestId }) => commandsFor(harness, requestId).includes("Network.getRequestPostData")),
+    [false, true, true],
+  );
+  const events = await Promise.all(sent.map(({ requestId }) => harness.reader.waitForEnds(requestId, 1)));
+  assert.deepEqual(
+    events.flat().filter((event) => event.kind === "lost"),
+    [],
+  );
+  assert.deepEqual(harness.errors, []);
+});
