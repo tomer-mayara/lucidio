@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { ProductSettings, type ProductAddresses } from "./product-settings.ts";
 import { RepositoryFolder } from "./repository-folder.ts";
 
 /**
@@ -12,8 +13,8 @@ import { RepositoryFolder } from "./repository-folder.ts";
  * runs the Electron of the test, with the app of the repository.
  *
  * The app gets the development settings of the test, and no other `LUCIDIO_`
- * variable of the person who runs the tests: only ChatGPT, at `productUrl`,
- * the data folder, a window in the background, and the policy file
+ * variable of the person who runs the tests: only ChatGPT, the address of
+ * the test site of each AI product, the data folder, a window in the background, and the policy file
  * `policy.json` in the data folder. Thus a real policy file on the Mac of a
  * developer changes no test. The class keeps each line of the error output of
  * the app, with no line about the D-Bus of Linux: the console errors of the
@@ -45,17 +46,18 @@ export class AppProcess {
   }
 
   /**
-   * Starts the app with ChatGPT at `productUrl`, and the data folder
-   * `dataFolder`. The development settings in `settings` come last, so a
-   * test can add a setting, or give another value to a setting of the class.
+   * Starts the app with ChatGPT, and the data folder `dataFolder`. The app
+   * gets the address of the test site of each AI product in `addresses`, also
+   * of a product that it does not offer. Thus no test opens a real AI
+   * product. The development settings in `settings` come last, so a test
+   * can add a setting, or give another value to a setting of the class.
    */
-  static start(productUrl: URL, dataFolder: string, settings: Readonly<Record<string, string>> = {}): AppProcess {
+  static start(addresses: ProductAddresses, dataFolder: string, settings: Readonly<Record<string, string>> = {}): AppProcess {
     const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("LUCIDIO_"));
     const child = spawn(process.execPath, [RepositoryFolder.path()], {
       env: {
         ...Object.fromEntries(inherited),
-        LUCIDIO_PRODUCTS: "chatgpt-webapp",
-        LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP: productUrl.href,
+        ...ProductSettings.of(addresses),
         LUCIDIO_DATA_DIR: dataFolder,
         LUCIDIO_WINDOW: "background",
         LUCIDIO_POLICY_FILE: join(dataFolder, "policy.json"),

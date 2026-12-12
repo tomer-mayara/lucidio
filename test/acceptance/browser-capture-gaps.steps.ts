@@ -85,6 +85,12 @@ Then("the event log has a gap line with the reason {string} and a message", asyn
   assert.notEqual(GapScenario.messageOf(this), "", "The message of the gap line is empty");
 });
 
+Then("the event log has a gap line with the reason {string} and the product {string}", async function (this: BrowserCaptureWorld, reason: string, product: string) {
+  this.lines = await this.runningApp.eventLog.waitForLines(`gap line with the reason ${reason} and the product ${product}`, [
+    (line) => GapScenario.isGap(reason)(line) && line.product === product,
+  ]);
+});
+
 Then(
   "the event log has a prompt line and a gap line with the reason {string}, in this order",
   async function (this: BrowserCaptureWorld, reason: string) {

@@ -36,6 +36,8 @@ export class ChatGptProduct implements WebProduct {
   };
   /** The response body of `/api/auth/session` has the sign-in token of the page. */
   readonly recordingRules: RecordingRules = { pathsWithNoBody: ["/api/auth/session"] };
+  /** A packaged app offers ChatGPT. */
+  readonly availability = "released";
 
   reader(address: URL, sink: RecordSink, sequence: SeqCounter, requests: ProductRequests, reportError: (error: unknown) => void): NetworkReader {
     return new ChatGptReader(this.id, address, sink, sequence, requests, reportError);

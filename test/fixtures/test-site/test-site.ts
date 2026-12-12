@@ -7,6 +7,8 @@ import { ChatSocket } from "./chat-socket.ts";
 import { LocalServer } from "./local-server.ts";
 import { PageSession } from "./page-session.ts";
 import { ReceivedRequests, type ReceivedRequest } from "./received-requests.ts";
+import { SitePage } from "./site-page.ts";
+import { SiteSignIn } from "./site-sign-in.ts";
 import { SubagentBackend, type StartedSubagent, type Subagent, type SubagentRequest } from "./subagent-backend.ts";
 import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
 
@@ -37,10 +39,7 @@ export interface TestSiteOptions {
  * start subagents. The subagent backend gives their work only with that
  * token: see `SubagentBackend`.
  *
- * The start page shows the sign-in state. When the employee is signed out, the
- * start page also has a sign-in button. The sign-in sets a cookie with an
- * expiry, as the sign-in of ChatGPT does. The browser keeps such a cookie
- * after a restart, but not a cookie with no expiry.
+ * The start page shows the sign-in state, with the sign-in of `SiteSignIn`.
  *
  * With the option `keepReceived`, the site keeps each request that it
  * receives, also each WebSocket upgrade request, and each frame that the page
@@ -56,19 +55,14 @@ export class TestSite {
   static readonly startPageTitle = "Test AI product";
   static readonly startPageText = "Start page of the test AI product";
   /** The name of the sign-in button on the start page. */
-  static readonly signInButton = "Sign in";
+  static readonly signInButton = SiteSignIn.button;
   /** The status text on the start page when the employee is signed in. */
-  static readonly signedInText = "Signed in";
+  static readonly signedInText = SiteSignIn.signedInText;
   /** The path of the page that sends a redirect: see `redirectTo()`. */
   static readonly redirectPath = "/redirect";
   /** The path of a page of the AI product that the app does not read. */
   static readonly otherPath = "/other";
-  private static readonly signedOutText = "Signed out";
   private static readonly otherPageTitle = "Other page of the test AI product";
-  /** The sign-in cookie, as the browser sends it back. */
-  private static readonly signInCookie = "test-session=signed-in";
-  /** The sign-in cookie expires after 30 days. */
-  private static readonly signInSeconds = 30 * 24 * 60 * 60;
 
   private readonly received: ReceivedRequests;
   private readonly socket = new ChatSocket();
@@ -279,38 +273,30 @@ export class TestSite {
   /** Accepts a WebSocket to the path of the chat socket, and refuses the others. */
   private upgrade(request: IncomingMessage, stream: Duplex, head: Buffer): void {
     this.received.keepUpgrade(request);
-    if (TestSite.urlOf(request).pathname === ChatSocket.path) this.socket.upgrade(request, stream, head);
+    if (SitePage.urlOf(request).pathname === ChatSocket.path) this.socket.upgrade(request, stream, head);
     else stream.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
-  }
-
-  /** The address of the request. The host is not the host of the site. */
-  private static urlOf(request: IncomingMessage): URL {
-    return new URL(request.url ?? "/", "http://test-site.invalid");
   }
 
   /** Answers a request: a request to a backend in that backend, and else a page. */
   private respond(request: IncomingMessage, response: ServerResponse): void {
     // The list and the handler read the body with RequestBody, so each one gets the whole body.
     this.received.keep(request);
-    const url = TestSite.urlOf(request);
+    const url = SitePage.urlOf(request);
     if (this.session.handle(request, response, url) || this.subagents.handle(request, response, url)) return;
-    if (this.backend.handle(request, response, url.pathname, TestSite.signedIn(request))) return;
-    if (this.uploads.handle(request, response, url.pathname)) return;
+    if (this.backend.handle(request, response, url.pathname, SiteSignIn.signedIn(request))) return;
+    if (this.uploads.handle(request, response, url.pathname) || SiteSignIn.handle(response, url.pathname)) return;
     switch (url.pathname) {
       case "/":
         this.sendStartPage(request, response);
         return;
       case TestSite.otherPath:
-        TestSite.sendPage(response, TestSite.otherPageTitle, TestSite.otherPageTitle);
+        SitePage.send(response, TestSite.otherPageTitle, TestSite.otherPageTitle);
         return;
       case TestSite.redirectPath:
         TestSite.redirect(response, url.searchParams.get("to"));
         return;
-      case "/sign-in":
-        TestSite.signIn(response);
-        return;
       default:
-        response.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found");
+        SitePage.notFound(response);
     }
   }
 
@@ -323,38 +309,13 @@ export class TestSite {
     response.writeHead(302, { location: new URL(to).href }).end();
   }
 
-  /** Sets the sign-in cookie, and sends the employee back to the start page. */
-  private static signIn(response: ServerResponse): void {
-    response
-      .writeHead(303, {
-        location: "/",
-        "set-cookie": `${TestSite.signInCookie}; Max-Age=${TestSite.signInSeconds}; Path=/; HttpOnly; SameSite=Lax`,
-      })
-      .end();
-  }
-
-  private static signedIn(request: IncomingMessage): boolean {
-    return request.headers.cookie?.split("; ").includes(TestSite.signInCookie) === true;
-  }
-
   /**
    * Sends the start page, with the chat in the form of the site. The page
    * uploads files in the flow of the upload backend, and continues the
    * conversation of the options, when they give one.
    */
   private sendStartPage(request: IncomingMessage, response: ServerResponse): void {
-    const signInState = TestSite.signedIn(request)
-      ? `<p role="status">${TestSite.signedInText}</p>`
-      : `<p role="status">${TestSite.signedOutText}</p>` +
-        `<form method="post" action="/sign-in"><button>${TestSite.signInButton}</button></form>`;
     const chat = ChatPage.html(this.form, this.uploads.flow, this.options.conversationId);
-    TestSite.sendPage(response, TestSite.startPageTitle, TestSite.startPageText, signInState + chat);
-  }
-
-  private static sendPage(response: ServerResponse, title: string, heading: string, content = ""): void {
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head>` +
-        `<body><h1>${heading}</h1>${content}</body></html>`,
-    );
+    SitePage.send(response, TestSite.startPageTitle, TestSite.startPageText, SiteSignIn.state(request) + chat);
   }
 }

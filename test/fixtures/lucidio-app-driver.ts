@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
+import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { EventLogFile } from "./event-log-file.ts";
 import { Poll } from "./poll.ts";
+import { ProductSettings, type ProductAddresses } from "./product-settings.ts";
 
 /** The state of the page of the AI product, as a script in the page reads it. */
 export interface PageState {
@@ -20,6 +22,13 @@ export interface PageState {
 
 /** How the driver starts the app. A restart uses the same options. */
 export interface AppOptions {
+  /**
+   * The AI products that the app offers, in their order, with
+   * `LUCIDIO_PRODUCTS`. The app shows the first one (plan of more AI
+   * products, ticket T07). The default is only ChatGPT. Thus the scenarios
+   * of today do not change when the catalog gets a second product.
+   */
+  readonly products?: readonly [Product, ...Product[]];
   /** False to start the app with the capture off, with `LUCIDIO_CAPTURE=off`. The default is true. */
   readonly capture?: boolean;
   /**
@@ -71,7 +80,7 @@ export class LucidioAppDriver {
   /**
    * The variables of the person who runs the tests that the app does not get,
    * and also each variable whose name starts with `droppedPrefix`. Thus the
-   * app offers only the products of the driver, at the addresses of the
+   * app offers only the products of the options, at the addresses of the
    * driver, uses the default folder of the event log, captures unless the
    * options turn the capture off, records the traffic only when the options
    * give a folder, has keyed placeholders only when the options give a key,
@@ -89,12 +98,6 @@ export class LucidioAppDriver {
   ]);
   /** The start of the names of the product settings: `LUCIDIO_PRODUCTS`, and the address setting of each product. */
   private static readonly droppedPrefix = "LUCIDIO_PRODUCT";
-  /**
-   * The AI products that the app offers, with `LUCIDIO_PRODUCTS`: only
-   * ChatGPT. Thus the scenarios of today do not change when the catalog gets
-   * a second product.
-   */
-  private static readonly products = "chatgpt-webapp";
   /** The name of the policy file in the data folder. */
   private static readonly policyFileName = "policy.json";
   /** The usual mode of a policy file: only its owner can write to it. */
@@ -121,7 +124,7 @@ export class LucidioAppDriver {
 
   private constructor(
     private application: ElectronApplication,
-    private readonly productUrl: URL,
+    private readonly addresses: ProductAddresses,
     private readonly dataFolder: string,
     private readonly options: AppOptions,
   ) {
@@ -129,13 +132,17 @@ export class LucidioAppDriver {
     this.keepOutput(application);
   }
 
-  /** Starts the app with the AI product at `productUrl`, and a new data folder. */
-  static async start(productUrl: URL, options: AppOptions = {}): Promise<LucidioAppDriver> {
+  /**
+   * Starts the app with a new data folder. The app gets the address of the
+   * test site of each AI product in `addresses`, also of a product that it
+   * does not offer. Thus no test opens a real AI product.
+   */
+  static async start(addresses: ProductAddresses, options: AppOptions = {}): Promise<LucidioAppDriver> {
     const dataFolder = await mkdtemp(join(tmpdir(), "lucidio-app-test-"));
     try {
       if (options.policyFile !== undefined) await LucidioAppDriver.writePolicy(dataFolder, options.policyFile, LucidioAppDriver.policyFileMode);
-      const application = await LucidioAppDriver.launch(productUrl, dataFolder, options);
-      return new LucidioAppDriver(application, productUrl, dataFolder, options);
+      const application = await LucidioAppDriver.launch(addresses, dataFolder, options);
+      return new LucidioAppDriver(application, addresses, dataFolder, options);
     } catch (error) {
       await rm(dataFolder, { recursive: true, force: true });
       throw error;
@@ -176,10 +183,14 @@ export class LucidioAppDriver {
     return Poll.until(what, () => this.output.slice(skip).find(match));
   }
 
-  /** The page of the AI product, when it has loaded the start page. */
-  async startPage(): Promise<Page> {
+  /**
+   * The page of the AI product, when it has loaded the start page of
+   * `product`. The default is the product that the app shows: the first
+   * product that it offers.
+   */
+  async startPage(product: Product = this.shownProduct): Promise<Page> {
     const page = await this.vendorPage();
-    await page.waitForURL(this.productUrl.href, { waitUntil: "load" });
+    await page.waitForURL(this.addresses[product].href, { waitUntil: "load" });
     return page;
   }
 
@@ -289,7 +300,7 @@ export class LucidioAppDriver {
    */
   async restart(): Promise<void> {
     await this.quit();
-    this.application = await LucidioAppDriver.launch(this.productUrl, this.dataFolder, this.options);
+    this.application = await LucidioAppDriver.launch(this.addresses, this.dataFolder, this.options);
     this.running = true;
     this.keepOutput(this.application);
   }
@@ -317,7 +328,7 @@ export class LucidioAppDriver {
           .getAllWebContents()
           .filter((contents) => URL.canParse(contents.getURL()) && new URL(contents.getURL()).origin === origin)
           .map((contents) => contents.debugger.isAttached()),
-      this.productUrl.origin,
+      this.addresses[this.shownProduct].origin,
     );
     const [page, ...others] = attached;
     if (page === undefined || others.length > 0) throw new Error(`The app has ${attached.length} pages of the AI product, not one.`);
@@ -372,6 +383,11 @@ export class LucidioAppDriver {
     );
   }
 
+  /** The AI product that the app shows: the first product that it offers. */
+  private get shownProduct(): Product {
+    return (this.options.products ?? ProductSettings.onlyChatGpt)[0];
+  }
+
   /** Quits the app, if it still runs, and deletes its data folder. */
   async close(): Promise<void> {
     try {
@@ -401,13 +417,12 @@ export class LucidioAppDriver {
   }
 
   /** Starts the app. Quits it again if it does not use `dataFolder`. */
-  private static async launch(productUrl: URL, dataFolder: string, options: AppOptions): Promise<ElectronApplication> {
+  private static async launch(addresses: ProductAddresses, dataFolder: string, options: AppOptions): Promise<ElectronApplication> {
     const application = await _electron.launch({
       args: [LucidioAppDriver.appFolder],
       env: {
         ...LucidioAppDriver.inheritedEnvironment(),
-        LUCIDIO_PRODUCTS: LucidioAppDriver.products,
-        LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP: productUrl.href,
+        ...ProductSettings.of(addresses, options.products),
         LUCIDIO_DATA_DIR: dataFolder,
         LUCIDIO_WINDOW: process.env.LUCIDIO_WINDOW || "background",
         ...(options.capture === false ? { LUCIDIO_CAPTURE: "off" } : {}),

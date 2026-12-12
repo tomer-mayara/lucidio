@@ -117,7 +117,7 @@ class CaptureRun {
   /** The employee sends the prompt in a new run of the app, with the capture on or off. */
   static async send(world: CaptureSettingWorld, prompt: string, setting: CaptureSetting): Promise<CaptureRun> {
     const site = world.site ?? (await world.startSite({ keepReceived: true }));
-    const app = await LucidioAppDriver.start(site.url, { capture: setting === "on" });
+    const app = await LucidioAppDriver.start(await world.addresses(site), { capture: setting === "on" });
     // The steps of the world act on this app. If the run fails, the world closes it.
     world.app = app;
     await world.sendPrompt(prompt);

@@ -3,7 +3,7 @@ import type { Product, RecordSink, SeqCounter } from "../../src/lucidio-app/audi
 import { LineWriter } from "../../src/lucidio-app/capture/line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies } from "../../src/lucidio-app/capture/network-event.ts";
 import type { ProductRequests, ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
-import type { OwnRequests, RecordingRules, WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
+import type { Availability, OwnRequests, RecordingRules, WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 
 /**
  * The reader of the test product. It reads only the prompt request and the
@@ -61,11 +61,12 @@ export class TestProductReader implements NetworkReader {
 }
 
 /**
- * An AI product for the tests, with an ID of the contract, and its own name
- * and start page. Its other facts are not the facts of ChatGPT: the start of
- * its API paths, the names of its sign-in headers, the path of its own
- * request and its path with no body. Each instance has a new storage
- * partition, in memory only. Its reader is a `TestProductReader`.
+ * An AI product for the tests, with an ID of the contract, and its own name,
+ * start page and availability. The default availability is released. Its
+ * other facts are not the facts of ChatGPT: the start of its API paths, the
+ * names of its sign-in headers, the path of its own request and its path
+ * with no body. Each instance has a new storage partition, in memory only.
+ * Its reader is a `TestProductReader`.
  */
 export class TestWebProduct implements WebProduct {
   /** The start of the paths of the API. The page sends its sign-in on its requests to these paths. */
@@ -103,6 +104,7 @@ export class TestWebProduct implements WebProduct {
     readonly id: Product,
     readonly name: string,
     startPage: string,
+    readonly availability: Availability = "released",
   ) {
     this.startPage = new URL(startPage);
   }

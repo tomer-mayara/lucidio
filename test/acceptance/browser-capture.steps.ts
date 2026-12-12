@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { After, Given, Then, When, World, setDefaultTimeout, setWorldConstructor } from "@cucumber/cucumber";
+import { After, Given, Then, When, World, defineParameterType, setDefaultTimeout, setWorldConstructor } from "@cucumber/cucumber";
 import type { Page } from "playwright";
+import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import type { LogLine } from "../fixtures/event-log-file.ts";
 import { LucidioAppDriver, type AppOptions } from "../fixtures/lucidio-app-driver.ts";
+import type { ProductAddresses } from "../fixtures/product-settings.ts";
 import type { AnswerDelivery, AnswerOptions } from "../fixtures/test-site/chat-backend.ts";
 import type { ChatChange } from "../fixtures/test-site/chat-form.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
@@ -15,9 +18,35 @@ import type { UploadFlow } from "../fixtures/test-site/upload-backend.ts";
 // Electron needs some seconds to start, and more on a CI runner.
 setDefaultTimeout(60_000);
 
-/** The state of one scenario: the AI product, the app, and the log lines that a step found. */
+/**
+ * The ID of the AI product that a step names (plan of more AI products,
+ * "How to do a ticket", "Step words"). In the scenarios of one AI product,
+ * "the AI product" is the test site that acts as ChatGPT.
+ */
+const productIds: Readonly<Record<string, Product>> = { "the AI product": "chatgpt-webapp", ChatGPT: "chatgpt-webapp", Claude: "claude-webapp" };
+
+defineParameterType({
+  name: "product",
+  regexp: /the AI product|ChatGPT|Claude/,
+  transformer: (name: string): Product => {
+    const id = productIds[name];
+    assert.ok(id !== undefined, `No AI product has the name ${name}`);
+    return id;
+  },
+});
+
+/** The state of one scenario: the AI products, the app, and the log lines that a step found. */
 export class BrowserCaptureWorld extends World {
+  /** The title and the first heading of the start page of the test site of each AI product. */
+  static readonly startPages: Readonly<Record<Product, { readonly title: string; readonly heading: string }>> = {
+    "chatgpt-webapp": { title: TestSite.startPageTitle, heading: TestSite.startPageText },
+    "claude-webapp": { title: ClaudeTestSite.startPageTitle, heading: ClaudeTestSite.startPageText },
+  };
+
+  /** The test site that acts as ChatGPT. */
   site?: TestSite;
+  /** The test site that acts as Claude. The app gets its address also when it does not offer Claude. */
+  claudeSite?: ClaudeTestSite;
   app?: LucidioAppDriver;
   /** The lines that the last "the event log has" step found, in their order. */
   lines?: LogLine[];
@@ -50,10 +79,32 @@ export class BrowserCaptureWorld extends World {
     return this.site;
   }
 
-  /** Starts the AI product and the app, with the options of the app that the steps before set. */
+  /** The test site of Claude, which a step before must start. */
+  get runningClaudeSite(): ClaudeTestSite {
+    assert.ok(this.claudeSite, "The test site of Claude did not start");
+    return this.claudeSite;
+  }
+
+  /** Starts the AI products and the app, with the options of the app that the steps before set. */
   async start(options?: TestSiteOptions): Promise<void> {
     const site = await this.startSite(options);
-    this.app = await LucidioAppDriver.start(site.url, this.appOptions);
+    this.app = await LucidioAppDriver.start(await this.addresses(site), this.appOptions);
+  }
+
+  /**
+   * The address of the test site of each AI product: `chatGpt` for ChatGPT,
+   * and the test site of Claude, which starts here if no step started it.
+   * The driver gives each address to the app, also when the app does not
+   * offer the product. Thus no scenario opens a real AI product.
+   */
+  async addresses(chatGpt: TestSite): Promise<ProductAddresses> {
+    this.claudeSite ??= await ClaudeTestSite.start();
+    return { "chatgpt-webapp": chatGpt.url, "claude-webapp": this.claudeSite.url };
+  }
+
+  /** The next start of the app offers only `product` (plan of more AI products, rule 10). */
+  offerOnly(product: Product): void {
+    this.appOptions = { ...this.appOptions, products: [product] };
   }
 
   /**
@@ -114,10 +165,14 @@ export class BrowserCaptureWorld extends World {
     this.site?.refuseSubagentRequests();
   }
 
-  /** The start page of the AI product. If no step before started the AI product and the app, starts them first. */
-  async startPage(): Promise<Page> {
+  /**
+   * The start page of `product`. The default is the product that the app
+   * shows. If no step before started the AI products and the app, starts
+   * them first.
+   */
+  async startPage(product?: Product): Promise<Page> {
     if (this.site === undefined) await this.start();
-    return this.runningApp.startPage();
+    return this.runningApp.startPage(product);
   }
 
   /** The employee sends a prompt with the chat of the start page, with web search on or off. */
@@ -196,10 +251,11 @@ When("the employee restarts the Lucidio app", async function (this: BrowserCaptu
   await this.runningApp.restart();
 });
 
-Then("the app shows the start page of the AI product", async function (this: BrowserCaptureWorld) {
-  const page = await this.runningApp.startPage();
-  assert.equal(await page.title(), TestSite.startPageTitle);
-  assert.equal(await page.locator("h1").textContent(), TestSite.startPageText);
+Then("the app shows the start page of {product}", async function (this: BrowserCaptureWorld, product: Product) {
+  const page = await this.runningApp.startPage(product);
+  const { title, heading } = BrowserCaptureWorld.startPages[product];
+  assert.equal(await page.title(), title);
+  assert.equal(await page.locator("h1").textContent(), heading);
   assert.equal(await this.runningApp.visibleWindowCount(), 1);
 });
 
@@ -363,7 +419,7 @@ Then("the event log has no {word} line", async function (this: BrowserCaptureWor
 After(async function (this: BrowserCaptureWorld) {
   try {
     await this.app?.close();
-    await this.site?.close();
+    await Promise.all([this.site?.close(), this.claudeSite?.close()]);
   } finally {
     if (this.trafficFolder !== undefined) await rm(this.trafficFolder, { recursive: true, force: true });
   }
