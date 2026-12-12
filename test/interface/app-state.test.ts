@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
@@ -51,6 +51,18 @@ test("a later selection replaces the product in the state file", (t) => {
 
   assert.equal(state.lastProduct, "chatgpt-webapp");
   assert.equal(AppState.open(dataFolder, offered).lastProduct, "chatgpt-webapp");
+});
+
+test("a new file that an earlier write left, for example after a crash, does not stop a save, and the save removes it", (t) => {
+  const dataFolder = TemporaryFolder.create(t);
+  // The write makes this file first, and then renames it to the state file.
+  writeFileSync(join(dataFolder, `${fileName}.new`), '{"version":1,"lastPro');
+  const state = AppState.open(dataFolder, offered);
+
+  assert.doesNotThrow(() => state.save("claude-webapp"));
+
+  assert.equal(AppState.open(dataFolder, offered).lastProduct, "claude-webapp");
+  assert.deepEqual(readdirSync(dataFolder), [fileName]);
 });
 
 test("with no state file, the last product is the first product that the app offers", (t) => {

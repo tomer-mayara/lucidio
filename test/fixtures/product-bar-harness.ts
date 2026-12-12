@@ -89,8 +89,13 @@ export class ProductBarHarness {
   }
 
   /** The links of the bar, in their order. */
-  async links(): Promise<BarLink[]> {
-    return (await this.linkBoxes()).map(({ name, selected }) => ({ name, selected }));
+  links(): Promise<BarLink[]> {
+    return ProductBarHarness.linksOf(this.contents);
+  }
+
+  /** The links of the bar with the page `contents`, in their order. The bar can be in any window, for example an `AppWindow`. */
+  static async linksOf(contents: WebContents): Promise<BarLink[]> {
+    return (await ProductBarHarness.linkBoxesOf(contents)).map(({ name, selected }) => ({ name, selected }));
   }
 
   /**
@@ -98,7 +103,7 @@ export class ProductBarHarness {
    * until the bar has loaded its page again.
    */
   async click(name: string, click: BarClick = "plain"): Promise<void> {
-    const link = (await this.linkBoxes()).find((each) => each.name === name);
+    const link = (await ProductBarHarness.linkBoxesOf(this.contents)).find((each) => each.name === name);
     if (link === undefined) throw new Error(`The bar has no link ${name}.`);
     const button = click === "middle-button" ? "middle" : "left";
     const modifiers: ("meta" | "control")[] = click === "new-window-key" ? [process.platform === "darwin" ? "meta" : "control"] : [];
@@ -126,9 +131,9 @@ export class ProductBarHarness {
     if (!this.window.isDestroyed()) this.window.destroy();
   }
 
-  /** Reads the links of the bar, with the place of each, through the debugger. */
-  private async linkBoxes(): Promise<LinkBox[]> {
-    const { debugger: debug } = this.contents;
+  /** Reads the links of the bar with the page `contents`, with the place of each, through the debugger. */
+  private static async linkBoxesOf(contents: WebContents): Promise<LinkBox[]> {
+    const { debugger: debug } = contents;
     debug.attach();
     try {
       const { root } = (await debug.sendCommand("DOM.getDocument", { depth: -1 })) as { root: DomNode };
