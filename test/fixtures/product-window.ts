@@ -25,10 +25,11 @@ export interface ProductWindowOptions extends ProductPageOptions {
 }
 
 /**
- * A window of the app with one page of a product, as `main.ts` opens it: the
- * window shows the page, and the page uses the storage of its product. Runs
- * only in Electron. The page loads nothing until the test calls
- * `page.load()`. Close the window when the test ends.
+ * A window of the app with one page of a product: the window shows the page,
+ * and the page uses the storage of its product, as in the app. The window
+ * has no `pages` option, so it makes no page of its own. Runs only in
+ * Electron. The page loads nothing until the test calls `page.load()`. Close
+ * the window when the test ends.
  */
 export class ProductWindow {
   readonly page: ProductView;

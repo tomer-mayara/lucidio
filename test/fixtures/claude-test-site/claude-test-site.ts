@@ -32,6 +32,8 @@ export class ClaudeTestSite {
 
   /** The responses of the requests to `unknownStreamPath` that wait for `answerWithStream()`, in the order of the requests. */
   private readonly waiting: ServerResponse[] = [];
+  /** The method and the target of each request that the site received, in their order. */
+  private readonly received: string[] = [];
 
   private constructor(
     private readonly server: Server,
@@ -59,12 +61,18 @@ export class ClaudeTestSite {
     await new Promise<void>((resolve) => response.end(resolve));
   }
 
+  /** The method and the target of each request that the site received, in their order, for example `GET /`. */
+  receivedRequests(): readonly string[] {
+    return [...this.received];
+  }
+
   close(): Promise<void> {
     return LocalServer.close(this.server);
   }
 
   /** Answers a request: the sign-in, the start page, or a request to the stream address, which waits. */
   private respond(request: IncomingMessage, response: ServerResponse): void {
+    this.received.push(`${request.method ?? ""} ${request.url ?? ""}`);
     const { pathname } = SitePage.urlOf(request);
     if (SiteSignIn.handle(response, pathname)) return;
     if (pathname === "/") {

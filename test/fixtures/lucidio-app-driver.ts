@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import type { WebContents } from "electron";
 import { _electron, type ElectronApplication, type Page } from "playwright";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
+import { ProductCatalog } from "../../src/lucidio-app/shell/product-catalog.ts";
 import { EventLogFile } from "./event-log-file.ts";
 import { Poll } from "./poll.ts";
 import { ProductSettings, type ProductAddresses } from "./product-settings.ts";
@@ -111,11 +113,19 @@ export class LucidioAppDriver {
   private static readonly captureTimeout = 10_000;
   /** The number of last lines of the error output of the app that `crashReport()` shows. */
   private static readonly outputLines = 40;
+  /** The AI products of the app, with the name of each in the product bar. */
+  private static readonly catalog = ProductCatalog.ofTheApp();
 
   /** The event log that the app writes. */
   readonly eventLog: EventLogFile;
   /** False after a quit, until a restart. */
   private running = true;
+  /**
+   * The AI product that the window shows: at each start the first product
+   * that the app offers, and then the product that the employee selected
+   * last (plan of more AI products, rule 5).
+   */
+  private shownProduct: Product;
   /**
    * Each line of the error output of the app since the driver started it,
    * also after a restart, with no lines about the D-Bus of Linux. The
@@ -130,6 +140,7 @@ export class LucidioAppDriver {
     private readonly options: AppOptions,
   ) {
     this.eventLog = new EventLogFile(LucidioAppDriver.eventLogPath(dataFolder));
+    this.shownProduct = this.firstProduct;
     this.keepOutput(application);
   }
 
@@ -181,8 +192,8 @@ export class LucidioAppDriver {
 
   /**
    * The page of the AI product, when it has loaded the start page of
-   * `product`. The default is the product that the app shows: the first
-   * product that it offers.
+   * `product`. The default is the product that the window shows. The page can
+   * be a page that the window does not show.
    */
   async startPage(product: Product = this.shownProduct): Promise<Page> {
     const address = this.addresses[product];
@@ -298,6 +309,40 @@ export class LucidioAppDriver {
     return this.productBarPage() !== undefined;
   }
 
+  /**
+   * Clicks the name of `product` in the product bar, as the employee does,
+   * and waits until the window shows the page of the product (plan of more
+   * AI products, rule 5). Rejects when the window does not show it. The bar
+   * has no script, but Playwright can click it. The click waits for the
+   * navigation that the bar stops. It ends because the bar loads its page
+   * again after a selection.
+   */
+  async selectInProductBar(product: Product): Promise<void> {
+    const name = LucidioAppDriver.catalog.find(product)?.name;
+    if (name === undefined) throw new Error(`The catalog has no product ${product}.`);
+    const bar = await Poll.until("product bar", () => this.productBarPage());
+    await bar.waitForLoadState("load");
+    await bar.getByRole("link", { name, exact: true }).click();
+    await Poll.until(`window that shows ${product}`, async () => (isDeepStrictEqual(await this.shownProducts(), [product]) ? true : undefined));
+    this.shownProduct = product;
+  }
+
+  /**
+   * The AI products whose pages the windows show now: each visible page on
+   * the origin of the test site of a product. A page that the window does
+   * not show, and a page that has not loaded its product yet, are not in the
+   * list. It goes through the main process of the app.
+   */
+  async shownProducts(): Promise<Product[]> {
+    const addresses = await this.application.evaluate(({ BaseWindow, WebContentsView }) =>
+      BaseWindow.getAllWindows()
+        .flatMap((window) => window.contentView.children)
+        .flatMap((view) => (view instanceof WebContentsView && view.getVisible() ? [view.webContents.getURL()] : [])),
+    );
+    const origins = new Set(addresses.map((address) => LucidioAppDriver.originOf(address)));
+    return (Object.entries(this.addresses) as [Product, URL][]).filter(([, address]) => origins.has(address.origin)).map(([product]) => product);
+  }
+
   /** The number of app windows that the employee can see. */
   visibleWindowCount(): Promise<number> {
     return this.application.evaluate(
@@ -315,6 +360,7 @@ export class LucidioAppDriver {
     await this.quit();
     this.application = await LucidioAppDriver.launch(this.addresses, this.dataFolder, this.options);
     this.running = true;
+    this.shownProduct = this.firstProduct;
     this.keepOutput(this.application);
   }
 
@@ -392,7 +438,7 @@ export class LucidioAppDriver {
 
   /**
    * Runs `action` in the main process of the app, with the page of the AI
-   * product that the app shows, and resolves with its result. The page of
+   * product that the window shows, and resolves with its result. The page of
    * the product is the page on the origin of its test site. Thus the action
    * never gets the product bar. Rejects when the app has no such page, for
    * example while the page loads the empty page again after a crash.
@@ -423,8 +469,8 @@ export class LucidioAppDriver {
     return this.application.windows().find((page) => page.url().startsWith("data:"));
   }
 
-  /** The AI product that the app shows: the first product that it offers. */
-  private get shownProduct(): Product {
+  /** The AI product that the window shows at the start of the app: the first product that the app offers. */
+  private get firstProduct(): Product {
     return (this.options.products ?? ProductSettings.onlyChatGpt)[0];
   }
 

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { AppCaptureBench } from "../fixtures/app-capture-bench.ts";
+import { Poll } from "../fixtures/poll.ts";
 import type { ProductPageHarness } from "../fixtures/product-page-harness.ts";
+import { ServerAnswer } from "../fixtures/signed-in-requests-harness.ts";
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
 // All pages write to one event log (plan of more AI products, rule 6, ticket
@@ -60,5 +62,73 @@ test("The quit ends each capture, and then closes the event log one time: each r
   // And the event log closes one time, after the last stop
   assert.deepEqual({ closes: bench.output.closes, stopsAtClose: bench.output.stopsAtClose }, { closes: 1, stopsAtClose: 2 });
   assert.equal(bench.app.ends, 1);
+  assert.deepEqual(bench.errors, []);
+});
+
+// The selection of a product (plan of more AI products, rules 5 and 6, ticket
+// T09). A window makes the page of a product at the first selection of the
+// product. The capture of the app makes its session then.
+
+/** ChatGPT and Claude as test products, with ChatGPT first. */
+function twoProducts(): [TestWebProduct, TestWebProduct] {
+  return [new TestWebProduct("chatgpt-webapp", "Test ChatGPT", "https://chatgpt.test.example/"), new TestWebProduct("claude-webapp", "Test Claude", "https://claude.test.example/")];
+}
+
+test("A session that starts after the start of the app writes to the same event log: the page of a product that the employee selects later writes its lines after the lines of the first page, with the next seq", async (t) => {
+  // Given a window that shows the page of the first product at its start, and the page wrote a line
+  const bench = AppCaptureBench.open(t);
+  const window = await bench.window(twoProducts());
+  await window.post("chatgpt-webapp", TestWebProduct.promptPath, "Hello from the first page");
+  await bench.log.waitForTypes(["prompt"]);
+  // And the second product has no page yet, and got no request
+  assert.deepEqual(window.site("claude-webapp").received, []);
+
+  // When the employee selects the second product
+  await window.select("claude-webapp");
+  // And its page sends a prompt
+  await window.post("claude-webapp", TestWebProduct.promptPath, "Hello from the second page");
+
+  // Then the event log has the lines of the two pages, and the line of the second page has the next seq
+  const lines = await bench.log.waitForTypes(["prompt", "prompt"]);
+  assert.deepEqual(
+    lines.map(({ product, text, seq }) => ({ product, text, seq })),
+    [
+      { product: "chatgpt-webapp", text: "Hello from the first page", seq: 1 },
+      { product: "claude-webapp", text: "Hello from the second page", seq: 2 },
+    ],
+  );
+  assert.deepEqual(bench.errors, []);
+});
+
+test("A page that is not visible still gives the events of its answer to its reader", async (t) => {
+  // Given a window that shows the page of the first product
+  const bench = AppCaptureBench.open(t);
+  const products = twoProducts();
+  const window = await bench.window(products);
+  // And the first product started to answer on its page
+  const rest = Promise.withResolvers<string>();
+  window.site("chatgpt-webapp").answer(TestWebProduct.answerPath, ServerAnswer.stream("data: Once upon\n\n", rest.promise));
+  const answered = window.post("chatgpt-webapp", TestWebProduct.answerPath, "Write a story");
+  const [reader] = products[0].readers;
+  assert.ok(reader, "The page of the first product has no reader.");
+  await Poll.until("first part of the answer", () => (reader.answerEvents.some(({ kind }) => kind === "data") ? true : undefined));
+
+  // When the employee selects the second product
+  await window.select("claude-webapp");
+  // And the first product sends the rest of the answer
+  assert.equal(window.page("chatgpt-webapp").view.getVisible(), false);
+  rest.resolve("data:  a time.\n\n");
+  await answered;
+
+  // Then the reader of the first page gets each event of the answer
+  await Poll.until("end of the answer", () => (reader.answerEvents.some(({ kind }) => kind === "finished") ? true : undefined));
+  const data = reader.answerEvents.flatMap((event) => (event.kind === "data" ? [event.data] : []));
+  assert.equal(data.join(""), "data: Once upon\n\ndata:  a time.\n\n");
+  assert.deepEqual(
+    reader.answerEvents.map(({ kind }) => kind).filter((kind) => kind !== "data"),
+    ["response", "finished"],
+  );
+  assert.equal(window.page("chatgpt-webapp").view.getVisible(), false);
+  assert.deepEqual(reader.stops, []);
   assert.deepEqual(bench.errors, []);
 });

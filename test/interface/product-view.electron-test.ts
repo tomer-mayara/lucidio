@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ProductViewHarness } from "../fixtures/product-view-harness.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
@@ -127,6 +128,26 @@ test("keeps a redirect to another host out of the app, and opens it in the defau
 
   assert.equal(await harness.opener.firstLink(), blockedPage);
   assert.equal(harness.currentUrl(), harness.site.url.href);
+});
+
+test("keeps a link to the host of another AI product out of the app, and opens it in the default browser, also as a new window (plan of more AI products, rule 8)", async (t) => {
+  // The page of a product, and another product, which a page of the app can show. The two are on 127.0.0.1, with other ports.
+  const harness = await ProductViewHarness.open(t);
+  const other = await ClaudeTestSite.start();
+  t.after(() => other.close());
+  const otherPage = new URL("/?from=link", other.url);
+  const clickLink = (target: string): Promise<unknown> =>
+    harness.runInPage(`{ const link = document.createElement("a"); link.href = ${JSON.stringify(otherPage.href)}; link.target = ${JSON.stringify(target)}; document.body.append(link); link.click(); }`);
+
+  await clickLink("_self");
+  assert.equal(await harness.opener.firstLink(), otherPage.href);
+  await clickLink("_blank");
+  await Poll.until("second link in the default browser", () => (harness.opener.links.length === 2 ? true : undefined));
+
+  assert.deepEqual(harness.opener.links, [otherPage.href, otherPage.href]);
+  assert.equal(harness.currentUrl(), harness.site.url.href);
+  assert.deepEqual(other.receivedRequests(), []);
+  assert.equal(harness.messages.length, 2);
 });
 
 test("keeps navigations to the AI product and its sign-in hosts in the app", async (t) => {

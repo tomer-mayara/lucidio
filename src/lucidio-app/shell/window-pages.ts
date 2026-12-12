@@ -1,0 +1,118 @@
+import type { Product } from "../audit-log/capture-record.ts";
+import type { WebProduct } from "../capture/web-product.ts";
+import type { PageCapture } from "./app-capture.ts";
+import type { OfferedProduct } from "./launch-settings.ts";
+
+/** A page of an AI product, as the pages of a window use it. `ProductView` is one. */
+export interface WindowPage {
+  /**
+   * Loads an empty page, waits for `beforeProduct`, and then loads the AI
+   * product. Rejects when the AI product does not load.
+   */
+  load(beforeProduct?: () => Promise<void>): Promise<void>;
+}
+
+/** The capture of the app, as the pages of a window use it. `AppCapture` is one. */
+export interface PageCaptures<Page> {
+  /**
+   * Opens the capture of `page`, a page of `product` whose address in this
+   * run is `address`. Gives undefined when the capture of the page cannot
+   * open. Then the page loads with no capture.
+   */
+  session(page: Page, product: WebProduct, address: URL): PageCapture | undefined;
+}
+
+/** What a window needs to make the page of a product. `main.ts` gives it. */
+export interface ProductPages<Page> {
+  /** Makes a new page of `offered`, in no window. The page loads nothing until the window loads it. */
+  newPage(offered: OfferedProduct): Page;
+  /** The capture of the app, which makes the session of each page. Undefined when the app does not capture. */
+  readonly capture: PageCaptures<Page> | undefined;
+  /** Writes a console error. */
+  readonly reportError: (message: string, error?: unknown) => void;
+}
+
+/** A page of the window, and the result of its first load. */
+interface SelectedPage<Page> {
+  readonly page: Page;
+  /** Resolves when the first load of the page has ended. Never rejects. */
+  readonly loaded: Promise<void>;
+}
+
+/** The window of the pages. `AppWindow` is one. */
+export interface PageWindow<Page> {
+  /** Shows `page`, and hides the other pages of the window. */
+  show(page: Page): void;
+  /** Gives the keyboard focus to `page`, when the window gives the focus to its pages. `AppWindow` does so only in a `normal` window. */
+  focus(page: Page): void;
+}
+
+/**
+ * The pages of one window: one page for each AI product that the employee
+ * selected in the window (plan of more AI products, rules 4, 5 and 6). The
+ * window shows one of them. A page that the window does not show keeps its
+ * document, its sign-in and its capture.
+ *
+ * A page starts at the first selection of its product: the window makes the
+ * page, `AppCapture` makes its session, and the page loads. Thus a product
+ * that the employee never selects gets no request. The capture starts on the
+ * empty page, before the AI product loads, so that the tap sees the first
+ * requests. Each later selection only shows the page.
+ */
+export class WindowPages<Page extends WindowPage> {
+  /** The page of each product that the employee selected in the window. */
+  private readonly pages = new Map<Product, SelectedPage<Page>>();
+
+  constructor(
+    /** The products that the app offers, each with the address of its page in this run. */
+    private readonly offered: readonly OfferedProduct[],
+    private readonly products: ProductPages<Page>,
+    private readonly window: PageWindow<Page>,
+  ) {}
+
+  /**
+   * Shows the page of `product`, and asks the window to give it the keyboard
+   * focus. The first selection of the product makes its page and loads it.
+   * Resolves when the first load of the page has ended, also for a later
+   * selection while the page still loads. Never rejects: when the AI product
+   * does not load, it writes a console error. A product that the app does not
+   * offer changes nothing.
+   */
+  select(product: Product): Promise<void> {
+    const selected = this.pages.get(product);
+    if (selected === undefined) return this.open(product);
+    this.show(selected.page);
+    return selected.loaded;
+  }
+
+  /**
+   * Makes the page of `product`, shows it, opens its capture, and loads the
+   * page. Resolves when the load has ended. Does nothing when the app does
+   * not offer the product.
+   */
+  private open(product: Product): Promise<void> {
+    const offered = this.offered.find((each) => each.product.id === product);
+    if (offered === undefined) return Promise.resolve();
+    const page = this.products.newPage(offered);
+    this.show(page);
+    const loaded = this.load(page, offered);
+    this.pages.set(product, { page, loaded });
+    return loaded;
+  }
+
+  /** Opens the capture of `page`, and loads the page. Never rejects: when the AI product does not load, it writes a console error. */
+  private async load(page: Page, { product, address }: OfferedProduct): Promise<void> {
+    const session = this.products.capture?.session(page, product, address);
+    try {
+      await page.load(session === undefined ? undefined : () => session.start());
+    } catch (error) {
+      this.products.reportError("Lucidio could not open the AI product.", error);
+    }
+  }
+
+  /** Shows `page` in the window, and asks the window to give it the keyboard focus. */
+  private show(page: Page): void {
+    this.window.show(page);
+    this.window.focus(page);
+  }
+}

@@ -1,20 +1,23 @@
 import { BaseWindow, type BaseWindowConstructorOptions, type NativeImage } from "electron";
 import type { Product } from "../audit-log/capture-record.ts";
+import type { OfferedProduct } from "./launch-settings.ts";
 import { ProductBar } from "./product-bar.ts";
-import type { BarProduct } from "./product-bar-page.ts";
 import type { ProductView } from "./product-view.ts";
+import { type ProductPages, WindowPages } from "./window-pages.ts";
 
 /**
  * How the window appears on screen:
- * - `normal`: visible and focused, for the employee.
- * - `background`: visible, transparent, without focus or mouse events, for automated browser tests.
- * - `hidden`: never shown, for headless tests.
+ * - `normal`: visible and focused, for the employee. A page that the employee selects gets the keyboard focus.
+ * - `background`: visible, transparent, without focus or mouse events, for automated browser tests. The window never
+ *   asks for the focus.
+ * - `hidden`: never shown, for headless tests. The window never asks for the focus.
  */
 export type WindowPresentation = "normal" | "background" | "hidden";
 
 /** The AI products that the app offers, in their order, and the product that a window shows first. */
 export interface WindowProducts {
-  readonly offered: readonly BarProduct[];
+  /** The products that the app offers, in their order, each with the address of its page in this run. */
+  readonly offered: readonly OfferedProduct[];
   readonly selected: Product;
 }
 
@@ -29,6 +32,14 @@ export interface AppWindowOptions {
    * window has no bar.
    */
   readonly products?: WindowProducts;
+  /**
+   * Makes the page of a product, and its capture. With `products`, the
+   * window shows the product `selected` at once, and each product that the
+   * employee selects in the bar (rule 5). The default is none: then the
+   * window shows only the pages that `show()` gets, and a selection in the
+   * bar only marks the product.
+   */
+  readonly pages?: ProductPages<ProductView>;
 }
 
 /**
@@ -40,18 +51,30 @@ export interface AppWindowOptions {
  * Else the visible page fills the window. The views keep these places after
  * a change of the size of the window. When the window closes, it closes each
  * of its pages and its bar.
+ *
+ * The window makes the page of a product at the first selection of the
+ * product, and then only shows it: see `WindowPages`. After a selection in a
+ * `normal` window, the page gets the keyboard focus, so that the employee can
+ * type in it, and Reload and the zoom items of the menu act on it, not on the
+ * bar. A window in the `background` or `hidden` does not give the focus to a
+ * page, because that also asks for the focus of the window.
  */
 export class AppWindow {
   private readonly window: BaseWindow;
+  /** How the window appears on screen. Only a `normal` window gives the keyboard focus to its pages. */
+  private readonly presentation: WindowPresentation;
   /** The pages of the window, in the order of their first `show()`. */
   private readonly pages: ProductView[] = [];
   /** The product bar, or undefined when the app offers only one product. */
   private readonly bar: ProductBar | undefined;
+  /** The page of each product that the employee selected, or undefined when the window has no `pages` option. */
+  private readonly selection: WindowPages<ProductView> | undefined;
   /** Resolves when the window is closed, and each of its pages is gone. */
   private readonly closed: Promise<void>;
 
   constructor(options: AppWindowOptions = {}) {
     const presentation = options.presentation ?? "normal";
+    this.presentation = presentation;
     this.window = new BaseWindow({
       width: 1280,
       height: 860,
@@ -59,7 +82,11 @@ export class AppWindow {
       ...(options.icon === undefined ? {} : { icon: options.icon }),
       ...AppWindow.presentationOptions(presentation),
     });
-    this.bar = AppWindow.barFor(options.products);
+    this.bar = AppWindow.barFor(options.products, (product) => void this.select(product));
+    this.selection =
+      options.products === undefined || options.pages === undefined
+        ? undefined
+        : new WindowPages(options.products.offered, options.pages, { show: (page) => this.show(page), focus: (page) => this.focus(page) });
     if (this.bar !== undefined) {
       this.window.contentView.addChildView(this.bar.view);
       this.fitBar(this.bar);
@@ -83,6 +110,19 @@ export class AppWindow {
       this.window.setIgnoreMouseEvents(true);
       this.window.showInactive();
     }
+    if (options.products !== undefined) void this.select(options.products.selected);
+  }
+
+  /**
+   * Shows the page of `product`, as a click on its name in the bar does, and
+   * in a `normal` window gives the page the keyboard focus. The first
+   * selection of a product makes its page, opens its capture, and loads the
+   * page. A later selection only shows the page. Resolves when the first load
+   * of the page has ended. Never rejects. Does nothing when the window has no
+   * `pages` option.
+   */
+  async select(product: Product): Promise<void> {
+    await this.selection?.select(product);
   }
 
   /**
@@ -102,6 +142,16 @@ export class AppWindow {
   async close(): Promise<void> {
     if (!this.window.isDestroyed()) this.window.close();
     await this.closed;
+  }
+
+  /**
+   * Gives the keyboard focus to `page` in a `normal` window. A click in the
+   * bar takes the focus to the bar, and a show of the page does not move it.
+   * On macOS and Linux the focus of a page also asks for the focus of its
+   * window, so a window in the `background` or `hidden` does nothing.
+   */
+  private focus(page: ProductView): void {
+    if (this.presentation === "normal") page.webContents.focus();
   }
 
   private async closePages(): Promise<void> {
@@ -132,14 +182,10 @@ export class AppWindow {
     page.view.setBounds({ x: 0, y: top, width, height: Math.max(height - top, 0) });
   }
 
-  /**
-   * The product bar of a window, when the app offers more than one product.
-   * The window does not show another product yet after a selection: the
-   * bar only marks the selected product.
-   */
-  private static barFor(products: WindowProducts | undefined): ProductBar | undefined {
+  /** The product bar of a window, when the app offers more than one product. The bar gives each selection to `select`. */
+  private static barFor(products: WindowProducts | undefined, select: (product: Product) => void): ProductBar | undefined {
     if (products === undefined || products.offered.length < 2) return undefined;
-    return new ProductBar({ products: products.offered, selected: products.selected, select: () => undefined });
+    return new ProductBar({ products: products.offered.map(({ product }) => product), selected: products.selected, select });
   }
 
   private static presentationOptions(presentation: WindowPresentation): BaseWindowConstructorOptions {

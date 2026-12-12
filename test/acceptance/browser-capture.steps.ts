@@ -12,6 +12,7 @@ import type { ProductAddresses } from "../fixtures/product-settings.ts";
 import type { AnswerDelivery, AnswerOptions } from "../fixtures/test-site/chat-backend.ts";
 import type { ChatChange } from "../fixtures/test-site/chat-form.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
+import { SiteSignIn } from "../fixtures/test-site/site-sign-in.ts";
 import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.ts";
 import type { UploadFlow } from "../fixtures/test-site/upload-backend.ts";
 
@@ -25,18 +26,23 @@ setDefaultTimeout(60_000);
  */
 const productIds: Readonly<Record<string, Product>> = { "the AI product": "chatgpt-webapp", ChatGPT: "chatgpt-webapp", Claude: "claude-webapp" };
 
+/** The ID of the AI product with this name in a step. */
+function productNamed(name: string): Product {
+  const id = productIds[name];
+  assert.ok(id !== undefined, `No AI product has the name ${name}`);
+  return id;
+}
+
 defineParameterType({
   name: "product",
   regexp: /the AI product|ChatGPT|Claude/,
-  transformer: (name: string): Product => {
-    const id = productIds[name];
-    assert.ok(id !== undefined, `No AI product has the name ${name}`);
-    return id;
-  },
+  transformer: productNamed,
 });
 
 /** The state of one scenario: the AI products, the app, and the log lines that a step found. */
 export class BrowserCaptureWorld extends World {
+  /** The AI product of the test site that has the chat: the test site of ChatGPT. Only this site answers a prompt. */
+  static readonly chatProduct: Product = "chatgpt-webapp";
   /** The title and the first heading of the start page of the test site of each AI product. */
   static readonly startPages: Readonly<Record<Product, { readonly title: string; readonly heading: string }>> = {
     "chatgpt-webapp": { title: TestSite.startPageTitle, heading: TestSite.startPageText },
@@ -83,6 +89,11 @@ export class BrowserCaptureWorld extends World {
   get runningClaudeSite(): ClaudeTestSite {
     assert.ok(this.claudeSite, "The test site of Claude did not start");
     return this.claudeSite;
+  }
+
+  /** The ID of the AI product with this name, for example the name of a product in the product bar. */
+  productNamed(name: string): Product {
+    return productNamed(name);
   }
 
   /** Starts the AI products and the app, with the options of the app that the steps before set. */
@@ -175,17 +186,21 @@ export class BrowserCaptureWorld extends World {
     return this.runningApp.startPage(product);
   }
 
-  /** The employee sends a prompt with the chat of the start page, with web search on or off. */
-  async sendPrompt(prompt: string, webSearch = false): Promise<void> {
-    const page = await this.startPage();
+  /**
+   * The employee sends a prompt with the chat of the start page of
+   * `product`, with web search on or off. The default product is the product
+   * that the app shows.
+   */
+  async sendPrompt(prompt: string, webSearch = false, product?: Product): Promise<void> {
+    const page = await this.startPage(product);
     await page.getByLabel(ChatPage.webSearchLabel).setChecked(webSearch);
     await page.getByLabel(ChatPage.promptLabel).fill(prompt);
     await page.getByRole("button", { name: ChatPage.sendButton }).click();
   }
 
-  /** Waits until the page shows this text of the answer. */
+  /** Waits until the page of the AI product that answers shows this text of the answer, also when the app shows another product. */
   async waitForAnswer(text: string): Promise<void> {
-    const page = await this.runningApp.startPage();
+    const page = await this.runningApp.startPage(BrowserCaptureWorld.chatProduct);
     await page.getByText(text, { exact: true }).waitFor();
   }
 
@@ -203,10 +218,14 @@ export class BrowserCaptureWorld extends World {
     await this.runningSite.stopRequested();
   }
 
-  /** Starts the AI product and the app, and signs the employee in. Resolves with the start page. */
-  async startSignedIn(options?: TestSiteOptions): Promise<Page> {
+  /**
+   * Starts the AI products and the app, and signs the employee in to
+   * `product`. The default product is the product that the app shows.
+   * Resolves with the start page of the product.
+   */
+  async startSignedIn(options?: TestSiteOptions, product?: Product): Promise<Page> {
     await this.start(options);
-    const page = await this.runningApp.startPage();
+    const page = await this.runningApp.startPage(product);
     await page.getByRole("button", { name: TestSite.signInButton }).click();
     await page.getByText(TestSite.signedInText, { exact: true }).waitFor();
     return page;
@@ -243,8 +262,8 @@ When("the employee starts the Lucidio app", async function (this: BrowserCapture
   await this.start();
 });
 
-Given("the employee signed in to the AI product in the Lucidio app", async function (this: BrowserCaptureWorld) {
-  await this.startSignedIn();
+Given("the employee signed in to {product} in the Lucidio app", async function (this: BrowserCaptureWorld, product: Product) {
+  await this.startSignedIn(undefined, product);
 });
 
 When("the employee restarts the Lucidio app", async function (this: BrowserCaptureWorld) {
@@ -257,11 +276,18 @@ Then("the app shows the start page of {product}", async function (this: BrowserC
   assert.equal(await page.title(), title);
   assert.equal(await page.locator("h1").textContent(), heading);
   assert.equal(await this.runningApp.visibleWindowCount(), 1);
+  // The window shows the page of the product, and no page of another product.
+  assert.deepEqual(await this.runningApp.shownProducts(), [product]);
 });
 
-Then("the AI product shows that the employee is signed in", async function (this: BrowserCaptureWorld) {
-  const page = await this.runningApp.startPage();
-  assert.equal(await page.getByRole("status").textContent(), TestSite.signedInText);
+// Each test site has the same sign-in. Only the storage partition of each AI product keeps the sign-in of one product
+// from the page of another product (plan of more AI products, rule 4).
+Then("{product} shows that the employee is signed {word}", async function (this: BrowserCaptureWorld, product: Product, state: string) {
+  const texts: Readonly<Record<string, string>> = { in: SiteSignIn.signedInText, out: SiteSignIn.signedOutText };
+  const text = texts[state];
+  assert.ok(text !== undefined, `The employee is signed in or signed out, not signed ${state}`);
+  const page = await this.runningApp.startPage(product);
+  assert.equal(await page.getByRole("status").textContent(), text);
 });
 
 Given("the employee {string} is signed in to the AI product", async function (this: BrowserCaptureWorld, email: string) {
@@ -288,7 +314,12 @@ When("the employee sends/sent the prompt {string}", async function (this: Browse
   await this.sendPrompt(prompt);
 });
 
-When("the AI product answers {string}", async function (this: BrowserCaptureWorld, answer: string) {
+When("the employee sends/sent the prompt {string} in {product}", async function (this: BrowserCaptureWorld, prompt: string, product: Product) {
+  await this.sendPrompt(prompt, false, product);
+});
+
+When("{product} answers {string}", async function (this: BrowserCaptureWorld, product: Product, answer: string) {
+  assert.equal(product, BrowserCaptureWorld.chatProduct, "Only the test site of ChatGPT answers a prompt");
   await this.answer(answer);
 });
 

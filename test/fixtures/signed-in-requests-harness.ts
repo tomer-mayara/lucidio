@@ -34,6 +34,14 @@ export class ServerAnswer {
     response.writeHead(200, { "content-type": "application/json" }).write('{"data":');
   };
 
+  /** Answers with an event stream: sends `first` at once, then `rest` when it resolves, and then ends the stream. */
+  static stream(first: string, rest: Promise<string>): Answer {
+    return (response) => {
+      response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" }).write(first);
+      void rest.then((text) => response.end(text));
+    };
+  }
+
   /** Answers with this HTTP status and this JSON body. */
   static json(status: number, body: string): Answer {
     return (response) => response.writeHead(status, { "content-type": "application/json" }).end(body);

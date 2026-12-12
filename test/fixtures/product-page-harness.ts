@@ -106,10 +106,15 @@ export class ProductPageHarness {
   }
 
   /** Sends a POST from the page to the path, with these headers and this body of text or of bytes. Resolves when the page has the response. */
-  async post(path: string, headers: Readonly<Record<string, string>>, body: string | Uint8Array): Promise<void> {
+  post(path: string, headers: Readonly<Record<string, string>>, body: string | Uint8Array): Promise<void> {
+    return ProductPageHarness.postFrom(this.window.page, path, headers, body);
+  }
+
+  /** Sends a POST from `page` to the path, with these headers and this body of text or of bytes. Resolves when the page has all of the response. */
+  static async postFrom(page: ProductView, path: string, headers: Readonly<Record<string, string>>, body: string | Uint8Array): Promise<void> {
     const bodyCode = typeof body === "string" ? JSON.stringify(body) : `new Uint8Array(${JSON.stringify([...body])})`;
     const init = `{ method: "POST", headers: ${JSON.stringify(headers)}, body: ${bodyCode} }`;
-    await this.window.page.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, ${init}).then((response) => response.arrayBuffer())`, true);
+    await page.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, ${init}).then((response) => response.arrayBuffer())`, true);
   }
 
   /** Ends the traffic recording as the app does at quit, and closes the traffic file. A second call does not end it again. */
@@ -129,7 +134,8 @@ export class ProductPageHarness {
     await this.window.page.load(() => session.start());
   }
 
-  private static startPage(response: ServerResponse): void {
+  /** Answers with the start page of a test product. */
+  static startPage(response: ServerResponse): void {
     // The page has an icon, so that the browser does not request /favicon.ico.
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<!doctype html><title>Test product</title><link rel="icon" href="data:,">');
   }

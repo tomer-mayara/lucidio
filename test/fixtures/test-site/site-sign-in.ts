@@ -17,9 +17,10 @@ export class SiteSignIn {
   static readonly button = "Sign in";
   /** The status text on the start page when the employee is signed in. */
   static readonly signedInText = "Signed in";
+  /** The status text on the start page when the employee is signed out. */
+  static readonly signedOutText = "Signed out";
   /** The path of the sign-in form. */
   private static readonly path = "/sign-in";
-  private static readonly signedOutText = "Signed out";
   /** The sign-in cookie, as the browser sends it back. */
   private static readonly cookie = "test-session=signed-in";
   /** The sign-in cookie expires after 30 days. */

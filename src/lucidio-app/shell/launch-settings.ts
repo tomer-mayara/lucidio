@@ -7,7 +7,7 @@ import { WebAddress } from "./web-address.ts";
 type Environment = Readonly<Record<string, string | undefined>>;
 
 /** An AI product that the app offers, and the address that its page opens. */
-interface OfferedProduct {
+export interface OfferedProduct {
   readonly product: WebProduct;
   /** The address of the development setting of the product, or else its start page. */
   readonly address: URL;
