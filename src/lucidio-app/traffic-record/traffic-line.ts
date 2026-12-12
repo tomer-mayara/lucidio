@@ -126,14 +126,37 @@ export interface LostLine {
   readonly body: "request" | "response";
 }
 
-/** The page received a text frame on a WebSocket. `id` is the ID of the WebSocket. */
-export interface FrameLine {
+/**
+ * The page received a text frame on a WebSocket. For a product that lists
+ * no path with a body, the line has the text of the frame. For a product
+ * that lists its paths, the line has only the size of the frame: a listed
+ * path names the bodies of a request, and no WebSocket (plan of more AI
+ * products, rule 15).
+ */
+export type FrameLine = FrameTextLine | FrameSizeLine;
+
+/** The fields of each frame line. `id` is the ID of the WebSocket. */
+interface FrameLineHead {
   readonly kind: "frame";
   readonly time: string;
   readonly id: string;
+}
+
+/** The frame line of a product that lists no path with a body. */
+interface FrameTextLine extends FrameLineHead {
+  /** The text of the frame, with its tokens and its IDs replaced. */
   readonly data: string;
   /** True when the recorder cut the frame at 1 MiB. */
   readonly truncated?: true;
+  readonly bytes?: never;
+}
+
+/** The frame line of a product that lists its paths. */
+interface FrameSizeLine extends FrameLineHead {
+  /** The size of the text of the frame, in UTF-8 bytes. */
+  readonly bytes: number;
+  readonly data?: never;
+  readonly truncated?: never;
 }
 
 /** The tap stopped (plan, rule 14). The cause `quit` also gives this line. */

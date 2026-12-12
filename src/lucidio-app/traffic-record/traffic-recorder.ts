@@ -326,7 +326,8 @@ class OpenRequest {
  *   text. When the product lists its paths with a body, it reads only the
  *   bodies that a listed path names, each as text or as protobuf. It writes
  *   a protobuf body as a tree in `protobuf`, or, when it cannot read the
- *   body, its size and the cause in `unread`;
+ *   body, its size and the cause in `unread`. A listed path names no
+ *   WebSocket, so the line of a frame then has only the size of the frame;
  * - another host, also the host name of the AI product on another port, for
  *   example the storage host of the uploads: each request and its response,
  *   with no body;
@@ -501,8 +502,13 @@ export class TrafficRecorder implements NetworkReader {
     this.sink.write(failed);
   }
 
+  /**
+   * Writes the frame line. For a product that lists its paths, the line has
+   * only the size of the frame, and its text does not go to the redaction.
+   */
   private frame(event: FrameReceived): void {
-    const line: FrameLine = { kind: "frame", time: event.time, id: event.requestId, ...this.texts.data(event.data) };
+    const head = { kind: "frame", time: event.time, id: event.requestId } as const;
+    const line: FrameLine = this.pathsWithBody === undefined ? { ...head, ...this.texts.data(event.data) } : { ...head, bytes: LineTexts.bytes(event.data) };
     this.sink.write(line);
   }
 }

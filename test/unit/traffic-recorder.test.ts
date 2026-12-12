@@ -402,7 +402,7 @@ test("an answer through a hand-off, from the fixtures, gives lines with no UUID 
   const answer = sink.lines[1];
   assert.ok(answer?.kind === "response");
   assert.match(answer.body ?? "", /"type":"resume_conversation_token","kind":"topic","token":"<secret-1>"/);
-  assert.ok(sink.lines.some((line) => line.kind === "frame" && line.data.includes(String.raw`\"token\":\"<secret-1>\"`)));
+  assert.ok(sink.lines.some((line) => line.kind === "frame" && line.data?.includes(String.raw`\"token\":\"<secret-1>\"`)));
 });
 
 // A product that lists its paths with a body (plan of more AI products, rule 15, ticket T28). All values here are fake.
@@ -829,4 +829,21 @@ test("a stream of more than 1 MiB keeps the trees that fit, in their order, and 
     truncated: true,
     protobuf: [{ "1": "first" }, { "1": half }],
   });
+});
+
+test("for a product that lists its paths, the line of a WebSocket frame has only the size of the frame in UTF-8 bytes, and no part of its text", () => {
+  const { sink, feed } = listedRecording();
+  const text = JSON.stringify({ name: "Test Person", conversation_id: otherUuid, city: "Zürich" });
+
+  const received = feed.frame("s1", text);
+  feed.requestBytes("r1", "POST", "/rpc/Send", ProtobufBytes.message(ProtobufBytes.text(1, uuid)));
+
+  assert.deepEqual(sink.lines[0], { kind: "frame", time: received, id: "s1", bytes: new TextEncoder().encode(text).length });
+  const recording = JSON.stringify(sink.lines);
+  assert.deepEqual(
+    ["Test Person", otherUuid, "Zürich"].filter((part) => recording.includes(part)),
+    [],
+  );
+  // The text of the frame did not go to the redaction, so the UUID of the next line gets the first number.
+  assert.deepEqual(sink.lines[1]?.kind === "request" ? sink.lines[1].protobuf : undefined, { "1": "<uuid-1>" });
 });
