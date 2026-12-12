@@ -1,6 +1,9 @@
+import { EventStreamParser } from "../capture/event-stream-parser.ts";
 import type { CaptureStop, FrameReceived, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../capture/network-event.ts";
+import type { BodyForm, PathWithBody, RecordingRules } from "../capture/recording-rules.ts";
+import { ProtobufTrees } from "./protobuf-tree.ts";
 import { Redaction } from "./redaction.ts";
-import type { CaptureStoppedLine, FailedLine, FrameLine, LostLine, RequestLine, ResponseLine, TrafficSink } from "./traffic-line.ts";
+import type { CaptureStoppedLine, FailedLine, FrameLine, LostLine, MessageTree, RequestLine, ResponseLine, TrafficSink, UnreadEvent } from "./traffic-line.ts";
 
 /** The response event of a request: its status and the media type of its body. */
 type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
@@ -10,6 +13,30 @@ type BodyLost = Extract<NetworkEvent, { kind: "lost" }>;
 
 /** The kind of host of an address (plan, item 12, decision 3). */
 type HostKind = "product" | "sign-in" | "other";
+
+/** The form of each body of a request that the recorder reads. A body with no form is a body that the recorder does not read. */
+interface BodyForms {
+  readonly request?: BodyForm;
+  readonly response?: BodyForm;
+}
+
+/**
+ * A path that the product lists with a body (plan of more AI products, rule
+ * 15), as its parts between `/`. A part `*` matches one part that is not
+ * empty.
+ */
+class ListedPath {
+  private readonly parts: readonly string[];
+
+  constructor(readonly listed: PathWithBody) {
+    this.parts = listed.path.split("/");
+  }
+
+  matches(path: string): boolean {
+    const parts = path.split("/");
+    return parts.length === this.parts.length && this.parts.every((part, index) => (part === "*" ? parts[index] !== "" : part === parts[index]));
+  }
+}
 
 /** A text of a line after the redaction and the cut, with `truncated: true` when the cut removed a part. */
 interface CutText {
@@ -24,9 +51,9 @@ interface CutText {
  * cut, as it could if the cut came first.
  */
 class LineTexts {
-  /** The most UTF-8 bytes of a text in a line: 1 MiB. */
-  private static readonly maxBytes = 1_048_576;
-  private static readonly encoder = new TextEncoder();
+  /** The most UTF-8 bytes of a text or a tree in a line: 1 MiB. */
+  static readonly maxBytes = 1_048_576;
+  static readonly encoder = new TextEncoder();
 
   constructor(private readonly redaction: Redaction) {}
 
@@ -58,60 +85,221 @@ class LineTexts {
   }
 }
 
-/** A request that started and did not end. It holds the response and its data until the end of the request. */
-class OpenRequest {
-  private response: ResponseStarted | undefined;
-  /** The size of the response body so far, in UTF-8 bytes. Undefined when the line has no size. */
-  private bytes: number | undefined;
-  /** The pieces of the response body so far. Undefined when the line has no body. */
-  private pieces: string[] | undefined;
+/** The fields of a line for a body: its size, and the text or the tree of the body, or why the recorder cannot read it. */
+type BodyFields = Pick<ResponseLine, "bytes" | "body" | "truncated" | "protobuf" | "unread">;
+
+/**
+ * The response body of an open request whose body the recorder reads. It
+ * counts the size of the body, and keeps the part that the line has. A piece
+ * is text from a data event, or bytes from a bytes event.
+ */
+abstract class ResponseBody {
+  /** The size of the body so far: the count of the bytes, or the UTF-8 bytes of the text. */
+  private size = 0;
+
+  take(piece: string | Uint8Array): void {
+    this.size += typeof piece === "string" ? LineTexts.bytes(piece) : piece.length;
+    this.keep(piece);
+  }
+
+  /** The fields of the response line for the body so far. */
+  fields(): BodyFields {
+    return { bytes: this.size, ...this.kept() };
+  }
+
+  /** Keeps the piece, when the line has the body. */
+  protected abstract keep(piece: string | Uint8Array): void;
+
+  /** The fields of the response line for the part of the body that it keeps. */
+  protected abstract kept(): BodyFields;
+}
+
+/** A body whose line has only the size, for a media type that the line does not keep. */
+class SizedBody extends ResponseBody {
+  protected keep(): void {}
+
+  protected kept(): BodyFields {
+    return {};
+  }
+}
+
+/** A body that the line keeps as text. It makes text of bytes with a UTF-8 decoder. */
+class TextBody extends ResponseBody {
+  private readonly pieces: string[] = [];
+  private readonly decoder = new TextDecoder();
+
+  constructor(private readonly texts: LineTexts) {
+    super();
+  }
+
+  protected keep(piece: string | Uint8Array): void {
+    this.pieces.push(typeof piece === "string" ? piece : this.decoder.decode(piece, { stream: true }));
+  }
+
+  protected kept(): BodyFields {
+    return this.texts.body(this.pieces.join("") + this.decoder.decode());
+  }
+}
+
+/** A protobuf body of one message or one frame, which the line keeps as a tree. */
+class ProtobufBody extends ResponseBody {
+  private readonly pieces: Uint8Array[] = [];
+
+  constructor(private readonly bodies: LineBodies) {
+    super();
+  }
+
+  protected keep(piece: string | Uint8Array): void {
+    this.pieces.push(typeof piece === "string" ? LineTexts.encoder.encode(piece) : piece);
+  }
+
+  protected kept(): BodyFields {
+    const bytes = new Uint8Array(this.pieces.reduce((size, piece) => size + piece.length, 0));
+    let offset = 0;
+    for (const piece of this.pieces) {
+      bytes.set(piece, offset);
+      offset += piece.length;
+    }
+    return this.bodies.protobuf(bytes);
+  }
+}
+
+/**
+ * A protobuf body of an event stream, in which each data is base64 of a
+ * frame. The line keeps the list of the trees, in the order of the events.
+ * It reads each event when the event is complete.
+ */
+class ProtobufStream extends ResponseBody {
+  private readonly parser = new EventStreamParser();
+  private readonly decoder = new TextDecoder();
+  private readonly trees: (MessageTree | UnreadEvent)[] = [];
+  /** The size of the list of the trees in JSON, in UTF-8 bytes: `[]`, each tree, and a comma between two trees. */
+  private listBytes = 2;
+  /** True when a tree did not fit in 1 MiB. Then the line keeps no later tree. */
+  private truncated = false;
+
+  constructor(private readonly protobuf: ProtobufTrees) {
+    super();
+  }
+
+  protected keep(piece: string | Uint8Array): void {
+    if (this.truncated) return;
+    const text = typeof piece === "string" ? piece : this.decoder.decode(piece, { stream: true });
+    for (const event of this.parser.push(text)) {
+      const tree = this.protobuf.event(event.data);
+      const listBytes = this.listBytes + LineTexts.bytes(JSON.stringify(tree)) + (this.trees.length > 0 ? 1 : 0);
+      if (listBytes > LineTexts.maxBytes) {
+        this.truncated = true;
+        return;
+      }
+      this.trees.push(tree);
+      this.listBytes = listBytes;
+    }
+  }
+
+  protected kept(): BodyFields {
+    return { ...(this.truncated ? { truncated: true } : {}), protobuf: this.trees };
+  }
+}
+
+/** Makes the body fields of the lines: a text body with the redaction and the cut, and a protobuf body as a tree. */
+class LineBodies {
+  private static readonly decoder = new TextDecoder();
 
   constructor(
-    private readonly id: string,
-    private readonly readsResponseBody: boolean,
+    private readonly texts: LineTexts,
+    private readonly trees: ProtobufTrees,
   ) {}
 
   /**
-   * True for a media type whose body a line keeps: `application/json`, a
-   * type that ends in `+json`, `text/event-stream` or `text/plain`.
+   * True for a media type whose body a line keeps as text:
+   * `application/json`, a type that ends in `+json`, `text/event-stream` or
+   * `text/plain`.
    */
-  private static keeps(contentType: string): boolean {
-    const type = contentType.toLowerCase();
+  private static keeps(type: string): boolean {
     return type === "application/json" || type.endsWith("+json") || type === "text/event-stream" || type === "text/plain";
   }
+
+  /** The body fields of a request line for the body of the request event, in this form. */
+  request(form: BodyForm | undefined, event: RequestSent): Pick<RequestLine, "body" | "truncated" | "bytes" | "protobuf" | "unread"> {
+    switch (form) {
+      case undefined:
+        return {};
+      case "text": {
+        const text = event.body ?? (event.bytes === undefined ? undefined : LineBodies.decoder.decode(event.bytes));
+        return text === undefined ? {} : this.texts.body(text);
+      }
+      case "protobuf":
+        return event.bytes === undefined ? {} : this.protobuf(event.bytes);
+    }
+  }
+
+  /**
+   * The body fields of a line for a protobuf body of one message or one
+   * frame: the size of the body, and its tree. When the recorder cannot read
+   * the body, or its tree has more than 1 MiB in JSON, the line has the
+   * cause in `unread`, and no part of the body.
+   */
+  protobuf(bytes: Uint8Array): Pick<RequestLine, "bytes" | "protobuf" | "unread"> {
+    const read = this.trees.body(bytes);
+    const tooLarge = "protobuf" in read && LineTexts.bytes(JSON.stringify(read.protobuf)) > LineTexts.maxBytes;
+    return { bytes: bytes.length, ...(tooLarge ? { unread: "tree larger than 1 MiB" } : read) };
+  }
+
+  /**
+   * The response body of a request whose body the recorder reads in this
+   * form. On a path with protobuf bodies, a body of the media type
+   * `application/proto` is a tree, and an event stream is a list of trees.
+   * Another body is text, as before rule 15: the line keeps it only for a
+   * media type of `keeps()`.
+   */
+  response(form: BodyForm, contentType: string): ResponseBody {
+    const type = contentType.toLowerCase();
+    if (form === "protobuf" && type === "application/proto") return new ProtobufBody(this);
+    if (form === "protobuf" && type === "text/event-stream") return new ProtobufStream(this.trees);
+    return LineBodies.keeps(type) ? new TextBody(this.texts) : new SizedBody();
+  }
+}
+
+/** A request that started and did not end. It holds the response and its data until the end of the request. */
+class OpenRequest {
+  private response: ResponseStarted | undefined;
+  /** The response body so far. Undefined when the line has no size and no body. */
+  private body: ResponseBody | undefined;
+
+  constructor(
+    private readonly id: string,
+    /** The form of the response body, or undefined when the recorder does not read it. */
+    private readonly responseForm: BodyForm | undefined,
+    private readonly bodies: LineBodies,
+  ) {}
 
   /**
    * The status came. The line has the size of the body when the recorder
    * reads the body and the status is not an HTTP error, from 400 to 599. It
-   * also has the body when the line keeps its media type. For another media
-   * type, the recorder counts the bytes and does not keep the data.
+   * also has the body when the line keeps it. For another body, the
+   * recorder counts the bytes and does not keep the data.
    */
   respond(event: ResponseStarted): void {
     this.response = event;
-    const sized = this.readsResponseBody && (event.status < 400 || event.status > 599);
-    this.bytes = sized ? 0 : undefined;
-    this.pieces = sized && OpenRequest.keeps(event.contentType) ? [] : undefined;
+    const sized = this.responseForm !== undefined && (event.status < 400 || event.status > 599);
+    this.body = sized ? this.bodies.response(this.responseForm, event.contentType) : undefined;
   }
 
-  append(data: string): void {
-    if (this.bytes !== undefined) this.bytes += LineTexts.bytes(data);
-    this.pieces?.push(data);
+  append(piece: string | Uint8Array): void {
+    this.body?.take(piece);
   }
 
   /** The tap could not get the response body: the line has no size and no body. */
   loseResponseBody(): void {
-    this.bytes = undefined;
-    this.pieces = undefined;
+    this.body = undefined;
   }
 
   /** The response line at the end of the request, with the data so far. Undefined when the status did not come. */
-  responseLine(endTime: string, errorText: string | undefined, texts: LineTexts): ResponseLine | undefined {
+  responseLine(endTime: string, errorText: string | undefined): ResponseLine | undefined {
     if (this.response === undefined) return undefined;
     const { time, status, contentType } = this.response;
-    const line: ResponseLine = { kind: "response", time, endTime, id: this.id, status, contentType, ...(errorText === undefined ? {} : { errorText }) };
-    if (this.bytes === undefined) return line;
-    if (this.pieces === undefined) return { ...line, bytes: this.bytes };
-    return { ...line, bytes: this.bytes, ...texts.body(this.pieces.join("")) };
+    return { kind: "response", time, endTime, id: this.id, status, contentType, ...(errorText === undefined ? {} : { errorText }), ...this.body?.fields() };
   }
 }
 
@@ -123,17 +311,22 @@ class OpenRequest {
  * events (decision 5). Each text in a line has its tokens and its IDs
  * replaced (decision 4), so no raw value goes to the sink. One redaction
  * serves all lines, so a value gets the same placeholder in each line. The
- * AI product declares its sign-in hosts and its paths with no body (plan of
- * more AI products, rule 2).
+ * AI product declares its sign-in hosts and its recording rules: its paths
+ * with no body, and can be its paths with a body (plan of more AI products,
+ * rules 2 and 15).
  *
  * The recorder reads (decision 3):
  *
  * - the host of the AI product, with its port, and each of its subdomains:
- *   each request and its response, with the bodies, and each frame that the
- *   page receives on a WebSocket. It reads no body of a path with no body,
- *   for example a path whose response has the sign-in token of the page, and
- *   no response body of a static file, whose address ends in a type such as
- *   `.js` or `.png`;
+ *   each request and its response, and each frame that the page receives on
+ *   a WebSocket. It reads no body of a path with no body, for example a path
+ *   whose response has the sign-in token of the page, and no response body
+ *   of a static file, whose address ends in a type such as `.js` or `.png`.
+ *   When the product lists no path with a body, it reads each other body as
+ *   text. When the product lists its paths with a body, it reads only the
+ *   bodies that a listed path names, each as text or as protobuf. It writes
+ *   a protobuf body as a tree in `protobuf`, or, when it cannot read the
+ *   body, its size and the cause in `unread`;
  * - another host, also the host name of the AI product on another port, for
  *   example the storage host of the uploads: each request and its response,
  *   with no body;
@@ -147,52 +340,51 @@ export class TrafficRecorder implements NetworkReader {
   /** A path that ends in the type of a static file. */
   private static readonly staticFile = /\.(?:js|mjs|css|map|woff2?|ttf|otf|png|jpe?g|gif|webp|avif|svg|ico|mp3|mp4|webm|wasm)$/i;
 
-  private static readonly bothBodies: ReadBodies = { requestBody: true, responseBody: true };
-  private static readonly requestBodyOnly: ReadBodies = { requestBody: true, responseBody: false };
-  private static readonly noBody: ReadBodies = { requestBody: false, responseBody: false };
+  private static readonly bothBodies: BodyForms = { request: "text", response: "text" };
+  private static readonly requestBodyOnly: BodyForms = { request: "text" };
+  private static readonly noBody: BodyForms = {};
 
   private readonly signInHosts: ReadonlySet<string>;
   private readonly pathsWithNoBody: ReadonlySet<string>;
+  /** The paths that the product lists with a body, or undefined when the product lists none. */
+  private readonly pathsWithBody: readonly ListedPath[] | undefined;
   private readonly texts: LineTexts;
+  private readonly bodies: LineBodies;
   /** The requests that started and did not end, by request ID, in the order in which they started. */
   private readonly open = new Map<string, OpenRequest>();
 
   /**
    * `product` is the address of the AI product, for example its start page.
-   * `signInHosts` are the host names of its sign-in pages. The recorder reads
-   * no body of a request to a path of `pathsWithNoBody`, on the host of the
-   * AI product. It writes the lines to `sink`. `redaction` replaces the
-   * tokens and the IDs.
+   * `signInHosts` are the host names of its sign-in pages. `rules` are the
+   * recording rules of the AI product: the paths on its host whose bodies
+   * the recorder does not read, and the paths whose bodies it reads, if the
+   * product lists them. The recorder writes the lines to `sink`.
+   * `redaction` replaces the tokens and the IDs.
    */
   constructor(
     private readonly product: URL,
     signInHosts: readonly string[],
-    pathsWithNoBody: readonly string[],
+    rules: RecordingRules,
     private readonly sink: TrafficSink,
     private readonly redaction = new Redaction(),
   ) {
     this.signInHosts = new Set(signInHosts.map((host) => host.toLowerCase()));
-    this.pathsWithNoBody = new Set(pathsWithNoBody);
+    this.pathsWithNoBody = new Set(rules.pathsWithNoBody);
+    this.pathsWithBody = rules.pathsWithBody?.map((listed) => new ListedPath(listed));
     this.texts = new LineTexts(redaction);
+    this.bodies = new LineBodies(this.texts, new ProtobufTrees(redaction));
   }
 
   /**
    * The bodies that the recorder reads of a request to this address, or
-   * undefined for a sign-in host. The method does not change them. An
-   * address that does not parse is on another host.
+   * undefined for a sign-in host. It reads the bodies of a path with
+   * protobuf bodies as bytes. The method does not change them.
    */
   reads(_method: string, url: string): ReadBodies | undefined {
-    const address = URL.canParse(url) ? new URL(url) : undefined;
-    if (address === undefined) return TrafficRecorder.noBody;
-    switch (this.hostOf(address)) {
-      case "sign-in":
-        return undefined;
-      case "other":
-        return TrafficRecorder.noBody;
-      case "product":
-        if (this.pathsWithNoBody.has(address.pathname)) return TrafficRecorder.noBody;
-        return TrafficRecorder.staticFile.test(address.pathname) ? TrafficRecorder.requestBodyOnly : TrafficRecorder.bothBodies;
-    }
+    const forms = this.formsOf(url);
+    if (forms === undefined) return undefined;
+    const bytes = forms.request === "protobuf" || forms.response === "protobuf";
+    return { requestBody: forms.request !== undefined, responseBody: forms.response !== undefined, ...(bytes ? { bytes } : {}) };
   }
 
   /** True for a WebSocket to the host of the AI product or to one of its subdomains. */
@@ -208,6 +400,8 @@ export class TrafficRecorder implements NetworkReader {
         return this.open.get(event.requestId)?.respond(event);
       case "data":
         return this.open.get(event.requestId)?.append(event.data);
+      case "bytes":
+        return this.open.get(event.requestId)?.append(event.bytes);
       case "lost":
         return this.lose(event);
       case "finished":
@@ -229,11 +423,39 @@ export class TrafficRecorder implements NetworkReader {
     const open = [...this.open.values()];
     this.open.clear();
     for (const request of open) {
-      const line = request.responseLine(time, "capture stopped", this.texts);
+      const line = request.responseLine(time, "capture stopped");
       if (line !== undefined) this.sink.write(line);
     }
     const stopped: CaptureStoppedLine = { kind: "capture-stopped", time, cause };
     this.sink.write(stopped);
+  }
+
+  /**
+   * The form of each body that the recorder reads of a request to this
+   * address, or undefined for a sign-in host. An address that does not parse
+   * is on another host.
+   */
+  private formsOf(url: string): BodyForms | undefined {
+    const address = URL.canParse(url) ? new URL(url) : undefined;
+    if (address === undefined) return TrafficRecorder.noBody;
+    switch (this.hostOf(address)) {
+      case "sign-in":
+        return undefined;
+      case "other":
+        return TrafficRecorder.noBody;
+      case "product":
+        return this.productFormsOf(address.pathname);
+    }
+  }
+
+  /** The form of each body that the recorder reads of a path on the host of the AI product. */
+  private productFormsOf(path: string): BodyForms {
+    if (this.pathsWithNoBody.has(path)) return TrafficRecorder.noBody;
+    if (this.pathsWithBody !== undefined) {
+      const listed = this.pathsWithBody.find((each) => each.matches(path))?.listed;
+      return listed === undefined ? TrafficRecorder.noBody : { request: listed.requestBody, response: listed.responseBody };
+    }
+    return TrafficRecorder.staticFile.test(path) ? TrafficRecorder.requestBodyOnly : TrafficRecorder.bothBodies;
   }
 
   /** A sign-in host, the host of the AI product with its port or one of its subdomains, or another host. */
@@ -251,11 +473,11 @@ export class TrafficRecorder implements NetworkReader {
    */
   private start(event: RequestSent): void {
     this.open.delete(event.requestId);
-    const bodies = this.reads(event.method, event.url);
-    if (bodies === undefined) return;
-    const body = bodies.requestBody && event.body !== undefined ? this.texts.body(event.body) : {};
+    const forms = this.formsOf(event.url);
+    if (forms === undefined) return;
+    const body = this.bodies.request(forms.request, event);
     const line: RequestLine = { kind: "request", time: event.time, id: event.requestId, method: event.method, url: this.redaction.text(event.url), ...body };
-    this.open.set(event.requestId, new OpenRequest(event.requestId, bodies.responseBody));
+    this.open.set(event.requestId, new OpenRequest(event.requestId, forms.response, this.bodies));
     this.sink.write(line);
   }
 
@@ -272,7 +494,7 @@ export class TrafficRecorder implements NetworkReader {
     const request = this.open.get(requestId);
     if (request === undefined) return;
     this.open.delete(requestId);
-    const response = request.responseLine(time, errorText, this.texts);
+    const response = request.responseLine(time, errorText);
     if (response !== undefined) return this.sink.write(response);
     if (errorText === undefined) return;
     const failed: FailedLine = { kind: "failed", time, id: requestId, errorText };

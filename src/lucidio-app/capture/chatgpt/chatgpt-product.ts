@@ -1,7 +1,8 @@
 import type { RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
 import type { NetworkReader } from "../network-event.ts";
 import type { ProductRequests } from "../product-request.ts";
-import type { OwnRequests, RecordingRules, WebProduct } from "../web-product.ts";
+import type { RecordingRules } from "../recording-rules.ts";
+import type { OwnRequests, WebProduct } from "../web-product.ts";
 import { ChatGptReader } from "./chatgpt-reader.ts";
 
 /** The declaration of the ChatGPT web app (plan of more AI products, "The product catalog"). */

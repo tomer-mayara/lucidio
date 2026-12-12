@@ -37,6 +37,18 @@ export class NetworkEventFeed {
     return time;
   }
 
+  /**
+   * A request to a path on the origin of the feed, as the tap gives it to a
+   * reader that reads the bodies of the request as bytes: the event has the
+   * exact bytes of the body. With no bytes, the request has a body of 0
+   * bytes, or no body.
+   */
+  requestBytes(requestId: string, method: string, path: string, bytes?: Uint8Array): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "request", requestId, time, method, url: `${this.origin}${path}`, ...(bytes === undefined ? {} : { bytes }) });
+    return time;
+  }
+
   response(requestId: string, status = 200, contentType = "text/event-stream"): string {
     const time = this.tick();
     this.reader.receive({ kind: "response", requestId, time, status, contentType });
@@ -46,6 +58,13 @@ export class NetworkEventFeed {
   data(requestId: string, data: string): string {
     const time = this.tick();
     this.reader.receive({ kind: "data", requestId, time, data });
+    return time;
+  }
+
+  /** The next piece of the response body, as bytes, for a reader that reads the bodies of the request as bytes. */
+  bytes(requestId: string, bytes: Uint8Array): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "bytes", requestId, time, bytes });
     return time;
   }
 

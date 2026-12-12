@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CaptureStop } from "../../src/lucidio-app/capture/network-event.ts";
+import type { RecordingRules } from "../../src/lucidio-app/capture/recording-rules.ts";
 import { Redaction } from "../../src/lucidio-app/traffic-record/redaction.ts";
 import type { TrafficLine } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { TrafficRecorder } from "../../src/lucidio-app/traffic-record/traffic-recorder.ts";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
 import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
+import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import { RecordingTrafficSink } from "../fixtures/recording-traffic-sink.ts";
 
 // The traffic that the recorder reads, and the lines that it writes (plan, item 12, decisions 3 and 5). All values here are fake.
@@ -13,7 +15,7 @@ import { RecordingTrafficSink } from "../fixtures/recording-traffic-sink.ts";
 const product = new URL("https://chatgpt.com");
 const localProduct = new URL("http://localhost:5173");
 const signInHosts = ["auth.openai.com", "accounts.google.com", "accounts.youtube.com"];
-const pathsWithNoBody = ["/api/auth/session"];
+const chatGptRules: RecordingRules = { pathsWithNoBody: ["/api/auth/session"] };
 const uuid = "11111111-1111-4111-8111-111111111111";
 const otherUuid = "22222222-2222-4222-8222-222222222222";
 const mebibyte = 1_048_576;
@@ -23,7 +25,7 @@ const noBody = { requestBody: false, responseBody: false };
 /** A recorder of the traffic of the AI product at `productUrl`, the sink of its lines, and a feed of network events to it. */
 function recording(productUrl = product, redaction?: Redaction) {
   const sink = new RecordingTrafficSink();
-  const recorder = new TrafficRecorder(productUrl, signInHosts, pathsWithNoBody, sink, redaction);
+  const recorder = new TrafficRecorder(productUrl, signInHosts, chatGptRules, sink, redaction);
   return { recorder, sink, feed: new NetworkEventFeed(recorder, productUrl.origin) };
 }
 
@@ -53,7 +55,7 @@ test("the recorder reads no request and no WebSocket to a sign-in host, also whe
   }
 
   const sink = new RecordingTrafficSink();
-  const subdomain = new TrafficRecorder(new URL("https://chat.example.com"), ["auth.chat.example.com"], pathsWithNoBody, sink);
+  const subdomain = new TrafficRecorder(new URL("https://chat.example.com"), ["auth.chat.example.com"], chatGptRules, sink);
   assert.equal(subdomain.reads("POST", "https://auth.chat.example.com/log-in"), undefined);
   assert.equal(subdomain.readsSocket("wss://auth.chat.example.com/socket"), false);
 });
@@ -112,7 +114,7 @@ test("the recorder reads no body of the session request of the page, and only th
 test("the recorder drops the body of each path of the recording rules, and keeps the body of /api/auth/session for a product that does not name this path", () => {
   const sink = new RecordingTrafficSink();
   const other = new URL("https://product.example");
-  const recorder = new TrafficRecorder(other, signInHosts, ["/a/session", "/b/token"], sink);
+  const recorder = new TrafficRecorder(other, signInHosts, { pathsWithNoBody: ["/a/session", "/b/token"] }, sink);
 
   for (const path of ["/a/session", "/b/token"]) {
     assert.deepEqual(recorder.reads("POST", `https://product.example${path}`), noBody, path);
@@ -401,4 +403,390 @@ test("an answer through a hand-off, from the fixtures, gives lines with no UUID 
   assert.ok(answer?.kind === "response");
   assert.match(answer.body ?? "", /"type":"resume_conversation_token","kind":"topic","token":"<secret-1>"/);
   assert.ok(sink.lines.some((line) => line.kind === "frame" && line.data.includes(String.raw`\"token\":\"<secret-1>\"`)));
+});
+
+// A product that lists its paths with a body (plan of more AI products, rule 15, ticket T28). All values here are fake.
+
+const listedProduct = new URL("https://product.example");
+// The rules of a product that lists "/rpc/Send" with protobuf bodies, and "/api/*/upload" with only the response body, as text.
+const listedRules: RecordingRules = {
+  pathsWithNoBody: [],
+  pathsWithBody: [
+    { path: "/rpc/Send", requestBody: "protobuf", responseBody: "protobuf" },
+    { path: "/api/*/upload", responseBody: "text" },
+  ],
+};
+
+/** A recorder of the traffic of a product with these recording rules, the sink of its lines, and a feed of network events to it. */
+function listedRecording(rules: RecordingRules = listedRules, redaction?: Redaction) {
+  const sink = new RecordingTrafficSink();
+  const recorder = new TrafficRecorder(listedProduct, signInHosts, rules, sink, redaction);
+  return { recorder, sink, feed: new NetworkEventFeed(recorder, listedProduct.origin) };
+}
+
+test("A recording has a body only for the listed paths of the product: the lines of /rpc/Send have the request body and the response body, the lines of /api/org-1/upload have the response body and no request body, and the lines of /api/org-1/account have no body", () => {
+  // Given a product that lists the path "/rpc/Send" with protobuf bodies
+  // And the product lists the path "/api/*/upload" with only the response body, as text
+  const { sink, feed } = listedRecording();
+
+  // When the page sends a request to "/rpc/Send", to "/api/org-1/upload" and to "/api/org-1/account"
+  const sent = feed.requestBytes("r1", "POST", "/rpc/Send", ProtobufBytes.message(ProtobufBytes.text(1, "Hello")));
+  const answered = feed.response("r1", 200, "application/proto");
+  feed.bytes("r1", ProtobufBytes.message(ProtobufBytes.varint(1, 7)));
+  const answerEnd = feed.finished("r1");
+  const uploaded = feed.request("r2", "POST", "/api/org-1/upload", "the text of the file");
+  const uploadAnswered = feed.response("r2", 200, "application/json");
+  feed.data("r2", '{"file_name":"notes.txt"}');
+  const uploadEnd = feed.finished("r2");
+  const account = feed.request("r3", "GET", "/api/org-1/account");
+  const accountAnswered = feed.response("r3", 200, "application/json");
+  feed.data("r3", '{"name":"Alex"}');
+  const accountEnd = feed.finished("r3");
+
+  // Then the lines of "/rpc/Send" have the request body and the response body
+  // And the lines of "/api/org-1/upload" have the response body, and no request body
+  // And the lines of "/api/org-1/account" have no body
+  assert.deepEqual(sink.lines, [
+    { kind: "request", time: sent, id: "r1", method: "POST", url: "https://product.example/rpc/Send", bytes: 7, protobuf: { "1": "Hello" } },
+    { kind: "response", time: answered, endTime: answerEnd, id: "r1", status: 200, contentType: "application/proto", bytes: 2, protobuf: { "1": 7 } },
+    { kind: "request", time: uploaded, id: "r2", method: "POST", url: "https://product.example/api/org-1/upload" },
+    { kind: "response", time: uploadAnswered, endTime: uploadEnd, id: "r2", status: 200, contentType: "application/json", bytes: 25, body: '{"file_name":"notes.txt"}' },
+    { kind: "request", time: account, id: "r3", method: "GET", url: "https://product.example/api/org-1/account" },
+    { kind: "response", time: accountAnswered, endTime: accountEnd, id: "r3", status: 200, contentType: "application/json" },
+  ]);
+});
+
+test("A protobuf body is recorded as a tree with no token and no ID: the request line has the tree of the message, with a key for each field number, the text, the number, a placeholder in the place of the UUID, and the count 32 in the place of the bytes", () => {
+  // Given a product that lists the path "/rpc/Send" with protobuf bodies
+  const { sink, feed } = listedRecording();
+  const conversationId = "5d1f4c8e-2b7a-4c3e-9f6d-0a1b2c3d4e5f";
+
+  // When the page sends a message with a text, a number, a UUID, a message in a message, and 32 bytes that are not text
+  const body = ProtobufBytes.message(
+    ProtobufBytes.text(1, "Hello"),
+    ProtobufBytes.varint(2, 42),
+    ProtobufBytes.text(3, conversationId),
+    ProtobufBytes.length(4, ProtobufBytes.message(ProtobufBytes.text(1, "inner"))),
+    ProtobufBytes.length(5, new Uint8Array(32).fill(0xff)),
+  );
+  const sent = feed.requestBytes("r1", "POST", "/rpc/Send", body);
+
+  // Then the request line has the tree of the message, with a key for each field number
+  // And the tree has the text and the number
+  // And the tree has a placeholder in the place of the UUID
+  // And the tree has the count 32 in the place of the bytes
+  assert.deepEqual(sink.lines, [
+    {
+      kind: "request",
+      time: sent,
+      id: "r1",
+      method: "POST",
+      url: "https://product.example/rpc/Send",
+      bytes: body.length,
+      protobuf: { "1": "Hello", "2": 42, "3": "<uuid-1>", "4": { "1": "inner" }, "5": { bytes: 32 } },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(sink.lines), new RegExp(conversationId));
+});
+
+test("the recorder reads the bodies of a listed path, as bytes for protobuf bodies, also on a subdomain of the product, and no body of a path that the product does not list", () => {
+  const { recorder } = listedRecording();
+
+  for (const url of ["https://product.example/rpc/Send", "https://api.product.example/rpc/Send"]) {
+    assert.deepEqual(recorder.reads("POST", url), { requestBody: true, responseBody: true, bytes: true }, url);
+  }
+  assert.deepEqual(recorder.reads("POST", "https://product.example/api/org-1/upload"), { requestBody: false, responseBody: true });
+  for (const path of ["/api/org-1/account", "/rpc/Other", "/rpc/Send/", "/", "/app.js"]) {
+    assert.deepEqual(recorder.reads("POST", `https://product.example${path}`), noBody, path);
+  }
+});
+
+test("a * in a listed path matches one part of a path, and not two parts or an empty part", () => {
+  const { recorder } = listedRecording();
+
+  for (const id of ["org-1", "11111111-1111-4111-8111-111111111111", "*"]) {
+    assert.deepEqual(recorder.reads("POST", `https://product.example/api/${id}/upload`), { requestBody: false, responseBody: true }, id);
+  }
+  for (const path of ["/api/a/b/upload", "/api//upload", "/api/upload", "/api/org-1/upload/", "/api/org-1/uploads", "/x/api/org-1/upload"]) {
+    assert.deepEqual(recorder.reads("POST", `https://product.example${path}`), noBody, path);
+  }
+});
+
+test("a listed path on another host, or on the host of the product on another port, gets no body, and a sign-in host gets no line", () => {
+  const { recorder } = listedRecording();
+
+  for (const url of ["https://other.example/rpc/Send", "https://product.example:8443/rpc/Send", "https://notproduct.example/api/org-1/upload"]) {
+    assert.deepEqual(recorder.reads("POST", url), noBody, url);
+  }
+  assert.equal(recorder.reads("POST", "https://auth.openai.com/rpc/Send"), undefined);
+});
+
+test("a path with no body stays with no body, also when the product lists it with a body", () => {
+  const { recorder } = listedRecording({ pathsWithNoBody: ["/rpc/Send"], pathsWithBody: listedRules.pathsWithBody });
+
+  assert.deepEqual(recorder.reads("POST", "https://product.example/rpc/Send"), noBody);
+});
+
+test("a product with no list of paths with a body is read as before: each path of the product with both bodies as text, and a static file with only the request body", () => {
+  const { recorder } = listedRecording({ pathsWithNoBody: [] });
+
+  assert.deepEqual(recorder.reads("POST", "https://product.example/rpc/Send"), bothBodies);
+  assert.deepEqual(recorder.reads("POST", "https://product.example/api/org-1/account"), bothBodies);
+  assert.deepEqual(recorder.reads("GET", "https://product.example/app.js"), { requestBody: true, responseBody: false });
+});
+
+/** The tree that the request line of "/rpc/Send" has for this body, from a new recorder. */
+function treeOf(body: Uint8Array): unknown {
+  const { sink, feed } = listedRecording();
+  feed.requestBytes("r1", "POST", "/rpc/Send", body);
+  const [line] = sink.lines;
+  assert.ok(line?.kind === "request");
+  return line.protobuf;
+}
+
+/** The bytes of a message with field 1, whose value is a message with field 1, and so on, for `levels` messages. The last message has field 1 with these bytes. */
+function nestedMessage(levels: number, last: Uint8Array): Uint8Array {
+  let bytes = last;
+  for (let level = 0; level < levels; level += 1) bytes = ProtobufBytes.message(ProtobufBytes.length(1, bytes));
+  return bytes;
+}
+
+/** The tree that `nestedMessage()` gives, with the tree `last` for the bytes of the last message. */
+function nestedTree(levels: number, last: unknown): unknown {
+  let tree = last;
+  for (let level = 0; level < levels; level += 1) tree = { "1": tree };
+  return tree;
+}
+
+test("each form of a tree: a varint, a 32-bit value, a 64-bit value, a text, a message, a value with two readings, a value of 0 bytes and other bytes", () => {
+  const body = ProtobufBytes.message(
+    ProtobufBytes.varint(1, 150),
+    ProtobufBytes.fixed32(2, Uint8Array.of(0x00, 0x00, 0x80, 0x3f)),
+    ProtobufBytes.fixed64(3, Uint8Array.of(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x3f)),
+    ProtobufBytes.text(4, "Hello"),
+    ProtobufBytes.length(5, ProtobufBytes.message(ProtobufBytes.varint(1, 1))),
+    ProtobufBytes.text(6, "en-US"),
+    ProtobufBytes.length(7, new Uint8Array(0)),
+    ProtobufBytes.length(8, new Uint8Array(32).fill(0xff)),
+  );
+
+  assert.deepEqual(treeOf(body), {
+    "1": 150,
+    "2": { fixed32: "0000803f" },
+    "3": { fixed64: "000000000000f03f" },
+    "4": "Hello",
+    "5": { "1": 1 },
+    "6": { text: "en-US", message: { "12": { fixed32: "6e2d5553" } } },
+    "7": { bytes: 0 },
+    "8": { bytes: 32 },
+  });
+});
+
+test("a field that occurs more than one time is a list of its values, in the order of the message", () => {
+  const body = ProtobufBytes.message(ProtobufBytes.text(1, "first"), ProtobufBytes.varint(2, 5), ProtobufBytes.text(1, "second"), ProtobufBytes.varint(2, 6), ProtobufBytes.varint(3, 7));
+
+  assert.deepEqual(treeOf(body), { "1": ["first", "second"], "2": [5, 6], "3": 7 });
+});
+
+test("a varint of more than Number.MAX_SAFE_INTEGER has its exact digits, and a smaller varint is a JSON number", () => {
+  const body = ProtobufBytes.message(ProtobufBytes.varint(1, Number.MAX_SAFE_INTEGER), ProtobufBytes.varint(2, 2n ** 53n), ProtobufBytes.varint(3, 2n ** 64n - 1n));
+
+  assert.deepEqual(treeOf(body), { "1": 9_007_199_254_740_991, "2": { varint: "9007199254740992" }, "3": { varint: "18446744073709551615" } });
+});
+
+test("a tree has 16 levels of messages or fewer: a message at level 17 is not read as a message", () => {
+  const last = ProtobufBytes.message(ProtobufBytes.varint(1, 1));
+
+  assert.deepEqual(treeOf(nestedMessage(15, last)), nestedTree(15, { "1": 1 }));
+  // The 17th message is a value of the message at level 16. It is not text, because 08 is a control character.
+  assert.deepEqual(treeOf(nestedMessage(16, last)), nestedTree(16, { bytes: 2 }));
+  assert.deepEqual(treeOf(nestedMessage(16, new TextEncoder().encode("deep"))), nestedTree(16, "deep"));
+});
+
+test("a value with two readings keeps only the text when the message reading would show the bytes of an ID that the redaction finds in the text", () => {
+  // These bytes are also a message: field 12 with the 64-bit value of the bytes "1f8fb24-", and more. Each 64-bit value would show 8 bytes of the UUID.
+  const uuidText = "a1f8fb24-0557-4616-8893-8aa63d13bd0b";
+
+  const tree = treeOf(ProtobufBytes.message(ProtobufBytes.text(1, uuidText)));
+
+  assert.deepEqual(tree, { "1": "<uuid-1>" });
+});
+
+test("a value with two readings keeps only the message when the text reading would show an ID that the redaction finds only in the message", () => {
+  // Field 12 of the inner message starts with 62 61: the text "ba", and then the UUID. In this text, the letter before the UUID hides it from the rule of the UUIDs.
+  const rest = `${"and more text ".repeat(4)}here`;
+  const inner = ProtobufBytes.message(ProtobufBytes.text(12, `5d1f4c8e-2b7a-4c3e-9f6d-0a1b2c3d4e5f ${rest}`));
+  assert.deepEqual(inner.subarray(0, 2), Uint8Array.of(0x62, 0x61));
+
+  const tree = treeOf(ProtobufBytes.message(ProtobufBytes.length(1, inner)));
+
+  assert.deepEqual(tree, { "1": { "12": `<uuid-1> ${rest}` } });
+});
+
+test("a value with two readings keeps the two readings when the redaction finds the same values in the two", () => {
+  // The bytes 0a 24 are the text "\n$". The UUID follows "$", so the redaction finds it in the text and in the message.
+  const inner = ProtobufBytes.message(ProtobufBytes.text(1, "5d1f4c8e-2b7a-4c3e-9f6d-0a1b2c3d4e5f"));
+
+  const tree = treeOf(ProtobufBytes.message(ProtobufBytes.length(1, inner)));
+
+  assert.deepEqual(tree, { "1": { text: "\n$<uuid-1>", message: { "1": "<uuid-1>" } } });
+});
+
+/**
+ * The response line of an event stream on "/rpc/Send", whose body comes in
+ * these pieces, and the fields of that line before its body.
+ */
+function streamLine(pieces: readonly Uint8Array[]) {
+  const { sink, feed } = listedRecording();
+  feed.requestBytes("r1", "POST", "/rpc/Send");
+  const time = feed.response("r1", 200, "text/event-stream");
+  for (const piece of pieces) feed.bytes("r1", piece);
+  const endTime = feed.finished("r1");
+  return { line: sink.lines[1], head: { kind: "response", time, endTime, id: "r1", status: 200, contentType: "text/event-stream" } };
+}
+
+/** The data lines of an event stream, one event for each piece of data. */
+function eventStream(...data: readonly string[]): string {
+  return data.map((each) => `data: ${each}\n\n`).join("");
+}
+
+/** The bytes of the text, in pieces of at most `size` bytes, as the tap can give them. */
+function piecesOf(text: string, size: number): Uint8Array[] {
+  const bytes = new TextEncoder().encode(text);
+  const pieces: Uint8Array[] = [];
+  for (let start = 0; start < bytes.length; start += size) pieces.push(bytes.subarray(start, start + size));
+  return pieces;
+}
+
+test("a request body that is a frame has the tree of the message of the frame", () => {
+  const body = ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, uuid), ProtobufBytes.varint(2, 3)));
+
+  assert.deepEqual(treeOf(body), { "1": "<uuid-1>", "2": 3 });
+});
+
+test("a response of application/proto in two pieces is one message, and a response of application/proto that is a frame has the tree of its message", () => {
+  const message = ProtobufBytes.message(ProtobufBytes.text(1, "Hello"), ProtobufBytes.varint(2, 300));
+  for (const body of [message, ProtobufBytes.frame(0, message)]) {
+    const { sink, feed } = listedRecording();
+    feed.requestBytes("r1", "POST", "/rpc/Send");
+    const status = feed.response("r1", 200, "application/proto");
+    feed.bytes("r1", body.subarray(0, 4));
+    feed.bytes("r1", body.subarray(4));
+    const end = feed.finished("r1");
+
+    assert.deepEqual(sink.lines[1], { kind: "response", time: status, endTime: end, id: "r1", status: 200, contentType: "application/proto", bytes: body.length, protobuf: { "1": "Hello", "2": 300 } });
+  }
+});
+
+test("an event stream in which each data is base64 of a frame has the list of the trees, in the order of the events, and the same ID in two events has the same placeholder", () => {
+  const events = [
+    ProtobufBytes.message(ProtobufBytes.text(1, uuid), ProtobufBytes.text(2, "Once")),
+    ProtobufBytes.message(ProtobufBytes.text(1, uuid), ProtobufBytes.text(2, " upon")),
+    ProtobufBytes.message(ProtobufBytes.text(1, otherUuid), ProtobufBytes.varint(3, 1)),
+  ];
+  const stream = eventStream(...events.map((message) => ProtobufBytes.base64(ProtobufBytes.frame(0, message))));
+  // Pieces of 7 bytes: an event, a line and a character of base64 can end in the next piece.
+  const { line, head } = streamLine(piecesOf(stream, 7));
+
+  assert.deepEqual(line, {
+    ...head,
+    bytes: stream.length,
+    protobuf: [
+      { "1": "<uuid-1>", "2": "Once" },
+      { "1": "<uuid-1>", "2": " upon" },
+      { "1": "<uuid-2>", "3": 1 },
+    ],
+  });
+});
+
+test("a response of JSON on a path with protobuf bodies is recorded as text, as before", () => {
+  const { sink, feed } = listedRecording();
+  feed.requestBytes("r1", "POST", "/rpc/Send");
+  const status = feed.response("r1", 401, "application/json");
+  const end = feed.finished("r1");
+  feed.requestBytes("r2", "POST", "/rpc/Send");
+  const okStatus = feed.response("r2", 200, "application/json");
+  const json = `{"error":"café","conversation":"${uuid}"}`;
+  for (const piece of piecesOf(json, 5)) feed.bytes("r2", piece);
+  const okEnd = feed.finished("r2");
+
+  assert.deepEqual(withoutRequests(sink.lines), [
+    { kind: "response", time: status, endTime: end, id: "r1", status: 401, contentType: "application/json" },
+    { kind: "response", time: okStatus, endTime: okEnd, id: "r2", status: 200, contentType: "application/json", bytes: new TextEncoder().encode(json).length, body: '{"error":"café","conversation":"<uuid-1>"}' },
+  ]);
+});
+
+/** The protobuf field of the response line of an event stream with these data, on "/rpc/Send". */
+function streamTrees(...data: readonly string[]): unknown {
+  const { line } = streamLine([new TextEncoder().encode(eventStream(...data))]);
+  assert.ok(line?.kind === "response");
+  return line.protobuf;
+}
+
+test("each event of a stream that the recorder cannot read stays in its place in the list, with the cause and the count of the bytes that the recorder did not read", () => {
+  const hello = ProtobufBytes.message(ProtobufBytes.text(1, "Hello"));
+  const compressed = Uint8Array.of(0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00);
+  const notAMessage = Uint8Array.of(0x0b, 0x01, 0x02);
+  const trailers = new TextEncoder().encode("{}");
+  const base64 = (bytes: Uint8Array): string => ProtobufBytes.base64(bytes);
+
+  const trees = streamTrees(
+    base64(ProtobufBytes.frame(0, hello)),
+    base64(ProtobufBytes.frame(1, compressed)),
+    "not base64!",
+    base64(ProtobufBytes.frame(0, notAMessage)),
+    base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.varint(2, 9)))),
+    base64(Uint8Array.of(0x00, 0x00, 0x00, 0x00, 0x09, 0x08)),
+    base64(ProtobufBytes.frame(2, trailers)),
+  );
+
+  assert.deepEqual(trees, [
+    { "1": "Hello" },
+    { unread: "frame flag 1", bytes: 6 },
+    { unread: "not base64", bytes: 11 },
+    { unread: "frame message: wire type not 0, 1, 2 or 5", bytes: 3 },
+    { "2": 9 },
+    { unread: "frame length not the count of its bytes", bytes: 6 },
+    { unread: "frame flag 2", bytes: 2 },
+  ]);
+});
+
+test("a body of one message or one frame that the recorder cannot read has the size of the body and the cause in unread, and no part of the body", () => {
+  const cases: readonly { readonly name: string; readonly body: Uint8Array; readonly unread: string }[] = [
+    { name: "not a message and not a frame", body: Uint8Array.of(0x0b, 0x01, 0x02), unread: "not a message (wire type not 0, 1, 2 or 5) and not a frame (frame shorter than 5 bytes)" },
+    { name: "a frame with the flag 1", body: ProtobufBytes.frame(1, Uint8Array.of(0x1f, 0x8b, 0x08)), unread: "frame flag 1" },
+    { name: "a frame whose message is not correct", body: ProtobufBytes.frame(0, Uint8Array.of(0x0b, 0x01)), unread: "frame message: wire type not 0, 1, 2 or 5" },
+    { name: "a tree of more than 1 MiB", body: ProtobufBytes.message(ProtobufBytes.text(1, "x".repeat(mebibyte))), unread: "tree larger than 1 MiB" },
+  ];
+  for (const { name, body, unread } of cases) {
+    const { sink, feed } = listedRecording();
+    const sent = feed.requestBytes("r1", "POST", "/rpc/Send", body);
+    const status = feed.response("r1", 200, "application/proto");
+    feed.bytes("r1", body);
+    const end = feed.finished("r1");
+
+    assert.deepEqual(
+      sink.lines,
+      [
+        { kind: "request", time: sent, id: "r1", method: "POST", url: "https://product.example/rpc/Send", bytes: body.length, unread },
+        { kind: "response", time: status, endTime: end, id: "r1", status: 200, contentType: "application/proto", bytes: body.length, unread },
+      ],
+      name,
+    );
+  }
+});
+
+test("a stream of more than 1 MiB keeps the trees that fit, in their order, and has truncated", () => {
+  const event = (text: string): string => ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, text))));
+  const half = "y".repeat(mebibyte / 2);
+
+  const stream = eventStream(event("first"), event(half), event(half), event("last"));
+  const { line, head } = streamLine([new TextEncoder().encode(stream)]);
+
+  assert.deepEqual(line, {
+    ...head,
+    bytes: stream.length,
+    truncated: true,
+    protobuf: [{ "1": "first" }, { "1": half }],
+  });
 });

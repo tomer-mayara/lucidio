@@ -3,10 +3,11 @@ import { test } from "node:test";
 import type { ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ProductPageHarness } from "../fixtures/product-page-harness.ts";
+import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import { FakeSignIn } from "../fixtures/signed-in-requests-harness.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
-import { TrafficRecordFile } from "../fixtures/traffic-record-file.ts";
+import { type RecordedLine, TrafficRecordFile } from "../fixtures/traffic-record-file.ts";
 
 // The capture and the traffic recorder use the facts that a product declares
 // (plan of more AI products, rule 2, ticket T03). The test product has the ID
@@ -24,11 +25,17 @@ function withoutTime(result: ProductResponse): object {
   return rest;
 }
 
-/** Whether the request line and the response line of the request to this address have a body. */
-function bodiesOf(file: TrafficRecordFile, url: URL): { request: boolean; response: boolean } | undefined {
+/** The request line and the response line of the request to this address. Undefined until the two lines are in the file. */
+function linesOf(file: TrafficRecordFile, url: URL): { request: RecordedLine; response: RecordedLine } | undefined {
   const request = file.lines.find((line) => line.kind === "request" && line.url === url.href);
   const response = file.lines.find((line) => line.kind === "response" && line.id === request?.id);
-  return response === undefined || request === undefined ? undefined : { request: "body" in request, response: "body" in response };
+  return response === undefined || request === undefined ? undefined : { request, response };
+}
+
+/** Whether the request line and the response line of the request to this address have a body. */
+function bodiesOf(file: TrafficRecordFile, url: URL): { request: boolean; response: boolean } | undefined {
+  const lines = linesOf(file, url);
+  return lines === undefined ? undefined : { request: "body" in lines.request, response: "body" in lines.response };
 }
 
 test("The capture uses the facts that a product declares: each line has the ID of the test product, and the own request has the sign-in headers of the test product", async (t) => {
@@ -83,5 +90,42 @@ test("The traffic recorder uses the paths that a product declares: the traffic f
     { session: bodiesOf(file, session), other: bodiesOf(file, other) },
     { session: { request: false, response: false }, other: { request: true, response: true } },
   );
+  assert.deepEqual(harness.errors, []);
+});
+
+test("The traffic recorder writes a protobuf body as a tree with the tap of the app: the traffic file has the tree of a binary request body and of a binary response, with no ID", async (t) => {
+  // Given a test product that lists a path with protobuf bodies
+  const rpcPath = `${TestWebProduct.apiPath}rpc`;
+  const product = new TestWebProduct("claude-webapp", "Test product", "https://test-product.example/", "released", {
+    pathsWithNoBody: [],
+    pathsWithBody: [{ path: rpcPath, requestBody: "protobuf", responseBody: "protobuf" }],
+  });
+  const folder = TemporaryFolder.create(t);
+  const harness = await ProductPageHarness.record(t, product, folder);
+  const rpc = harness.site.page(rpcPath);
+  const id = "4f1c2a9e-7b3d-4e8a-9c6f-2d5b8e1a7c3f";
+  const request = ProtobufBytes.message(ProtobufBytes.text(1, "Hello"), ProtobufBytes.varint(2, 150), ProtobufBytes.text(3, id));
+  const answer = ProtobufBytes.message(ProtobufBytes.text(1, id), ProtobufBytes.length(2, ProtobufBytes.message(ProtobufBytes.text(1, "Hi there"))));
+  harness.site.answer(rpcPath, (response) => response.writeHead(200, { "content-type": "application/proto" }).end(answer));
+
+  // When the page sends a binary request to that path, and gets a binary answer, with the traffic recorder on
+  await harness.post(rpcPath, { "content-type": "application/proto" }, request);
+  await Poll.until("response line of the request", async () => linesOf(await TrafficRecordFile.read(folder), rpc));
+  await harness.quit();
+
+  // Then the traffic file has the tree of each body, with a placeholder in the place of the ID
+  const file = await TrafficRecordFile.read(folder);
+  const lines = linesOf(file, rpc);
+  assert.deepEqual(
+    {
+      request: { bytes: lines?.request["bytes"], protobuf: lines?.request["protobuf"] },
+      response: { contentType: lines?.response["contentType"], bytes: lines?.response["bytes"], protobuf: lines?.response["protobuf"] },
+    },
+    {
+      request: { bytes: request.length, protobuf: { "1": "Hello", "2": 150, "3": "<uuid-1>" } },
+      response: { contentType: "application/proto", bytes: answer.length, protobuf: { "1": "<uuid-1>", "2": { "1": "Hi there" } } },
+    },
+  );
+  assert.ok(!file.text.includes(id), "The traffic file has the ID");
   assert.deepEqual(harness.errors, []);
 });

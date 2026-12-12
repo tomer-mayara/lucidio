@@ -12,6 +12,54 @@ import type { CaptureStop } from "../capture/network-event.ts";
  */
 export type TrafficLine = RequestLine | ResponseLine | FailedLine | LostLine | FrameLine | CaptureStoppedLine;
 
+/**
+ * A protobuf message in a line (plan of more AI products, rule 15): a JSON
+ * object with one key for each field number, for example `{ "1": "Hello" }`.
+ * The key of a field is never a word, so each form of a value has one
+ * meaning. See `ValueTree`.
+ */
+export interface MessageTree {
+  readonly [fieldNumber: string]: ValueTree | readonly ValueTree[];
+}
+
+/**
+ * The form of one value of a field in a tree. A field that occurs more than
+ * one time has a list of its values, in the order of the message.
+ *
+ * - A JSON number: a varint of `Number.MAX_SAFE_INTEGER` or less.
+ * - `{ "varint": "18446744073709551615" }`: a larger varint, as its decimal digits.
+ * - `{ "fixed32": "0000803f" }` and `{ "fixed64": "000000000000f03f" }`: a
+ *   32-bit or a 64-bit value, as the hex digits of its bytes, in the order of
+ *   the message.
+ * - A JSON string: a value with a length that is text, after the redaction.
+ * - A `MessageTree`: a value with a length that is a message.
+ * - `{ "text": …, "message": … }`: a value with a length that has the two
+ *   readings. When one reading can show a token or an ID that the redaction
+ *   finds only in the other reading, the tree has only the other reading. When
+ *   each reading can show such a value, the tree has `{ "bytes": … }`.
+ * - `{ "bytes": 32 }`: another value with a length, as the count of its
+ *   bytes. A value of 0 bytes is `{ "bytes": 0 }`.
+ */
+export type ValueTree =
+  | number
+  | string
+  | MessageTree
+  | { readonly varint: string }
+  | { readonly fixed32: string }
+  | { readonly fixed64: string }
+  | { readonly text: string; readonly message: MessageTree }
+  | { readonly bytes: number };
+
+/**
+ * An event of a stream that the recorder cannot read, in the list of the
+ * trees: the cause, and the count of the bytes that the recorder did not
+ * read. For example `{ "unread": "frame flag 2", "bytes": 2 }`.
+ */
+export interface UnreadEvent {
+  readonly unread: string;
+  readonly bytes: number;
+}
+
 /** The browser sent a request. */
 export interface RequestLine {
   readonly kind: "request";
@@ -20,10 +68,16 @@ export interface RequestLine {
   readonly method: string;
   /** The origin and the path of the address, with no query. */
   readonly url: string;
-  /** The body, when the recorder reads it. */
+  /** The body, when the recorder reads it as text. */
   readonly body?: string;
   /** True when the recorder cut the body at 1 MiB. */
   readonly truncated?: true;
+  /** The size of a protobuf body, in bytes. Only with `protobuf` or `unread`. */
+  readonly bytes?: number;
+  /** The tree of a protobuf body (plan of more AI products, rule 15). */
+  readonly protobuf?: MessageTree;
+  /** Why the recorder cannot read a protobuf body. Then the line has the size of the body, and no part of it. */
+  readonly unread?: string;
 }
 
 /** A request ended after its response came. The recorder writes this line at the end of the request. */
@@ -39,10 +93,19 @@ export interface ResponseLine {
   readonly contentType: string;
   /** The size of the body in UTF-8 bytes, before a cut. Only when the recorder reads the body. */
   readonly bytes?: number;
-  /** The body, or the data so far, when the recorder reads the body and keeps its media type. */
+  /** The body, or the data so far, when the recorder reads the body as text and keeps its media type. */
   readonly body?: string;
-  /** True when the recorder cut the body at 1 MiB. */
+  /** True when the recorder cut the body at 1 MiB, or kept only the trees of a stream that fit in 1 MiB. */
   readonly truncated?: true;
+  /**
+   * The tree of a protobuf body, or of the data so far (plan of more AI
+   * products, rule 15). For an event stream, the list of the trees of its
+   * events, in their order, with an `UnreadEvent` in the place of each event
+   * that the recorder cannot read.
+   */
+  readonly protobuf?: MessageTree | readonly (MessageTree | UnreadEvent)[];
+  /** Why the recorder cannot read a protobuf body of one message or one frame. Then the line has the size of the body, and no part of it. */
+  readonly unread?: string;
   /** The browser's error text when the request failed after its status, or `capture stopped`. */
   readonly errorText?: string;
 }

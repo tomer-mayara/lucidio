@@ -3,7 +3,8 @@ import type { Product, RecordSink, SeqCounter } from "../../src/lucidio-app/audi
 import { LineWriter } from "../../src/lucidio-app/capture/line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies } from "../../src/lucidio-app/capture/network-event.ts";
 import type { ProductRequests, ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
-import type { Availability, OwnRequests, RecordingRules, WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
+import type { RecordingRules } from "../../src/lucidio-app/capture/recording-rules.ts";
+import type { Availability, OwnRequests, WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 
 /**
  * The reader of the test product. It reads only the prompt request and the
@@ -96,7 +97,6 @@ export class TestWebProduct implements WebProduct {
     signInHeaders: [TestWebProduct.signInHeaders.account],
     signInHeaderStarts: ["test-"],
   };
-  readonly recordingRules: RecordingRules = { pathsWithNoBody: [TestWebProduct.sessionPath] };
   /** The readers that the product made, in their order. */
   readonly readers: TestProductReader[] = [];
 
@@ -105,6 +105,8 @@ export class TestWebProduct implements WebProduct {
     readonly name: string,
     startPage: string,
     readonly availability: Availability = "released",
+    /** The default names only the path with no body, and lists no path with a body. */
+    readonly recordingRules: RecordingRules = { pathsWithNoBody: [TestWebProduct.sessionPath] },
   ) {
     this.startPage = new URL(startPage);
   }

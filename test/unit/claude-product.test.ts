@@ -22,8 +22,24 @@ test("Claude is a product of a development build, with no own requests", () => {
   assert.equal("ownRequests" in product, false);
 });
 
-test("the sign-in hosts of Claude are the hosts of the Google sign-in, and its recording rules have no path", () => {
-  const { signInHosts, recordingRules } = new ClaudeProduct();
+test("the sign-in hosts of Claude are the hosts of the Google sign-in", () => {
+  assert.deepEqual(new ClaudeProduct().signInHosts, ["accounts.google.com", "accounts.youtube.com"]);
+});
 
-  assert.deepEqual({ signInHosts, recordingRules }, { signInHosts: ["accounts.google.com", "accounts.youtube.com"], recordingRules: { pathsWithNoBody: [] } });
+test("Claude lists the seven paths whose bodies the traffic recorder reads, with the form of each body, and no other path", () => {
+  const rpc = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService";
+
+  // The account request (fact F7) is not in the list: its response has the name of the account.
+  assert.deepEqual(new ClaudeProduct().recordingRules, {
+    pathsWithNoBody: [],
+    pathsWithBody: [
+      { path: `${rpc}/PerformAction`, requestBody: "protobuf", responseBody: "protobuf" },
+      { path: `${rpc}/StreamTimeline`, requestBody: "protobuf", responseBody: "protobuf" },
+      { path: `${rpc}/GetNewConversationDefaults`, requestBody: "protobuf", responseBody: "protobuf" },
+      { path: `${rpc}/ReadConversation`, requestBody: "protobuf", responseBody: "protobuf" },
+      { path: "/api/*/upload", responseBody: "text" },
+      { path: "/api/organizations/*/model_selector_state/chat", requestBody: "text", responseBody: "text" },
+      { path: "/api/auth/logout", requestBody: "text", responseBody: "text" },
+    ],
+  });
 });
