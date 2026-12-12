@@ -10,6 +10,7 @@ import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ProductWindow, type ProductWindowOptions } from "../fixtures/product-window.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
+import { SelectionWindow } from "../fixtures/selection-window.ts";
 import { TestSitePage } from "../fixtures/test-site-page.ts";
 import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
 import { TestSite, type TestSiteOptions } from "../fixtures/test-site/test-site.ts";
@@ -304,3 +305,18 @@ test("shows a background window without taking focus", async (t) => {
     assert.equal(window.hasShadow(), false);
   }
 });
+
+// On macOS and Linux, a request for the keyboard focus of a page also asks for the focus of its window, and the system
+// can give it. Most times macOS refuses, so the focus of the window cannot show the result. The test counts the requests.
+for (const presentation of ["background", "hidden"] satisfies WindowPresentation[]) {
+  test(`a ${presentation} window does not ask for the keyboard focus of a page, at its start or after a selection`, async (t) => {
+    const errors: string[] = [];
+    const window = await SelectionWindow.open(t, undefined, [chatGpt.product, claude.product], (message) => errors.push(message), presentation);
+
+    await window.select("claude-webapp");
+    await window.select("chatgpt-webapp");
+
+    assert.deepEqual(window.focusRequests(), []);
+    assert.deepEqual(errors, []);
+  });
+}

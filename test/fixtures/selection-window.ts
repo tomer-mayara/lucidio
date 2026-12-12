@@ -1,6 +1,7 @@
 import type { TestContext } from "node:test";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
-import { AppWindow } from "../../src/lucidio-app/shell/app-window.ts";
+import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
+import { AppWindow, type WindowPresentation } from "../../src/lucidio-app/shell/app-window.ts";
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
@@ -8,16 +9,19 @@ import type { PageCaptures } from "../../src/lucidio-app/shell/window-pages.ts";
 import { ProductPageHarness } from "./product-page-harness.ts";
 import { ProductWindow } from "./product-window.ts";
 import { RecordingServer } from "./signed-in-requests-harness.ts";
-import type { TestWebProduct } from "./test-web-product.ts";
 
 /**
  * A window of the app that offers test products, as `main.ts` opens it: the
  * window makes the page of a product at the first selection of the product,
  * and the capture of the app makes the session of the page (plan of more AI
  * products, rule 5). Runs only in Electron. Each product is a local
- * `RecordingServer` with a start page. The window is in the background: it
- * is on screen, so that only a page that it does not show is not visible.
- * The window and the servers close when the test ends.
+ * `RecordingServer` with a start page. By default the window is in the
+ * background: it is on screen, so that only a page that it does not show is
+ * not visible. The window and the servers close when the test ends.
+ *
+ * The test counts each request for the keyboard focus that a page gets. The
+ * request does not go to the operating system, so the window never takes
+ * the keys of the person who runs the tests.
  */
 export class SelectionWindow {
   private constructor(
@@ -25,18 +29,23 @@ export class SelectionWindow {
     private readonly sites: ReadonlyMap<Product, RecordingServer>,
     /** The page of each product that the window made, by the ID of the product. */
     private readonly pages: ReadonlyMap<Product, ProductView>,
+    /** The product of the page of each request for the keyboard focus, in their order. */
+    private readonly focused: readonly Product[],
   ) {}
 
   /**
-   * Opens a window that offers `products`, in their order, with `capture`.
-   * The window shows the first product. Resolves when its page has loaded.
-   * `reportError` gets each console error of the window.
+   * Opens a window that offers `products`, in their order, with `capture`,
+   * or with no capture when it is undefined. The window shows the first
+   * product. Resolves when its page has loaded. `reportError` gets each
+   * console error of the window. The window appears on screen as
+   * `presentation`, which is never `normal`.
    */
   static async open(
     t: TestContext,
-    capture: PageCaptures<ProductView>,
-    products: readonly [TestWebProduct, ...TestWebProduct[]],
+    capture: PageCaptures<ProductView> | undefined,
+    products: readonly [WebProduct, ...WebProduct[]],
     reportError: (message: string, error?: unknown) => void,
+    presentation: Exclude<WindowPresentation, "normal"> = "background",
   ): Promise<SelectionWindow> {
     const sites = new Map<Product, RecordingServer>();
     const offered: OfferedProduct[] = [];
@@ -47,13 +56,17 @@ export class SelectionWindow {
       offered.push({ product, address: site.url });
     }
     const pages = new Map<Product, ProductView>();
+    const focused: Product[] = [];
     const window = new AppWindow({
-      presentation: "background",
+      presentation,
       products: { offered, selected: products[0].id },
       pages: {
         newPage: ({ product, address }) => {
           const page = ProductWindow.newPage(new ProductStorage(product.partition, address), { signInHosts: product.signInHosts });
           pages.set(product.id, page);
+          page.webContents.focus = () => {
+            focused.push(product.id);
+          };
           return page;
         },
         capture,
@@ -62,7 +75,7 @@ export class SelectionWindow {
     });
     // At once, so that the window also closes when the start of the test fails: the tests after it share the Electron app.
     t.after(() => window.close());
-    const selection = new SelectionWindow(window, sites, pages);
+    const selection = new SelectionWindow(window, sites, pages, focused);
     await selection.select(products[0].id);
     return selection;
   }
@@ -77,6 +90,11 @@ export class SelectionWindow {
     const page = this.pages.get(product);
     if (page === undefined) throw new Error(`The window has no page of ${product}.`);
     return page;
+  }
+
+  /** The product of the page of each request for the keyboard focus, in their order. */
+  focusRequests(): readonly Product[] {
+    return [...this.focused];
   }
 
   /** The test server of `product`. */

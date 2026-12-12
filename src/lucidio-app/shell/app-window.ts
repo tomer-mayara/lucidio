@@ -7,9 +7,10 @@ import { type ProductPages, WindowPages } from "./window-pages.ts";
 
 /**
  * How the window appears on screen:
- * - `normal`: visible and focused, for the employee.
- * - `background`: visible, transparent, without focus or mouse events, for automated browser tests.
- * - `hidden`: never shown, for headless tests.
+ * - `normal`: visible and focused, for the employee. A page that the employee selects gets the keyboard focus.
+ * - `background`: visible, transparent, without focus or mouse events, for automated browser tests. The window never
+ *   asks for the focus.
+ * - `hidden`: never shown, for headless tests. The window never asks for the focus.
  */
 export type WindowPresentation = "normal" | "background" | "hidden";
 
@@ -52,12 +53,16 @@ export interface AppWindowOptions {
  * of its pages and its bar.
  *
  * The window makes the page of a product at the first selection of the
- * product, and then only shows it: see `WindowPages`. After a selection, the
- * page gets the keyboard focus, so that the employee can type in it, and
- * Reload and the zoom items of the menu act on it, not on the bar.
+ * product, and then only shows it: see `WindowPages`. After a selection in a
+ * `normal` window, the page gets the keyboard focus, so that the employee can
+ * type in it, and Reload and the zoom items of the menu act on it, not on the
+ * bar. A window in the `background` or `hidden` does not give the focus to a
+ * page, because that also asks for the focus of the window.
  */
 export class AppWindow {
   private readonly window: BaseWindow;
+  /** How the window appears on screen. Only a `normal` window gives the keyboard focus to its pages. */
+  private readonly presentation: WindowPresentation;
   /** The pages of the window, in the order of their first `show()`. */
   private readonly pages: ProductView[] = [];
   /** The product bar, or undefined when the app offers only one product. */
@@ -69,6 +74,7 @@ export class AppWindow {
 
   constructor(options: AppWindowOptions = {}) {
     const presentation = options.presentation ?? "normal";
+    this.presentation = presentation;
     this.window = new BaseWindow({
       width: 1280,
       height: 860,
@@ -109,10 +115,11 @@ export class AppWindow {
 
   /**
    * Shows the page of `product`, as a click on its name in the bar does, and
-   * gives the page the keyboard focus. The first selection of a product makes
-   * its page, opens its capture, and loads the page. A later selection only
-   * shows the page. Resolves when the first load of the page has ended. Never
-   * rejects. Does nothing when the window has no `pages` option.
+   * in a `normal` window gives the page the keyboard focus. The first
+   * selection of a product makes its page, opens its capture, and loads the
+   * page. A later selection only shows the page. Resolves when the first load
+   * of the page has ended. Never rejects. Does nothing when the window has no
+   * `pages` option.
    */
   async select(product: Product): Promise<void> {
     await this.selection?.select(product);
@@ -137,9 +144,14 @@ export class AppWindow {
     await this.closed;
   }
 
-  /** Gives the keyboard focus to `page`. A click in the bar takes the focus to the bar. */
+  /**
+   * Gives the keyboard focus to `page` in a `normal` window. A click in the
+   * bar takes the focus to the bar, and a show of the page does not move it.
+   * On macOS and Linux the focus of a page also asks for the focus of its
+   * window, so a window in the `background` or `hidden` does nothing.
+   */
   private focus(page: ProductView): void {
-    page.webContents.focus();
+    if (this.presentation === "normal") page.webContents.focus();
   }
 
   private async closePages(): Promise<void> {

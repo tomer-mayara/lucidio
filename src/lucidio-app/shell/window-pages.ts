@@ -43,7 +43,7 @@ interface SelectedPage<Page> {
 export interface PageWindow<Page> {
   /** Shows `page`, and hides the other pages of the window. */
   show(page: Page): void;
-  /** Gives the keyboard focus to `page`. */
+  /** Gives the keyboard focus to `page`, when the window gives the focus to its pages. `AppWindow` does so only in a `normal` window. */
   focus(page: Page): void;
 }
 
@@ -71,12 +71,12 @@ export class WindowPages<Page extends WindowPage> {
   ) {}
 
   /**
-   * Shows the page of `product`, and gives it the keyboard focus. The first
-   * selection of the product makes its page and loads it. Resolves when the
-   * first load of the page has ended, also for a later selection while the
-   * page still loads. Never rejects: when the AI product does not load, it
-   * writes a console error. A product that the app does not offer changes
-   * nothing.
+   * Shows the page of `product`, and asks the window to give it the keyboard
+   * focus. The first selection of the product makes its page and loads it.
+   * Resolves when the first load of the page has ended, also for a later
+   * selection while the page still loads. Never rejects: when the AI product
+   * does not load, it writes a console error. A product that the app does not
+   * offer changes nothing.
    */
   select(product: Product): Promise<void> {
     const selected = this.pages.get(product);
@@ -110,7 +110,7 @@ export class WindowPages<Page extends WindowPage> {
     }
   }
 
-  /** Shows `page` in the window, and gives it the keyboard focus. */
+  /** Shows `page` in the window, and asks the window to give it the keyboard focus. */
   private show(page: Page): void {
     this.window.show(page);
     this.window.focus(page);
