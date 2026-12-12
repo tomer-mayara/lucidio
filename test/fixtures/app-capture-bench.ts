@@ -8,6 +8,7 @@ import { EventLogFile } from "./event-log-file.ts";
 import { FakeApp } from "./fake-app.ts";
 import { FakeLogTransport } from "./fake-log-transport.ts";
 import { ProductPageHarness } from "./product-page-harness.ts";
+import { SelectionWindow } from "./selection-window.ts";
 import { TemporaryFolder } from "./temporary-folder.ts";
 import type { TestWebProduct } from "./test-web-product.ts";
 
@@ -58,6 +59,10 @@ export class AppCaptureBench {
   readonly capture: AppCapture<ProductView>;
   /** The test product of each page, in the order of the pages. */
   private readonly products: TestWebProduct[] = [];
+  /** Writes a console error of the capture to `errors`. */
+  private readonly reportError = (message: string, error?: unknown): void => {
+    this.errors.push(error === undefined ? message : `${message} ${String(error)}`);
+  };
 
   private constructor(
     private readonly t: TestContext,
@@ -69,15 +74,12 @@ export class AppCaptureBench {
     writeFileSync(policyFile, JSON.stringify({ formatVersion: 1, id: AppCaptureBench.policyId, otel: { logsEndpoint: "https://otel.example.com/v1/logs" }, rules: [] }));
     const transport = new FakeLogTransport();
     transport.online = false;
-    const reportError = (message: string, error?: unknown): void => {
-      this.errors.push(error === undefined ? message : `${message} ${String(error)}`);
-    };
     const output = EventLogOutput.open(
       { folder: eventLogFolder, version: "0.0.0-test", transport: () => transport, settings: { policyFile, policyCheckMs: 60_000, otelRetryMs: 300_000 } },
-      reportError,
+      this.reportError,
     );
     this.output = new WatchedOutput(output, () => this.readerStops().flat().length);
-    this.capture = new AppCapture(this.output, reportError);
+    this.capture = new AppCapture(this.output, this.reportError);
     this.capture.holdQuit(this.app);
     this.log = new EventLogFile(eventLogFolder);
     // Also when the test fails before its quit: the policy file source and the sender stop, and the event log closes.
@@ -92,6 +94,17 @@ export class AppCaptureBench {
   async page(product: TestWebProduct): Promise<ProductPageHarness> {
     this.products.push(product);
     return ProductPageHarness.inCapture(this.t, this.capture, product);
+  }
+
+  /**
+   * Opens a window that offers `products`, as the app opens it, with this
+   * capture. The window makes the page of a product at the first selection
+   * of the product. It shows the first product at once. Resolves when its
+   * page has loaded.
+   */
+  async window(products: readonly [TestWebProduct, ...TestWebProduct[]]): Promise<SelectionWindow> {
+    this.products.push(...products);
+    return SelectionWindow.open(this.t, this.capture, products, this.reportError);
   }
 
   /** The causes of the stops of the readers of each page, in the order of the pages. */

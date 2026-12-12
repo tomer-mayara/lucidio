@@ -5,7 +5,7 @@ import { AppWindow } from "./app-window.ts";
 import { BundleWatch } from "./bundle-watch.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { ElectronLogTransport } from "./electron-log-transport.ts";
-import { LaunchSettings } from "./launch-settings.ts";
+import { LaunchSettings, type OfferedProduct } from "./launch-settings.ts";
 import { ProductCatalog } from "./product-catalog.ts";
 import { ProductStorage } from "./product-storage.ts";
 import { ProductView } from "./product-view.ts";
@@ -67,10 +67,6 @@ app.setPath("userData", settings.dataFolderIn(app.getPath("appData")));
 // OTEL records, "Risks"). The lock of Electron is on the data folder. A lock that a crash left does not
 // stop the next start. A second app with the same data folder stops before it captures or sends.
 if (!app.requestSingleInstanceLock()) stopStart(new Error("Another Lucidio app uses the same data folder."));
-/** The AI product of the window, and the address that its page opens. The app shows the first product that it offers. */
-const { product, address: productUrl } = settings.products[0];
-/** The products that the app offers, in their order. With more than one, each window has a product bar (plan of more AI products, rule 7). */
-const offeredProducts = settings.products.map((offered) => offered.product);
 if (settings.backgroundWindow) app.dock?.hide();
 app.on("window-all-closed", () => app.quit());
 
@@ -117,27 +113,29 @@ async function startNewVersion(version: string, capture: AppCapture<ProductView>
   app.exit(0);
 }
 
+/**
+ * Makes the page of an AI product that the employee selects in a window
+ * (plan of more AI products, rule 5). The page uses the storage of its
+ * product, in the partition of the product: see ProductStorage. Thus the
+ * sign-in of one product does not sign in another product (rule 4). A window
+ * has one page for each product, so each product has one storage.
+ */
+function newPage({ product, address }: OfferedProduct): ProductView {
+  return new ProductView({
+    storage: new ProductStorage(product.partition, address),
+    signInHosts: product.signInHosts,
+    externalLinks: new DefaultBrowser(),
+    log: settings.development ? (message) => console.error(message) : undefined,
+  });
+}
+
 // Do not use a top-level await here. Electron emits "ready" only after this module has run.
 app
   .whenReady()
-  .then(async () => {
+  .then(() => {
     const appIcon = AppIcon.fromFolder(app.getAppPath(), (message) => console.error(message));
     if (!settings.backgroundWindow) appIcon.applyDockIcon(app.dock, app.isPackaged);
-    // The storage of the product, in the partition of the product: see ProductStorage.
-    const storage = new ProductStorage(product.partition, productUrl);
-    const page = new ProductView({
-      storage,
-      signInHosts: product.signInHosts,
-      externalLinks: new DefaultBrowser(),
-      log: settings.development ? (message) => console.error(message) : undefined,
-    });
-    const appWindow = new AppWindow({
-      icon: appIcon.windowIcon(),
-      presentation: settings.backgroundWindow ? "background" : "normal",
-      products: { offered: offeredProducts, selected: product.id },
-    });
-    appWindow.show(page);
-    // The parts that all pages share. The first check of the policy file is now, before the capture of the page starts.
+    // The parts that all pages share. The first check of the policy file is now, before the capture of a page starts.
     const capture = AppCapture.open(settings, {
       version: app.getVersion(),
       dataFolder: app.getPath("userData"),
@@ -145,13 +143,18 @@ app
       trafficFile,
       console,
     });
-    const session = capture?.session(page, product, productUrl);
     // The capture of each page stops, and then the event log or the traffic file closes, before the app quits.
     capture?.holdQuit(app);
     if (app.isPackaged) watchBundle(capture);
-    // The capture starts on a blank page, before the AI product loads, so that the tap sees the first requests.
-    // With no capture, the page loads in the same way, with the empty page first.
-    await page.load(session === undefined ? undefined : () => session.start());
+    // The window shows the first product that the app offers. It makes the page of a product at the first selection of
+    // the product. The capture of the page starts on a blank page, before the AI product loads, so that the tap sees
+    // the first requests. With no capture, the page loads in the same way, with the empty page first.
+    new AppWindow({
+      icon: appIcon.windowIcon(),
+      presentation: settings.backgroundWindow ? "background" : "normal",
+      products: { offered: settings.products, selected: settings.products[0].product.id },
+      pages: { newPage, capture, reportError: (message, error) => console.error(message, error) },
+    });
   })
   .catch((error: unknown) => {
     console.error("Lucidio could not open the AI product.", error);
