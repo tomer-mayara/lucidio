@@ -1,4 +1,5 @@
 import type { TestContext } from "node:test";
+import { WebContentsView, type BaseWindow, type WebContents } from "electron";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 import { AppWindow, type WindowPresentation } from "../../src/lucidio-app/shell/app-window.ts";
@@ -26,12 +27,15 @@ import { RecordingServer } from "./signed-in-requests-harness.ts";
  */
 export class SelectionWindow {
   private constructor(
-    private readonly window: AppWindow,
+    /** The window of the app, for example for the windows of the app (`AppWindows`). */
+    readonly window: AppWindow,
     private readonly sites: ReadonlyMap<Product, RecordingServer>,
     /** The page of each product that the window made, by the ID of the product. */
     private readonly pages: ReadonlyMap<Product, ProductView>,
     /** The product of the page of each request for the keyboard focus, in their order. */
     private readonly focused: readonly Product[],
+    /** The state of the app in memory, which keeps each product that the window saved. */
+    private readonly state: FakeAppState,
   ) {}
 
   /**
@@ -61,6 +65,7 @@ export class SelectionWindow {
     }
     const pages = new Map<Product, ProductView>();
     const focused: Product[] = [];
+    const state = new FakeAppState(lastProduct);
     const window = new AppWindow({
       presentation,
       products: { offered },
@@ -74,7 +79,7 @@ export class SelectionWindow {
           return page;
         },
         capture,
-        state: new FakeAppState(lastProduct),
+        state,
         reportError,
       },
     });
@@ -82,7 +87,7 @@ export class SelectionWindow {
     t.after(() => window.close());
     // The window shows the product at once, as at the start of the app. This is not a selection: it saves nothing.
     await window.started;
-    return new SelectionWindow(window, sites, pages, focused);
+    return new SelectionWindow(window, sites, pages, focused, state);
   }
 
   /** Selects `product`, as a click on its name in the bar does. Resolves when the page of the product has loaded. */
@@ -102,9 +107,34 @@ export class SelectionWindow {
     return page;
   }
 
+  /** The products whose page the window shows now. A window shows one page, or none while it opens. */
+  shownProducts(): Product[] {
+    return [...this.pages].filter(([, page]) => page.view.getVisible()).map(([product]) => product);
+  }
+
   /** The product of the page of each request for the keyboard focus, in their order. */
   focusRequests(): readonly Product[] {
     return [...this.focused];
+  }
+
+  /** Each product that the window saved as the product that the employee selected last, in their order. */
+  savedProducts(): readonly Product[] {
+    return [...this.state.saved];
+  }
+
+  /** The Electron window of the app window. The window has at least one page: the page of the product that it shows first. */
+  electronWindow(): BaseWindow {
+    const [page] = this.pages.values();
+    if (page === undefined) throw new Error("The window has no page.");
+    return ProductWindow.electronWindowOf(page);
+  }
+
+  /** The page of the product bar of the window: the one view of the window that is not the page of a product. */
+  bar(): WebContents {
+    const pageViews = new Set([...this.pages.values()].map((page) => page.view));
+    const bar = this.electronWindow().contentView.children.find((view) => view instanceof WebContentsView && !pageViews.has(view));
+    if (!(bar instanceof WebContentsView)) throw new Error("The window has no product bar.");
+    return bar.webContents;
   }
 
   /** The test server of `product`. */

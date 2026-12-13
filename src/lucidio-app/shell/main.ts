@@ -1,8 +1,11 @@
 import { app } from "electron";
 import { AppCapture } from "./app-capture.ts";
 import { AppIcon } from "./app-icon.ts";
+import { AppMenu } from "./app-menu.ts";
 import { AppState } from "./app-state.ts";
 import { AppWindow } from "./app-window.ts";
+import { AppWindows } from "./app-windows.ts";
+import { ApplicationMenu } from "./application-menu.ts";
 import { BundleWatch } from "./bundle-watch.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { ElectronLogTransport } from "./electron-log-transport.ts";
@@ -151,16 +154,24 @@ app
     // rule 5). At the first start, and after a file that is not correct, it is the first product that the app offers.
     const [first, ...others] = settings.products;
     const state = AppState.open(app.getPath("userData"), [first.product.id, ...others.map(({ product }) => product.id)]);
+    // The menu of the app has an item for each product that the app offers (ticket T11). A product item selects its
+    // product in the window in front. The menu replaces the default menu of Electron, before the window opens.
+    const windows = new AppWindows();
+    ApplicationMenu.set(
+      new AppMenu({ platform: process.platform, products: settings.products.map(({ product }) => product), select: (product) => void windows.select(product) }),
+    );
     // The window shows the product that the employee selected last, and saves each selection in the state file. It
     // makes the page of a product at the first selection of the product. The capture of the page starts on a blank
     // page, before the AI product loads, so that the tap sees the first requests. With no capture, the page loads in
     // the same way, with the empty page first.
-    new AppWindow({
-      icon: appIcon.windowIcon(),
-      presentation: settings.backgroundWindow ? "background" : "normal",
-      products: { offered: settings.products },
-      pages: { newPage, capture, state, reportError: (message, error) => console.error(message, error) },
-    });
+    windows.add(
+      new AppWindow({
+        icon: appIcon.windowIcon(),
+        presentation: settings.backgroundWindow ? "background" : "normal",
+        products: { offered: settings.products },
+        pages: { newPage, capture, state, reportError: (message, error) => console.error(message, error) },
+      }),
+    );
   })
   .catch((error: unknown) => {
     console.error("Lucidio could not open the AI product.", error);

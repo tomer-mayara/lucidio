@@ -34,6 +34,7 @@ Then("the app shows no product bar", async function (this: BrowserCaptureWorld) 
 Given("the Lucidio app shows {product}", async function (this: BrowserCaptureWorld, product: Product) {
   await this.startPage(product);
   assert.deepEqual(await this.runningApp.shownProducts(), [product]);
+  await this.checkProductBarMark(product);
 });
 
 // The name in quotes is the name of the product in the bar. The step ends when the window shows the page of the product.
@@ -42,6 +43,14 @@ Given("the Lucidio app shows {product}", async function (this: BrowserCaptureWor
 When("the employee selects/selected {string} in the product bar", async function (this: BrowserCaptureWorld, name: string) {
   if (this.app === undefined) await this.startPage();
   await this.runningApp.selectInProductBar(this.productNamed(name));
+});
+
+// The menu of the app has one item for each AI product that the app offers (plan of more AI products, ticket T11). The
+// name in quotes is the name of the item. The step ends when the window shows the page of the product. If no step
+// before started the AI products and the app, the start page starts them.
+When("the employee selects/selected {string} in the menu of the app", async function (this: BrowserCaptureWorld, name: string) {
+  if (this.app === undefined) await this.startPage();
+  await this.runningApp.selectInMenu(this.productNamed(name));
 });
 
 Then("{product} received no request", async function (this: BrowserCaptureWorld, product: Product) {

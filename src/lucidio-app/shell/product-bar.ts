@@ -26,7 +26,8 @@ export interface ProductBarOptions {
  *   navigation, for example to a file that the employee drops on the bar.
  * - After each selection, the bar loads its page again, with the selected
  *   product marked. Thus the bar needs no message channel to the main
- *   process.
+ *   process. A selection in another place, for example in the menu of the
+ *   app, marks the product in the same way: see `mark()`.
  * - When the page stops, for example after a crash of its process, the bar
  *   loads it again.
  */
@@ -79,6 +80,20 @@ export class ProductBar {
   /** Loads the page of the bar, with the selected product marked. */
   async load(): Promise<void> {
     await this.contents.loadURL(this.page.address(this.selected));
+  }
+
+  /**
+   * Marks `product` after a selection in another place than the bar, for
+   * example in the menu of the app, and loads the page of the bar again. It
+   * changes only which link the bar marks. Does nothing when the bar marks
+   * the product already, for example after a click on its link: then the
+   * bar has loaded its page again at the click. Does nothing for a product
+   * that the bar does not have.
+   */
+  mark(product: Product): void {
+    if (product === this.selected || !this.options.products.some(({ id }) => id === product)) return;
+    this.selected = product;
+    this.loadAgain();
   }
 
   /** Closes the page of the bar, and resolves when the page is gone. */

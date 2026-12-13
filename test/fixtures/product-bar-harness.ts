@@ -1,9 +1,11 @@
 import { once } from "node:events";
 import type { TestContext } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { BaseWindow, type WebContents } from "electron";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { ProductBar } from "../../src/lucidio-app/shell/product-bar.ts";
 import type { BarProduct } from "../../src/lucidio-app/shell/product-bar-page.ts";
+import { Poll } from "./poll.ts";
 
 /** A link of the bar, as the employee sees it. */
 export interface BarLink {
@@ -47,7 +49,7 @@ export class ProductBarHarness {
   static readonly claude: BarProduct = { id: "claude-webapp", name: "Claude" };
   /** The size of the bar in the window. */
   private static readonly bounds = { x: 0, y: 0, width: 800, height: 40 };
-  /** The longest wait for the bar to load its page again after a click, in ms. */
+  /** The longest wait for the bar to load its page again after a click or a selection, in ms. */
   private static readonly loadTimeout = 5_000;
 
   /** The ID of each selection of the bar, in their order. */
@@ -98,17 +100,64 @@ export class ProductBarHarness {
     return (await ProductBarHarness.linkBoxesOf(contents)).map(({ name, selected }) => ({ name, selected }));
   }
 
+  /** The links of a bar with ChatGPT and Claude, in this order, that marks the product with the name `name`. */
+  static marking(name: string): BarLink[] {
+    return [ProductBarHarness.chatGpt, ProductBarHarness.claude].map((product) => ({ name: product.name, selected: product.name === name }));
+  }
+
+  /**
+   * The links of the bar with the page `contents` when they are `expected`,
+   * or else the links after 5 seconds. The bar loads its page again after a
+   * selection, so the mark comes a short time after the selection. Gives no
+   * links when the bar cannot give them, for example while it loads.
+   */
+  static async linksWhen(contents: WebContents, expected: readonly BarLink[]): Promise<BarLink[]> {
+    const links = (): Promise<BarLink[] | undefined> =>
+      contents.isLoading() ? Promise.resolve(undefined) : ProductBarHarness.linksOf(contents).catch(() => undefined);
+    // A timeout is not the result: the caller compares the links.
+    await Poll.until("links of the bar", async () => (isDeepStrictEqual(await links(), expected) ? true : undefined), ProductBarHarness.loadTimeout).catch(
+      () => undefined,
+    );
+    return (await links()) ?? [];
+  }
+
+  /**
+   * Each address that the bar with the page `contents` starts to load from
+   * now, in their order. The bar loads each page with `loadURL()`. Thus the
+   * list also has a load that a next load stops before it ends.
+   */
+  static loadsOf(contents: WebContents): readonly string[] {
+    const loads: string[] = [];
+    const load = contents.loadURL.bind(contents);
+    contents.loadURL = (url, options) => {
+      loads.push(url);
+      return load(url, options);
+    };
+    return loads;
+  }
+
   /**
    * Clicks the link with the name `name`, as the employee does, and waits
    * until the bar has loaded its page again.
    */
   async click(name: string, click: BarClick = "plain"): Promise<void> {
-    const link = (await ProductBarHarness.linkBoxesOf(this.contents)).find((each) => each.name === name);
+    await ProductBarHarness.clickIn(this.contents, name, click);
+  }
+
+  /**
+   * Clicks the link with the name `name` in the bar with the page
+   * `contents`, as the employee does, and waits until the bar has loaded its
+   * page again. The bar can be in any window, for example an `AppWindow`.
+   * The click goes to the page, and not to the system: the window does not
+   * need the focus.
+   */
+  static async clickIn(contents: WebContents, name: string, click: BarClick = "plain"): Promise<void> {
+    const link = (await ProductBarHarness.linkBoxesOf(contents)).find((each) => each.name === name);
     if (link === undefined) throw new Error(`The bar has no link ${name}.`);
     const button = click === "middle-button" ? "middle" : "left";
     const modifiers: ("meta" | "control")[] = click === "new-window-key" ? [process.platform === "darwin" ? "meta" : "control"] : [];
-    const loaded = once(this.contents, "did-finish-load", { signal: AbortSignal.timeout(ProductBarHarness.loadTimeout) });
-    for (const type of ["mouseDown", "mouseUp"] as const) this.contents.sendInputEvent({ type, x: link.x, y: link.y, button, clickCount: 1, modifiers });
+    const loaded = once(contents, "did-finish-load", { signal: AbortSignal.timeout(ProductBarHarness.loadTimeout) });
+    for (const type of ["mouseDown", "mouseUp"] as const) contents.sendInputEvent({ type, x: link.x, y: link.y, button, clickCount: 1, modifiers });
     await loaded.catch(() => {
       throw new Error(`The bar did not load its page again in ${ProductBarHarness.loadTimeout} ms after the click on ${name}.`);
     });

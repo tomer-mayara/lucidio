@@ -113,6 +113,15 @@ export class BrowserCaptureWorld extends World {
     return { "chatgpt-webapp": chatGpt.url, "claude-webapp": this.claudeSite.url };
   }
 
+  /**
+   * When the app offers more than one AI product, checks that the product
+   * bar marks `product` (plan of more AI products, ticket T11). The bar marks
+   * the product that the window shows, also after a selection in the menu.
+   */
+  async checkProductBarMark(product: Product): Promise<void> {
+    if (this.runningApp.offersMoreThanOneProduct) await this.runningApp.waitForProductBarMark(product);
+  }
+
   /** The next start of the app offers `products`, in this order (plan of more AI products, rule 10). */
   offer(products: readonly [Product, ...Product[]]): void {
     this.appOptions = { ...this.appOptions, products };
@@ -278,6 +287,7 @@ Then("the app shows the start page of {product}", async function (this: BrowserC
   assert.equal(await this.runningApp.visibleWindowCount(), 1);
   // The window shows the page of the product, and no page of another product.
   assert.deepEqual(await this.runningApp.shownProducts(), [product]);
+  await this.checkProductBarMark(product);
 });
 
 // Each test site has the same sign-in. Only the storage partition of each AI product keeps the sign-in of one product

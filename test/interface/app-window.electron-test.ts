@@ -359,6 +359,23 @@ function openSelectionWindow(t: TestContext, errors: string[]): Promise<Selectio
   return SelectionWindow.open(t, undefined, [chatGpt.product, claude.product], (message, error) => errors.push(`${message} ${String(error)}`));
 }
 
+// A selection in the bar also marks the product through the window, as a selection in the menu does (ticket T11). The
+// bar marks the product at the click, so the window does not load the bar a second time.
+test("a click in the product bar of a window shows the product, marks it, and loads the bar one time", async (t) => {
+  const errors: string[] = [];
+  const window = await openSelectionWindow(t, errors);
+  const bar = window.bar();
+  assert.deepEqual(await ProductBarHarness.linksWhen(bar, ProductBarHarness.marking("ChatGPT")), ProductBarHarness.marking("ChatGPT"));
+  const loads = ProductBarHarness.loadsOf(bar);
+
+  await ProductBarHarness.clickIn(bar, "Claude");
+  await Poll.until("window that shows Claude", () => (isDeepStrictEqual(window.shownProducts(), ["claude-webapp"]) ? true : undefined));
+
+  assert.deepEqual(await ProductBarHarness.linksOf(bar), ProductBarHarness.marking("Claude"));
+  assert.equal(loads.length, 1);
+  assert.deepEqual(errors, []);
+});
+
 test("a window that closes while the page of a product loads writes no console error: the page did not fail, it closed", async (t) => {
   const errors: string[] = [];
   const window = await openSelectionWindow(t, errors);
