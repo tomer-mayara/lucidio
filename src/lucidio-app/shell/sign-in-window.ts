@@ -75,6 +75,9 @@ export class SignInWindow {
    *   it shows in the taskbar and in Mission Control, and it is not
    *   transparent, not modal and not always in front. The presentation comes
    *   after them: it sets `show`, and a `background` window is transparent.
+   *   The options that the features can set are from Electron 45.5.0
+   *   (`parse-features-string.ts`). After an update of Electron, read that
+   *   list again.
    * - A new window does not get the developer tools setting of the page that
    *   opens it, so the options set it. The window has no preload: the page
    *   has none, and Electron ignores a preload in the features.

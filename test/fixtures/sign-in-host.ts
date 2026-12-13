@@ -81,9 +81,10 @@ export class SignInHost {
    * Makes `page` ask for a new window with `address`, as the sign-in button
    * of a page does. When the window sends the result of the sign-in, the
    * page loads again: then it shows the sign-in. Gives the Electron window
-   * when it has loaded `address`. Rejects when the app refuses the window.
+   * as soon as Electron makes it, before it loads `address`. Rejects when
+   * the app refuses the window.
    */
-  static async openWindowFrom(page: WebContents, address: URL, { name = "sign-in", features = "popup,width=480,height=640" }: NewWindowOptions = {}): Promise<BrowserWindow> {
+  static async startWindowFrom(page: WebContents, address: URL, { name = "sign-in", features = "popup,width=480,height=640" }: NewWindowOptions = {}): Promise<BrowserWindow> {
     const created = once(page, "did-create-window") as Promise<[BrowserWindow]>;
     const script =
       `{ const signIn = window.open(${JSON.stringify(address.href)}, ${JSON.stringify(name)}, ${JSON.stringify(features)});` +
@@ -91,6 +92,12 @@ export class SignInHost {
       ` signIn !== null; }`;
     if ((await page.executeJavaScript(script, true)) !== true) throw new Error(`The app refused a new window for ${address.href}.`);
     const [window] = await created;
+    return window;
+  }
+
+  /** As `startWindowFrom()`, but gives the Electron window when it has loaded `address`. */
+  static async openWindowFrom(page: WebContents, address: URL, options?: NewWindowOptions): Promise<BrowserWindow> {
+    const window = await SignInHost.startWindowFrom(page, address, options);
     await Poll.until("sign-in page in the new window", () => (SignInHost.shows(window.webContents, address) ? true : undefined));
     return window;
   }

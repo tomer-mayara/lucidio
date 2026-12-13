@@ -72,6 +72,17 @@ export class SignInWindowHarness {
     return window;
   }
 
+  /**
+   * Makes the page ask for a new window with `address`, as its sign-in
+   * button does. Gives the window as soon as Electron makes it, before it
+   * loads `address`: for an address that the window does not show.
+   */
+  async startSignInWindow(address: URL): Promise<BrowserWindow> {
+    const window = await SignInHost.startWindowFrom(this.page.webContents, address);
+    this.signInWindows.push(window);
+    return window;
+  }
+
   /** The sign-in state that the start page shows: "Signed in" or "Signed out". */
   signInState(): Promise<unknown> {
     return this.product.runInPage(`document.querySelector('[role="status"]')?.textContent`);

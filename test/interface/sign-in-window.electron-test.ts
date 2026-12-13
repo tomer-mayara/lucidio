@@ -176,6 +176,20 @@ test("a sign-in window stops a redirect to the AI product, and a navigation and 
   assert.ok(harness.messages.every((message) => !message.includes("one-time-code")));
 });
 
+test("a sign-in window whose first address redirects to the AI product with a code stops the redirect, and the default browser gets no address", async (t) => {
+  const harness = await SignInWindowHarness.open(t);
+  const blocked = `Lucidio blocked a navigation of a sign-in window to ${harness.site.url.host}.`;
+  await harness.site.takeReceivedRequests();
+
+  // The page can open the window: its first address is on the sign-in host. The sign-in host answers with a redirect.
+  await harness.startSignInWindow(harness.host.redirectTo(harness.site.page("/?code=one-time-code")));
+
+  await Poll.until("message for the stopped redirect", () => (harness.messages.includes(blocked) ? true : undefined));
+  assert.deepEqual(harness.messages, [`Lucidio opened a sign-in window for ${harness.host.url.host}.`, blocked]);
+  assert.deepEqual(harness.opener.links, []);
+  assert.deepEqual((await harness.site.takeReceivedRequests()).filter(({ target }) => target.includes("one-time-code")), []);
+});
+
 test("the app refuses each new window that a sign-in window asks for, and the default browser gets its link", async (t) => {
   const harness = await SignInWindowHarness.open(t);
   const signInWindow = await harness.openSignInWindow();
