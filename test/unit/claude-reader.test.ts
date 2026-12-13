@@ -7,10 +7,11 @@ import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07 and T14 of the plan of more AI products). It reads the prompts and the changes of
-// the model. It reads no answer yet. It names each other POST to the origin of Claude with no body, to find an answer at
-// an address that it does not know (rule 13 of the browser capture plan). The tests give the reader a test address: no
-// test opens Claude. The README of the fixtures of Claude gives the paths and the field numbers.
+// The reader of Claude (tickets T07, T14 and T16 of the plan of more AI products). It reads the prompts, the changes of
+// the model, the account and the sign-out. It reads no answer yet. It names each other POST to the origin of Claude with
+// no body, to find an answer at an address that it does not know (rule 13 of the browser capture plan). The tests give
+// the reader a test address: no test opens Claude. The README of the fixtures of Claude gives the paths and the field
+// numbers.
 
 /** The address of Claude that the reader gets. */
 const product = new URL("https://claude.example/");
@@ -20,6 +21,12 @@ const path = "/api/stream";
 const performActionPath = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction";
 /** The path of the change of the model, with a fake organization ID. */
 const modelPath = "/api/organizations/00000000-0000-4000-8000-0000000d0001/model_selector_state/chat";
+/** The path of the account request, with a fake organization ID. */
+const appStartPath = "/edge-api/bootstrap/00000000-0000-4000-8000-0000000d0001/app_start";
+/** The path of the account request that the page sent after the sign-out. */
+const bootstrapPath = "/edge-api/bootstrap";
+/** The path of the sign-out. */
+const logoutPath = "/api/auth/logout";
 const endpoint = `POST ${product.origin}${path}`;
 const unknownMessage = "The response is an event stream, but the app does not read this address.";
 
@@ -51,7 +58,20 @@ test("the reader of Claude names PerformAction with the bytes of its request bod
   assert.deepEqual(reader.reads("PATCH", `${product.origin}/api/organizations/o1/model_selector_state/chat`), { requestBody: true, responseBody: false });
 });
 
-test("the reader of Claude does not name another method, another origin, another path of the model, or a WebSocket", () => {
+test("the reader of Claude names the account requests and the sign-out with their response bodies as text, and with no request body", () => {
+  const { reader } = claudeReader();
+
+  for (const [method, address] of [
+    ["GET", appStartPath],
+    ["GET", "/edge-api/bootstrap/o1/app_start"],
+    ["GET", bootstrapPath],
+    ["POST", logoutPath],
+  ] as const) {
+    assert.deepEqual(reader.reads(method, `${product.origin}${address}`), { requestBody: false, responseBody: true }, `${method} ${address}`);
+  }
+});
+
+test("the reader of Claude does not name another method, another origin, another path of the model or of the account, or a WebSocket", () => {
   const { reader } = claudeReader();
   const others = [
     ["GET", `${product.origin}${path}`],
@@ -66,6 +86,15 @@ test("the reader of Claude does not name another method, another origin, another
     ["PATCH", `${product.origin}/api/organizations/o1/o2/model_selector_state/chat`],
     ["PATCH", `${product.origin}/api/organizations/o1/model_selector_state/other`],
     ["PUT", `${product.origin}${modelPath}`],
+    ["GET", `https://other.example${appStartPath}`],
+    ["GET", `https://other.example${bootstrapPath}`],
+    ["GET", `${product.origin}/edge-api/bootstrap//app_start`],
+    ["GET", `${product.origin}/edge-api/bootstrap/o1/o2/app_start`],
+    ["GET", `${product.origin}/edge-api/bootstrap/o1/other`],
+    ["GET", `${product.origin}/edge-api/bootstrap/`],
+    ["PUT", `${product.origin}${bootstrapPath}`],
+    ["GET", `${product.origin}${logoutPath}`],
+    ["POST", `https://other.example${logoutPath}`],
   ] as const;
 
   for (const [method, address] of others) assert.equal(reader.reads(method, address), undefined, `${method} ${address}`);
@@ -276,4 +305,181 @@ test("after a stop of the capture, the reader keeps the last model that the page
   sendAction(feed, "p1", "prompt-next.request.message.json");
 
   assert.deepEqual(promptModels(sink), ["gap line", "claude-b"]);
+});
+
+/** The email of the account in app-start.response.json. */
+const email = "alex@example.org";
+/** The response of the account request, as in app-start.response.json. */
+const appStart = ClaudeFixtures.text("app-start.response.json");
+
+/**
+ * The page sends the request `method path`, and Claude answers with a JSON body in these pieces. With no piece, the
+ * response has no body, as the tap gives an HTTP error.
+ */
+function answerJson(feed: NetworkEventFeed, requestId: string, method: string, path: string, pieces: readonly string[], status = 200): void {
+  feed.request(requestId, method, path);
+  feed.response(requestId, status, "application/json");
+  for (const piece of pieces) feed.data(requestId, piece);
+  feed.finished(requestId);
+}
+
+/** The user of each line of the sink, in the order of the lines. */
+function users(sink: RecordingRecordSink): string[] {
+  return sink.records.map((record) => record.user);
+}
+
+test("the lines after the response of the account request name the email of the account, and the lines before name the user unknown", () => {
+  const { sink, feed } = claudeReader();
+  feed.request("a1", "GET", appStartPath);
+  feed.response("a1", 200, "application/json");
+
+  // The response is not complete when the page sends the first prompt.
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+  feed.data("a1", appStart.slice(0, 20));
+  feed.data("a1", appStart.slice(20));
+  feed.finished("a1");
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+
+  assert.deepEqual(users(sink), ["unknown", email]);
+});
+
+test("the reader keeps only the email of the account: no line has another value of the response of the account request", () => {
+  const { sink, feed } = claudeReader();
+  const sample = JSON.parse(appStart) as { account: { uuid: string; email_address: string } };
+  // The response of Claude also has the name of the account. The README gives no field for it, so the test makes up a field.
+  answerJson(feed, "a1", "GET", appStartPath, [JSON.stringify({ account: { ...sample.account, full_name: "Alex Example" } })]);
+
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+  feed.captureStopped("crash");
+
+  assert.deepEqual(users(sink), [email, email]);
+  assert.doesNotMatch(JSON.stringify(sink.records), new RegExp(`Alex Example|${sample.account.uuid}`));
+});
+
+test("after a sign-out, the lines name the user unknown again, until the next account response: the response of the sign-out, or an account response with no account", () => {
+  for (const [method, path, name] of [
+    ["POST", logoutPath, "logout.response.json"],
+    ["GET", bootstrapPath, "bootstrap-signed-out.response.json"],
+    ["GET", appStartPath, "bootstrap-signed-out.response.json"],
+  ] as const) {
+    const { sink, feed } = claudeReader();
+    answerJson(feed, "a1", "GET", appStartPath, [appStart]);
+    sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+    answerJson(feed, "s1", method, path, [ClaudeFixtures.text(name)]);
+    sendAction(feed, "p2", "prompt-next.request.message.json");
+    answerJson(feed, "a2", "GET", appStartPath, [appStart]);
+    sendAction(feed, "p3", "prompt-next.request.message.json");
+
+    assert.deepEqual(users(sink), [email, "unknown", email], `${method} ${path}`);
+  }
+});
+
+test("an account response whose account has no email gives the user unknown", () => {
+  for (const account of [{ uuid: "00000000-0000-4000-8000-0000000d0002" }, { email_address: "" }, { email_address: 7 }]) {
+    const { sink, feed } = claudeReader();
+    answerJson(feed, "a1", "GET", appStartPath, [appStart]);
+    sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+    answerJson(feed, "a2", "GET", appStartPath, [JSON.stringify({ account })]);
+    sendAction(feed, "p2", "prompt-next.request.message.json");
+
+    assert.deepEqual(users(sink), [email, "unknown"], JSON.stringify(account));
+  }
+});
+
+test("an account response or a sign-out response with a body of another form does not change the user", () => {
+  const { sink, feed } = claudeReader();
+  answerJson(feed, "a0", "GET", appStartPath, [appStart]);
+  const responses = [
+    ...["not JSON", "[]", "null", "{}", '{"account":"alex@example.net"}', '{"account":["alex@example.net"]}', '{"success":true}'].map((body) => ["GET", appStartPath, body] as const),
+    ...["not JSON", "{}", '{"account":"alex@example.net"}'].map((body) => ["GET", bootstrapPath, body] as const),
+    ...["not JSON", "[]", "{}", '{"success":false}', '{"success":"true"}', '{"account":null}'].map((body) => ["POST", logoutPath, body] as const),
+  ];
+
+  for (const [index, [method, path, body]] of responses.entries()) answerJson(feed, `r${index}`, method, path, [body]);
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+  assert.deepEqual(users(sink), [email]);
+});
+
+test("an account request or a sign-out with no body, an HTTP error, a redirect, a failure or an abort does not change the user", () => {
+  const { sink, feed } = claudeReader();
+  answerJson(feed, "a0", "GET", appStartPath, [appStart]);
+
+  for (const [index, [method, path]] of ([
+    ["GET", appStartPath],
+    ["GET", bootstrapPath],
+    ["POST", logoutPath],
+  ] as const).entries()) {
+    // Each end as the tap gives it. The tap gives no body of an HTTP error.
+    answerJson(feed, `r${index}-empty`, method, path, []);
+    answerJson(feed, `r${index}-401`, method, path, [], 401);
+    answerJson(feed, `r${index}-500`, method, path, [], 500);
+    feed.request(`r${index}-redirect`, method, path);
+    feed.redirect(`r${index}-redirect`, 302);
+    for (const errorText of ["net::ERR_INTERNET_DISCONNECTED", "net::ERR_ABORTED"]) {
+      feed.request(`r${index}-${errorText}`, method, path);
+      feed.failed(`r${index}-${errorText}`, errorText);
+    }
+  }
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+  assert.deepEqual(users(sink), [email]);
+});
+
+test("a redirect and an HTTP error end the account request or the sign-out: a body after them does not change the user", () => {
+  const { sink, feed } = claudeReader();
+  answerJson(feed, "a0", "GET", appStartPath, [appStart]);
+  const signedOut = ClaudeFixtures.text("bootstrap-signed-out.response.json");
+  const bodies = { [appStartPath]: signedOut, [bootstrapPath]: signedOut, [logoutPath]: ClaudeFixtures.text("logout.response.json") };
+
+  for (const [method, path] of [
+    ["GET", appStartPath],
+    ["GET", bootstrapPath],
+    ["POST", logoutPath],
+  ] as const) {
+    for (const status of [301, 302, 303, 307, 308, 400, 401, 404, 500, 599]) {
+      // The tap gives no body after these statuses. This body shows that the reader ended the request.
+      answerJson(feed, `${path}-${status}`, method, path, [bodies[path]], status);
+    }
+  }
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+  assert.deepEqual(users(sink), [email]);
+});
+
+test("after a redirect of the account request, the reader reads the request to the new address, with the same request ID", () => {
+  const { sink, feed } = claudeReader();
+  feed.request("a1", "GET", bootstrapPath);
+  feed.redirect("a1", 307);
+
+  answerJson(feed, "a1", "GET", appStartPath, [appStart]);
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+  assert.deepEqual(users(sink), [email]);
+});
+
+test("a 304 Not Modified of the account request with a body still gives the email: 304 is not a redirect and not an HTTP error", () => {
+  const { sink, feed } = claudeReader();
+
+  answerJson(feed, "a1", "GET", appStartPath, [appStart], 304);
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+  assert.deepEqual(users(sink), [email]);
+});
+
+test("after a stop of the capture, the reader keeps the user, and forgets an account response that was not complete", () => {
+  const { sink, feed } = claudeReader();
+  answerJson(feed, "a1", "GET", appStartPath, [appStart]);
+  feed.request("a2", "GET", bootstrapPath);
+  feed.response("a2", 200, "application/json");
+
+  feed.captureStopped("detach");
+  // No event of the open request comes after the stop. These events show that the reader forgot the request.
+  feed.data("a2", ClaudeFixtures.text("bootstrap-signed-out.response.json"));
+  feed.finished("a2");
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+  assert.deepEqual(users(sink), [email, email]);
 });

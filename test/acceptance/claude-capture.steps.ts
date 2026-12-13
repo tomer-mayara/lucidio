@@ -101,6 +101,10 @@ Then("the prompt line has the decision {string}", async function (this: BrowserC
   assert.deepEqual((await lastPromptLine(this)).policy, { decision, rule: claudePolicy.rule, policyId: claudePolicy.id });
 });
 
+Then("the prompt line names the user {string}", async function (this: BrowserCaptureWorld, email: string) {
+  assert.equal((await lastPromptLine(this)).user, email);
+});
+
 /**
  * One run of the app with only Claude, and with the capture on or off: a new
  * start with a new data folder, one prompt, and a clean quit. Each run of a
