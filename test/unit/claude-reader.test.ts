@@ -616,7 +616,78 @@ test("after a failed prompt, a prompt with another prompt message, or with the s
   }
 });
 
-test("the reader keeps the IDs of the last prompt line only: the same prompt after another prompt gives a new prompt line", () => {
+/** The text of `firstPrompt`. */
+const firstText = "Say hello in one short sentence.";
+/** The body of `firstPrompt` with no model in its request (no field 2.7). */
+const firstPromptWithNoModel = changedBody(firstPrompt, (tree) => {
+  delete tree["2"]?.["7"];
+});
+
+/** The text and the model of each prompt line of the sink, in the order of the lines. */
+function textsAndModels(sink: RecordingRecordSink): string[] {
+  return sink.records.flatMap((record) => (record.type === "prompt" ? [`${record.text} | ${record.model ?? "no model"}`] : []));
+}
+
+test("after a failed prompt, a prompt with the same IDs and another text or another model in its request gives a new prompt line with the new values", () => {
+  for (const [name, body, line] of [
+    [
+      "another text",
+      changedBody(firstPrompt, (tree) => {
+        Object.assign(tree["2"] ?? {}, { 3: "Say hi in one short sentence." });
+      }),
+      "Say hi in one short sentence. | claude-a",
+    ],
+    [
+      "another model",
+      changedBody(firstPrompt, (tree) => {
+        Object.assign(tree["2"] ?? {}, { 7: { 2: "claude-b" } });
+      }),
+      `${firstText} | claude-b`,
+    ],
+  ] as const) {
+    const { sink, feed } = claudeReader();
+    sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+    feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+
+    sendBody(feed, "p2", body);
+    feed.response("p2", 200, "application/proto");
+    feed.finished("p2");
+
+    assert.deepEqual(textsAndModels(sink), [`${firstText} | claude-a`, line], name);
+  }
+});
+
+test("after a failed prompt with no model in its request, a change of the model gives a new prompt line with the new model, for the same prompt", () => {
+  const { sink, feed } = claudeReader();
+  changeModel(feed, "m1", '{"model":"claude-a"}');
+  sendBody(feed, "p1", firstPromptWithNoModel);
+  feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+
+  // The body of model-selector-state.request.json names the model claude-b.
+  changeModel(feed, "m2", ClaudeFixtures.text("model-selector-state.request.json"));
+  sendBody(feed, "p2", firstPromptWithNoModel);
+  feed.response("p2", 200, "application/proto");
+  feed.finished("p2");
+
+  assert.deepEqual(textsAndModels(sink), [`${firstText} | claude-a`, `${firstText} | claude-b`]);
+});
+
+test("a failed prompt with no model in its request, sent again with no change of the model, gives one prompt line, also when the page named no model", () => {
+  for (const pageModel of [undefined, "claude-a"]) {
+    const { sink, feed } = claudeReader();
+    if (pageModel !== undefined) changeModel(feed, "m1", JSON.stringify({ model: pageModel }));
+
+    sendBody(feed, "p1", firstPromptWithNoModel);
+    feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+    sendBody(feed, "p2", firstPromptWithNoModel);
+    feed.response("p2", 200, "application/proto");
+    feed.finished("p2");
+
+    assert.deepEqual(textsAndModels(sink), [`${firstText} | ${pageModel ?? "no model"}`], pageModel ?? "no model");
+  }
+});
+
+test("the reader keeps the values of the last prompt line only: the same prompt after another prompt gives a new prompt line", () => {
   const { sink, feed } = claudeReader();
 
   const first = sendAction(feed, "p1", firstPrompt);

@@ -29,8 +29,18 @@ interface OpenRequest {
   readonly errorEndpoint?: string;
 }
 
-/** The IDs that tell one prompt: the conversation ID and the ID of the prompt message. */
-type PromptIds = Pick<ClaudePromptRequest, "conversationId" | "messageId">;
+/**
+ * The values of a prompt line that the reader compares, to find a prompt
+ * that the page sends again: the conversation ID, the ID of the prompt
+ * message, the text, and the model of the line.
+ */
+interface PromptLine {
+  readonly conversationId: string;
+  readonly messageId: string | undefined;
+  readonly text: string;
+  /** The model of the request, or the last model of the page. Undefined when the line has no model. */
+  readonly model: string | undefined;
+}
 
 /**
  * A response that tells who is signed in to Claude (ticket T16): the
@@ -133,12 +143,13 @@ class UserResponse implements Exchange {
  *
  * The page sends a prompt again, with the same IDs, after a try that failed
  * (fact F9 of the README of the fixtures). Each try gives its own error line
- * when it fails, but only the first try gives the prompt line (see
- * `action()`).
+ * when it fails. A try gives no new prompt line only when that line would
+ * say the same as the last prompt line (see `action()`). Thus the reader
+ * never drops a line that says something new.
  *
  * The reader reads no WebSocket. When the capture stops, it forgets the open
- * requests, and keeps the user, the last model and the IDs of the last
- * prompt (see `captureStopped()`).
+ * requests, and keeps the user, the last model and the values of the last
+ * prompt line (see `captureStopped()`).
  */
 export class ClaudeReader implements NetworkReader {
   /** The start of the paths of the RPC service of the chat (fact F2). */
@@ -164,8 +175,8 @@ export class ClaudeReader implements NetworkReader {
   private readonly requests = new Map<string, OpenRequest>();
   /** The last model that the page named, or undefined when the page named no model yet. */
   private model: string | undefined;
-  /** The IDs of the prompt of the last prompt line, or undefined before the first prompt line. */
-  private lastPrompt: PromptIds | undefined;
+  /** The values of the last prompt line, or undefined before the first prompt line. */
+  private lastPrompt: PromptLine | undefined;
 
   /**
    * `id` is the ID of the AI product on each line: `ClaudeProduct` gives it,
@@ -219,8 +230,8 @@ export class ClaudeReader implements NetworkReader {
    * open request holds no line, so the reader only forgets the open
    * requests: an account response that is not complete does not change the
    * user, and a prompt request that fails later gives no error line. The
-   * reader keeps the user, the last model and the IDs of the last prompt, as
-   * the page keeps them after a detach. Then, for each cause other than a
+   * reader keeps the user, the last model and the values of the last prompt
+   * line, as the page keeps them after a detach. Then, for each cause other than a
    * quit, it writes a capture-stopped gap line with this time. It reads new
    * requests as usual.
    */
@@ -290,10 +301,13 @@ export class ClaudeReader implements NetworkReader {
    * model in the request is from then on the last model of the page.
    *
    * The page sends a prompt again after a try that failed, with the same IDs
-   * (fact F9). A prompt with the conversation ID and the ID of the prompt
-   * message of the last prompt line is such a try: it gives no new prompt
-   * line. The reader keeps the IDs of the last prompt line only. A prompt
-   * with no ID of the prompt message always gives a prompt line.
+   * (fact F9). Such a try gives no new prompt line only when the line would
+   * say the same as the last prompt line (see `isLastPrompt()`). Another
+   * text or another model gives a new prompt line, so that the log and the
+   * model rule see it. The reader compares the line after it sets the last
+   * model from the request. It keeps the values of the last prompt line
+   * only. A prompt with no ID of the prompt message always gives a prompt
+   * line.
    *
    * Each try of a prompt gives an open request, so that its failure gives an
    * error line. Another action gives no line and no open request.
@@ -302,13 +316,15 @@ export class ClaudeReader implements NetworkReader {
     const prompt = ClaudePromptRequest.read(event);
     if (!(prompt instanceof ClaudePromptRequest)) return undefined;
     this.model = prompt.model ?? this.model;
-    if (!this.isLastPrompt(prompt)) this.writePrompt(event.time, prompt);
-    return { exchange: new LinkedRequest({ threadId: prompt.conversationId }), errorEndpoint: `${event.method} ${event.url}` };
+    const { conversationId, messageId, text } = prompt;
+    const line: PromptLine = { conversationId, messageId, text, model: this.model };
+    if (!this.isLastPrompt(line)) this.writePrompt(event.time, line);
+    return { exchange: new LinkedRequest({ threadId: conversationId }), errorEndpoint: `${event.method} ${event.url}` };
   }
 
-  /** Writes the prompt line of `prompt`, at the time of its request, with the last model of the page. Its IDs are then the IDs of the last prompt. */
-  private writePrompt(time: string, { conversationId, messageId, text }: ClaudePromptRequest): void {
-    const { model } = this;
+  /** Writes the prompt line with these values, at the time of its request. They are then the values of the last prompt line. */
+  private writePrompt(time: string, line: PromptLine): void {
+    const { conversationId, messageId, text, model } = line;
     this.lines.write({
       ...this.lines.stamp(time),
       type: "prompt",
@@ -317,13 +333,19 @@ export class ClaudeReader implements NetworkReader {
       ...(model === undefined ? {} : { model }),
       text,
     });
-    this.lastPrompt = { conversationId, messageId };
+    this.lastPrompt = line;
   }
 
-  /** True when the prompt has an ID of the prompt message, and the same IDs as the prompt of the last prompt line. */
-  private isLastPrompt({ conversationId, messageId }: PromptIds): boolean {
+  /**
+   * True when `line` has an ID of the prompt message, and the same four
+   * values as the last prompt line: the conversation ID, the ID of the
+   * prompt message, the text and the model. A line with no model and a line
+   * with no model have the same model.
+   */
+  private isLastPrompt(line: PromptLine): boolean {
     const last = this.lastPrompt;
-    return messageId !== undefined && last?.conversationId === conversationId && last.messageId === messageId;
+    if (line.messageId === undefined || last === undefined) return false;
+    return last.conversationId === line.conversationId && last.messageId === line.messageId && last.text === line.text && last.model === line.model;
   }
 
   /**
