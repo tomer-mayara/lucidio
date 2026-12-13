@@ -9,12 +9,24 @@ export interface AppMenuOptions {
   readonly products: readonly BarProduct[];
   /** Gets the ID of the product of each click on a product item. */
   readonly select: (product: Product) => void;
+  /** Opens a new window, at each click on "New Window" (ticket T12). */
+  readonly openWindow: () => void;
+  /**
+   * True when the app records the traffic of one page. Then the app opens no
+   * second window, so the menu has no "New Window" (rule 10).
+   */
+  readonly recordsTraffic: boolean;
 }
 
 /**
  * The menu of the app (plan of more AI products, "Windows, the product bar
- * and pages", ticket T11). It makes the template of the menu, with no input
- * or output. `ApplicationMenu` gives the template to Electron.
+ * and pages", tickets T11 and T12). It makes the template of the menu, with
+ * no input or output. `ApplicationMenu` gives the template to Electron.
+ *
+ * The File menu starts with "New Window", with the shortcut
+ * `CommandOrControl+N`, on each system. A click on it, or its shortcut, opens
+ * a window with its own product bar and its own pages (M8). With the traffic
+ * recorder on, the menu has no "New Window" (rule 10).
  *
  * When the app offers more than one product, the View menu starts with one
  * item for each product, in their order, with the shortcuts
@@ -37,8 +49,8 @@ export interface AppMenuOptions {
  *   (Ctrl+W).
  * - The Edit menu has the Edit items of the system.
  *
- * The File menu is as in the default menu: Close Window (Cmd+W) on macOS,
- * and Quit (Ctrl+Q) on the other systems.
+ * After "New Window", the File menu is as in the default menu: Close Window
+ * (Cmd+W) on macOS, and Quit (Ctrl+Q) on the other systems.
  */
 export class AppMenu {
   constructor(private readonly options: AppMenuOptions) {}
@@ -48,11 +60,18 @@ export class AppMenu {
     const macOs = this.options.platform === "darwin";
     return [
       ...(macOs ? [{ role: "appMenu" } as const] : []),
-      { role: "fileMenu", submenu: [{ role: macOs ? "close" : "quit" }] },
+      { role: "fileMenu", submenu: [...this.newWindowItems(), { role: macOs ? "close" : "quit" }] },
       { role: "editMenu" },
       { role: "viewMenu", submenu: [...this.productItems(), { role: "reload" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }] },
       { role: "windowMenu" },
     ];
+  }
+
+  /** "New Window", and a separator after it. None with the traffic recorder on. */
+  private newWindowItems(): MenuItemConstructorOptions[] {
+    const { openWindow, recordsTraffic } = this.options;
+    if (recordsTraffic) return [];
+    return [{ label: "New Window", accelerator: "CommandOrControl+N", click: () => openWindow() }, { type: "separator" }];
   }
 
   /** One item for each product, and a separator after them. None when the app offers only one product. */

@@ -10,10 +10,29 @@ export interface WindowWithPages {
   select(product: Product): Promise<void>;
 }
 
+/** What the windows of the app need from `main.ts`. */
+export interface AppWindowsOptions<Window extends WindowWithPages> {
+  /**
+   * Makes a new window of the app, which opens at once. The first window and
+   * each new window come from this one function, so they open in the same
+   * way: in the background or not, with the same pages and the same state.
+   */
+  readonly newWindow: () => Window;
+  /** Quits the app. The windows call it when the last window closes. */
+  readonly quit: () => void;
+}
+
 /**
  * The windows of the app that have pages (plan of more AI products,
- * "Windows, the product bar and pages", ticket T11). It knows the window in
- * front, and gives it each selection of the menu of the app.
+ * "Windows, the product bar and pages", tickets T11 and T12). It opens each
+ * window, knows the window in front, and gives it each selection of the menu
+ * of the app.
+ *
+ * Each window has its own product bar and its own pages (M8). A new window
+ * shows the product that the employee selected last, because the window
+ * reads it when it opens (rule 5). The app quits when the last of these
+ * windows closes (rule 9). Thus a window of another kind, for example a
+ * sign-in window (ticket T26), does not count.
  *
  * The window in front is the window that had the focus last. When no window
  * had the focus, it is the newest window. A test starts the app in the
@@ -21,18 +40,23 @@ export interface WindowWithPages {
  * focus that they get, and do not ask Electron for the focused window at the
  * time of a selection. A closed window is not the window in front.
  */
-export class AppWindows {
+export class AppWindows<Window extends WindowWithPages = WindowWithPages> {
   /** The open windows, in the order that they opened. */
-  private readonly windows: WindowWithPages[] = [];
+  private readonly windows: Window[] = [];
   /** The open windows that had the focus, in the order of their last focus: the last one had the focus last. */
-  private readonly focused: WindowWithPages[] = [];
+  private readonly focused: Window[] = [];
+
+  constructor(private readonly options: AppWindowsOptions<Window>) {}
 
   /**
-   * Keeps `window`, which opened now, until it closes. A window that has the
-   * focus when it is added is the window in front at once: a `normal` window
-   * gets the focus when it opens, before its "focus" event.
+   * Opens a new window, and keeps it until it closes. Gives the window. A
+   * window that has the focus when it opens is the window in front at once:
+   * a `normal` window gets the focus when it opens, before its "focus"
+   * event. A window in the background gets no focus. While no window had the
+   * focus, the newest window is the window in front.
    */
-  add(window: WindowWithPages): void {
+  open(): Window {
+    const window = this.options.newWindow();
     this.windows.push(window);
     window.onFocus(() => {
       AppWindows.remove(this.focused, window);
@@ -41,7 +65,9 @@ export class AppWindows {
     window.onClosed(() => {
       AppWindows.remove(this.windows, window);
       AppWindows.remove(this.focused, window);
+      if (this.windows.length === 0) this.options.quit();
     });
+    return window;
   }
 
   /**
@@ -53,7 +79,7 @@ export class AppWindows {
     await (this.focused.at(-1) ?? this.windows.at(-1))?.select(product);
   }
 
-  private static remove(windows: WindowWithPages[], window: WindowWithPages): void {
+  private static remove<Window>(windows: Window[], window: Window): void {
     const index = windows.indexOf(window);
     if (index >= 0) windows.splice(index, 1);
   }

@@ -1,21 +1,32 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AppWindows } from "../../src/lucidio-app/shell/app-windows.ts";
+import { FakeAppState } from "../fixtures/fake-app-state.ts";
 import { FakeWindowWithPages } from "../fixtures/fake-window-with-pages.ts";
 
 // The windows of the app, and the window in front (plan of more AI products,
-// "Windows, the product bar and pages", ticket T11). A product item of the
-// menu selects its product in the window in front: the window that had the
-// focus last. When no window had the focus, it is the newest window. The
+// "Windows, the product bar and pages", tickets T11 and T12). A product item
+// of the menu selects its product in the window in front: the window that had
+// the focus last. When no window had the focus, it is the newest window. The
 // tests start the app in the background, so no window has the focus there.
 // Here the windows are fakes: see FakeWindowWithPages.
 
-/** The windows of an app with `count` windows, in the order that they opened. */
-function appWithWindows(count: number): { windows: AppWindows; opened: FakeWindowWithPages[] } {
-  const windows = new AppWindows();
-  const opened = Array.from({ length: count }, () => new FakeWindowWithPages());
-  for (const window of opened) windows.add(window);
-  return { windows, opened };
+/**
+ * The windows of an app, with no window open. Each window comes from one
+ * function, as `main.ts` gives it: a fake window in the background, with the
+ * state of the app `state`. `quits` counts the calls of the quit function.
+ */
+function appWindows(state = new FakeAppState("chatgpt-webapp")): { windows: AppWindows<FakeWindowWithPages>; quits: { count: number } } {
+  const quits = { count: 0 };
+  const windows = new AppWindows({ newWindow: () => new FakeWindowWithPages(state, "background"), quit: () => (quits.count += 1) });
+  return { windows, quits };
+}
+
+/** The windows of an app that opened `count` windows, in the order that they opened. */
+function appWithWindows(count: number): { windows: AppWindows<FakeWindowWithPages>; opened: FakeWindowWithPages[]; quits: { count: number } } {
+  const { windows, quits } = appWindows();
+  const opened = Array.from({ length: count }, () => windows.open());
+  return { windows, opened, quits };
 }
 
 /** The products that each window selected, in the order that the windows opened. */
@@ -43,12 +54,10 @@ test("when no window had the focus, a selection goes to the newest window", asyn
 });
 
 test("a new window that never had the focus is not the window in front when another window had the focus", async () => {
-  const windows = new AppWindows();
-  const first = new FakeWindowWithPages();
-  windows.add(first);
+  const { windows } = appWindows();
+  const first = windows.open();
   first.focus();
-  const second = new FakeWindowWithPages();
-  windows.add(second);
+  const second = windows.open();
 
   await windows.select("claude-webapp");
 
@@ -77,7 +86,7 @@ test("when the newest window closes and no window had the focus, a selection goe
 });
 
 test("with no window, a selection does nothing", async () => {
-  const windows = new AppWindows();
+  const { windows } = appWindows();
 
   await windows.select("claude-webapp");
 });
@@ -90,4 +99,55 @@ test("after the last window closed, a selection does nothing", async () => {
   await windows.select("claude-webapp");
 
   assert.deepEqual(selectionsOf(opened), [[]]);
+});
+
+// A new window (ticket T12). Each window has its own bar and its own pages. The app quits when the last window closes
+// (plan of more AI products, rule 9).
+
+test("a new window shows the product that the employee selected last, in a window of the app", async () => {
+  const { windows } = appWindows(new FakeAppState("chatgpt-webapp"));
+  const first = windows.open();
+  await windows.select("claude-webapp");
+
+  const second = windows.open();
+
+  assert.deepEqual([first.first, second.first], ["chatgpt-webapp", "claude-webapp"]);
+  assert.deepEqual(selectionsOf([first, second]), [["claude-webapp"], []]);
+});
+
+test("the first window and each new window open in the same way: with the one function that main.ts gives, here in the background", () => {
+  const { windows } = appWindows();
+
+  const opened = [windows.open(), windows.open(), windows.open()];
+
+  assert.deepEqual(
+    opened.map((window) => window.presentation),
+    ["background", "background", "background"],
+  );
+  assert.equal(new Set(opened).size, 3);
+});
+
+test("when the last window closes, the windows call the quit function one time, and not before", () => {
+  const { opened, quits } = appWithWindows(2);
+  const [first, second] = opened;
+
+  first?.close();
+  assert.equal(quits.count, 0);
+  second?.close();
+
+  assert.equal(quits.count, 1);
+});
+
+test("when the employee opens a new window after a window closed, the app does not quit until the last open window closes", () => {
+  const { windows, quits } = appWindows();
+  const first = windows.open();
+  const second = windows.open();
+  first.close();
+  const third = windows.open();
+
+  second.close();
+  assert.equal(quits.count, 0);
+  third.close();
+
+  assert.equal(quits.count, 1);
 });

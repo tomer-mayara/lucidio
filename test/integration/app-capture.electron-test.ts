@@ -132,3 +132,35 @@ test("A page that is not visible still gives the events of its answer to its rea
   assert.deepEqual(reader.stops, []);
   assert.deepEqual(bench.errors, []);
 });
+
+// More than one window (plan of more AI products, M8, ticket T12). Two windows can show the same product. Each page has
+// its own session of the capture: its own tap on its own debugger, and its own reader.
+
+test("Two pages of the same product have two sessions: a prompt on one page gives its lines one time", async (t) => {
+  // Given two windows of the app that show the same product
+  const bench = AppCaptureBench.open(t);
+  const products = twoProducts();
+  const first = await bench.window(products);
+  const second = await first.openNewWindow();
+  assert.deepEqual([first.shownProducts(), second.shownProducts()], [["chatgpt-webapp"], ["chatgpt-webapp"]]);
+
+  // When the page of the second window sends a prompt
+  await second.post("chatgpt-webapp", TestWebProduct.promptPath, "Hello from the second window");
+  // And then the page of the first window sends a prompt
+  await bench.log.waitForTypes(["prompt"]);
+  await first.post("chatgpt-webapp", TestWebProduct.promptPath, "Hello from the first window");
+
+  // Then the event log has the line of each prompt one time. The session of each page reads the events of its page in
+  // their order: thus a line of the first page for the prompt of the second page comes before its own line.
+  await bench.log.waitForLines("prompt line of the first window", [(line) => line.text === "Hello from the first window"]);
+  assert.deepEqual(
+    (await bench.log.lines()).map(({ type, product, text }) => ({ type, product, text })),
+    [
+      { type: "prompt", product: "chatgpt-webapp", text: "Hello from the second window" },
+      { type: "prompt", product: "chatgpt-webapp", text: "Hello from the first window" },
+    ],
+  );
+  // And the product has two readers: one for the session of each page
+  assert.equal(products[0].readers.length, 2);
+  assert.deepEqual(bench.errors, []);
+});
