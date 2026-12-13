@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { gzipSync, zstdCompressSync } from "node:zlib";
 import type { CaptureStop } from "../../src/lucidio-app/capture/network-event.ts";
 import type { RecordingRules } from "../../src/lucidio-app/capture/recording-rules.ts";
+import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 import { Redaction } from "../../src/lucidio-app/traffic-record/redaction.ts";
-import type { TrafficLine } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
+import type { ResponseLine, TrafficLine } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { TrafficRecorder } from "../../src/lucidio-app/traffic-record/traffic-recorder.ts";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
+import { ConnectCompressions } from "../fixtures/connect-compressions.ts";
 import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import { RecordingTrafficSink } from "../fixtures/recording-traffic-sink.ts";
@@ -21,11 +24,12 @@ const otherUuid = "22222222-2222-4222-8222-222222222222";
 const mebibyte = 1_048_576;
 const bothBodies = { requestBody: true, responseBody: true };
 const noBody = { requestBody: false, responseBody: false };
+const compression = new ZlibMessageCompression();
 
 /** A recorder of the traffic of the AI product at `productUrl`, the sink of its lines, and a feed of network events to it. */
 function recording(productUrl = product, redaction?: Redaction) {
   const sink = new RecordingTrafficSink();
-  const recorder = new TrafficRecorder(productUrl, signInHosts, chatGptRules, sink, redaction);
+  const recorder = new TrafficRecorder(productUrl, signInHosts, chatGptRules, sink, compression, redaction);
   return { recorder, sink, feed: new NetworkEventFeed(recorder, productUrl.origin) };
 }
 
@@ -55,7 +59,7 @@ test("the recorder reads no request and no WebSocket to a sign-in host, also whe
   }
 
   const sink = new RecordingTrafficSink();
-  const subdomain = new TrafficRecorder(new URL("https://chat.example.com"), ["auth.chat.example.com"], chatGptRules, sink);
+  const subdomain = new TrafficRecorder(new URL("https://chat.example.com"), ["auth.chat.example.com"], chatGptRules, sink, compression);
   assert.equal(subdomain.reads("POST", "https://auth.chat.example.com/log-in"), undefined);
   assert.equal(subdomain.readsSocket("wss://auth.chat.example.com/socket"), false);
 });
@@ -114,7 +118,7 @@ test("the recorder reads no body of the session request of the page, and only th
 test("the recorder drops the body of each path of the recording rules, and keeps the body of /api/auth/session for a product that does not name this path", () => {
   const sink = new RecordingTrafficSink();
   const other = new URL("https://product.example");
-  const recorder = new TrafficRecorder(other, signInHosts, { pathsWithNoBody: ["/a/session", "/b/token"] }, sink);
+  const recorder = new TrafficRecorder(other, signInHosts, { pathsWithNoBody: ["/a/session", "/b/token"] }, sink, compression);
 
   for (const path of ["/a/session", "/b/token"]) {
     assert.deepEqual(recorder.reads("POST", `https://product.example${path}`), noBody, path);
@@ -420,7 +424,7 @@ const listedRules: RecordingRules = {
 /** A recorder of the traffic of a product with these recording rules, the sink of its lines, and a feed of network events to it. */
 function listedRecording(rules: RecordingRules = listedRules, redaction?: Redaction) {
   const sink = new RecordingTrafficSink();
-  const recorder = new TrafficRecorder(listedProduct, signInHosts, rules, sink, redaction);
+  const recorder = new TrafficRecorder(listedProduct, signInHosts, rules, sink, compression, redaction);
   return { recorder, sink, feed: new NetworkEventFeed(recorder, listedProduct.origin) };
 }
 
@@ -888,7 +892,7 @@ test("each event of a stream that the recorder cannot read stays in its place in
 
   assert.deepEqual(trees, [
     { "1": "Hello" },
-    { unread: "frame flag 1", bytes: 6 },
+    { unread: "compression: bytes not gzip, zstd or br", bytes: 6 },
     { unread: "not base64", bytes: 11 },
     { unread: "frame message: wire type not 0, 1, 2 or 5", bytes: 3 },
     { "2": 9 },
@@ -900,7 +904,7 @@ test("each event of a stream that the recorder cannot read stays in its place in
 test("a body of one message or one frame that the recorder cannot read has the size of the body and the cause in unread, and no part of the body", () => {
   const cases: readonly { readonly name: string; readonly body: Uint8Array; readonly unread: string }[] = [
     { name: "not a message and not a frame", body: Uint8Array.of(0x0b, 0x01, 0x02), unread: "not a message (wire type not 0, 1, 2 or 5) and not a frame (frame shorter than 5 bytes)" },
-    { name: "a frame with the flag 1", body: ProtobufBytes.frame(1, Uint8Array.of(0x1f, 0x8b, 0x08)), unread: "frame flag 1" },
+    { name: "a frame with the flag 1 whose message has none of the three compressions", body: ProtobufBytes.frame(1, Uint8Array.of(0x1f, 0x8b, 0x08)), unread: "compression: bytes not gzip, zstd or br" },
     { name: "a frame whose message is not correct", body: ProtobufBytes.frame(0, Uint8Array.of(0x0b, 0x01)), unread: "frame message: wire type not 0, 1, 2 or 5" },
     { name: "a tree of more than 1 MiB", body: ProtobufBytes.message(ProtobufBytes.text(1, "x".repeat(mebibyte))), unread: "tree larger than 1 MiB" },
   ];
@@ -952,4 +956,154 @@ test("for a product that lists its paths, the line of a WebSocket frame has only
   );
   // The text of the frame did not go to the redaction, so the UUID of the next line gets the first number.
   assert.deepEqual(sink.lines[1]?.kind === "request" ? sink.lines[1].protobuf : undefined, { "1": "<uuid-1>" });
+});
+
+// A compressed message of a frame (plan of more AI products, rule 15, ticket T29). The test compresses each message with
+// node:zlib. All values here are fake.
+
+// The rules of a product that lists "/rpc/Stream" with protobuf bodies.
+const streamRules: RecordingRules = { pathsWithNoBody: [], pathsWithBody: [{ path: "/rpc/Stream", requestBody: "protobuf", responseBody: "protobuf" }] };
+
+test("A compressed message of a stream is recorded as a tree: the response line has the tree of each of the two messages, in the order of the events, the tree of the second message names the compression gzip, and it has a placeholder in the place of a UUID", () => {
+  // Given a product that lists the path "/rpc/Stream" with protobuf bodies
+  const { sink, feed } = listedRecording(streamRules);
+
+  // When the page gets a stream with two events: a frame with the flag 0, and a frame with the flag 1 whose message has gzip
+  const first = ProtobufBytes.message(ProtobufBytes.text(1, "Once"), ProtobufBytes.varint(2, 1));
+  const second = ProtobufBytes.message(ProtobufBytes.text(1, uuid), ProtobufBytes.text(2, " upon a time"));
+  const stream = eventStream(ProtobufBytes.base64(ProtobufBytes.frame(0, first)), ProtobufBytes.base64(ProtobufBytes.frame(1, gzipSync(second))));
+  feed.requestBytes("r1", "POST", "/rpc/Stream");
+  const time = feed.response("r1", 200, "text/event-stream");
+  feed.bytes("r1", new TextEncoder().encode(stream));
+  const endTime = feed.finished("r1");
+
+  // Then the response line has the tree of each of the two messages, in the order of the events
+  // And the tree of the second message names the compression "gzip"
+  // And the tree of the second message has a placeholder in the place of a UUID
+  assert.deepEqual(sink.lines[1], {
+    kind: "response",
+    time,
+    endTime,
+    id: "r1",
+    status: 200,
+    contentType: "text/event-stream",
+    bytes: stream.length,
+    protobuf: [
+      { "1": "Once", "2": 1 },
+      { compressed: "gzip", message: { "1": "<uuid-1>", "2": " upon a time" } },
+    ],
+  });
+  assert.doesNotMatch(JSON.stringify(sink.lines), new RegExp(uuid));
+});
+
+/** The data of an event: base64 of a frame with this flag and these bytes of a message. */
+function eventData(flag: number, message: Uint8Array): string {
+  return ProtobufBytes.base64(ProtobufBytes.frame(flag, message));
+}
+
+/** The response line of an event stream with these data, on "/rpc/Stream". */
+function compressedStreamLine(...data: readonly string[]): ResponseLine {
+  const { sink, feed } = listedRecording(streamRules);
+  feed.requestBytes("r1", "POST", "/rpc/Stream");
+  feed.response("r1", 200, "text/event-stream");
+  feed.bytes("r1", new TextEncoder().encode(eventStream(...data)));
+  feed.finished("r1");
+  const line = sink.lines[1];
+  assert.ok(line?.kind === "response");
+  return line;
+}
+
+test("a compressed message of a stream is recorded as a tree with each of the three compressions, and the tree names the compression: gzip, zstd or br", () => {
+  const first = ProtobufBytes.message(ProtobufBytes.text(1, "Once"));
+  const second = ProtobufBytes.message(ProtobufBytes.text(1, uuid), ProtobufBytes.text(2, " upon a time"));
+  for (const { name, compress } of ConnectCompressions.all) {
+    const { protobuf } = compressedStreamLine(eventData(0, first), eventData(1, compress(second)));
+
+    assert.deepEqual(protobuf, [{ "1": "Once" }, { compressed: name, message: { "1": "<uuid-1>", "2": " upon a time" } }], name);
+  }
+});
+
+test("a request body and a response of application/proto that are one frame with the flag 1 have the form of a compressed message in their lines", () => {
+  const message = ProtobufBytes.message(ProtobufBytes.text(1, uuid), ProtobufBytes.varint(2, 3));
+  for (const { name, compress } of ConnectCompressions.all) {
+    const body = ProtobufBytes.frame(1, compress(message));
+    const { sink, feed } = listedRecording(streamRules);
+    const sent = feed.requestBytes("r1", "POST", "/rpc/Stream", body);
+    const status = feed.response("r1", 200, "application/proto");
+    feed.bytes("r1", body);
+    const end = feed.finished("r1");
+
+    const tree = { compressed: name, message: { "1": "<uuid-1>", "2": 3 } };
+    assert.deepEqual(
+      sink.lines,
+      [
+        { kind: "request", time: sent, id: "r1", method: "POST", url: "https://product.example/rpc/Stream", bytes: body.length, protobuf: tree },
+        { kind: "response", time: status, endTime: end, id: "r1", status: 200, contentType: "application/proto", bytes: body.length, protobuf: tree },
+      ],
+      name,
+    );
+  }
+});
+
+test("the same ID in a compressed message and in a message with no compression gets the same placeholder, in a stream and in a request body", () => {
+  const { sink, feed } = listedRecording(streamRules);
+  feed.requestBytes("r1", "POST", "/rpc/Stream", ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, uuid))));
+  feed.response("r1", 200, "text/event-stream");
+  const stream = eventStream(
+    eventData(0, ProtobufBytes.message(ProtobufBytes.text(1, otherUuid))),
+    eventData(1, zstdCompressSync(ProtobufBytes.message(ProtobufBytes.text(1, uuid), ProtobufBytes.text(2, otherUuid)))),
+  );
+  feed.bytes("r1", new TextEncoder().encode(stream));
+  feed.finished("r1");
+
+  assert.deepEqual(
+    sink.lines.map((line) => (line.kind === "request" || line.kind === "response" ? line.protobuf : line.kind)),
+    [{ "1": "<uuid-1>" }, [{ "1": "<uuid-2>" }, { compressed: "zstd", message: { "1": "<uuid-1>", "2": "<uuid-2>" } }]],
+  );
+});
+
+test("each event that the recorder still cannot read stays in its place in the list, with the cause and its size: three frames with the flag 1, and frames with the flags 2, 3 and 5", () => {
+  const hello = ProtobufBytes.message(ProtobufBytes.text(1, "Hello"));
+  const noCompression = Uint8Array.of(0x0a, 0x05, 0x48, 0x65, 0x6c, 0x6c, 0x6f);
+  const tooLarge = gzipSync(new Uint8Array(4 * mebibyte + 1));
+  const notAMessage = gzipSync(Uint8Array.of(0x0b, 0x01, 0x02));
+  const trailers = new TextEncoder().encode("{}");
+  const compressedTrailers = gzipSync(trailers);
+
+  const { protobuf } = compressedStreamLine(
+    eventData(1, noCompression),
+    eventData(1, tooLarge),
+    eventData(1, notAMessage),
+    eventData(0, hello),
+    eventData(5, gzipSync(hello)),
+    eventData(2, trailers),
+    eventData(3, compressedTrailers),
+  );
+
+  assert.deepEqual(protobuf, [
+    { unread: "compression: bytes not gzip, zstd or br", bytes: noCompression.length },
+    { unread: "compression: message larger than 4 MiB", bytes: tooLarge.length },
+    { unread: "gzip message: wire type not 0, 1, 2 or 5", bytes: notAMessage.length },
+    { "1": "Hello" },
+    { unread: "frame flag 5", bytes: gzipSync(hello).length },
+    { unread: "frame flag 2", bytes: 2 },
+    { unread: "frame flag 3", bytes: compressedTrailers.length },
+  ]);
+});
+
+test("the limits of 1 MiB apply to the tree of a compressed message: a body whose tree has more than 1 MiB, and a stream of more than 1 MiB", () => {
+  const large = ProtobufBytes.frame(1, gzipSync(ProtobufBytes.message(ProtobufBytes.text(1, "x".repeat(mebibyte)))));
+  const { sink, feed } = listedRecording(streamRules);
+  const sent = feed.requestBytes("r1", "POST", "/rpc/Stream", large);
+  assert.deepEqual(sink.lines, [{ kind: "request", time: sent, id: "r1", method: "POST", url: "https://product.example/rpc/Stream", bytes: large.length, unread: "tree larger than 1 MiB" }]);
+
+  // The second half does not fit, so the line keeps the first two trees.
+  const half = "y".repeat(mebibyte / 2);
+  const events = ["first", half, half, "last"].map((text) => eventData(1, gzipSync(ProtobufBytes.message(ProtobufBytes.text(1, text)))));
+  const { truncated, protobuf } = compressedStreamLine(...events);
+  assert.equal(truncated, true);
+  assert.deepEqual(protobuf, [
+    { compressed: "gzip", message: { "1": "first" } },
+    { compressed: "gzip", message: { "1": half } },
+  ]);
 });

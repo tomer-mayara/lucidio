@@ -12,6 +12,7 @@ import { ObserveModePolicy } from "../policy/observe-mode-policy.ts";
 import { Redaction } from "../traffic-record/redaction.ts";
 import { TrafficRecorder } from "../traffic-record/traffic-recorder.ts";
 import type { LaunchSettings } from "./launch-settings.ts";
+import { ZlibMessageCompression } from "./message-compression.ts";
 import { PolicyFileSource } from "./policy-file-source.ts";
 import { type PageReaders, ProductSession } from "./product-session.ts";
 import type { ProductView } from "./product-view.ts";
@@ -352,7 +353,7 @@ class TrafficOutput implements CaptureOutput<ProductView>, PageReaders {
   }
 
   reader(product: WebProduct, address: URL): NetworkReader {
-    return new TrafficRecorder(address, product.signInHosts, product.recordingRules, this.file, this.redaction);
+    return new TrafficRecorder(address, product.signInHosts, product.recordingRules, this.file, new ZlibMessageCompression(), this.redaction);
   }
 
   /** Closes the traffic file. */
