@@ -81,7 +81,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     When the employee attaches the file "expenses.csv" of 2048 bytes in Claude
     Then the event log has a file-upload line with the name "expenses.csv" and the size 2048
 
-  @wip
   Scenario: The files of a prompt in Claude are recorded in an attachment line
     Given the Lucidio app offers only Claude
     And the employee attached the file "expenses.csv" in Claude

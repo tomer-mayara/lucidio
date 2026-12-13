@@ -72,16 +72,27 @@ When("the employee sends the prompt {string} in the same conversation", async fu
   await this.sendPrompt(prompt, false, { product: "claude-webapp" });
 });
 
-// The page of Claude uploads the file, and then sends the action that attaches it to the draft (ticket T22). If no step
-// before started the AI products and the app, the start page starts them. The step ends when the test Claude answered
-// that action.
+/**
+ * The page of Claude uploads the file, and then sends the action that
+ * attaches it to the draft (ticket T22). The next prompt names the file
+ * (ticket T23). If no step before started the AI products and the app, the
+ * start page starts them. Resolves when the test Claude answered that action.
+ */
+async function attachFile(world: BrowserCaptureWorld, product: Product, file: TestFile): Promise<void> {
+  assertClaude(product);
+  await ClaudeChatPage.attachFiles(await world.startPage(product), [file.payload]);
+}
+
 When(
   "the employee attaches the file {string} of {int} bytes in {product}",
   async function (this: BrowserCaptureWorld, name: string, size: number, product: Product) {
-    assertClaude(product);
-    await ClaudeChatPage.attachFiles(await this.startPage(product), [new TestFile(name, size).payload]);
+    await attachFile(this, product, new TestFile(name, size));
   },
 );
+
+Given("the employee attached the file {string} in {product}", async function (this: BrowserCaptureWorld, name: string, product: Product) {
+  await attachFile(this, product, new TestFile(name));
+});
 
 /** The policy file of the scenarios of Claude, and its model rule. */
 const claudePolicy = { id: "finance-2026-12-12", rule: "finance-claude-models" } as const;
@@ -161,6 +172,31 @@ Then("the event log has a file-upload line with the name {string} and the size {
     this.lines.map((line) => [line.name, line.sizeBytes]),
     [[name, size]],
   );
+});
+
+// The attachment line of the last prompt (ticket T23). It comes right after the prompt line, with the time, the thread ID
+// and the message ID of the prompt line. The file ID links the file to its file-upload line. The step looks at all
+// attachment lines of the log, so that a second line fails the step.
+Then("the event log has a prompt line and an attachment line with the file {string}", async function (this: BrowserCaptureWorld, name: string) {
+  const { eventLog } = this.runningApp;
+  const text = this.lastPrompt;
+  assert.ok(text !== undefined, "The employee sent no prompt");
+  this.lines = await eventLog.waitForLines(`prompt line with the text "${text}", and an attachment line`, [
+    (line) => line.type === "prompt" && line.text === text,
+    (line) => line.type === "attachment",
+  ]);
+  const [prompt, attachment] = this.foundPair();
+  assert.equal(typeof prompt.messageId, "string", "The prompt line has no message ID");
+  assert.deepEqual(
+    [attachment.seq, attachment.time, attachment.threadId, attachment.messageId],
+    [prompt.seq + 1, prompt.time, prompt.threadId, prompt.messageId],
+    "The attachment line does not have the next seq, and the time, the thread ID and the message ID of the prompt line",
+  );
+  const [upload] = await eventLog.waitForLines(`file-upload line with the name "${name}"`, [(line) => line.type === "file-upload" && line.name === name]);
+  assert.ok(upload !== undefined && typeof upload.fileId === "string", `The file-upload line of ${name} has no file ID`);
+  assert.deepEqual(attachment.files, [{ name, fileId: upload.fileId }]);
+  const attachments = (await eventLog.lines()).filter((line) => line.type === "attachment");
+  assert.equal(attachments.length, 1, `The event log has ${attachments.length} attachment lines, not one`);
 });
 
 Then("the event log has an error line with the category {string}", async function (this: BrowserCaptureWorld, category: string) {
