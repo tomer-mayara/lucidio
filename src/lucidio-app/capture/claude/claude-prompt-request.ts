@@ -11,7 +11,29 @@ type PromptFile = Extract<CaptureRecord, { type: "attachment" }>["files"][number
  * request.
  */
 export class UnreadablePrompt {
-  constructor(readonly cause: string) {}
+  constructor(
+    readonly cause: string,
+    /**
+     * The conversation ID in field 1.2, when the class could read it. It is
+     * the thread ID of the lines of the request. Undefined when the class
+     * could not read the body or field 1.2.
+     */
+    readonly conversationId?: string,
+  ) {}
+}
+
+/**
+ * A body of `PerformAction` whose action the class does not know (ticket
+ * T19). No field of the body after the head in field 1 is the field of an
+ * action of the README.
+ */
+export class UnknownAction {
+  constructor(
+    /** The number of the first field of the body after field 1. Its number tells the action. */
+    readonly field: number,
+    /** The conversation ID in field 1.2, when the class can read it. */
+    readonly conversationId: string | undefined,
+  ) {}
 }
 
 /** A body of `PerformAction` whose action is not a prompt, for example a stop or the settings of the draft. */
@@ -42,6 +64,11 @@ class FieldPath {
   /** True when the message has the field with this number. */
   has(number: number): boolean {
     return this.message.field(number).length > 0;
+  }
+
+  /** The number of each field of the message, in the order of the message. */
+  numbers(): number[] {
+    return this.message.fields.map((field) => field.number);
   }
 
   /** The text at the path. */
@@ -101,11 +128,12 @@ class FieldPath {
 
 /**
  * The facts of one prompt of Claude (plan of more AI products, rule 12, and
- * ticket T14). The page sends each change of a conversation as
+ * tickets T14 and T19). The page sends each change of a conversation as
  * `POST …/ConversationService/PerformAction`, with one protobuf message as
  * its body. The class reads the body with no schema, by the field numbers of
  * the README of the fixtures of Claude. Field 1 is the head of each action,
- * and one more field tells the action: field 2 is a prompt. In a prompt:
+ * and one more field tells the action: 2 a prompt, 3 a stop, 9 a setting of
+ * the conversation, and 15 the settings of the draft. In a prompt:
  *
  * - `1.2` is the conversation ID;
  * - `2.1` is the ID of the prompt message;
@@ -118,11 +146,17 @@ class FieldPath {
  * no state.
  */
 export class ClaudePromptRequest {
-  /** The result of a body whose action is not a prompt. */
+  /** The result of a body whose action is not a prompt, but an action that the class knows. */
   static readonly notAPrompt: NotAPrompt = { notAPrompt: true };
+  /** The field of the prompt. */
+  private static readonly promptField = 2;
+  /** The fields of the actions that are not a prompt: a stop, a setting of the conversation, and the settings of the draft. */
+  private static readonly otherActions: ReadonlySet<number> = new Set([3, 9, 15]);
   private static readonly noBody = new UnreadablePrompt("The request has no body.");
   private static readonly noConversation = new UnreadablePrompt("The body has no conversation ID in field 1.2.");
   private static readonly noText = new UnreadablePrompt("The prompt has no text in field 2.3.");
+  /** The cause of a body with no action. It is a text, because the cause also has the conversation ID. */
+  private static readonly noAction = "The body has no action: it has only field 1.";
 
   private constructor(
     /** The conversation ID. It is the thread ID of the lines. */
@@ -138,21 +172,48 @@ export class ClaudePromptRequest {
 
   /**
    * Reads the bytes of the body of a request of `PerformAction`. Gives the
-   * facts of the prompt, `notAPrompt` when the action is not a prompt, or the
-   * cause when the class cannot read the body: the request has no body, the
-   * body is not a protobuf message, the prompt has no conversation ID or no
-   * text, or a field that the class reads has the wrong type or more than one
-   * value. An empty ID, model or name counts as absent. A file with no name is
-   * left out.
+   * facts of the prompt, `notAPrompt` when the action is another action that
+   * the class knows, an `UnknownAction` when the class does not know the
+   * action, or the cause when the class cannot read the body: the request has
+   * no body, the body is not a protobuf message, the body has no field after
+   * field 1, the prompt has no conversation ID or no text, or a field that the
+   * class reads has the wrong type or more than one value.
+   *
+   * The body has field 2: it is a prompt. Else a field 3, 9 or 15 tells
+   * another action that the class knows. A field that the class does not
+   * know next to the field of a known action does not change the action. An
+   * empty ID, model or name counts as absent. A file with no name is left
+   * out.
    */
-  static read(request: RequestSent): ClaudePromptRequest | NotAPrompt | UnreadablePrompt {
+  static read(request: RequestSent): ClaudePromptRequest | NotAPrompt | UnknownAction | UnreadablePrompt {
     if (request.bytes === undefined) return ClaudePromptRequest.noBody;
     const body = FieldPath.read(request.bytes);
     if (body instanceof UnreadablePrompt) return body;
-    if (!body.has(2)) return ClaudePromptRequest.notAPrompt;
+    if (body.has(ClaudePromptRequest.promptField)) return ClaudePromptRequest.prompt(body);
+    const actions = body.numbers().filter((number) => number !== 1);
+    if (actions.some((number) => ClaudePromptRequest.otherActions.has(number))) return ClaudePromptRequest.notAPrompt;
+    const conversationId = ClaudePromptRequest.conversationOf(body);
+    const [unknown] = actions;
+    return unknown === undefined ? new UnreadablePrompt(ClaudePromptRequest.noAction, conversationId) : new UnknownAction(unknown, conversationId);
+  }
+
+  /** The conversation ID in field 1.2, or undefined when the class cannot read it. */
+  private static conversationOf(body: FieldPath): string | undefined {
+    const conversationId = body.text(1, 2);
+    return typeof conversationId === "string" ? ClaudePromptRequest.nonEmpty(conversationId) : undefined;
+  }
+
+  /** The facts of a prompt, or the cause. A cause after the class read field 1.2 has the conversation ID. */
+  private static prompt(body: FieldPath): ClaudePromptRequest | UnreadablePrompt {
     const conversationId = body.text(1, 2);
     if (conversationId instanceof UnreadablePrompt) return conversationId;
     if (conversationId === undefined || conversationId === "") return ClaudePromptRequest.noConversation;
+    const prompt = ClaudePromptRequest.promptIn(body, conversationId);
+    return prompt instanceof UnreadablePrompt ? new UnreadablePrompt(prompt.cause, conversationId) : prompt;
+  }
+
+  /** The facts of a prompt in the conversation with this ID, or the cause. */
+  private static promptIn(body: FieldPath, conversationId: string): ClaudePromptRequest | UnreadablePrompt {
     const text = body.text(2, 3);
     if (text instanceof UnreadablePrompt) return text;
     if (text === undefined || text === "") return ClaudePromptRequest.noText;

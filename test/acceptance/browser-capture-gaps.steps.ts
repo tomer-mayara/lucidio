@@ -80,6 +80,10 @@ Then("the AI product answers as usual", async function (this: BrowserCaptureWorl
   await GapScenario.waitForQuietLog(this.runningApp.eventLog);
 });
 
+Then("the event log has a gap line with the reason {string}", async function (this: BrowserCaptureWorld, reason: string) {
+  this.lines = await this.runningApp.eventLog.waitForLines(`gap line with the reason ${reason}`, [GapScenario.isGap(reason)]);
+});
+
 Then("the event log has a gap line with the reason {string} and a message", async function (this: BrowserCaptureWorld, reason: string) {
   this.lines = await this.runningApp.eventLog.waitForLines(`gap line with the reason ${reason}`, [GapScenario.isGap(reason)]);
   assert.notEqual(GapScenario.messageOf(this), "", "The message of the gap line is empty");

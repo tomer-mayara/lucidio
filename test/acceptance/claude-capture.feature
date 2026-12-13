@@ -70,7 +70,6 @@ Feature: Capture of the Claude web app in the Lucidio app
       | the status 401      | auth     |
       | a closed connection | network  |
 
-  @wip
   Scenario: A prompt request of Claude that the app cannot read is recorded as a gap
     Given the Lucidio app offers only Claude
     When the page of Claude sends a prompt request with no text

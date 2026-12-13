@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ClaudePromptRequest, UnreadablePrompt } from "../../src/lucidio-app/capture/claude/claude-prompt-request.ts";
+import { ClaudePromptRequest, UnknownAction, UnreadablePrompt } from "../../src/lucidio-app/capture/claude/claude-prompt-request.ts";
 import type { RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
 import type { MessageTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 
-// The prompt request of Claude (ticket T14 of the plan of more AI products, row 1, and rule 12). The class gets a
-// request of PerformAction with the bytes of its body, and gives the facts of the prompt. The README of the fixtures of
-// Claude gives the field numbers: 1.2 the conversation ID, 2.1 the ID of the prompt message, 2.3 the text, 2.7.2 the
-// model, and 2.4 each file, with its file ID in 2.4.1 and its name in 2.4.2.
+// The prompt request of Claude (ticket T14 of the plan of more AI products, row 1, ticket T19, row 1, and rule 12). The
+// class gets a request of PerformAction with the bytes of its body, and gives the facts of the prompt. The README of the
+// fixtures of Claude gives the field numbers: 1.2 the conversation ID, 2.1 the ID of the prompt message, 2.3 the text,
+// 2.7.2 the model, and 2.4 each file, with its file ID in 2.4.1 and its name in 2.4.2. The field after the head in
+// field 1 tells the action: 2 a prompt, 3 a stop, 9 a setting of the conversation, and 15 the settings of the draft.
 
 /** The request event of a PerformAction with these bytes, as the tap gives it to a reader that reads the body as bytes. */
 function performAction(bytes?: Uint8Array): RequestSent {
@@ -172,4 +173,54 @@ test("a field that is not a list, with more than one value, gives the cause", ()
   ];
 
   for (const [change, expected] of cases) assert.equal(cause(changedSample("prompt-next.request.message.json", change)), expected, expected);
+});
+
+/** The head of stop.request.message.json, with the conversation ID `conversation2` in 1.2. */
+const stopHead = ClaudeFixtures.tree("stop.request.message.json")["1"];
+
+test("the action of field 9, and a known action next to a field that the class does not know, are not a prompt", () => {
+  const trees: readonly MessageTree[] = [
+    { 1: stopHead, 9: { 1: { 17: "high" } } },
+    { 1: stopHead, 22: 1, 15: { 1: { 12: "Europe/Example" } } },
+  ];
+
+  for (const tree of trees) assert.equal(ClaudePromptRequest.read(performAction(MessageTreeBytes.message(tree))), ClaudePromptRequest.notAPrompt, JSON.stringify(tree));
+});
+
+test("an action that the class does not know gives the number of the first field after field 1, and the conversation ID when the class can read it", () => {
+  const head = ProtobufBytes.length(1, MessageTreeBytes.message(stopHead as MessageTree));
+  const cases: readonly (readonly [string, Uint8Array, number, string | undefined])[] = [
+    ["field 22", MessageTreeBytes.message({ 1: stopHead, 22: { 1: "00000000-0000-4000-8000-0000000b0004" } } as MessageTree), 22, conversation2],
+    // A tree gives its fields in the order of their numbers, so this body comes from its fields, in this order.
+    ["field 30, then the head and field 22", ProtobufBytes.message(ProtobufBytes.varint(30, 1), head, ProtobufBytes.varint(22, 1)), 30, conversation2],
+    ["a conversation ID of the wrong type", MessageTreeBytes.message({ 1: { 2: 7 }, 7: 1 } as MessageTree), 7, undefined],
+    ["a head of the wrong type", MessageTreeBytes.message({ 1: 7, 7: 1 } as MessageTree), 7, undefined],
+  ];
+
+  for (const [name, body, field, conversationId] of cases) {
+    const read = ClaudePromptRequest.read(performAction(body));
+    assert.ok(read instanceof UnknownAction, name);
+    assert.deepEqual({ field: read.field, conversationId: read.conversationId }, { field, conversationId }, name);
+  }
+});
+
+test("a cause after the class read field 1.2 has the conversation ID, and a cause about the body or about field 1.2 has none", () => {
+  const read = (request: RequestSent): UnreadablePrompt => {
+    const result = ClaudePromptRequest.read(request);
+    assert.ok(result instanceof UnreadablePrompt, `The class read the request: ${JSON.stringify(result)}`);
+    return result;
+  };
+  const noText = changedSample("prompt-next.request.message.json", (tree) => {
+    delete tree["2"]?.["3"];
+  });
+  const wrongConversation = changedSample("prompt-next.request.message.json", (tree) => {
+    tree["1"] = { ...tree["1"], 2: 7 };
+  });
+
+  assert.equal(read(noText).conversationId, conversation1);
+  assert.equal(read(performAction(MessageTreeBytes.message({ 1: stopHead } as MessageTree))).conversationId, conversation2);
+  assert.equal(read(performAction(MessageTreeBytes.message({ 1: stopHead } as MessageTree))).cause, "The body has no action: it has only field 1.");
+  for (const request of [wrongConversation, performAction(), performAction(ProtobufBytes.frame(0, ClaudeFixtures.body("prompt-next.request.message.json")))]) {
+    assert.equal(read(request).conversationId, undefined);
+  }
 });

@@ -1,11 +1,13 @@
 import type { Product, RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
 import { type Exchange, LinkedRequest, ResponseHead, UnknownRequest } from "../exchange.ts";
-import { StopGap } from "../gap-line.ts";
+import { RequestGap, StopGap } from "../gap-line.ts";
+import { HeldRequest } from "../held-request.ts";
 import { JsonObject } from "../json-object.ts";
 import { LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import { RequestFailure } from "../request-failure.ts";
-import { ClaudePromptRequest } from "./claude-prompt-request.ts";
+import { ClaudePromptRequest, UnknownAction, UnreadablePrompt } from "./claude-prompt-request.ts";
+import { ClaudeUserResponse } from "./claude-user-response.ts";
 
 /** The event of the HTTP status of a response. */
 type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
@@ -23,8 +25,10 @@ interface OpenRequest {
   readonly exchange: Exchange;
   /**
    * The method, the origin and the path of a request whose failure gives an
-   * error line. Only a prompt request has it (ticket T18). Absent for each
-   * other request: its failure gives no error line.
+   * error line: a prompt request (ticket T18), and a request of
+   * `PerformAction` with an unreadable-request gap line or with a lost body
+   * (ticket T19). Absent for each other request: its failure gives no error
+   * line.
    */
   readonly errorEndpoint?: string;
 }
@@ -43,71 +47,8 @@ interface PromptLine {
 }
 
 /**
- * A response that tells who is signed in to Claude (ticket T16): the
- * response of the account request or of the sign-out. At the end of the
- * response, the reader reads its JSON body, and sets the user of the next
- * lines. It keeps only the email of the account. The response of the
- * account request also has the name of the account and other data of the
- * person: the reader writes none of them to a line. A body that is not JSON,
- * or that has another form, does not change the user. A redirect and an
- * HTTP error end the request before its body (see `ClaudeReader`), so they
- * do not change the user.
- */
-class UserResponse implements Exchange {
-  private body = "";
-
-  private constructor(
-    /** The email in the body: an empty email when no account is signed in. Undefined when the body does not change the user. */
-    private readonly email: (body: JsonObject) => string | undefined,
-    private readonly lines: LineWriter,
-  ) {}
-
-  /**
-   * The response of the account request (README of the fixtures of Claude,
-   * app-start.response.json and bootstrap-signed-out.response.json).
-   * `account.email_address` is the email of the account. `account: null`
-   * means that no account is signed in, for example after a sign-out. An
-   * account with no email gives the user "unknown": the reader does not know
-   * who is signed in.
-   */
-  static account(lines: LineWriter): UserResponse {
-    return new UserResponse((body) => {
-      const account = body.field("account");
-      if (account === null) return "";
-      const object = JsonObject.from(account);
-      return object === undefined ? undefined : (object.text("email_address") ?? "");
-    }, lines);
-  }
-
-  /** The response of the sign-out (logout.response.json): `{"success": true}` ends the sign-in. */
-  static signOut(lines: LineWriter): UserResponse {
-    return new UserResponse((body) => (body.field("success") === true ? "" : undefined), lines);
-  }
-
-  response(): void {}
-
-  data(_time: string, text: string): void {
-    this.body += text;
-  }
-
-  finished(): void {
-    const body = JsonObject.parse(this.body);
-    const email = body === undefined ? undefined : this.email(body);
-    if (email !== undefined) this.lines.setUser(email);
-  }
-
-  failed(): void {}
-
-  redirected(): void {}
-
-  responseLost(): void {}
-
-  captureStopped(): void {}
-}
-
-/**
- * The reader of Claude (plan of more AI products, tickets T07, T14, T16 and
- * T18).
+ * The reader of Claude (plan of more AI products, tickets T07, T14, T16, T18
+ * and T19).
  * The README of the fixtures of Claude gives the paths and the field numbers
  * that it reads. It reads these requests of the page, each with only the
  * body that it needs:
@@ -116,14 +57,16 @@ class UserResponse implements Exchange {
  *   conversation. The reader reads the bytes of the request body (rule 14
  *   of the plan), and gives a prompt line for a prompt (see
  *   `ClaudePromptRequest`). A failed prompt request gives an error line (see
- *   `failed()`). Another action gives no line. Until ticket T19, a request
- *   that the reader cannot read also gives no line.
+ *   `failed()`). A body that the reader cannot read gives an
+ *   unreadable-request gap line, and an action that it does not know gives
+ *   an unknown-request gap line (see `action()`). Another action gives no
+ *   line.
  * - `PATCH /api/organizations/<organization ID>/model_selector_state/chat`:
  *   the person selected a model. The reader reads the model of the JSON
  *   request body.
  * - `GET /edge-api/bootstrap/<organization ID>/app_start` and
  *   `GET /edge-api/bootstrap`: the account. The reader reads the email of the
- *   account from the JSON response body (see `UserResponse`).
+ *   account from the JSON response body (see `ClaudeUserResponse`).
  * - `POST /api/auth/logout`: the sign-out. The reader reads the JSON response
  *   body.
  * - Each other POST to the origin of Claude, with no body. To find an answer
@@ -144,8 +87,12 @@ class UserResponse implements Exchange {
  * The page sends a prompt again, with the same IDs, after a try that failed
  * (fact F9 of the README of the fixtures). Each try gives its own error line
  * when it fails. A try gives no new prompt line only when that line would
- * say the same as the last prompt line (see `action()`). Thus the reader
+ * say the same as the last prompt line (see `prompt()`). Thus the reader
  * never drops a line that says something new.
+ *
+ * A body that the tap could not get gives a not-available gap line in the
+ * place of the lines that need it (see `bodyLost()` and `ClaudeUserResponse`).
+ * One request gives one gap line at most.
  *
  * The reader reads no WebSocket. When the capture stops, it forgets the open
  * requests, and keeps the user, the last model and the values of the last
@@ -177,6 +124,8 @@ export class ClaudeReader implements NetworkReader {
   private model: string | undefined;
   /** The values of the last prompt line, or undefined before the first prompt line. */
   private lastPrompt: PromptLine | undefined;
+  /** The request event with no body that waits for the next event: see `HeldRequest`. */
+  private readonly held = new HeldRequest((event) => this.start(event));
 
   /**
    * `id` is the ID of the AI product on each line: `ClaudeProduct` gives it,
@@ -200,13 +149,21 @@ export class ClaudeReader implements NetworkReader {
 
   /**
    * The reader names a response body only of the account request and of the
-   * sign-out, as text. It names no WebSocket. Thus it ignores the bytes, the
-   * lost bodies and the frames. A lost body does not change the user.
+   * sign-out, as text. It names no WebSocket. Thus it ignores the bytes and
+   * the frames. A body that the tap could not get gives a not-available gap
+   * line (ticket T19, and rule 14 of the browser capture plan). A request
+   * event with no body waits for the next event, to know if its body is
+   * lost (see `HeldRequest`).
    */
   receive(event: NetworkEvent): void {
+    const lost = this.held.release(event);
+    if (lost !== undefined) {
+      this.start(lost, event.time);
+      return;
+    }
     switch (event.kind) {
       case "request":
-        this.request(event);
+        this.held.request(event, this.reads(event.method, event.url)?.requestBody === true);
         return;
       case "response":
         this.response(event);
@@ -220,22 +177,28 @@ export class ClaudeReader implements NetworkReader {
       case "failed":
         this.failed(event.requestId, event.time, RequestFailure.ofErrorText(event.errorText));
         return;
+      case "lost":
+        // A lost request body comes only right after its request event (see `HeldRequest`), so the reader ignores it here.
+        if (event.body === "response") this.requests.get(event.requestId)?.exchange.responseLost(event.time);
+        return;
       default:
         return;
     }
   }
 
   /**
-   * The capture stopped at `time` (rule 14 of the browser capture plan). An
-   * open request holds no line, so the reader only forgets the open
-   * requests: an account response that is not complete does not change the
-   * user, and a prompt request that fails later gives no error line. The
-   * reader keeps the user, the last model and the values of the last prompt
-   * line, as the page keeps them after a detach. Then, for each cause other than a
-   * quit, it writes a capture-stopped gap line with this time. It reads new
-   * requests as usual.
+   * The capture stopped at `time` (rule 14 of the browser capture plan). The
+   * reader first starts the request that waits for the next event: no lost
+   * event came for its body. An open request holds no line, so the reader
+   * then only forgets the open requests: an account response that is not
+   * complete does not change the user, and a prompt request that fails later
+   * gives no error line. The reader keeps the user, the last model and the
+   * values of the last prompt line, as the page keeps them after a detach.
+   * Then, for each cause other than a quit, it writes a capture-stopped gap
+   * line with this time. It reads new requests as usual.
    */
   captureStopped(time: string, cause: CaptureStop): void {
+    this.held.release();
     this.requests.clear();
     const stop = StopGap.of(cause);
     if (stop !== undefined) this.lines.write(stop.line(this.lines.stamp(time)));
@@ -258,10 +221,13 @@ export class ClaudeReader implements NetworkReader {
 
   /**
    * The request ended at `time` with no complete response. The exchange ends
-   * first. Then a prompt request gives the error line of `failure`, with the
-   * endpoint and the conversation ID as the thread ID (ticket T18). The
-   * reader writes nothing more when the page aborted the request (`failure`
-   * is undefined), and for each other request.
+   * first. Then a request with an error endpoint gives the error line of
+   * `failure`, with the endpoint, and with the conversation ID as the thread
+   * ID when the reader knows it (tickets T18 and T19): a prompt request, a
+   * request of `PerformAction` with an unreadable-request gap line, and a
+   * request of `PerformAction` whose body is lost. The reader writes nothing
+   * more when the page aborted the request (`failure` is undefined), and for
+   * each other request.
    */
   private failed(requestId: string, time: string, failure: RequestFailure | undefined): void {
     const request = this.end(requestId);
@@ -270,35 +236,79 @@ export class ClaudeReader implements NetworkReader {
     this.lines.write(failure.line(this.lines.stamp(time), request.errorEndpoint, request.exchange));
   }
 
-  /** The browser sent a request that the reader names. The reader keeps it until its end, if it reads more of it. */
-  private request(event: RequestSent): void {
-    const request = this.open(event);
+  /**
+   * Starts a request that the reader names. The reader keeps it until its
+   * end, if it reads more of it. When the tap could not get the request
+   * body, `lost` is the time of the lost event (see `bodyLost()`).
+   */
+  private start(event: RequestSent, lost?: string): void {
+    const request = lost === undefined ? this.open(event) : this.bodyLost(event, lost);
     if (request !== undefined) this.requests.set(event.requestId, request);
+  }
+
+  /**
+   * The tap could not get the request body of `event`, at `time`: the body
+   * of `PerformAction` or of a change of the model. The request gives a
+   * not-available gap line with this time and its endpoint, and with no
+   * thread ID. The gap line takes the place of the lines that need the body:
+   * a prompt line, or a gap line of a body that the reader cannot read. The
+   * reader reads no more of the request. The request of `PerformAction` can
+   * be a prompt, so its failure still gives its error line.
+   */
+  private bodyLost(event: RequestSent, time: string): OpenRequest | undefined {
+    const endpoint = `${event.method} ${event.url}`;
+    this.lines.write(RequestGap.lostRequest.line(this.lines.stamp(time), endpoint));
+    return this.requestKind(event.method, event.url) === "action" ? { exchange: new LinkedRequest({}), errorEndpoint: endpoint } : undefined;
   }
 
   /** Reads the request event of a request that the reader names. Gives the open request that reads the rest of it, if any. */
   private open(event: RequestSent): OpenRequest | undefined {
+    const endpoint = `${event.method} ${event.url}`;
     switch (this.requestKind(event.method, event.url)) {
       case "action":
-        return this.action(event);
+        return this.action(event, endpoint);
       case "model":
         this.modelChange(event);
         return undefined;
       case "account":
-        return { exchange: UserResponse.account(this.lines) };
+        return { exchange: ClaudeUserResponse.account(endpoint, this.lines) };
       case "signOut":
-        return { exchange: UserResponse.signOut(this.lines) };
+        return { exchange: ClaudeUserResponse.signOut(endpoint, this.lines) };
       case "unknown":
-        return { exchange: new UnknownRequest(`${event.method} ${event.url}`, this.lines) };
+        return { exchange: new UnknownRequest(endpoint, this.lines) };
       case undefined:
         return undefined;
     }
   }
 
   /**
-   * An action of `PerformAction`. A prompt gives its prompt line at once, at
-   * the time of the request, with the conversation ID as the thread ID. A
-   * model in the request is from then on the last model of the page.
+   * An action of `PerformAction` (ticket T19). A body that the reader cannot
+   * read gives an unreadable-request gap line, with the cause as its message.
+   * Its failure gives an error line. An action that the reader does not know
+   * gives an unknown-request gap line, with the number of its field in the
+   * message. Its failure gives no error line. Each gap line has the time of
+   * the request, and the conversation ID as its thread ID, when the reader
+   * can read it. Another action that is not a prompt gives no line.
+   */
+  private action(event: RequestSent, endpoint: string): OpenRequest | undefined {
+    const action = ClaudePromptRequest.read(event);
+    if (action instanceof ClaudePromptRequest) return this.prompt(event, action, endpoint);
+    if (action instanceof UnreadablePrompt) {
+      const threadId = action.conversationId;
+      this.lines.write(new RequestGap("unreadable-request", action.cause).line(this.lines.stamp(event.time), endpoint, { threadId }));
+      return { exchange: new LinkedRequest({ threadId }), errorEndpoint: endpoint };
+    }
+    if (action instanceof UnknownAction) {
+      const gap = new RequestGap("unknown-request", `The app does not know the action in field ${action.field}.`);
+      this.lines.write(gap.line(this.lines.stamp(event.time), endpoint, { threadId: action.conversationId }));
+    }
+    return undefined;
+  }
+
+  /**
+   * A prompt gives its prompt line at once, at the time of the request, with
+   * the conversation ID as the thread ID. A model in the request is from then
+   * on the last model of the page.
    *
    * The page sends a prompt again after a try that failed, with the same IDs
    * (fact F9). Such a try gives no new prompt line only when the line would
@@ -310,16 +320,14 @@ export class ClaudeReader implements NetworkReader {
    * line.
    *
    * Each try of a prompt gives an open request, so that its failure gives an
-   * error line. Another action gives no line and no open request.
+   * error line.
    */
-  private action(event: RequestSent): OpenRequest | undefined {
-    const prompt = ClaudePromptRequest.read(event);
-    if (!(prompt instanceof ClaudePromptRequest)) return undefined;
+  private prompt(event: RequestSent, prompt: ClaudePromptRequest, endpoint: string): OpenRequest {
     this.model = prompt.model ?? this.model;
     const { conversationId, messageId, text } = prompt;
     const line: PromptLine = { conversationId, messageId, text, model: this.model };
     if (!this.isLastPrompt(line)) this.writePrompt(event.time, line);
-    return { exchange: new LinkedRequest({ threadId: conversationId }), errorEndpoint: `${event.method} ${event.url}` };
+    return { exchange: new LinkedRequest({ threadId: conversationId }), errorEndpoint: endpoint };
   }
 
   /** Writes the prompt line with these values, at the time of its request. They are then the values of the last prompt line. */

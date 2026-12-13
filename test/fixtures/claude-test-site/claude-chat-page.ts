@@ -16,8 +16,10 @@ import { ClaudeFixtures } from "../claude/claude-fixtures.ts";
  *   prompt-new-conversation.request.message.json for the first prompt of a
  *   new conversation, and as in prompt-next.request.message.json for the
  *   next prompt. Only the first prompt and the settings before it have the
- *   model. When the response of the prompt comes, the page shows
- *   `promptSentText()`. When an action fails, with an HTTP error or with no
+ *   model. A prompt with an empty text has no field 2.3: a prompt request
+ *   with no text (ticket T19). When the response of the prompt comes, the
+ *   page shows `promptSentText()`, or `noTextSentText` for a prompt with no
+ *   text. When an action fails, with an HTTP error or with no
  *   response, the page shows `promptFailedText()` (ticket T18). The page does
  *   not send the prompt again.
  * - The page makes the conversation ID and the IDs of the two messages of
@@ -44,6 +46,9 @@ export class ClaudeChatPage {
     return `The model is ${model}.`;
   }
 
+  /** The text that the page shows when the test Claude answered the request of a prompt with no text. */
+  static readonly noTextSentText = "Sent a prompt with no text.";
+
   /** The text that the page shows when the test Claude answered the request of the prompt `text`. */
   static promptSentText(text: string): string {
     return `Sent: ${text}`;
@@ -64,6 +69,12 @@ export class ClaudeChatPage {
   static async sendPrompt(page: Page, text: string): Promise<void> {
     await ClaudeChatPage.submit(page, text);
     await page.getByText(ClaudeChatPage.promptSentText(text), { exact: true }).waitFor();
+  }
+
+  /** The page sends a prompt request with no text (no field 2.3). Resolves when the test Claude answered the request of the prompt. */
+  static async sendPromptWithNoText(page: Page): Promise<void> {
+    await ClaudeChatPage.submit(page, "");
+    await page.getByText(ClaudeChatPage.noTextSentText, { exact: true }).waitFor();
   }
 
   /** The employee sends the prompt `text` on the page. Resolves when the page shows that the request of the prompt failed. */
@@ -99,6 +110,7 @@ export class ClaudeChatPage {
       modelPath,
       modelSaved: ClaudeChatPage.modelSavedText("MODEL"),
       promptSent: ClaudeChatPage.promptSentText("TEXT"),
+      noTextSent: ClaudeChatPage.noTextSentText,
       promptFailed: ClaudeChatPage.promptFailedText("TEXT"),
       // The page changes the fields of the conversation, of the messages, of the text and of the model in these trees.
       draft: ClaudeFixtures.tree("draft-settings.request.message.json"),
@@ -139,11 +151,12 @@ async function send(model, text) {
   prompt[1][1][2] = chat.counter;
   prompt[1][2] = chat.conversationId;
   Object.assign(prompt[2], { 1: crypto.randomUUID(), 2: crypto.randomUUID(), 3: text });
+  if (text === "") delete prompt[2][3];
   if (first) prompt[2][7][2] = model;
   try {
     await performAction(draft);
     await performAction(prompt);
-    state.textContent = settings.promptSent.replace("TEXT", text);
+    state.textContent = text === "" ? settings.noTextSent : settings.promptSent.replace("TEXT", text);
   } catch {
     state.textContent = settings.promptFailed.replace("TEXT", text);
   }
