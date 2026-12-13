@@ -1,7 +1,10 @@
-import { WebContentsView, type WebContents } from "electron";
+import { WebContentsView, type BrowserWindow, type WebContents, type WindowOpenHandlerResponse } from "electron";
+import { NavigationRule } from "./navigation-rule.ts";
 import { PageClose } from "./page-close.ts";
 import type { ProductStorage } from "./product-storage.ts";
+import { SignInWindow } from "./sign-in-window.ts";
 import { WebAddress } from "./web-address.ts";
+import { ScreenPresentation, type WindowPresentation } from "./window-presentation.ts";
 
 /** Opens a link outside the app, in the employee's default browser. */
 export interface ExternalLinkOpener {
@@ -15,15 +18,14 @@ export interface ProductViewOptions {
   readonly signInHosts: readonly string[];
   /** Opens the links that the page keeps out of the app. */
   readonly externalLinks: ExternalLinkOpener;
-  /** In development, receives a message for each link that the page keeps out of the app. */
+  /** How the windows of the app appear on screen. A sign-in window of the page appears in the same way. */
+  readonly presentation: WindowPresentation;
+  /**
+   * In development, receives a message for each link that the page keeps out
+   * of the app, for each sign-in window that the page opens, and for each
+   * navigation that a sign-in window stops. A message has the host only.
+   */
   readonly log?: (message: string) => void;
-}
-
-/** A navigation that the page starts, as Electron gives it. */
-interface Navigation {
-  readonly url: string;
-  readonly isMainFrame: boolean;
-  preventDefault(): void;
 }
 
 /**
@@ -35,12 +37,19 @@ interface Navigation {
  * - The page uses the session of the storage of its product, which gives
  *   it no permission, except clipboard writing for the origin of the AI
  *   product.
- * - The page cannot open a new window.
+ * - The page can open only one kind of new window: a sign-in window, for an
+ *   http or https address on a sign-in host of its product (plan of more AI
+ *   products, rule 13). It refuses each other new window, also a new window
+ *   for the host of its product.
  * - Top-level navigations stay in the app only for the host of the AI product
  *   and its sign-in hosts.
  *
  * The page sends the http and https links that it keeps out of the app to
  * the default browser.
+ *
+ * The page keeps the sign-in windows that it opened. They close when the
+ * page closes, and when the window of the page starts to close: see
+ * `closeSignInWindows()`.
  */
 export class ProductView {
   /** The empty page that loads before the AI product. */
@@ -48,16 +57,25 @@ export class ProductView {
   /** The most loads of the AI product in one `load()`. See `loadProduct()`. */
   private static readonly productLoads = 3;
 
-  private readonly allowedHosts: ReadonlySet<string>;
+  /** The host of the product and its sign-in hosts: the hosts of the top-level navigations of the page. */
+  private readonly pageHosts: NavigationRule;
+  /** The sign-in hosts of the product: the only hosts of a new window of the page, and of its sign-in windows. */
+  private readonly signInHosts: NavigationRule;
+  private readonly presentation: ScreenPresentation;
   private readonly contentsView: WebContentsView;
   /** The page of the view. A destroyed view has no page, so the page keeps it. */
   private readonly contents: WebContents;
+  /** The sign-in windows of the page that are open. */
+  private readonly signInWindows = new Set<SignInWindow>();
   /** True after the first call of `close()`. */
   private closing = false;
+  /** True when the page opens no more sign-in windows: its window or the page closes. */
+  private signInEnded = false;
 
   constructor(private readonly options: ProductViewOptions) {
-    // A parsed address has its host in small letters. The traffic recorder also compares the hosts so.
-    this.allowedHosts = new Set([options.storage.product.host, ...options.signInHosts.map((host) => host.toLowerCase())]);
+    this.pageHosts = new NavigationRule([options.storage.product.host, ...options.signInHosts]);
+    this.signInHosts = new NavigationRule(options.signInHosts);
+    this.presentation = new ScreenPresentation(options.presentation);
     this.contentsView = new WebContentsView({
       webPreferences: {
         session: options.storage.session,
@@ -69,12 +87,9 @@ export class ProductView {
     });
     const contents = this.contentsView.webContents;
     this.contents = contents;
-    contents.setWindowOpenHandler(({ url }) => {
-      this.keepOut(url, "refused a new window for");
-      return { action: "deny" };
-    });
-    contents.on("will-navigate", (navigation) => this.checkNavigation(navigation));
-    contents.on("will-redirect", (navigation) => this.checkNavigation(navigation));
+    contents.setWindowOpenHandler(({ url }) => this.newWindow(url));
+    contents.on("did-create-window", (window, { url }) => this.keepSignInWindow(window, url));
+    this.pageHosts.apply(contents, (address) => this.keepOut(address, "blocked a navigation to"));
   }
 
   /** The view of the page, which a window shows. Only the window changes its place and whether it is visible. */
@@ -116,10 +131,22 @@ export class ProductView {
     }
   }
 
-  /** Closes the page, and resolves when the page is gone. */
+  /** Closes the page, and resolves when the page is gone. Its sign-in windows close first. */
   async close(): Promise<void> {
     this.closing = true;
+    await this.closeSignInWindows();
     await PageClose.close(this.contents);
+  }
+
+  /**
+   * Closes each sign-in window of the page at once, also when its page has a
+   * `beforeunload` listener, because the window of the page starts to close
+   * (plan of more AI products, rule 13). Then the page opens no new sign-in
+   * window. Resolves when these windows are closed.
+   */
+  async closeSignInWindows(): Promise<void> {
+    this.signInEnded = true;
+    await Promise.all([...this.signInWindows].map((window) => window.close()));
   }
 
   /**
@@ -159,15 +186,36 @@ export class ProductView {
     return url?.origin === product.origin ? url.href : product.href;
   }
 
-  private checkNavigation(navigation: Navigation): void {
-    if (!navigation.isMainFrame || this.allowsNavigation(navigation.url)) return;
-    navigation.preventDefault();
-    this.keepOut(navigation.url, "blocked a navigation to");
+  /**
+   * The answer to a new window that the page asks for. A window for an http
+   * or https address on a sign-in host of the product opens as a sign-in
+   * window, with the presentation of the app. Each other new window stays
+   * out of the app.
+   */
+  private newWindow(address: string): WindowOpenHandlerResponse {
+    if (!this.signInEnded && this.signInHosts.allows(address)) {
+      return { action: "allow", overrideBrowserWindowOptions: SignInWindow.windowOptions(this.presentation) };
+    }
+    this.keepOut(address, "refused a new window for");
+    return { action: "deny" };
   }
 
-  private allowsNavigation(address: string): boolean {
-    const url = WebAddress.parse(address);
-    return url !== undefined && this.allowedHosts.has(url.host);
+  /**
+   * Keeps the window that Electron made for a sign-in window of the page,
+   * until it closes. When the window of the page started to close meanwhile,
+   * the sign-in window closes at once.
+   */
+  private keepSignInWindow(window: BrowserWindow, address: string): void {
+    const signIn = new SignInWindow(window, {
+      signInHosts: this.signInHosts,
+      presentation: this.presentation,
+      refuseWindow: (url) => this.keepOut(url, "refused a new window for"),
+      log: this.options.log,
+    });
+    this.signInWindows.add(signIn);
+    void signIn.closed.then(() => this.signInWindows.delete(signIn));
+    this.options.log?.(`Lucidio opened a sign-in window for ${WebAddress.hostForMessage(address)}.`);
+    if (this.signInEnded) void signIn.close();
   }
 
   /** Keeps a link out of the app. An http or https link opens in the default browser. */

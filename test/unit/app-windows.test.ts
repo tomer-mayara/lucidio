@@ -175,3 +175,28 @@ test("when the employee opens a new window after a window closed, the app does n
 
   assert.equal(quits.count, 1);
 });
+
+// A sign-in window (ticket T26). The page of a product opens it, not the windows of the app. Thus it is not a window
+// with pages: it is never the window in front, and it does not keep the app open (plan of more AI products, rule 13).
+
+test("with a sign-in window in front, a selection goes to the window with pages that had the focus last", async () => {
+  const { windows, opened } = appWithWindows(2);
+  opened[0]?.focus();
+  const signInWindow = new FakeWindowWithPages();
+
+  signInWindow.focus();
+  await windows.select("claude-webapp");
+
+  assert.deepEqual(selectionsOf([...opened, signInWindow]), [["claude-webapp"], [], []]);
+});
+
+test("the windows call the quit function when the last window with pages closes, also while a sign-in window is open", () => {
+  const { opened, quits } = appWithWindows(1);
+  const signInWindow = new FakeWindowWithPages();
+
+  opened[0]?.close();
+  assert.equal(quits.count, 1);
+  signInWindow.close();
+
+  assert.equal(quits.count, 1);
+});

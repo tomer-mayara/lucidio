@@ -300,8 +300,8 @@ export class TestSite {
     }
   }
 
-  /** Sends a redirect to the address in the `to` parameter. */
-  private static redirect(response: ServerResponse, to: string | null): void {
+  /** Sends a redirect to the address in the `to` parameter. The sign-in host of a test product uses it too. */
+  static redirect(response: ServerResponse, to: string | null): void {
     if (to === null || !URL.canParse(to)) {
       response.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("The to parameter must be an address");
       return;

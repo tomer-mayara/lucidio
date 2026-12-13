@@ -109,6 +109,19 @@ test("refuses a new window and opens its link in the default browser", async (t)
   assert.match(harness.messages.join("\n"), /blocked\.invalid/);
 });
 
+// A page can open a sign-in window only on a sign-in host of its product (plan of more AI products, rule 13, ticket T26).
+test("refuses a new window for the host of the AI product, and opens its link in the default browser", async (t) => {
+  const harness = await ProductViewHarness.open(t);
+  const otherPage = harness.site.page("/other");
+
+  const refused = await harness.runInPage(`window.open(${JSON.stringify(otherPage.href)}) === null`);
+
+  assert.equal(refused, true);
+  assert.equal(await harness.opener.firstLink(), otherPage.href);
+  assert.deepEqual(harness.opener.links, [otherPage.href]);
+  assert.deepEqual(harness.messages, [`Lucidio refused a new window for ${harness.site.url.host}, and sent the link to the default browser.`]);
+});
+
 test("keeps a navigation to another host out of the app, and opens it in the default browser", async (t) => {
   const harness = await ProductViewHarness.open(t);
 

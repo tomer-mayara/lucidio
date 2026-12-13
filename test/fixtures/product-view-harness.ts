@@ -3,32 +3,41 @@ import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
 import { ProductWindow } from "./product-window.ts";
 import { TestSitePage } from "./test-site-page.ts";
-import { TestSite } from "./test-site/test-site.ts";
+import { TestSite, type TestSiteOptions } from "./test-site/test-site.ts";
+
+export interface ProductViewHarnessOptions {
+  /** True when the product gives its sign-in host in capital letters. The default is false. */
+  readonly capitalSignInHost?: boolean;
+  /** The one sign-in host of the product. The default is the host of the test site at localhost. */
+  readonly signInHost?: string;
+  /** The options of the test site. */
+  readonly site?: TestSiteOptions;
+}
 
 /**
  * The page of a product that shows the test site, in a hidden window of the
  * app, with a fake default browser. Runs only in Electron. The AI product is
- * the test site at 127.0.0.1, and the same site at localhost is its sign-in
- * host. With `capitalSignInHost`, the product gives its sign-in host in
- * capital letters.
+ * the test site at 127.0.0.1, and by default the same site at localhost is
+ * its sign-in host. With `capitalSignInHost`, the product gives its sign-in
+ * host in capital letters.
  */
 export class ProductViewHarness {
   readonly opener = new FakeExternalLinkOpener();
   /** The development messages of the page. */
   readonly messages: string[] = [];
   readonly page: ProductView;
-  /** A page of the test site at the sign-in host. */
+  /** A page of the test site at localhost: a page of the sign-in host, when the options give no other sign-in host. */
   readonly signInPage: URL;
   private readonly window: ProductWindow;
   private readonly sitePage: TestSitePage;
 
   private constructor(
     readonly site: TestSite,
-    capitalSignInHost: boolean,
+    { capitalSignInHost = false, signInHost: givenHost }: ProductViewHarnessOptions,
   ) {
     this.signInPage = site.page("/other");
     this.signInPage.hostname = "localhost";
-    const signInHost = this.signInPage.host;
+    const signInHost = givenHost ?? this.signInPage.host;
     this.window = new ProductWindow(ProductWindow.newStorage(site.url), {
       signInHosts: [capitalSignInHost ? signInHost.toUpperCase() : signInHost],
       externalLinks: this.opener,
@@ -39,8 +48,8 @@ export class ProductViewHarness {
   }
 
   /** Opens the page on the start page. The window closes when the test ends. */
-  static async open(t: TestContext, { capitalSignInHost = false } = {}): Promise<ProductViewHarness> {
-    const harness = new ProductViewHarness(await TestSite.start(), capitalSignInHost);
+  static async open(t: TestContext, options: ProductViewHarnessOptions = {}): Promise<ProductViewHarness> {
+    const harness = new ProductViewHarness(await TestSite.start(options.site), options);
     t.after(() => harness.close());
     await harness.page.load();
     return harness;

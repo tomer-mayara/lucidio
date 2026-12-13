@@ -15,6 +15,7 @@ import { ProductCatalog } from "./product-catalog.ts";
 import { ProductStorage } from "./product-storage.ts";
 import { ProductView } from "./product-view.ts";
 import { TrafficFile } from "./traffic-file.ts";
+import type { WindowPresentation } from "./window-presentation.ts";
 
 // The main process of the Lucidio app. It starts the app and connects the parts.
 
@@ -121,6 +122,9 @@ async function startNewVersion(version: string, capture: AppCapture<ProductView>
   app.exit(0);
 }
 
+/** How the windows of the app appear on screen: the windows with pages, and the sign-in windows (ticket T26). */
+const presentation: WindowPresentation = settings.backgroundWindow ? "background" : "normal";
+
 /** The storage of each AI product, by its ID. The app makes it at the first page of the product. */
 const storages = new Map<Product, ProductStorage>();
 
@@ -129,7 +133,8 @@ const storages = new Map<Product, ProductStorage>();
  * (plan of more AI products, rule 5). The page uses the storage of its
  * product, in the partition of the product: see ProductStorage. Thus the
  * sign-in of one product does not sign in another product, and the pages of
- * one product in two windows share its sign-in (rule 4).
+ * one product in two windows share its sign-in (rule 4). The page can open a
+ * sign-in window on a sign-in host of its product (rule 13, ticket T26).
  */
 function newPage({ product, address }: OfferedProduct): ProductView {
   let storage = storages.get(product.id);
@@ -141,6 +146,7 @@ function newPage({ product, address }: OfferedProduct): ProductView {
     storage,
     signInHosts: product.signInHosts,
     externalLinks: new DefaultBrowser(),
+    presentation,
     log: settings.development ? (message) => console.error(message) : undefined,
   });
 }
@@ -176,7 +182,7 @@ app
       newWindow: () =>
         new AppWindow({
           icon: appIcon.windowIcon(),
-          presentation: settings.backgroundWindow ? "background" : "normal",
+          presentation,
           products: { offered: settings.products },
           pages,
         }),

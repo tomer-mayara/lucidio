@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { BaseWindow, type NativeImage, type Rectangle } from "electron";
-import { AppWindow, type WindowPresentation, type WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
+import { AppWindow, type WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
 import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import { ProductView, type ExternalLinkOpener } from "../../src/lucidio-app/shell/product-view.ts";
+import type { WindowPresentation } from "../../src/lucidio-app/shell/window-presentation.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
 
 /** The facts of a page of a product, other than its storage. */
@@ -46,12 +47,17 @@ export class ProductWindow {
     return new ProductStorage(`product-window-test-${randomUUID()}`, product);
   }
 
-  /** A new page of the product of `storage`, as the app makes it. The page is in no window. */
+  /**
+   * A new page of the product of `storage`, as the app makes it. The page is
+   * in no window. Its sign-in windows are hidden: a test shows no window and
+   * takes no focus.
+   */
   static newPage(storage: ProductStorage, options: ProductPageOptions = {}): ProductView {
     return new ProductView({
       storage,
       signInHosts: options.signInHosts ?? [],
       externalLinks: options.externalLinks ?? new FakeExternalLinkOpener(),
+      presentation: "hidden",
       log: options.log,
     });
   }

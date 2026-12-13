@@ -1,7 +1,7 @@
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import type { WindowWithPages } from "../../src/lucidio-app/shell/app-windows.ts";
-import type { WindowPresentation } from "../../src/lucidio-app/shell/app-window.ts";
 import type { SelectionState } from "../../src/lucidio-app/shell/window-pages.ts";
+import type { WindowPresentation } from "../../src/lucidio-app/shell/window-presentation.ts";
 import { FakeAppState } from "./fake-app-state.ts";
 
 /**
