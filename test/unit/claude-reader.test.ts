@@ -428,6 +428,47 @@ test("an account request or a sign-out with no body, an HTTP error, a redirect, 
   assert.deepEqual(users(sink), [email]);
 });
 
+test("a redirect and an HTTP error end the account request or the sign-out: a body after them does not change the user", () => {
+  const { sink, feed } = claudeReader();
+  answerJson(feed, "a0", "GET", appStartPath, [appStart]);
+  const signedOut = ClaudeFixtures.text("bootstrap-signed-out.response.json");
+  const bodies = { [appStartPath]: signedOut, [bootstrapPath]: signedOut, [logoutPath]: ClaudeFixtures.text("logout.response.json") };
+
+  for (const [method, path] of [
+    ["GET", appStartPath],
+    ["GET", bootstrapPath],
+    ["POST", logoutPath],
+  ] as const) {
+    for (const status of [301, 302, 303, 307, 308, 400, 401, 404, 500, 599]) {
+      // The tap gives no body after these statuses. This body shows that the reader ended the request.
+      answerJson(feed, `${path}-${status}`, method, path, [bodies[path]], status);
+    }
+  }
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+  assert.deepEqual(users(sink), [email]);
+});
+
+test("after a redirect of the account request, the reader reads the request to the new address, with the same request ID", () => {
+  const { sink, feed } = claudeReader();
+  feed.request("a1", "GET", bootstrapPath);
+  feed.redirect("a1", 307);
+
+  answerJson(feed, "a1", "GET", appStartPath, [appStart]);
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+  assert.deepEqual(users(sink), [email]);
+});
+
+test("a 304 Not Modified of the account request with a body still gives the email: 304 is not a redirect and not an HTTP error", () => {
+  const { sink, feed } = claudeReader();
+
+  answerJson(feed, "a1", "GET", appStartPath, [appStart], 304);
+  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
+
+  assert.deepEqual(users(sink), [email]);
+});
+
 test("after a stop of the capture, the reader keeps the user, and forgets an account response that was not complete", () => {
   const { sink, feed } = claudeReader();
   answerJson(feed, "a1", "GET", appStartPath, [appStart]);

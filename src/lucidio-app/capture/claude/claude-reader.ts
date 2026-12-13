@@ -4,6 +4,7 @@ import { StopGap } from "../gap-line.ts";
 import { JsonObject } from "../json-object.ts";
 import { LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
+import { RequestFailure } from "../request-failure.ts";
 import { ClaudePromptRequest } from "./claude-prompt-request.ts";
 
 /** The event of the HTTP status of a response. */
@@ -23,8 +24,9 @@ type RequestKind = "action" | "model" | "account" | "signOut" | "unknown";
  * lines. It keeps only the email of the account. The response of the
  * account request also has the name of the account and other data of the
  * person: the reader writes none of them to a line. A body that is not JSON,
- * or that has another form, does not change the user. The tap gives no body
- * of an HTTP error, so an HTTP error does not change the user.
+ * or that has another form, does not change the user. A redirect and an
+ * HTTP error end the request before its body (see `ClaudeReader`), so they
+ * do not change the user.
  */
 class UserResponse implements Exchange {
   private body = "";
@@ -202,13 +204,17 @@ export class ClaudeReader implements NetworkReader {
   }
 
   /**
-   * Only a response with a status from 200 to 299 can give a gap line. Thus
-   * the reader gives no redirect and no HTTP error to the request (see
-   * `Exchange.response()`). The data and the end of the request come next.
+   * The response of a request started. A redirect and an HTTP error end the
+   * request at once, as `Exchange` says: the request gets no more events, and
+   * the reader ignores the end of the request that comes next. Until ticket
+   * T18, an HTTP error gives no error line. Another response goes to the
+   * request, and its data and its end come next.
    */
   private response({ requestId, time, status, contentType }: ResponseStarted): void {
     const head = new ResponseHead(status, contentType);
-    if (head.succeeded) this.requests.get(requestId)?.response(time, head);
+    if (head.isRedirect) this.end(requestId)?.redirected(time);
+    else if (RequestFailure.ofStatus(status) !== undefined) this.end(requestId)?.failed(time);
+    else this.requests.get(requestId)?.response(time, head);
   }
 
   /** The browser sent a request that the reader names. */
