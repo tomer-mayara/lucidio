@@ -2,11 +2,12 @@ import type { TestContext } from "node:test";
 import { WebContentsView, type BaseWindow, type WebContents } from "electron";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
-import { AppWindow, type WindowPresentation } from "../../src/lucidio-app/shell/app-window.ts";
+import { AppWindow } from "../../src/lucidio-app/shell/app-window.ts";
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import type { PageCaptures, ProductPages } from "../../src/lucidio-app/shell/window-pages.ts";
+import type { WindowPresentation } from "../../src/lucidio-app/shell/window-presentation.ts";
 import { FakeAppState } from "./fake-app-state.ts";
 import { ProductPageHarness } from "./product-page-harness.ts";
 import { ProductWindow } from "./product-window.ts";
@@ -85,7 +86,10 @@ export class SelectionWindow {
     const focused: Product[] = [];
     const productPages: ProductPages<ProductView> = {
       newPage: ({ product, address }) => {
-        const page = ProductWindow.newPage(new ProductStorage(product.partition, address), { signInHosts: product.signInHosts });
+        const page = ProductWindow.newPage(new ProductStorage(product.partition, address), {
+          signInHosts: product.signInHosts,
+          presentation: app.presentation,
+        });
         pages.set(product.id, page);
         page.webContents.focus = () => {
           focused.push(product.id);

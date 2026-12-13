@@ -7,6 +7,7 @@ import { AppWindows } from "../../src/lucidio-app/shell/app-windows.ts";
 import { ApplicationMenu } from "../../src/lucidio-app/shell/application-menu.ts";
 import { ProductBarHarness } from "../fixtures/product-bar-harness.ts";
 import { SelectionWindow } from "../fixtures/selection-window.ts";
+import { SignInHost } from "../fixtures/sign-in-host.ts";
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
 // The menu of the app (plan of more AI products, ticket T11). Electron makes
@@ -34,10 +35,12 @@ interface TestMenu {
  * The windows of the app in a test. `AppWindows` makes each window with a
  * function. Here the function gives the window that the test opened last,
  * because a window of a test opens with its test sites, after a wait. The
- * quit function does nothing: a test does not quit the test run.
+ * quit function only counts its calls: a test does not quit the test run.
  */
 class TestWindows {
-  readonly windows = new AppWindows<AppWindow>({ newWindow: () => this.take(), quit: () => undefined });
+  readonly windows = new AppWindows<AppWindow>({ newWindow: () => this.take(), quit: () => (this.quits += 1) });
+  /** The number of calls of the quit function. */
+  quits = 0;
   /** The window that the test opened, and that `windows` did not get yet. */
   private opened: AppWindow | undefined;
 
@@ -215,4 +218,37 @@ test("a selection in the menu saves the product, as a click in the bar does", as
   await clickItem(menu, "ChatGPT");
 
   assert.deepEqual(window.savedProducts(), ["claude-webapp", "chatgpt-webapp"]);
+});
+
+// A sign-in window (plan of more AI products, rule 13, ticket T26). The page of a product opens it, not the windows of
+// the app. Thus it is not the window in front, and it does not keep the app open.
+test("with a sign-in window in front, a click on a product item selects the product in the window with pages that had the focus last, and the app quits when the last window with pages closes", async (t) => {
+  const host = await SignInHost.start();
+  t.after(() => host.close());
+  const withSignIn = new TestWebProduct("chatgpt-webapp", "ChatGPT", "https://chatgpt.test.example/");
+  withSignIn.signInHosts = [host.url.host];
+  const windows = new TestWindows();
+  const menu = useAppMenu(t, windows.windows);
+  const [first, second] = [
+    await SelectionWindow.open(t, undefined, [withSignIn, claude], () => undefined, "hidden"),
+    await SelectionWindow.open(t, undefined, [withSignIn, claude], () => undefined, "hidden"),
+  ];
+  windows.add(first.window);
+  windows.add(second.window);
+  first.electronWindow().emit("focus");
+  const signInWindow = await SignInHost.openWindowFrom(second.page("chatgpt-webapp").webContents, host.signInPage);
+  t.after(() => {
+    if (!signInWindow.isDestroyed()) signInWindow.destroy();
+  });
+  // The employee clicks in the sign-in window. The test does not ask the system for the focus.
+  signInWindow.emit("focus");
+
+  await clickItem(menu, "Claude");
+
+  assert.deepEqual([first.shownProducts(), second.shownProducts()], [["claude-webapp"], ["chatgpt-webapp"]]);
+  assert.equal(SignInHost.shows(signInWindow.webContents, host.signInPage), true);
+  await first.close();
+  assert.equal(windows.quits, 0);
+  await second.close();
+  assert.deepEqual({ quits: windows.quits, signInWindowClosed: signInWindow.isDestroyed() }, { quits: 1, signInWindowClosed: true });
 });

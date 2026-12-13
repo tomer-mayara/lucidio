@@ -124,7 +124,8 @@ export class TestWebProduct implements WebProduct {
 
   readonly startPage: URL;
   readonly partition = `test-product-${randomUUID()}`;
-  readonly signInHosts: readonly string[] = [];
+  /** None by default. A test can give a local server as a sign-in host (ticket T26). */
+  signInHosts: readonly string[] = [];
   readonly ownRequests: OwnRequests = {
     apiPath: TestWebProduct.apiPath,
     paths: [TestWebProduct.ownRequestPath],

@@ -1,19 +1,11 @@
-import { BaseWindow, type BaseWindowConstructorOptions, type NativeImage } from "electron";
+import { BaseWindow, type NativeImage } from "electron";
 import type { Product } from "../audit-log/capture-record.ts";
 import type { WindowWithPages } from "./app-windows.ts";
 import type { OfferedProduct } from "./launch-settings.ts";
 import { ProductBar } from "./product-bar.ts";
 import type { ProductView } from "./product-view.ts";
 import { type ProductPages, WindowPages } from "./window-pages.ts";
-
-/**
- * How the window appears on screen:
- * - `normal`: visible and focused, for the employee. A page that the employee selects gets the keyboard focus.
- * - `background`: visible, transparent, without focus or mouse events, for automated browser tests. The window never
- *   asks for the focus.
- * - `hidden`: never shown, for headless tests. The window never asks for the focus.
- */
-export type WindowPresentation = "normal" | "background" | "hidden";
+import { ScreenPresentation, type WindowPresentation } from "./window-presentation.ts";
 
 /** The AI products that the app offers, in their order. */
 export interface WindowProducts {
@@ -53,7 +45,8 @@ export interface AppWindowOptions {
  * a change of the size of the window. When the window closes, it first ends
  * the capture of its pages, as at quit, and then closes each of its pages and
  * its bar (rule 9, ticket T13). The event log stays open for the other
- * windows.
+ * windows. The sign-in windows of its pages close at the start of the close
+ * (rule 13, ticket T26).
  *
  * The window makes the page of a product at the first selection of the
  * product, and then only shows it: see `WindowPages`. The title of the
@@ -74,7 +67,7 @@ export class AppWindow implements WindowWithPages {
   readonly started: Promise<void>;
   private readonly window: BaseWindow;
   /** How the window appears on screen. Only a `normal` window gives the keyboard focus to its pages. */
-  private readonly presentation: WindowPresentation;
+  private readonly presentation: ScreenPresentation;
   /** The products that the app offers, in their order. None when the window has no `products` option. */
   private readonly offered: readonly OfferedProduct[];
   /** The pages of the window, in the order of their first `show()`. */
@@ -91,7 +84,7 @@ export class AppWindow implements WindowWithPages {
   private captureEnd: Promise<void> | undefined;
 
   constructor(options: AppWindowOptions = {}) {
-    const presentation = options.presentation ?? "normal";
+    const presentation = new ScreenPresentation(options.presentation ?? "normal");
     this.presentation = presentation;
     this.offered = options.products?.offered ?? [];
     this.window = new BaseWindow({
@@ -99,7 +92,7 @@ export class AppWindow implements WindowWithPages {
       height: 860,
       title: "Lucidio",
       ...(options.icon === undefined ? {} : { icon: options.icon }),
-      ...AppWindow.presentationOptions(presentation),
+      ...presentation.windowOptions(),
     });
     this.selection =
       options.products === undefined || options.pages === undefined
@@ -126,11 +119,7 @@ export class AppWindow implements WindowWithPages {
     this.closed = new Promise((resolve) => {
       this.window.once("closed", () => resolve(this.closePages()));
     });
-    if (presentation === "background") {
-      // Keep focusable at its default so Linux Xvfb without a window manager has no X11 input quirks.
-      this.window.setIgnoreMouseEvents(true);
-      this.window.showInactive();
-    }
+    presentation.showNew(this.window);
     // The window shows the product that the employee selected last (rule 5). This is not a selection of the employee.
     if (this.selection !== undefined) this.showTitle(this.selection.first);
     this.started = this.selection?.start() ?? Promise.resolve();
@@ -218,10 +207,14 @@ export class AppWindow implements WindowWithPages {
    * the capture of each page before Electron closes the windows. A second
    * close while the capture still ends closes the window, but the pages
    * still close only after the end of their capture.
+   *
+   * The sign-in windows of the pages close at once, before the capture of
+   * the pages ends (rule 13, ticket T26).
    */
   private startClose(event: { preventDefault(): void }): void {
     if (this.closeStarted) return;
     this.closeStarted = true;
+    for (const page of this.pages) void page.closeSignInWindows();
     const ending = this.selection?.endCapture();
     if (ending === undefined) return;
     this.captureEnd = ending;
@@ -239,7 +232,7 @@ export class AppWindow implements WindowWithPages {
    * window, so a window in the `background` or `hidden` does nothing.
    */
   private focus(page: ProductView): void {
-    if (this.presentation === "normal") page.webContents.focus();
+    if (this.presentation.givesFocus) page.webContents.focus();
   }
 
   /**
@@ -292,16 +285,5 @@ export class AppWindow implements WindowWithPages {
     if (products === undefined || products.offered.length < 2) return undefined;
     const offered = products.offered.map(({ product }) => product);
     return new ProductBar({ products: offered, selected: first ?? offered[0].id, select });
-  }
-
-  private static presentationOptions(presentation: WindowPresentation): BaseWindowConstructorOptions {
-    switch (presentation) {
-      case "normal":
-        return {};
-      case "hidden":
-        return { show: false };
-      case "background":
-        return { show: false, opacity: 0, hasShadow: false, skipTaskbar: true };
-    }
   }
 }
