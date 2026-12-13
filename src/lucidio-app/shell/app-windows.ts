@@ -27,7 +27,15 @@ export class AppWindows {
   /** The open windows that had the focus, in the order of their last focus: the last one had the focus last. */
   private readonly focused: WindowWithPages[] = [];
 
-  /** Keeps `window`, which opened now, until it closes. */
+  /**
+   * Keeps `window`, which opened now, until it closes. Add a window in the
+   * same task that makes it: do not wait between `new AppWindow()` and
+   * `add()`. A `normal` window gets the focus when it opens, in its
+   * constructor. Electron 45.5.0 sends the "focus" event in a later task
+   * (`BaseWindow::OnWindowFocus()` calls `EmitEventSoon()`, in
+   * `shell/browser/api/electron_api_base_window.cc`), so the windows then
+   * get that event too.
+   */
   add(window: WindowWithPages): void {
     this.windows.push(window);
     window.onFocus(() => {
