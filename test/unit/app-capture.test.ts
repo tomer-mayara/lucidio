@@ -140,6 +140,102 @@ test("when the event log cannot close, the quit writes one console error, and th
   assert.equal(app.ends, 1);
 });
 
+// A closed window stops only its own capture (plan of more AI products, rule 9, ticket T13). The window gives the pages
+// of the window. The capture ends only their sessions, and the event log stays open for the other windows.
+
+test("a closed window ends only the sessions of that window, and the event log stays open", async () => {
+  const { output, errors, capture } = fakeCapture();
+  for (const page of ["first window, ChatGPT", "first window, Claude", "second window, ChatGPT"]) await sessionOf(capture, page)?.start();
+
+  await capture.endPages(["first window, ChatGPT", "first window, Claude"]);
+
+  assert.deepEqual(
+    output.sessions.map(({ page, ends, ended }) => ({ page, ends, ended })),
+    [
+      { page: "first window, ChatGPT", ends: 1, ended: true },
+      { page: "first window, Claude", ends: 1, ended: true },
+      { page: "second window, ChatGPT", ends: 0, ended: false },
+    ],
+  );
+  assert.deepEqual({ closes: output.closes, closed: output.closed }, { closes: 0, closed: false });
+  // A page of the other window can still get its session.
+  assert.notEqual(sessionOf(capture, "second window, Claude"), undefined);
+  assert.deepEqual(errors, []);
+});
+
+test("a later quit ends the other sessions and closes the event log one time: no session ends two times", async () => {
+  const { output, capture } = fakeCapture();
+  for (const page of ["first window", "second window"]) sessionOf(capture, page);
+  await capture.endPages(["first window"]);
+
+  await capture.quit();
+
+  assert.deepEqual(
+    output.sessions.map(({ page, ends, ended }) => ({ page, ends, ended })),
+    [
+      { page: "first window", ends: 1, ended: true },
+      { page: "second window", ends: 1, ended: true },
+    ],
+  );
+  assert.deepEqual({ closes: output.closes, endedAtClose: output.endedAtClose }, { closes: 1, endedAtClose: 2 });
+});
+
+test("a quit that starts while a window ends its capture waits for that window, and ends no session two times", async () => {
+  const { output, capture } = fakeCapture();
+  for (const page of ["first window", "second window"]) sessionOf(capture, page);
+  const [closing] = output.sessions;
+  closing?.holdEnd();
+  const windowEnd = capture.endPages(["first window"]);
+
+  const quit = capture.quit();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // The event log stays open while the window ends its capture.
+  assert.deepEqual({ closes: output.closes, ends: output.sessions.map(({ ends }) => ends) }, { closes: 0, ends: [1, 1] });
+  closing?.releaseEnd();
+  await Promise.all([windowEnd, quit]);
+  assert.deepEqual(
+    { closes: output.closes, endedAtClose: output.endedAtClose, ends: output.sessions.map(({ ends }) => ends) },
+    { closes: 1, endedAtClose: 2, ends: [1, 1] },
+  );
+});
+
+test("a window that closes two times ends its sessions one time: the second end waits for the first", async () => {
+  const { output, capture } = fakeCapture();
+  sessionOf(capture, "page");
+  const [session] = output.sessions;
+  session?.holdEnd();
+
+  const first = capture.endPages(["page"]);
+  const second = capture.endPages(["page"]);
+  assert.notEqual(second, undefined);
+  session?.releaseEnd();
+  await Promise.all([first, second]);
+
+  assert.deepEqual({ ends: session?.ends, ended: session?.ended }, { ends: 1, ended: true });
+});
+
+test("gives nothing to wait for when no page has a session that still has to end: the window can close at once", async () => {
+  const { output, capture } = fakeCapture();
+  sessionOf(capture, "ended page");
+  sessionOf(capture, "page of the quit");
+  output.refuse("page with no capture");
+  sessionOf(capture, "page with no capture");
+  await capture.endPages(["ended page"]);
+
+  const afterTheEnd = capture.endPages(["ended page"]);
+  const noCapture = capture.endPages(["page with no capture", "page that the capture does not know"]);
+  const noPage = capture.endPages([]);
+  await capture.quit();
+  const afterTheQuit = capture.endPages(["page of the quit"]);
+
+  assert.deepEqual([afterTheEnd, noCapture, noPage, afterTheQuit], [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(
+    output.sessions.map(({ ends }) => ends),
+    [1, 1],
+  );
+});
+
 /** The console of the app in a test, and the network of the sender, which a test of the start must not make. */
 function appParts(t: TestContext, trafficFile?: TrafficFile) {
   const folder = TemporaryFolder.create(t);

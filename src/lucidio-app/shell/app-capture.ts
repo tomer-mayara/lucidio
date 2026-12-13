@@ -75,18 +75,37 @@ export interface CaptureOutput<Page> {
 }
 
 /**
+ * A session that `AppCapture` keeps until its end is complete. It ends one
+ * time only: a second end gives the result of the first end.
+ */
+class KeptSession {
+  /** The result of the first `end()`. Undefined until the end starts. */
+  private ending: Promise<void> | undefined;
+
+  constructor(private readonly session: PageCapture) {}
+
+  end(): Promise<void> {
+    this.ending ??= this.session.end();
+    return this.ending;
+  }
+}
+
+/**
  * The capture of the app (plan of more AI products, rule 6 and rule 9). It
  * has the parts that all pages share, in its `CaptureOutput`, and makes the
  * session of each page. A page can get its session at each time while the
  * app runs.
  *
- * At quit, it ends the session of each page. Then it closes the output one
- * time. It holds the quit of the app until then. The start of a new version
- * ends the capture in the same way, with `quit()`.
+ * When a window closes, it ends the sessions of the pages of that window
+ * only (ticket T13). The output stays open for the other windows. At quit,
+ * it ends the session of each page, also a session that a closed window
+ * still ends. Then it closes the output one time. It holds the quit of the
+ * app until then. The start of a new version ends the capture in the same
+ * way, with `quit()`. No session ends two times.
  */
 export class AppCapture<Page> {
-  /** The session of each page, in the order of the pages. */
-  private readonly sessions: PageCapture[] = [];
+  /** The session of each page, until its end is complete. */
+  private readonly sessions = new Map<Page, KeptSession>();
   /** The result of the first `quit()`. Undefined until the quit starts. */
   private ending: Promise<void> | undefined;
 
@@ -133,12 +152,31 @@ export class AppCapture<Page> {
     if (this.ending !== undefined) return undefined;
     try {
       const session = this.output.session(page, product, address);
-      this.sessions.push(session);
+      this.sessions.set(page, new KeptSession(session));
       return session;
     } catch (error) {
       this.reportError("Lucidio could not start the capture.", error);
       return undefined;
     }
+  }
+
+  /**
+   * Ends the sessions of `pages`, the pages of a window that closes (plan of
+   * more AI products, rule 9, ticket T13). The reader of each page gets the
+   * stop of the quit, and writes the lines that it holds. The output stays
+   * open for the other windows. Gives undefined when no page of `pages` has
+   * a session that still has to end: the page has no session, or its session
+   * ended, also at the quit. Then the window can close at once. Else
+   * resolves when each session of these pages has ended. Never rejects. A
+   * session that ends already is not ended again: its end gives the result
+   * of its first end.
+   */
+  endPages(pages: readonly Page[]): Promise<void> | undefined {
+    const ends = pages.flatMap((page) => {
+      const kept = this.sessions.get(page);
+      return kept === undefined ? [] : [this.endSession(page, kept)];
+    });
+    return ends.length === 0 ? undefined : Promise.all(ends).then(() => undefined);
   }
 
   /**
@@ -172,12 +210,18 @@ export class AppCapture<Page> {
   }
 
   private async end(): Promise<void> {
-    await Promise.all(this.sessions.map((session) => session.end()));
+    await Promise.all([...this.sessions].map(([page, kept]) => this.endSession(page, kept)));
     try {
       await this.output.close();
     } catch (error) {
       this.reportError("Lucidio could not close the event log or the traffic file.", error);
     }
+  }
+
+  /** Ends the session of `page`, one time only. When the end is complete, the capture no longer keeps the session. */
+  private async endSession(page: Page, kept: KeptSession): Promise<void> {
+    await kept.end();
+    this.sessions.delete(page);
   }
 }
 

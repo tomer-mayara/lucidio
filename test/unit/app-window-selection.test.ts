@@ -253,3 +253,24 @@ test("when the app cannot save the product, a later selection only shows the pag
   assert.deepEqual(parts.events.slice(start), ["the window shows claude-webapp", "claude-webapp gets the focus"]);
   assert.equal(parts.errors.length, 2);
 });
+
+// A closed window stops only its own capture (plan of more AI products, rule 9, ticket T13). The window ends the
+// capture of its pages before it closes them.
+
+test("the end of the capture of a window asks the capture of the app to end the session of each page of the window", async () => {
+  const { parts, pages } = windowPages();
+  await pages.start();
+  await pages.select("claude-webapp");
+  const start = parts.events.length;
+
+  await pages.endCapture();
+
+  assert.deepEqual(parts.events.slice(start), ["the capture ends the sessions of chatgpt-webapp and claude-webapp"]);
+});
+
+test("with no capture, the end of the capture of a window gives nothing to wait for", async () => {
+  const { pages } = windowPages(new FakeProductPages({ capture: false }));
+  await pages.start();
+
+  assert.equal(pages.endCapture(), undefined);
+});

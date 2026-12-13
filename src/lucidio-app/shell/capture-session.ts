@@ -92,10 +92,13 @@ class CaptureTries {
  *   the capture again: each period with no capture has one stop. A crash
  *   starts a new series of tries, also while a try waits. A try of an
  *   earlier series changes nothing when it ends.
- * - **The end.** At its end, for example at the quit of the app, it stops
- *   the capture with the cause `quit`, once. A detach because the page
- *   closes is part of the end. It does not close the event log, and it does
- *   not hold the quit of the app: `AppCapture` does this for all pages.
+ * - **The end.** At its end, it stops the capture with the cause `quit`,
+ *   once: at the quit of the app, and when the employee closes the window of
+ *   the page (plan of more AI products, rule 9). The page is still open then,
+ *   so the tap can still read its bodies. After the end, nothing starts the
+ *   capture again. A detach because the page closes is part of the end. It
+ *   does not close the event log, and it does not hold the quit of the app:
+ *   `AppCapture` does this for all pages.
  *
  * Each stop has the time of the clock of the app, because no browser event
  * has it. The stop goes through the queue of the tap, so the reader first

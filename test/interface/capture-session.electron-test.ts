@@ -290,16 +290,53 @@ test("at its end, gives the reader one quit stop, also when it ends twice", asyn
   assert.deepEqual(harness.consoleErrors, []);
 });
 
-test("gives no detach stop when the employee closes the window, and then gives the quit stop at its end", async (t) => {
+test("gives no detach stop when the page closes before the end, and then gives the quit stop at its end", async (t) => {
   const harness = await CaptureSessionHarness.open(t);
   await harness.reader.waitForEnd(account);
 
-  // The last window closes. Then the capture ends, as at the quit after "window-all-closed".
+  // The page closes before its capture ends. The detach of a closed page is not a stop.
   await harness.closeWindow();
   await Poll.until("detach of the closed page", () => (harness.probe.detaches.length > 0 ? true : undefined));
   await harness.session.end();
 
+  // One quit stop, one attach, and no console error.
+  assert.deepEqual(
+    { stops: causes(harness.reader.stops), attaches: harness.probe.attaches.length, consoleErrors: harness.consoleErrors },
+    { stops: ["quit"], attaches: 1, consoleErrors: [] },
+  );
+});
+
+// A closed window stops only its own capture (plan of more AI products, rule 9, ticket T13). When the employee closes a
+// window, the window first ends the capture of its pages, while the pages are still open, and then closes them.
+
+test("when its window closes, the session ends while the page is open: the reader gets the answer that the page has, one quit stop and no detach stop, and nothing starts the capture again", async (t) => {
+  const harness = await CaptureSessionHarness.open(t);
+  await harness.reader.waitForEnd(account);
+  // The page gets an answer when its window closes. The tap still waits for the body of the answer.
+  const release = Promise.withResolvers<void>();
+  harness.probe.holdNext("Network.streamResourceContent", release.promise);
+  await harness.sendPrompt("Write a long story");
+  harness.site.startAnswer("Once upon a time").catch(() => {});
+  await harness.waitForAnswer("Once upon a time");
+
+  // As the window does when the employee closes it: the capture ends first, while the page is open.
+  const ended = harness.session.end();
+  release.resolve();
+  await ended;
+
+  // The tap read the body of the answer from the open page, and then gave the one quit stop.
+  const data = harness.reader.events.flatMap((event) => (event.kind === "data" ? [event.data] : [])).join("");
+  assert.match(data, /Once upon a time/);
   assert.deepEqual(causes(harness.reader.stops), ["quit"]);
+  assert.equal(harness.reader.stops[0]?.eventsBefore, harness.reader.events.length, "The reader got an event after the stop");
+  // Nothing starts the capture again: not a detach of the debugger, and not a new load of the page.
+  harness.detachDebugger();
+  await harness.reload();
   assert.equal(harness.probe.attaches.length, 1);
+  assert.equal(harness.sentEnables, 1);
+  // Then the window closes the page.
+  await harness.closeWindow();
+  assert.deepEqual(causes(harness.reader.stops), ["quit"]);
+  assert.deepEqual(harness.errors, []);
   assert.deepEqual(harness.consoleErrors, []);
 });

@@ -23,6 +23,14 @@ export interface PageCaptures<Page> {
    * open. Then the page loads with no capture.
    */
   session(page: Page, product: WebProduct, address: URL): PageCapture | undefined;
+  /**
+   * Ends the capture of `pages`, as at quit: the pages of a window that
+   * closes (plan of more AI products, rule 9, ticket T13). The event log
+   * stays open for the other windows. Gives undefined when no page of
+   * `pages` has a capture that still has to end. Else resolves when the
+   * capture of each of these pages has ended. Never rejects.
+   */
+  endPages(pages: readonly Page[]): Promise<void> | undefined;
 }
 
 /**
@@ -135,6 +143,18 @@ export class WindowPages<Page extends WindowPage> {
     if (selected === undefined) return this.open(product);
     this.show(selected.page);
     return selected.loaded;
+  }
+
+  /**
+   * Ends the capture of each page of the window, as at quit, because the
+   * window closes (plan of more AI products, rule 9, ticket T13). Gives
+   * undefined when no page has a capture that still has to end: for example
+   * when the app does not capture, or when the quit of the app ended the
+   * capture of each page. Else resolves when the capture of each page has
+   * ended. Never rejects.
+   */
+  endCapture(): Promise<void> | undefined {
+    return this.products.capture?.endPages([...this.pages.values()].map(({ page }) => page));
   }
 
   /**

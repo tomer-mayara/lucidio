@@ -13,7 +13,10 @@ import type { Availability, OwnRequests, WebProduct } from "../../src/lucidio-ap
  * request of the product. The body of an account request is the email of the
  * user of the page: the reader keeps it, and writes it on each next line. Of
  * an answer request, the reader keeps the events of the response, and writes
- * no line.
+ * no line while the answer runs or when it ends. At a stop of the capture, it
+ * writes the lines that it holds, as the reader of a real product does: for
+ * each answer that has not ended, a response line that is not complete, with
+ * the text of the data that it got.
  */
 export class TestProductReader implements NetworkReader {
   private static readonly threadId = "test-thread";
@@ -29,8 +32,8 @@ export class TestProductReader implements NetworkReader {
   private readonly accountUrl: string;
   private readonly answerUrl: string;
   private readonly ownRequestUrl: string;
-  /** The request IDs of the answer requests. */
-  private readonly answerRequests = new Set<string>();
+  /** The request ID of each answer request that has not ended, with the text of the data that it got. */
+  private readonly answers = new Map<string, string>();
 
   constructor(
     id: Product,
@@ -58,11 +61,11 @@ export class TestProductReader implements NetworkReader {
 
   receive(event: NetworkEvent): void {
     if (event.kind !== "request") {
-      if (this.answerRequests.has(event.requestId)) this.answerEvents.push(event);
+      this.receiveAnswer(event);
       return;
     }
     if (event.url === this.answerUrl) {
-      this.answerRequests.add(event.requestId);
+      this.answers.set(event.requestId, "");
       return;
     }
     if (event.url === this.accountUrl) {
@@ -73,8 +76,21 @@ export class TestProductReader implements NetworkReader {
     this.ownResponses.push(this.requests.get(this.ownRequestUrl));
   }
 
-  captureStopped(_time: string, cause: CaptureStop): void {
+  captureStopped(time: string, cause: CaptureStop): void {
     this.stops.push(cause);
+    for (const text of this.answers.values()) {
+      this.lines.write({ ...this.lines.stamp(time), type: "response", threadId: TestProductReader.threadId, text, complete: false });
+    }
+    this.answers.clear();
+  }
+
+  /** Keeps an event of the response of an answer request that has not ended, and its data. No event of a request comes after its end. */
+  private receiveAnswer(event: Exclude<NetworkEvent, { kind: "request" }>): void {
+    const text = this.answers.get(event.requestId);
+    if (text === undefined) return;
+    this.answerEvents.push(event);
+    if (event.kind === "data") this.answers.set(event.requestId, text + event.data);
+    if (event.kind === "finished" || event.kind === "failed") this.answers.delete(event.requestId);
   }
 }
 

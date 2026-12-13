@@ -7,6 +7,7 @@ import type { WindowPresentation, WindowProducts } from "../../src/lucidio-app/s
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import type { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
+import { FakePageCaptures } from "../fixtures/fake-page-captures.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ProductBarHarness } from "../fixtures/product-bar-harness.ts";
 import { ProductWindow, type ProductWindowOptions } from "../fixtures/product-window.ts";
@@ -440,5 +441,137 @@ test("each of two windows has the name of its own product as its title: a select
   await second.select("claude-webapp");
 
   assert.deepEqual([first.electronWindow().getTitle(), second.electronWindow().getTitle()], ["ChatGPT", "Claude"]);
+  assert.deepEqual(errors, []);
+});
+
+// A closed window stops only its own capture (plan of more AI products, rule 9, ticket T13). When the employee closes a
+// window, the window first ends the capture of its pages, as at quit, and then closes its pages. In Electron, a window
+// that stops its close also stops the quit of the app. Thus the window stops its close one time only, and never after
+// the capture of its pages ended, as at a quit.
+
+/**
+ * Opens a window that offers ChatGPT and Claude, with a fake capture, and
+ * selects Claude. Thus the window has a page of each product, and each page
+ * has a session. Each console error of the window goes to `errors`.
+ */
+async function openCapturedWindow(t: TestContext, captures: FakePageCaptures<ProductView>, errors: string[]): Promise<SelectionWindow> {
+  const window = await SelectionWindow.open(t, captures, [chatGpt.product, claude.product], (message, error) => errors.push(`${message} ${String(error)}`));
+  await window.select("claude-webapp");
+  assert.equal(captures.sessions.length, 2);
+  return window;
+}
+
+/**
+ * Watches the close of each page of `window`. Gives, in the order of the closes, true for a page when each session of
+ * `captures` had ended at the close of the page.
+ */
+function endedAtPageCloses(window: SelectionWindow, captures: FakePageCaptures<ProductView>): boolean[] {
+  const ended: boolean[] = [];
+  for (const product of ["chatgpt-webapp", "claude-webapp"] as const) {
+    window.page(product).webContents.once("destroyed", () => ended.push(captures.ended().every(Boolean)));
+  }
+  return ended;
+}
+
+/** Waits until each page of `window` is closed. */
+async function waitForClosedPages(window: SelectionWindow): Promise<void> {
+  await Poll.until("closed pages of the window", () => (window.pagesClosed() ? true : undefined));
+}
+
+test("when the employee closes a window, the window goes out of view, the sessions of its pages end, and then its pages close", async (t) => {
+  const errors: string[] = [];
+  const captures = new FakePageCaptures<ProductView>();
+  const window = await openCapturedWindow(t, captures, errors);
+  const electronWindow = window.electronWindow();
+  const endedAtPageClose = endedAtPageCloses(window, captures);
+  captures.holdEnds();
+
+  const stopped = window.requestClose();
+
+  // The window stops its close while the sessions of its pages end. The employee no longer sees it.
+  assert.equal(stopped, true);
+  assert.deepEqual({ destroyed: electronWindow.isDestroyed(), visible: electronWindow.isVisible() }, { destroyed: false, visible: false });
+  assert.deepEqual({ ends: captures.ends(), ended: captures.ended(), pagesClosed: window.pagesClosed() }, { ends: [1, 1], ended: [false, false], pagesClosed: false });
+
+  captures.releaseEnds();
+  await waitForClosedPages(window);
+
+  assert.equal(electronWindow.isDestroyed(), true);
+  assert.deepEqual(endedAtPageClose, [true, true]);
+  assert.deepEqual(captures.ends(), [1, 1]);
+  assert.deepEqual(errors, []);
+});
+
+test("a window stops its close one time only: it does not stop its own close after the sessions of its pages ended", async (t) => {
+  const captures = new FakePageCaptures<ProductView>();
+  const window = await openCapturedWindow(t, captures, []);
+  const electronWindow = window.electronWindow();
+  const stops: boolean[] = [];
+  const first = window.requestClose();
+  // The test reads each later "close" event after the window.
+  electronWindow.on("close", (event) => stops.push(event.defaultPrevented));
+
+  await waitForClosedPages(window);
+
+  assert.equal(first, true);
+  assert.deepEqual(stops, [false]);
+  assert.deepEqual(captures.ends(), [1, 1]);
+});
+
+test("a second close while the sessions of the pages still end is not stopped, and the pages still close after the end of the sessions", async (t) => {
+  const captures = new FakePageCaptures<ProductView>();
+  const window = await openCapturedWindow(t, captures, []);
+  const electronWindow = window.electronWindow();
+  const endedAtPageClose = endedAtPageCloses(window, captures);
+  captures.holdEnds();
+  const first = window.requestClose();
+
+  const second = window.requestClose();
+  await Poll.until("closed window", () => (electronWindow.isDestroyed() ? true : undefined));
+
+  assert.deepEqual([first, second], [true, false]);
+  assert.equal(window.pagesClosed(), false);
+  captures.releaseEnds();
+  await waitForClosedPages(window);
+  assert.deepEqual(endedAtPageClose, [true, true]);
+  assert.deepEqual(captures.ends(), [1, 1]);
+});
+
+test("a window does not stop its close when the sessions of its pages ended before the close, as at a quit", async (t) => {
+  const captures = new FakePageCaptures<ProductView>();
+  const window = await openCapturedWindow(t, captures, []);
+  // At a quit, the capture of the app ends each session first. Then Electron closes each window.
+  await captures.endAll();
+
+  const stopped = window.requestClose();
+  await waitForClosedPages(window);
+
+  assert.equal(stopped, false);
+  assert.deepEqual(captures.ends(), [1, 1]);
+});
+
+test("a window with no capture does not stop its close", async (t) => {
+  const window = await SelectionWindow.open(t, undefined, [chatGpt.product, claude.product], () => undefined);
+
+  const stopped = window.requestClose();
+  await waitForClosedPages(window);
+
+  assert.equal(stopped, false);
+});
+
+test("a selection while the window ends the capture of its pages makes no page and sends no request", async (t) => {
+  const errors: string[] = [];
+  const captures = new FakePageCaptures<ProductView>();
+  const window = await SelectionWindow.open(t, captures, [chatGpt.product, claude.product], (message, error) => errors.push(`${message} ${String(error)}`));
+  captures.holdEnds();
+  window.requestClose();
+
+  await window.select("claude-webapp");
+  captures.releaseEnds();
+  await waitForClosedPages(window);
+
+  assert.throws(() => window.page("claude-webapp"), /no page of claude-webapp/);
+  assert.deepEqual(window.site("claude-webapp").received, []);
+  assert.equal(captures.sessions.length, 1);
   assert.deepEqual(errors, []);
 });

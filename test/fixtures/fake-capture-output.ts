@@ -1,7 +1,7 @@
 import type { CaptureOutput, PageCapture } from "../../src/lucidio-app/shell/app-capture.ts";
 
-/** The capture of one page in a test. The page is a name. The test can hold the end. */
-class FakePageCapture implements PageCapture {
+/** The capture of one page in a test. By default the page is a name. The test can hold the end. */
+export class FakePageCapture<Page = string> implements PageCapture {
   /** The number of calls of `start()`. */
   starts = 0;
   /** The number of calls of `end()`. */
@@ -11,7 +11,7 @@ class FakePageCapture implements PageCapture {
   /** The end waits for this promise. */
   private endWait: PromiseWithResolvers<void> | undefined;
 
-  constructor(readonly page: string) {}
+  constructor(readonly page: Page) {}
 
   start(): Promise<void> {
     this.starts += 1;
