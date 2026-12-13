@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 15 · 13 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. One point is open: the end of an answer of Claude (see T30). Version 15 has the results of T18, T19 (first part), T22, T23 and T26, and of the owner's steps of 13 December 2026: see [Changes since version 5](#changes-since-version-5).
+Plan · Version 16 · 13 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. One point is open: the end of an answer of Claude (see T30). Version 16 has one new ticket, T31, from the review of the pull request of T30: see [Changes since version 5](#changes-since-version-5).
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -370,6 +370,7 @@ The samples do not show the end of an answer. A compressed frame comes at the en
 2. **The status 401 (F10, T18).** No new recording. The prompt request has one response, so an error is an HTTP status, and the general `RequestFailure` gives the category `auth` for the status 401. The test site of Claude answers the prompt request with 401.
 3. **The account request (F7, T16).** No new recording. The fixture comes from the field names of F7, and the live run (G2) checks the user of a line.
 4. **The model of a prompt (F6, T14).** It is the last model that the page named before the prompt. The page names a model in three places: `2.7.2` of a prompt, the `PATCH` of `model_selector_state`, and `1.1.2.6.2` of a conversation event of a stream. One step of G1c confirms this for a change of the model inside a conversation.
+   - **A fourth place, 13 December 2026.** The third sample shows that the page sends no `PATCH` for a change of the model inside a conversation. It sends the action of field 27 of `PerformAction`, with the model in `27.1.2`. The owner decided, after the review of the pull request of T30: the reader reads this action, in a small ticket before T15. Thus `27.1.2` of this action is the fourth place where the page names a model (T31).
 5. **The line contract does not change.** The manager compared the README with `capture-record.tsp`:
    - A response line, a tool line and a thinking line have the thread ID of their prompt: the conversation ID.
    - A tool-call line and a tool-response line name their tool. The contract has no ID of a tool call, and the reader needs none.
@@ -387,7 +388,7 @@ What the two samples change in the design:
 - **A prompt and its answer are two requests (F2, F3).** In ChatGPT, the answer starts in the response of the prompt request. In Claude, the reader must link the two requests. The prompt has the conversation ID and the ID of the answer message (F4), and the events of the stream have them too (F12). T15 decides if the general `Exchange` fits.
 - **An answer ends before its stream ends (F3).** The reader of Claude cannot use the end of a request as the end of an answer. The third sample must show the event that ends an answer.
 - **One conversation can have more than one stream (F15).** The reader cannot expect that one stream has all the answers of a conversation.
-- **The model of a later prompt (F4, F6).** The policy check needs the model of each prompt: it gives `permit` for a prompt with no model. A later prompt has no model in its request. Thus the reader keeps the last model that the page named (the owner's decision 4). The samples show the model of a conversation that the person opens again: it is in the conversation event of the stream (F12). The third sample must show a change of the model inside a conversation.
+- **The model of a later prompt (F4, F6).** The policy check needs the model of each prompt: it gives `permit` for a prompt with no model. A later prompt has no model in its request. Thus the reader keeps the last model that the page named (the owner's decision 4). The samples show the model of a conversation that the person opens again: it is in the conversation event of the stream (F12). The third sample must show a change of the model inside a conversation. It shows it: the page sends the action of field 27 of `PerformAction`, and T31 makes the reader read it.
 - **A prompt that the page sends again (F9, F18).** One prompt must give one prompt line. T18 has the rule: a try gives no new prompt line only when the line and its files would say the same as the last prompt line.
 - **Some frames are compressed (F14).** The reader must remove the compression before it reads the message. T29 gives the general class, and T15 uses it.
 - **No schema.** The reader reads a field by its number. See [Risks](#risks).
@@ -430,6 +431,15 @@ The compressed frames of Claude (T29) have their own decisions:
 
 The samples of the compressed frames (T30) change only test files: the fixtures, their loader and their test. Behavior: T30 has a specification in `test/unit/claude-fixtures.test.ts`, and gives no outcome for the employee. Observability: no signal changes. Architecture: no rule changes. Interface: the fixtures and their README stay the contract for the traffic of Claude, and the README gets the event that ends an answer. The check is `bun run test`.
 
+The change of the model inside a conversation (T31) has its own decisions:
+
+| Constraint | Decision | Artifact | Check |
+|---|---|---|---|
+| Behavior | The scenario "A prompt after a change of the model in Claude has the new model" is the acceptance test. T14 wrote it, and its words do not change. It passes today because the test site of Claude sends the wrong request for this step: the `PATCH` of `model_selector_state`. Row 1 of T31 makes the test site send the action of field 27, as the page of Claude does. Then the scenario fails first. | `test/acceptance/claude-capture.feature`, with no change. The test site in `test/fixtures/claude-test-site/` (T31). | `bun run test:acceptance` |
+| Observability | The event log is the signal. After T31, a change of the model inside a conversation gives no `unknown-request` gap line, and the next prompt line has the new model. An action of field 27 whose model the reader cannot read gives an `unreadable-request` gap line: it shows that `claude.ai` changed this action. No service objective: the app has no service. | The line contract and the log structure, with no change | The tests of T31. The live run (G2). |
+| Architecture | No rule changes. In `src/`, T31 changes only files of `capture/claude/`, and it adds no import. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json), with no change | `bun run boundaries` |
+| Interface | The line contract does not change: a prompt line has a model today. The samples `model-change.request.message.json` and `prompt-after-model-change.request.message.json` of T30 are the contract for this traffic, and the README of the fixtures names the action. The words of the owner's decision 4 have a fourth place. | `test/fixtures/claude/` and its README (T30, and row 4 of T31) | `bun run test`. `bun run contracts` shows that the contract did not change. |
+
 ## Work
 
 The [tickets](#appendix-tickets) are the work. Each ticket starts with its acceptance test, and then has its TDD steps. `bun run check` passes after each ticket. The manager gives one ticket to one worker and reviews the result. The manager writes no code: a worker does P0 and each ticket. At most four workers work at the same time ([AGENTS.md](../../../../AGENTS.md)).
@@ -461,7 +471,8 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 | T13 | A closed window stops only its own capture | Worker | T12 |
 | T26 | The employee signs in with Google in a sign-in window | Worker | T13 |
 | T14 | A prompt in Claude is recorded | Worker | T06 |
-| T15 | The answer of Claude is recorded and linked to its prompt | Worker | T14, T30 |
+| T31 | A prompt after a change of the model inside a conversation of Claude has the new model | Worker | T14, T30 |
+| T15 | The answer of Claude is recorded and linked to its prompt | Worker | T30, T31 |
 | T16 | The lines of Claude name the user | Worker | T14 |
 | T17 | A stopped answer in Claude is recorded as not complete | Worker | T15 |
 | T18 | A failed request to Claude is recorded as an error line | Worker | T14 |
@@ -470,7 +481,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 | T21 | The thinking that the page of Claude shows is recorded | Worker | T15 |
 | T22 | A file that goes to Claude is recorded | Worker | T14 |
 | T23 | The files of a prompt in Claude are in an attachment line | Worker | T22 |
-| G2 | The owner does the live run with a development build | Owner | T26, T16 to T23 |
+| G2 | The owner does the live run with a development build | Owner | T26, T16 to T23, T31 |
 | T24 | The documents tell what the app records in Claude | Worker, then owner | G2 |
 | T25 | The packaged app offers Claude | Worker | T24 |
 | G3 | The owner makes the release | Owner | T25 |
@@ -483,9 +494,10 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **After T07, the window line went:** T08 to T13, and then T26. It changed `shell/` and the driver. It needed no fact of the traffic of Claude. It is done.
 - **The reader line has two parts.** The fixtures of T06 do not show the end of an answer, because the recorder did not read the compressed frames. The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It started after T06, and it is done. The second part waits for T30: T15, T17, the second scenario of T19, T20 and T21. The two parts change `capture/claude/` and the test site of Claude.
 - **T29, G1c and T30.** T29 changed the recorder. The owner recorded the third sample (G1c) on 13 December 2026. Now T30 adds the samples of the compressed frames. T29 and the first part of the reader line went at the same time: they change different files.
+- **T31 comes after T30, and before T15.** The review of the pull request of T30 showed that the page changes the model inside a conversation with an action that the reader does not know. T31 does not read the answer stream, but it needs two samples of T30. It changes `claude-reader.ts`, as T15 does, so the two do not go at the same time.
 - **T29 and the window line.** T29 changed `traffic-record/`, `capture/protobuf-message.ts`, a new file in `shell/`, and two lines of `shell/app-capture.ts`: the import of the class, and the call that makes the recorder. T13 changed other lines of that file, and the two changes gave no conflict.
 - **T26 came after T13.** A sign-in window must not change the rules of the windows with pages, and T13 is the last ticket that builds these rules. Before T26, a person signed in to Claude only with the link in an email. Now a person can also sign in with Google.
-- **In each line, the tickets go one after the other.** Each ticket of T14 to T23 changes `claude-reader.ts`, so two of them at the same time give conflicts.
+- **In each line, the tickets go one after the other.** Each ticket of T14 to T23, and T31, changes `claude-reader.ts`, so two of them at the same time give conflicts.
 - **The owner can make a release from `main` at each time.** Until T25, it offers only ChatGPT. After T01, it writes format version 2, and the notes of the release say so.
 
 ## Risks
@@ -505,7 +517,8 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **A page that does not load stays white.** When the document of a product does not load, for example while the network is off, the window shows a white page and no message. The owner saw this in G1b. The page comes back when the employee loads it again after the network is on. This plan has no ticket for a message on such a page: the owner decides if one is necessary.
 - **The account request has no fixture from a sample.** The recorder keeps no body of this request (rule 15). T06 wrote its fixture from the field names of F7 (the owner's decision 3). The live run (G2) checks the user of a line.
 - **A prompt whose model the reader does not know.** The policy gives `permit` for a prompt with no model. T14 knows the model of a prompt from its request, from an earlier prompt, and from a model change. T15 adds the model of a conversation event. Thus, until T15, a prompt in a conversation that the person opened again can have no model in its line, and a model rule does not apply to it. Only a development build offers Claude until T25, and T25 comes after T15.
-- **A prompt with the model of another conversation.** The reader of T14 keeps one last model for a page, and not one for each conversation. A later prompt has no model in its request (F6). Thus, when the person goes to another conversation on the same page, the next prompt there can get the model of the conversation before. Then the prompt line has a wrong model, and a model rule gives its decision for that model. A conversation event of a stream names the model of its conversation (F12), and each prompt has its conversation ID (F4). T15 reads the streams, and step 3 of G1c shows where a change of the model inside a conversation occurs. Thus the manager decides before T15, with the facts of the third sample, if the reader keeps the last model for each conversation. Until T25, only a development build offers Claude.
+- **A prompt with the model before a change.** Inside a conversation, the page changes the model with the action of field 27 of `PerformAction` (third sample). The reader of today does not know this action. It writes an `unknown-request` gap line, and the next prompt line has the model before the change. Then a model rule gives its decision for the wrong model. The test site of Claude sends the `PATCH` of `model_selector_state` for this step, so the scenario of T14 does not show the problem. T31 corrects the test site, and makes the reader read the action. T31 comes before T15, and only a development build offers Claude until T25.
+- **A prompt with the model of another conversation.** The reader of T14 keeps one last model for a page, and not one for each conversation. A later prompt has no model in its request (F6). Thus, when the person goes to another conversation on the same page, the next prompt there can get the model of the conversation before. Then the prompt line has a wrong model, and a model rule gives its decision for that model. A conversation event of a stream names the model of its conversation (F12), and each prompt has its conversation ID (F4). T15 reads the streams, and step 3 of G1c shows where a change of the model inside a conversation occurs: in the action of field 27, which has the conversation ID (T31). Thus the manager decides before T15, with the facts of the third sample, if the reader keeps the last model for each conversation. T31 does not decide it: it keeps one last model for a page. Until T25, only a development build offers Claude.
 - **T03, T04 and T05 change the structure of the capture of ChatGPT.** They change no behavior for the employee. The scenarios of today must pass with no change. T05 changes two tests of `CaptureSession`, because the session no longer closes the event log.
 - **A page in the background.** Chromium can slow the timers of a page that is not visible, or of a window behind another window. The capture reads the network, so it does not use these timers, but the page of the product can act differently. T04 tests it, and the live run checks a long answer in the background. If they show a problem, the page gets the web preference `backgroundThrottling` off.
 - **Memory.** Each page is a set of Chromium processes, and each window has its own pages. A page starts only when the employee selects its product. The app has no limit for the number of windows.
@@ -548,6 +561,7 @@ Read on 10 December 2026.
 - The program of Electron 45.5.0 in `node_modules`, read on 13 December 2026: the list of the window options that a page can name when it asks for a new window.
 - The owner's report of 13 December 2026 about the second steps of the Google sign-in, in the notes of the worker of T26. The types of Electron 45.5.0 for `app.configureWebAuthn()`. Rule 6 of the [macOS installer plan](../macos-installer/macos-installer-and-signed-versions.md) for the signature of stage A.
 - For version 15, the code at commit `c52536c`: `capture/claude/`, `capture/held-request.ts`, `capture/json-response.ts`, `capture/gap-line.ts`, `shell/sign-in-window.ts`, `shell/product-view.ts`, `shell/navigation-rule.ts`, `shell/window-presentation.ts`, `test/interface/sign-in-window.electron-test.ts` and the README of the fixtures of Claude. Also the notes of the workers of T18, T19, T22, T23 and T26, on 13 December 2026.
+- For version 16, the pull request of T30 at commit `edbd989`, and its review, on 13 December 2026: the README of the fixtures in that pull request, and the samples `model-change.request.message.json` and `prompt-after-model-change.request.message.json`. Also the code at commit `f8ef34b`: `capture/claude/claude-prompt-request.ts`, `capture/claude/claude-reader.ts`, `test/fixtures/claude-test-site/claude-chat-page.ts` and `test/acceptance/claude-capture.feature`.
 
 ## Changes since version 5
 
@@ -635,6 +649,15 @@ Version 15 has the results of T18, T19 (first part), T22, T23 and T26, and of th
 - **One risk is new:** a passkey with Touch ID does not work in the sign-in window. It is a known limit until stage B of the macOS installer plan. T24 writes it in the team guide. The [Touch ID passkeys plan](../touch-id-passkeys/touch-id-passkeys.md) is a new draft for a way to make it work after stage B.
 - **Two parts are new** in the table of the parts: `NavigationRule` and `ScreenPresentation`.
 - The table of [Work](#work) does not change. P0, T01 to T14, T16, T18, T22, T23 and T26 to T29 are done, and the first part of T19. The results of T30 come in the next version, with the scenarios of T15, T17, T20, T21 and the second scenario of T19.
+
+Version 16 has one new ticket. It comes from the review of the pull request of T30, on 13 December 2026, and the owner decided it on that day:
+
+- **T31 is a new ticket,** after T30 and before T15: the reader reads the action of field 27 of `PerformAction`. The third sample shows that the page sends this action for a change of the model inside a conversation, and no `PATCH` of `model_selector_state`. The reader of today writes an `unknown-request` gap line for the action, and the next prompt line has the model before the change.
+- **The owner's decision 4 has a fourth place** where the page names a model: `27.1.2` of this action.
+- **The test site of Claude sends the wrong request** for a change of the model inside a conversation: the `PATCH`. Thus the scenario of T14 for this step passes today, and does not show the problem. Row 1 of T31 corrects the test site.
+- **One risk is new:** a prompt with the model before a change. The risk about the model of another conversation names the action of field 27. That decision stays open until T15.
+- **The table of [Work](#work)** has T31. T15 and G2 need it.
+- The results of T30 are not in this version. They come in the next version, as version 15 says.
 
 The changes of version 6:
 
@@ -1570,16 +1593,17 @@ Rows 6 and 7, and the test of the first address in row 3, came from the review o
 
 ### The reader of Claude
 
-These rules apply to T14 to T23:
+These rules apply to T14 to T23, and to T31:
 
 - The scenarios are in `claude-capture.feature`. Each starts with `Given the Lucidio app offers only Claude`.
 - **The line has two parts** (the owner's decision 7). The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It is done: its scenarios are in the feature file with no `@wip`, and they pass. The second part waits for T30: T15, T17, the second scenario of T19, T20 and T21. Its scenarios and its rows are drafts until then.
+- **T31 goes between the two parts.** It does not read the answer stream, but it needs two samples of T30. It goes after T30 and before T15.
 - The tickets of a part go one after the other, in their order. Each ticket changes `claude-reader.ts`.
 - **The [README](../../../../test/fixtures/claude/README.md) of the fixtures** is the contract for the traffic. A ticket reads a field by the number that the README gives. The reader never reads the fields `1.1.2.42` and `1.1.2.43` of a conversation event: they had a device of the person.
 - Each ticket adds its part of the chat to the test site of Claude, in the form of the fixtures (a driver row).
 - Each ticket follows rule 11.
 - The reader asks for the bytes of each protobuf body (rule 14), and reads it with the general `ProtobufMessage`. It checks the type of each field that it reads. A field of the wrong type is a body that the app cannot read (T19).
-- **The model of a prompt** is the last model that the page named before it (the owner's decision 4). T14 keeps the model of a prompt and of a model change. T15 adds the model of a conversation event. The reader of T14 keeps one last model for a page: see T15 for a prompt in another conversation.
+- **The model of a prompt** is the last model that the page named before it (the owner's decision 4). T14 keeps the model of a prompt and of a model change. T31 adds the model of the action of field 27: a change of the model inside a conversation. T15 adds the model of a conversation event. The reader of T14 keeps one last model for a page: see T15 for a prompt in another conversation.
 - Some frames of an answer stream are compressed (F14). The reader removes the compression with the `MessageCompression` of T29, and then reads the message. A frame whose compression the reader cannot remove is a body that the app cannot read (T19).
 - **A redirect and an HTTP error end a request** when the status comes, as the general `Exchange` says (T16). The request gets no more events, and the reader ignores the end of the request that comes next. The request to the new address of a redirect is a new request, with the same request ID.
 - **Differences from the reader of ChatGPT** (rule 11). T19 wrote them in the README of the fixtures, and T24 writes them in the log structure.
@@ -1588,7 +1612,7 @@ These rules apply to T14 to T23:
     - A request of `PerformAction` that can be a prompt: a prompt request, a request with an `unreadable-request` gap line, or a request whose body the tap could not get.
     - The upload of a file. Its error line has no thread ID and no file ID.
 
-    A failed account request, sign-out or change of the model gives none. A failed action of the fields 3, 9 and 15, and a failed action that the reader does not know, also give none. Such a request has no prompt and no answer. The reader of ChatGPT writes an error line for its account request. The upload (T22) and the stream request (T15) follow rule 11 of the browser capture plan: a failed request gives an error line. T17 decides the error line of a failed stop.
+    A failed account request, sign-out or change of the model gives none. A change of the model is the `PATCH` of `model_selector_state`, and from T31 also the action of field 27. A failed action of the fields 3, 9 and 15, and a failed action that the reader does not know, also give none. Such a request has no prompt and no answer. The reader of ChatGPT writes an error line for its account request. The upload (T22) and the stream request (T15) follow rule 11 of the browser capture plan: a failed request gives an error line. T17 decides the error line of a failed stop.
 - **A body that the tap could not get** gives a `not-available` gap line, as rule 14 of the browser capture plan says. This is not a difference from the reader of ChatGPT. T19 added the gap line.
 
 #### T14 · A prompt in Claude is recorded
@@ -1633,6 +1657,46 @@ The first four scenarios fail first because the app writes no prompt line. Befor
 
 Until T15, the reader does not read the model of a conversation event. Thus a prompt in a conversation that the person opened again can have no model until then (see [Risks](#risks)).
 
+#### T31 · A prompt after a change of the model inside a conversation of Claude has the new model
+
+**Outcome.** A prompt after a change of the model inside a conversation has the new model in its prompt line. Thus a model rule gives its decision for the correct model. The reader knows the action of field 27 of `PerformAction` as a change of the model. The owner decided it on 13 December 2026, after the review of the pull request of T30: see the owner's decision 4 in [The Claude web app: what we know](#the-claude-web-app-what-we-know).
+
+**What the third sample shows.** T30 found these facts, and the README of the fixtures has them:
+
+- Inside a conversation, the page changes the model with the action of field 27 of `PerformAction`. The model is in `27.1.2`, in the form of `2.7.2` of a prompt. The conversation ID is in `1.2`.
+- The page sends no `PATCH` of `model_selector_state` for this change. In the second sample, that `PATCH` came for a change before a new conversation, and the first prompt of a new conversation has its model in `2.7.2`.
+- The next prompt has no model in its request.
+
+**What is wrong today.**
+
+- The reader does not know the action of field 27. It writes an `unknown-request` gap line, and keeps the model before the change. The next prompt line has that model, and a model rule gives its decision for it.
+- The test site of Claude sends the `PATCH` also for a change inside a conversation. Thus the scenario of T14 for this step passes, and does not show the problem.
+
+```gherkin
+  Scenario: A prompt after a change of the model in Claude has the new model
+    Given the employee sent a prompt with the model "claude-a" in a new conversation of Claude
+    When the employee selects the model "claude-b" in Claude
+    And the employee sends the prompt "Now say it in French" in the same conversation
+    Then the last prompt line has the model "claude-b"
+```
+
+This is a scenario of T14. Its words do not change, and it is in `claude-capture.feature` with no `@wip`. It passes before row 1. After row 1 it fails, because the test site then sends the action of field 27, and the last prompt line has the model "claude-a". Do row 1 first, and see the scenario fail for this reason.
+
+| # | Level | Test first (red) | Then the code (green) |
+|---|---|---|---|
+| 1 | Driver | The test site of Claude, in the form of `model-change.request.message.json`. When the employee selects a model after the first prompt of a conversation, the page sends the action of field 27: the conversation ID in `1.2`, the model in `27.1.2`, and the counter of the page in `1.1.2`, which adds 1 for this action. Before the first prompt of a conversation, the page sends the `PATCH` of `model_selector_state`, as today. Now the scenario fails. | — |
+| 2 | Unit | `claude-prompt-request.test.ts`: the class reads `model-change.request.message.json`, and gives a change of the model with the model "claude-b". A body with field 27 and no model in `27.1.2`, or with an empty model, gives the cause. A field of the wrong type on that path gives the cause, as for a prompt. A cause has the conversation ID when the class can read it. A body with field 2 and field 27 is a prompt. A body with field 27 and a field 3, 9 or 15 is a change of the model. `prompt-after-model-change.request.message.json` gives a prompt with no model. | The prompt request class of T14, in `capture/claude/` (rule 12). It keeps no state. |
+| 3 | Unit | `claude-reader.test.ts`: the action of field 27 gives no line. Its model is the last model of the page from the time of its request, as for the `PATCH` of the model. Then the sample of the next prompt gives a prompt line with the model "claude-b". The cause of row 2 gives an `unreadable-request` gap line with the cause as its message, and does not change the last model. A failed request of the action gives no error line. | `ClaudeReader`. Now the scenario is green. |
+| 4 | — | No test: a person reads the README. | The README of the fixtures says that the reader knows five actions, and that the owner decided its open point 5, with a link to this plan. |
+
+These points apply to T31:
+
+- **One last model for a page.** T31 keeps one last model for a page, as T14 does. The action has the conversation ID, so the decision before T15 can use it: see "The model of another conversation" in T15.
+- **A change of the model that the reader cannot read.** The reader must not keep the old model with no signal: the later prompt lines then have a wrong model, and no line shows it. Thus a body with field 27 and no model that the reader can read is a body that the app cannot read (T19). Its gap line shows that `claude.ai` changed this action.
+- **The other rules of T19 stay.** A body with field 2 is a prompt. A lost body of `PerformAction` gives a `not-available` gap line. A failed request with an `unreadable-request` gap line gives its error line.
+- **The `PATCH` stays** a place where the page names a model. Rows 3 of T14 and of T31 test the two places.
+- **The stream also names the new model,** in a conversation event before the answer. The reader does not wait for it: that event is in another request than the prompt, and it can come after the prompt request. T15 reads it for a conversation that the person opened again.
+
 #### T15 · The answer of Claude is recorded and linked to its prompt
 
 ```gherkin
@@ -1652,7 +1716,7 @@ It fails first because the app writes no response line for Claude.
 | 2 | Unit | `claude-reader.test.ts`: at the end of the answer, the reader writes one response line with the complete text and the thread ID of its prompt. The stream can stay open after it (F3). | `ClaudeReader`, with the general `Exchange`. |
 | 3 | Unit | `claude-reader.test.ts`: the model of a conversation event is a model that the page named (the owner's decision 4). A prompt in a conversation that the person opened again gets this model. | `ClaudeReader` |
 
-**The model of another conversation.** The reader of T14 keeps one last model for a page. Thus a prompt can get the model that the page named in another conversation (see [Risks](#risks)). Before T15 starts, the manager decides if the reader keeps the last model for each conversation, with the facts of the third sample (T30). A conversation event of a stream names the model of its conversation (F12), and a prompt has its conversation ID (F4). The fixture of a model change has no conversation ID (F6), and step 3 of G1c shows what the page sends after such a change. The decision can change the words of the owner's decision 4. Then the manager asks the owner first.
+**The model of another conversation.** The reader of T14 keeps one last model for a page. Thus a prompt can get the model that the page named in another conversation (see [Risks](#risks)). Before T15 starts, the manager decides if the reader keeps the last model for each conversation, with the facts of the third sample (T30). A conversation event of a stream names the model of its conversation (F12), and a prompt has its conversation ID (F4). The fixture of a model change has no conversation ID (F6), and step 3 of G1c shows what the page sends after such a change. It shows the action of field 27, which has the conversation ID in `1.2`. T31 reads this action, and keeps one last model for a page, so this decision stays open. The decision can change the words of the owner's decision 4. Then the manager asks the owner first.
 
 **A failure that loses no data.** The reader of T18 does not read `failureLosesNoData` of the general `Exchange`, because no request of Claude sets it. If the answer request of T15 sets it, T15 adds the check to the reader, as the reader of ChatGPT has it.
 
