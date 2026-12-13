@@ -7,7 +7,8 @@ import { FakeAppState } from "./fake-app-state.ts";
 /**
  * A window with pages in a test of the windows of the app. It keeps each
  * product that it selected. A test gives it the focus, and closes it, as the
- * employee does. No window of the system is there.
+ * employee does. The close can first only start, as while the capture of the
+ * pages of a window ends (ticket T13). No window of the system is there.
  *
  * As a window of the app does, it shows first the product that the employee
  * selected last when the window opened, and it saves each selection in the
@@ -18,6 +19,7 @@ export class FakeWindowWithPages implements WindowWithPages {
   readonly first: Product;
   /** Each product that the window selected, in their order. */
   readonly selections: Product[] = [];
+  isClosing = false;
   private readonly focusListeners: (() => void)[] = [];
   private readonly closedListeners: (() => void)[] = [];
 
@@ -47,8 +49,14 @@ export class FakeWindowWithPages implements WindowWithPages {
     for (const listener of this.focusListeners) listener();
   }
 
+  /** The close of the window starts, as after Close Window while the capture of its pages ends. The window is still open. */
+  startClose(): void {
+    this.isClosing = true;
+  }
+
   /** The window closes, as after Close Window. */
   close(): void {
+    this.isClosing = true;
     for (const listener of this.closedListeners) listener();
   }
 }

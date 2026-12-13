@@ -85,6 +85,30 @@ test("when the newest window closes and no window had the focus, a selection goe
   assert.deepEqual(selectionsOf(opened), [[], ["claude-webapp"], []]);
 });
 
+// A window that closes (ticket T13). It stays open while the capture of its pages ends, but it is not the window in
+// front any more: the employee closed it.
+
+test("a window that starts to close is not the window in front: a selection goes to the window that had the focus before it", async () => {
+  const { windows, opened } = appWithWindows(2);
+  const [first, second] = opened;
+  first?.focus();
+  second?.focus();
+
+  second?.startClose();
+  await windows.select("claude-webapp");
+
+  assert.deepEqual(selectionsOf(opened), [["claude-webapp"], []]);
+});
+
+test("when no window had the focus and the newest window starts to close, a selection goes to the newest window that does not close", async () => {
+  const { windows, opened } = appWithWindows(3);
+
+  for (const window of opened.slice(1)) window.startClose();
+  await windows.select("chatgpt-webapp");
+
+  assert.deepEqual(selectionsOf(opened), [["chatgpt-webapp"], [], []]);
+});
+
 test("with no window, a selection does nothing", async () => {
   const { windows } = appWindows();
 

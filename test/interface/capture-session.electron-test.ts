@@ -310,14 +310,21 @@ test("gives no detach stop when the page closes before the end, and then gives t
 // window, the window first ends the capture of its pages, while the pages are still open, and then closes them.
 
 test("when its window closes, the session ends while the page is open: the reader gets the answer that the page has, one quit stop and no detach stop, and nothing starts the capture again", async (t) => {
+  // The test lets the held command go also when it fails. node:test runs the after hooks in the order of their calls,
+  // so this hook comes before the hooks of the harness.
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
   const harness = await CaptureSessionHarness.open(t);
   await harness.reader.waitForEnd(account);
   // The page gets an answer when its window closes. The tap still waits for the body of the answer.
-  const release = Promise.withResolvers<void>();
+  const streamCommands = (): number => harness.probe.commands.filter(({ method }) => method === "Network.streamResourceContent").length;
+  const before = streamCommands();
   harness.probe.holdNext("Network.streamResourceContent", release.promise);
   await harness.sendPrompt("Write a long story");
   harness.site.startAnswer("Once upon a time").catch(() => {});
   await harness.waitForAnswer("Once upon a time");
+  // The page shows the answer before the tap asks for its body: wait until the tap sent the command that the probe holds.
+  await Poll.until("held Network.streamResourceContent", () => (streamCommands() > before ? true : undefined));
 
   // As the window does when the employee closes it: the capture ends first, while the page is open.
   const ended = harness.session.end();

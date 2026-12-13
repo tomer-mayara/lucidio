@@ -136,6 +136,11 @@ export class AppWindow implements WindowWithPages {
     this.started = this.selection?.start() ?? Promise.resolve();
   }
 
+  /** True from the start of the close of the window, also while the capture of its pages still ends (ticket T13). */
+  get isClosing(): boolean {
+    return this.closeStarted || this.window.isDestroyed();
+  }
+
   /**
    * The selection of the employee, in the product bar or in the menu of the
    * app (ticket T11): the bar marks `product`, the window shows its page, and
@@ -150,7 +155,7 @@ export class AppWindow implements WindowWithPages {
    * `pages` option only marks the product.
    */
   async select(product: Product): Promise<void> {
-    if (this.closeStarted || this.window.isDestroyed()) return;
+    if (this.isClosing) return;
     this.bar?.mark(product);
     if (this.selection === undefined) return;
     this.showTitle(product);

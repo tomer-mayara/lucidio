@@ -255,15 +255,26 @@ export class LucidioAppDriver {
 
   /**
    * Closes `window`, as the employee does with the close button of the
-   * window, and waits until the app no longer has the window (ticket T13).
-   * The main process asks the window to close: Electron then sends the same
-   * "close" event as for a click on the close button. The other windows stay
-   * open, and keep their names.
+   * window, and waits until the app no longer has the window, its pages and
+   * its product bar (ticket T13). The main process asks the window to close:
+   * Electron then sends the same "close" event as for a click on the close
+   * button. The window closes its pages and its bar only after its own close,
+   * so the driver waits for each of them: in the main process, and in the
+   * pages that Playwright knows. The other windows stay open, and keep their
+   * names.
    */
   async closeWindow(window: AppWindowName): Promise<void> {
     const id = await this.windowId(window);
-    await this.application.evaluate(({ BaseWindow }, id) => BaseWindow.fromId(id)?.close(), id);
-    await Poll.until(`close of the ${window}`, async () => ((await this.appWindowIds()).includes(id) ? undefined : true));
+    const pages = await this.pagesOfWindow(id);
+    const contentsIds = await this.application.evaluate(({ BaseWindow, WebContentsView }, id) => {
+      const electronWindow = BaseWindow.fromId(id);
+      const ids = electronWindow?.contentView.children.flatMap((view) => (view instanceof WebContentsView ? [view.webContents.id] : [])) ?? [];
+      electronWindow?.close();
+      return ids;
+    }, id);
+    await Poll.until(`close of the ${window} and of its pages`, async () =>
+      (await this.isWindowGone(id, contentsIds)) && pages.every((page) => page.isClosed()) ? true : undefined,
+    );
     this.closedWindowIds.add(id);
   }
 
@@ -669,6 +680,22 @@ export class LucidioAppDriver {
       if (first !== undefined && this.windowIds.length === 0) this.windowIds.push(first);
     }
     return this.windowIds;
+  }
+
+  /** The pages that Playwright knows in the Electron window `id`: the pages of the AI products and the product bar. */
+  private async pagesOfWindow(id: number): Promise<Page[]> {
+    const pages: Page[] = [];
+    for (const page of this.application.windows()) if ((await this.windowOf(page)) === id) pages.push(page);
+    return pages;
+  }
+
+  /** True when the app no longer has the Electron window `id`, and each web contents of `contentsIds` is destroyed. */
+  private isWindowGone(id: number, contentsIds: readonly number[]): Promise<boolean> {
+    return this.application.evaluate(
+      ({ BaseWindow, webContents }, { id, contentsIds }) =>
+        BaseWindow.getAllWindows().every((each) => each.id !== id) && contentsIds.every((each) => webContents.fromId(each)?.isDestroyed() ?? true),
+      { id, contentsIds },
+    );
   }
 
   /** The IDs of the Electron windows of the app now. It goes through the main process of the app. */

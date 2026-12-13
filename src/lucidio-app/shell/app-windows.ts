@@ -6,6 +6,11 @@ export interface WindowWithPages {
   onFocus(listener: () => void): void;
   /** Calls `listener` when the window has closed. */
   onClosed(listener: () => void): void;
+  /**
+   * True from the start of the close of the window (ticket T13). The window
+   * can still be open then, while the capture of its pages ends.
+   */
+  readonly isClosing: boolean;
   /** Shows the page of `product`, as a selection of the employee in the product bar does. */
   select(product: Product): Promise<void>;
 }
@@ -38,7 +43,9 @@ export interface AppWindowsOptions<Window extends WindowWithPages> {
  * had the focus, it is the newest window. A test starts the app in the
  * background, where no window gets the focus. Thus the windows keep each
  * focus that they get, and do not ask Electron for the focused window at the
- * time of a selection. A closed window is not the window in front.
+ * time of a selection. A window that closes is not the window in front,
+ * also while it is still open because the capture of its pages ends (ticket
+ * T13).
  */
 export class AppWindows<Window extends WindowWithPages = WindowWithPages> {
   /** The open windows, in the order that they opened. */
@@ -73,10 +80,12 @@ export class AppWindows<Window extends WindowWithPages = WindowWithPages> {
   /**
    * Selects `product` in the window in front, as a click on its name in the
    * product bar of that window does. Resolves when that window has done the
-   * selection. Does nothing when the app has no open window.
+   * selection. Does nothing when each window of the app closes, or when the
+   * app has no window.
    */
   async select(product: Product): Promise<void> {
-    await (this.focused.at(-1) ?? this.windows.at(-1))?.select(product);
+    const notClosing = (window: Window): boolean => !window.isClosing;
+    await (this.focused.findLast(notClosing) ?? this.windows.findLast(notClosing))?.select(product);
   }
 
   private static remove<Window>(windows: Window[], window: Window): void {
