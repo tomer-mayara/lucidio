@@ -22,7 +22,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And Claude answers the request with a stream
     Then the event log has a gap line with the reason "unknown-request" and the product "claude-webapp"
 
-  @wip
   Scenario: A prompt in Claude is recorded
     Given the Lucidio app offers only Claude
     And the employee selected the model "claude-a" in Claude
@@ -30,14 +29,12 @@ Feature: Capture of the Claude web app in the Lucidio app
     Then the event log has a prompt line with the product "claude-webapp"
     And the prompt line has the model "claude-a" and the text "Summarize the expense report"
 
-  @wip
   Scenario: A later prompt in a conversation of Claude has the model of the conversation
     Given the Lucidio app offers only Claude
     And the employee sent a prompt with the model "claude-a" in a new conversation of Claude
     When the employee sends the prompt "Now say it in French" in the same conversation
     Then the last prompt line has the model "claude-a"
 
-  @wip
   Scenario: A prompt after a change of the model in Claude has the new model
     Given the Lucidio app offers only Claude
     And the employee sent a prompt with the model "claude-a" in a new conversation of Claude
@@ -45,14 +42,12 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the employee sends the prompt "Now say it in French" in the same conversation
     Then the last prompt line has the model "claude-b"
 
-  @wip
   Scenario: A model rule for Claude applies to a prompt in Claude
     Given the Lucidio app offers only Claude
     And the policy permits only the model "claude-a" in Claude
     When the employee sends a prompt with the model "claude-b" in Claude
     Then the prompt line has the decision "would-block"
 
-  @wip
   Scenario: The capture does not change what Claude receives
     Given the Lucidio app offers only Claude
     When the employee sends the prompt "Hello" in Claude with the capture on

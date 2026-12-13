@@ -1,14 +1,24 @@
 import assert from "node:assert/strict";
-import { When } from "@cucumber/cucumber";
+import { Given, Then, When } from "@cucumber/cucumber";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { ClaudeChatPage } from "../fixtures/claude-test-site/claude-chat-page.ts";
 import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
+import type { LogLine } from "../fixtures/event-log-file.ts";
+import { RequestText } from "../fixtures/request-text.ts";
+import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
 // The capture of Claude (plan of more AI products, tickets T07 and T14 to T23). The test site of Claude acts as Claude.
 
-/** Only the test site of Claude has an address that answers with a stream, and that the app does not know. */
+/** The state of a scenario of Claude. */
+interface ClaudeWorld extends BrowserCaptureWorld {
+  /** What the test Claude received in the run of the app with the capture on, and with the capture off. */
+  claudeRuns?: Partial<Record<"on" | "off", readonly ReceivedRequest[]>>;
+}
+
+/** Only the test site of Claude acts as Claude. */
 function assertClaude(product: Product): void {
-  assert.equal(product, "claude-webapp", "Only the test site of Claude has a request that the app does not know");
+  assert.equal(product, "claude-webapp", "Only the test site of Claude acts as Claude");
 }
 
 // If no step before started the AI products and the app, the start page starts them.
@@ -24,4 +34,110 @@ When("{product} answers the request with a stream", async function (this: Browse
   await this.runningClaudeSite.answerWithStream();
   const page = await this.runningApp.startPage(product);
   await page.getByText(ClaudeTestSite.streamEndedText, { exact: true }).waitFor();
+});
+
+// The page of Claude sends the change of the model (ticket T14). The step ends when the test Claude saved it. If no step
+// before started the AI products and the app, the start page starts them.
+When("the employee selects/selected the model {string} in {product}", async function (this: BrowserCaptureWorld, model: string, product: Product) {
+  assertClaude(product);
+  await ClaudeChatPage.selectModel(await this.startPage(product), model);
+});
+
+// The page of Claude starts with no conversation, so its first prompt starts a new conversation.
+Given(
+  "the employee sent a prompt with the model {string} in a new conversation of {product}",
+  async function (this: BrowserCaptureWorld, model: string, product: Product) {
+    assertClaude(product);
+    await ClaudeChatPage.selectModel(await this.startPage(product), model);
+    await this.sendPrompt("Say hello in one short sentence.", false, { product });
+  },
+);
+
+When("the employee sends a prompt with the model {string} in {product}", async function (this: BrowserCaptureWorld, model: string, product: Product) {
+  assertClaude(product);
+  await ClaudeChatPage.selectModel(await this.startPage(product), model);
+  await this.sendPrompt("Summarize the expense report", false, { product });
+});
+
+// The page of Claude sends each next prompt to the conversation of its first prompt.
+When("the employee sends the prompt {string} in the same conversation", async function (this: BrowserCaptureWorld, prompt: string) {
+  await this.sendPrompt(prompt, false, { product: "claude-webapp" });
+});
+
+/** The policy file of the scenarios of Claude, and its model rule. */
+const claudePolicy = { id: "finance-2026-12-12", rule: "finance-claude-models" } as const;
+
+// The policy file has a model rule for Claude. The app uses it from its start.
+Given("the policy permits only the model {string} in {product}", function (this: BrowserCaptureWorld, model: string, product: Product) {
+  this.usePolicyFile({
+    formatVersion: 1,
+    id: claudePolicy.id,
+    // An OTEL address on the laptop that accepts no connection: the app keeps its lines in the send buffer.
+    otel: { logsEndpoint: "http://127.0.0.1:9/v1/logs" },
+    rules: [{ id: claudePolicy.rule, product, models: [model] }],
+  });
+});
+
+Then("the event log has a prompt line with the product {string}", async function (this: BrowserCaptureWorld, product: string) {
+  this.lines = await this.runningApp.eventLog.waitForLines(`prompt line of ${product}`, [(line) => line.type === "prompt" && line.product === product]);
+});
+
+/** The prompt line of the last prompt that the employee sent. It must be the last prompt line of the event log. */
+async function lastPromptLine(world: BrowserCaptureWorld): Promise<LogLine> {
+  const text = world.lastPrompt;
+  assert.ok(text !== undefined, "The employee sent no prompt");
+  const [line] = await world.runningApp.eventLog.waitForLines(`prompt line with the text "${text}"`, [(found) => found.type === "prompt" && found.text === text]);
+  assert.ok(line);
+  const prompts = (await world.runningApp.eventLog.lines()).filter((found) => found.type === "prompt");
+  assert.deepEqual(prompts.at(-1), line, "The prompt line of the last prompt is not the last prompt line");
+  return line;
+}
+
+Then("the last prompt line has the model {string}", async function (this: BrowserCaptureWorld, model: string) {
+  assert.equal((await lastPromptLine(this)).model, model);
+});
+
+Then("the prompt line has the decision {string}", async function (this: BrowserCaptureWorld, decision: string) {
+  assert.deepEqual((await lastPromptLine(this)).policy, { decision, rule: claudePolicy.rule, policyId: claudePolicy.id });
+});
+
+/**
+ * One run of the app with only Claude, and with the capture on or off: a new
+ * start with a new data folder, one prompt, and a clean quit. Each run of a
+ * scenario uses the same test site of Claude. Resolves with what the test
+ * Claude received in the run. With the capture on, the run waits for the
+ * prompt line first: then the reader has read the body of the prompt
+ * request.
+ */
+async function claudeRun(world: ClaudeWorld, prompt: string, capture: boolean): Promise<readonly ReceivedRequest[]> {
+  const app = await world.startRun(capture);
+  await world.sendPrompt(prompt, false, { product: "claude-webapp" });
+  if (capture) await app.eventLog.waitForLines("prompt line of Claude", [(line) => line.type === "prompt" && line.product === "claude-webapp"]);
+  await app.quit();
+  await app.close();
+  world.app = undefined;
+  return world.runningClaudeSite.takeReceivedRequests();
+}
+
+When(
+  "the employee sends the prompt {string} in {product} with the capture {word}",
+  async function (this: ClaudeWorld, prompt: string, product: Product, setting: string) {
+    assertClaude(product);
+    assert.ok(setting === "on" || setting === "off", `The capture is on or off, not ${setting}`);
+    this.claudeRuns = { ...this.claudeRuns, [setting]: await claudeRun(this, prompt, setting === "on") };
+  },
+);
+
+// Each run must have the start page and the actions of the prompt, so that two runs that received nothing do not pass.
+Then("{product} received the same requests both times, apart from IDs and times", function (this: ClaudeWorld, product: Product) {
+  assertClaude(product);
+  const texts = (["on", "off"] as const).map((setting) => {
+    const received = this.claudeRuns?.[setting];
+    assert.ok(received !== undefined, `The scenario did not send a prompt with the capture ${setting}`);
+    const actions = received.filter(({ method, target }) => method === "POST" && target === ClaudeTestSite.performActionPath);
+    assert.ok(received.some(({ method, target }) => method === "GET" && target === "/"), `With the capture ${setting}, the test Claude did not receive GET /`);
+    assert.equal(actions.length, 2, `With the capture ${setting}, the test Claude did not receive the settings of the draft and the prompt`);
+    return RequestText.of(received, []);
+  });
+  assert.equal(texts[0], texts[1], "With the capture on, the test Claude received other requests than with the capture off");
 });

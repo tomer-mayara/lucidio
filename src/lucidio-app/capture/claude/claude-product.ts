@@ -10,9 +10,6 @@ import { ClaudeReader } from "./claude-reader.ts";
  * cookie, and the app sends no request of its own to Claude.
  */
 export class ClaudeProduct implements WebProduct {
-  /** The start of the paths of the RPC service of the chat (fact F2). */
-  private static readonly conversationService = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService";
-
   readonly id = "claude-webapp";
   readonly name = "Claude";
   readonly startPage = new URL("https://claude.ai/");
@@ -43,7 +40,7 @@ export class ClaudeProduct implements WebProduct {
     pathsWithNoBody: [],
     pathsWithBody: [
       ...["PerformAction", "StreamTimeline", "GetNewConversationDefaults", "ReadConversation"].map((method) => ({
-        path: `${ClaudeProduct.conversationService}/${method}`,
+        path: `${ClaudeReader.conversationService}/${method}`,
         requestBody: "protobuf" as const,
         responseBody: "protobuf" as const,
       })),

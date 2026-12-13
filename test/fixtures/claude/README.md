@@ -216,9 +216,9 @@ The sign-in hosts are those of T07: `ClaudeProduct.signInHosts` has `accounts.go
 
 ## Open points
 
-These points need a decision of the manager and the owner before T14 to T23 use them.
+These points needed a decision of the manager and the owner before T14 to T23 use them. On 12 December 2026, the owner decided points 2 to 4: see "The owner's decisions after T06" in [the Claude web app: what we know](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md#the-claude-web-app-what-we-know), in the plan. Point 1 stays open until T30.
 
-1. **The compressed frames.** The reader cannot find the end of an answer, or all of its text, in frames with the flag 0 only. The recorder and the reader must read the frames with the flag 1, and a new sample must show what they have.
-2. **The status 401 after the sign-out** (F10, T18). The sample has none.
-3. **The account request** (F7, T16). The recorder keeps no body of it, so the sample comes from F7.
-4. **A change of the model inside a conversation** (F6, T14). The sample does not show it.
+1. **The compressed frames.** Open. The reader cannot find the end of an answer, or all of its text, in frames with the flag 0 only. The recorder and the reader must read the frames with the flag 1, and a new sample must show what they have.
+2. **The status 401 after the sign-out** (F10, T18). The sample has none. Decided (decision 2): no new recording. An error of the prompt request is an HTTP status, and the test site of Claude answers the prompt request with 401.
+3. **The account request** (F7, T16). The recorder keeps no body of it, so the sample comes from F7. Decided (decision 3): no new recording. The fixture comes from the field names of F7, and the live run (G2) checks the user of a line.
+4. **A change of the model inside a conversation** (F6, T14). The sample does not show it. Decided (decision 4): the model of a prompt is the last model that the page named before the prompt: in `2.7.2` of a prompt, in the `PATCH` of `model_selector_state`, or in `1.1.2.6.2` of a conversation event of a stream. One step of G1c confirms it for a change of the model inside a conversation.
