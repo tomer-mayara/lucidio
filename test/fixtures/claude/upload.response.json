@@ -5,7 +5,7 @@
   "file_kind": "blob",
   "file_uuid": "00000000-0000-4000-8000-0000000f0001",
   "file_name": "expenses.csv",
-  "created_at": "2026-12-01T10: 00: 00.000000Z",
+  "created_at": "2026-12-01T10:00:00.000000Z",
   "user_uuid": null,
   "size_bytes": 2048,
   "media_type": "text/csv",
