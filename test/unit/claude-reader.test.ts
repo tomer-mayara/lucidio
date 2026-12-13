@@ -8,12 +8,12 @@ import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import type { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07, T14, T16, T18 and T19 of the plan of more AI products). It reads the prompts, the
-// changes of the model, the account and the sign-out, and writes an error line for a failed prompt request. A request
-// that it cannot read, and a body that the tap could not get, give a gap line. It reads no answer yet. It names each other POST to the origin of Claude with
-// no body, to find an answer at an address that it does not know (rule 13 of the browser capture plan). The tests give
-// the reader a test address: no test opens Claude. The README of the fixtures of Claude gives the paths and the field
-// numbers.
+// The reader of Claude (tickets T07, T14, T16, T18, T19 and T23 of the plan of more AI products). It reads the prompts
+// with their files, the changes of the model, the account and the sign-out, and writes an error line for a failed prompt
+// request. A request that it cannot read, and a body that the tap could not get, give a gap line. It reads no answer
+// yet. It names each other POST to the origin of Claude with no body, to find an answer at an address that it does not
+// know (rule 13 of the browser capture plan). The tests give the reader a test address: no test opens Claude. The
+// README of the fixtures of Claude gives the paths and the field numbers.
 
 /** The address of Claude that the reader gets. */
 const { product } = ClaudeReaderHarness;
@@ -983,4 +983,139 @@ test("a lost event of a request that the reader does not have open, or of a requ
   feed.finished("p1");
 
   assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`]);
+});
+
+// Ticket T23: the files of a prompt are in an attachment line, as rule 5 of the browser capture plan says. The reader
+// takes the files only from 2.4 of the prompt.
+
+/** The sample of a prompt with one file in 2.4. Its request has no model. */
+const fileSample = "prompt-with-file.request.message.json";
+/** The ID of the prompt message of `fileSample`. */
+const fileMessageId = "00000000-0000-4000-8000-0000000a0007";
+/** The file of `fileSample` in the attachment line. */
+const csvFile = { name: "expenses.csv", fileId: "00000000-0000-4000-8000-0000000f0001" };
+/** The file of prompt-with-image.request.message.json in the attachment line. */
+const imageFile = { name: "chart.png", fileId: "00000000-0000-4000-8000-0000000f0002" };
+
+/** The body of `fileSample` with these files in 2.4, each in the form of 2.4 of a prompt. */
+function withFiles(files: readonly MessageTree[]): Uint8Array {
+  return changedBody(fileSample, (tree) => {
+    Object.assign(tree["2"] ?? {}, { 4: files });
+  });
+}
+
+/** The 2.4 of the sample with this name: one file. */
+function fileOf(name: string): MessageTree {
+  return (ClaudeFixtures.tree(name)["2"] as MessageTree)["4"] as MessageTree;
+}
+
+test("a prompt with files gives an attachment line right after its prompt line, with the time, the thread ID, the ID of the prompt message and the next seq, and the name and the file ID of each file", () => {
+  const { sink, feed } = claudeReader();
+
+  const sent = sendAction(feed, "p1", fileSample);
+
+  const base = { formatVersion: 2, time: sent, product: "claude-webapp", source: "browser", user: "unknown", threadId: conversation2, messageId: fileMessageId };
+  assert.deepEqual(sink.records, [
+    { ...base, seq: 1, type: "prompt", text: "Summarize this file in one sentence." },
+    { ...base, seq: 2, type: "attachment", files: [csvFile] },
+  ]);
+});
+
+test("the attachment line lists the files in the order of the request, leaves out a file with no name, and gives no file ID when 2.4.1 is absent or empty", () => {
+  const { sink, feed } = claudeReader();
+
+  sendBody(
+    feed,
+    "p1",
+    withFiles([fileOf("prompt-with-image.request.message.json"), { 1: "00000000-0000-4000-8000-0000000f0003", 3: 10 }, { 2: "notes.txt" }, fileOf(fileSample), { 1: "", 2: "plan.txt" }]),
+  );
+
+  assert.deepEqual(
+    sink.records.map((record) => (record.type === "attachment" ? record.files : record.type)),
+    ["prompt", [imageFile, { name: "notes.txt" }, csvFile, { name: "plan.txt" }]],
+  );
+});
+
+test("a prompt with no file, with only files that have no name, or with no ID of the prompt message gives its prompt line and no attachment line", () => {
+  for (const [name, body] of [
+    ["no file", ClaudeFixtures.body("prompt-next.request.message.json")],
+    ["only files with no name", withFiles([{ 1: "00000000-0000-4000-8000-0000000f0003" }, { 1: "00000000-0000-4000-8000-0000000f0004", 2: "" }])],
+    [
+      "no ID of the prompt message",
+      changedBody(fileSample, (tree) => {
+        delete tree["2"]?.["1"];
+      }),
+    ],
+    [
+      "an empty ID of the prompt message",
+      changedBody(fileSample, (tree) => {
+        Object.assign(tree["2"] ?? {}, { 1: "" });
+      }),
+    ],
+  ] as const) {
+    const { sink, feed } = claudeReader();
+
+    const sent = sendBody(feed, "p1", body);
+    feed.response("p1", 200, "application/proto");
+    feed.finished("p1");
+
+    assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`], name);
+  }
+});
+
+test("a prompt with files that the page sends again gives an attachment line only with a new prompt line: the reader compares only the four values of the prompt line", () => {
+  const { sink, feed } = claudeReader();
+  const body = ClaudeFixtures.body(fileSample);
+
+  // The first try fails, as in step 9 of the README of the fixtures of Claude. The second try is the same prompt, and the
+  // third try has the same four values of the prompt line with another file. The fourth try has another text.
+  const sent = sendBody(feed, "p1", body);
+  const failed = feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+  sendAction(feed, "p2", fileSample);
+  sendBody(feed, "p3", withFiles([fileOf("prompt-with-image.request.message.json")]));
+  feed.response("p3", 200, "application/proto");
+  feed.finished("p3");
+  const otherText = changedBody(fileSample, (tree) => {
+    Object.assign(tree["2"] ?? {}, { 3: "Summarize this file in two sentences." });
+  });
+  const again = sendBody(feed, "p4", otherText);
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`, `attachment ${sent}`, `error network ${failed}`, `prompt ${again}`, `attachment ${again}`]);
+  assert.deepEqual(
+    sink.records.map((record) => [record.seq, record.type === "attachment" ? record.files : undefined]),
+    [
+      [1, undefined],
+      [2, [csvFile]],
+      [3, undefined],
+      [4, undefined],
+      [5, [csvFile]],
+    ],
+  );
+});
+
+test("a request with a gap line gives no attachment line: a prompt with files that the reader cannot read, an action that it does not know, and a body that the tap could not get", () => {
+  const noText = changedBody(fileSample, (tree) => {
+    delete tree["2"]?.["3"];
+  });
+  const wrongName = withFiles([{ 1: "00000000-0000-4000-8000-0000000f0001", 2: 7 }]);
+  const unknownAction = actionBody(22, ClaudeFixtures.tree(fileSample)["2"] as MessageTree);
+  for (const [name, body, reason] of [
+    ["no text", noText, "unreadable-request"],
+    ["a name of the wrong type", wrongName, "unreadable-request"],
+    ["an action that the reader does not know", unknownAction, "unknown-request"],
+    ["a lost body", undefined, "not-available"],
+  ] as const) {
+    const { sink, feed } = claudeReader();
+
+    feed.requestBytes("p1", "POST", performActionPath, body);
+    if (body === undefined) feed.lost("p1", "request");
+    feed.response("p1", 200, "application/proto");
+    feed.finished("p1");
+
+    assert.deepEqual(
+      sink.records.map((record) => (record.type === "gap" ? record.reason : record.type)),
+      [reason],
+      name,
+    );
+  }
 });

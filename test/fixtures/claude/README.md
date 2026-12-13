@@ -83,7 +83,7 @@ The prompt, field 2:
 | `2.1` | The ID of the prompt message. The page makes it. |
 | `2.2` | The ID of the answer message. The page makes it. |
 | `2.3` | The text of the prompt. |
-| `2.4` | A file: `2.4.1` the file ID, `2.4.2` the name, `2.4.3` the size in bytes, `2.4.4` the media type. Each sample prompt has one file. |
+| `2.4` | A file: `2.4.1` the file ID, `2.4.2` the name, `2.4.3` the size in bytes, `2.4.4` the media type. The file ID is the `file_uuid` of the upload response. Each sample prompt has one file. Protobuf repeats a field for a list, so the reader reads each value of `2.4` as one file, in their order. The samples do not show a prompt with more than one file. The attachment line has only the name and the file ID (ticket T23). |
 | `2.7.2` | The model. Only in the first prompt of a new conversation. |
 | `2.8` | The tools of the connectors. `2.8.1.8.1` is a list, and `.1` of each item is the name of a tool. Only in the first prompt of a new conversation. |
 | `2.12` | The time zone. |

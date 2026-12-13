@@ -49,7 +49,7 @@ interface PromptLine {
 
 /**
  * The reader of Claude (plan of more AI products, tickets T07, T14, T16, T18,
- * T19 and T22).
+ * T19, T22 and T23).
  * The README of the fixtures of Claude gives the paths and the field numbers
  * that it reads. It reads these requests of the page, each with only the
  * body that it needs:
@@ -57,7 +57,9 @@ interface PromptLine {
  * - `POST …/ConversationService/PerformAction`: each change of a
  *   conversation. The reader reads the bytes of the request body (rule 14
  *   of the plan), and gives a prompt line for a prompt (see
- *   `ClaudePromptRequest`). A failed prompt request gives an error line (see
+ *   `ClaudePromptRequest`). A prompt with files gives an attachment line
+ *   right after its prompt line (see `writePrompt()`). A failed prompt
+ *   request gives an error line (see
  *   `failed()`). A body that the reader cannot read gives an
  *   unreadable-request gap line, and an action that it does not know gives
  *   an unknown-request gap line (see `action()`). Another action gives no
@@ -94,7 +96,9 @@ interface PromptLine {
  * (fact F9 of the README of the fixtures). Each try gives its own error line
  * when it fails. A try gives no new prompt line only when that line would
  * say the same as the last prompt line (see `prompt()`). Thus the reader
- * never drops a line that says something new.
+ * never drops a line that says something new. The attachment line comes
+ * only with its prompt line: a try that gives no new prompt line gives no
+ * new attachment line.
  *
  * A body that the tap could not get gives a not-available gap line in the
  * place of the lines that need it (see `bodyLost()` and `ClaudeUserResponse`).
@@ -319,31 +323,42 @@ export class ClaudeReader implements NetworkReader {
 
   /**
    * A prompt gives its prompt line at once, at the time of the request, with
-   * the conversation ID as the thread ID. A model in the request is from then
-   * on the last model of the page.
+   * the conversation ID as the thread ID, and then its attachment line, if it
+   * has one (see `writePrompt()`). A model in the request is from then on
+   * the last model of the page.
    *
    * The page sends a prompt again after a try that failed, with the same IDs
    * (fact F9). Such a try gives no new prompt line only when the line would
-   * say the same as the last prompt line (see `isLastPrompt()`). Another
-   * text or another model gives a new prompt line, so that the log and the
-   * model rule see it. The reader compares the line after it sets the last
-   * model from the request. It keeps the values of the last prompt line
-   * only. A prompt with no ID of the prompt message always gives a prompt
-   * line.
+   * say the same as the last prompt line (see `isLastPrompt()`). Then it
+   * also gives no attachment line. The reader does not compare the files.
+   * Another text or another model gives a new prompt line, so that the log
+   * and the model rule see it. The reader compares the line after it sets
+   * the last model from the request. It keeps the values of the last prompt
+   * line only. A prompt with no ID of the prompt message always gives a
+   * prompt line.
    *
    * Each try of a prompt gives an open request, so that its failure gives an
    * error line.
    */
   private prompt(event: RequestSent, prompt: ClaudePromptRequest, endpoint: string): OpenRequest {
     this.model = prompt.model ?? this.model;
-    const { conversationId, messageId, text } = prompt;
+    const { conversationId, messageId, text, files } = prompt;
     const line: PromptLine = { conversationId, messageId, text, model: this.model };
-    if (!this.isLastPrompt(line)) this.writePrompt(event.time, line);
+    if (!this.isLastPrompt(line)) this.writePrompt(event.time, line, files);
     return { exchange: new LinkedRequest({ threadId: conversationId }), errorEndpoint: endpoint };
   }
 
-  /** Writes the prompt line with these values, at the time of its request. They are then the values of the last prompt line. */
-  private writePrompt(time: string, line: PromptLine): void {
+  /**
+   * Writes the prompt line with these values, at the time of its request.
+   * They are then the values of the last prompt line. Then it writes the
+   * attachment line of `files` (ticket T23, and rule 5 of the browser
+   * capture plan): the files of `2.4`, in the order of the request, each
+   * with its name, and with its file ID when the request has one. The line
+   * has the time, the thread ID and the ID of the prompt message of the
+   * prompt line, and the next seq. A prompt with no file, or with no ID of
+   * the prompt message, gives no attachment line: the line needs that ID.
+   */
+  private writePrompt(time: string, line: PromptLine, files: ClaudePromptRequest["files"]): void {
     const { conversationId, messageId, text, model } = line;
     this.lines.write({
       ...this.lines.stamp(time),
@@ -354,6 +369,9 @@ export class ClaudeReader implements NetworkReader {
       text,
     });
     this.lastPrompt = line;
+    const [first, ...others] = files;
+    if (messageId === undefined || first === undefined) return;
+    this.lines.write({ ...this.lines.stamp(time), type: "attachment", threadId: conversationId, messageId, files: [first, ...others] });
   }
 
   /**

@@ -39,8 +39,11 @@ export interface ChatPaths {
  *   upload.response.json. Then the page sends the action of field 15 that
  *   attaches the file to the draft, with the file ID in `15.1.4.1`, as in
  *   attach-file.request.message.json. When the response of that action
- *   comes, the page shows `fileAttachedText()`. The prompt does not name the
- *   file yet (ticket T23).
+ *   comes, the page shows `fileAttachedText()`. The next prompt names each
+ *   attached file in `2.4`, in the order of the attach actions, as in
+ *   prompt-with-file.request.message.json: the file ID, the name, the size
+ *   and the media type of the upload response, and the flag `2.63` (ticket
+ *   T23). After that prompt, the draft has no file.
  * - The page makes the conversation ID and the IDs of the two messages of
  *   each prompt with `crypto.randomUUID()`. The ID of the page and the 32
  *   bytes of `1.15` are the fake values of the fixtures.
@@ -160,8 +163,8 @@ export class ClaudeChatPage {
 const settings = ${JSON.stringify(settings)};
 const encoder = new TextEncoder();
 // conversationId: undefined until the first prompt or the first attached file. counter: the counter of the page in
-// 1.1.2 of each prompt, and the number of prompts.
-const chat = { conversationId: undefined, counter: 0 };
+// 1.1.2 of each prompt, and the number of prompts. files: the files of the draft, each in the form of 2.4 of a prompt.
+const chat = { conversationId: undefined, counter: 0, files: [] };
 
 document.querySelector("select[name=model]").addEventListener("change", async (event) => {
   const model = event.currentTarget.value;
@@ -193,6 +196,8 @@ async function send(model, text) {
   Object.assign(prompt[2], { 1: crypto.randomUUID(), 2: crypto.randomUUID(), 3: text });
   if (text === "") delete prompt[2][3];
   if (first) prompt[2][7][2] = model;
+  if (chat.files.length > 0) Object.assign(prompt[2], { 4: chat.files, 63: 1 });
+  chat.files = [];
   try {
     await performAction(draft);
     await performAction(prompt);
@@ -218,6 +223,7 @@ async function attach(file) {
   action[1][2] = chat.conversationId;
   action[15][1][4][1] = uploaded.file_uuid;
   await performAction(action);
+  chat.files.push({ 1: uploaded.file_uuid, 2: uploaded.file_name, 3: uploaded.size_bytes, 4: uploaded.media_type });
   const item = document.createElement("li");
   item.textContent = settings.fileAttached.replace("NAME", file.name);
   document.getElementById("files-state").append(item);
