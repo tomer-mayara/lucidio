@@ -1063,33 +1063,74 @@ test("a prompt with no file, with only files that have no name, or with no ID of
   }
 });
 
-test("a prompt with files that the page sends again gives an attachment line only with a new prompt line: the reader compares only the four values of the prompt line", () => {
+/** The 2.4 of a file with this file ID and this name, in the form of 2.4 of a prompt. */
+function file(fileId: string, name: string): MessageTree {
+  return { 1: fileId, 2: name, 3: 10, 4: "text/plain" };
+}
+
+/** A third file, in the form of 2.4 of a prompt, and in the attachment line. */
+const notesTree = file("00000000-0000-4000-8000-0000000f0003", "notes.txt");
+const notesFile = { name: "notes.txt", fileId: "00000000-0000-4000-8000-0000000f0003" };
+
+/**
+ * The page sends the prompt `first`, which fails, and then the same prompt
+ * again with the body `again`, which gets its response. Gives the type, the
+ * seq and the files of each line of the sink.
+ */
+function sendAgain(first: Uint8Array, again: Uint8Array): unknown[] {
   const { sink, feed } = claudeReader();
-  const body = ClaudeFixtures.body(fileSample);
+  sendBody(feed, "p1", first);
+  feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+  sendBody(feed, "p2", again);
+  feed.response("p2", 200, "application/proto");
+  feed.finished("p2");
+  return sink.records.map((record) => (record.type === "attachment" ? [record.seq, record.type, record.files] : [record.seq, record.type]));
+}
 
-  // The first try fails, as in step 9 of the README of the fixtures of Claude. The second try is the same prompt, and the
-  // third try has the same four values of the prompt line with another file. The fourth try has another text.
-  const sent = sendBody(feed, "p1", body);
-  const failed = feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
-  sendAction(feed, "p2", fileSample);
-  sendBody(feed, "p3", withFiles([fileOf("prompt-with-image.request.message.json")]));
-  feed.response("p3", 200, "application/proto");
-  feed.finished("p3");
-  const otherText = changedBody(fileSample, (tree) => {
-    Object.assign(tree["2"] ?? {}, { 3: "Summarize this file in two sentences." });
-  });
-  const again = sendBody(feed, "p4", otherText);
+test("a prompt with files that the page sends again with the same five values gives no new prompt line and no new attachment line", () => {
+  const csvTree = fileOf(fileSample);
+  const imageTree = fileOf("prompt-with-image.request.message.json");
+  // The size and the media type are not in the line, so the reader does not compare them. A file with no name is not in
+  // the line either. An empty file ID is no file ID.
+  const cases = [
+    ["the same files", withFiles([csvTree, imageTree]), withFiles([csvTree, imageTree]), [csvFile, imageFile]],
+    ["another size and another media type", withFiles([csvTree]), withFiles([{ ...csvTree, 3: 4096, 4: "text/plain" }]), [csvFile]],
+    ["a file with no file ID", withFiles([{ 2: "notes.txt" }]), withFiles([{ 2: "notes.txt" }]), [{ name: "notes.txt" }]],
+    ["an empty file ID and no file ID", withFiles([{ 1: "", 2: "notes.txt" }]), withFiles([{ 2: "notes.txt" }]), [{ name: "notes.txt" }]],
+    ["one more file with no name", withFiles([csvTree]), withFiles([csvTree, { 1: "00000000-0000-4000-8000-0000000f0004" }]), [csvFile]],
+  ] as const;
 
-  assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`, `attachment ${sent}`, `error network ${failed}`, `prompt ${again}`, `attachment ${again}`]);
+  // One comparison for all cases, so that a failure shows each case that fails.
   assert.deepEqual(
-    sink.records.map((record) => [record.seq, record.type === "attachment" ? record.files : undefined]),
-    [
-      [1, undefined],
-      [2, [csvFile]],
-      [3, undefined],
-      [4, undefined],
-      [5, [csvFile]],
-    ],
+    cases.map(([name, first, again]) => [name, sendAgain(first, again)]),
+    cases.map(([name, , , files]) => [name, [[1, "prompt"], [2, "attachment", files], [3, "error"]]]),
+  );
+});
+
+test("a prompt that the page sends again with other files gives a new prompt line, and then its attachment line when it has a file with a name", () => {
+  const csvTree = fileOf(fileSample);
+  const imageTree = fileOf("prompt-with-image.request.message.json");
+  const first = withFiles([csvTree, imageTree]);
+  const noFile = changedBody(fileSample, (tree) => {
+    delete tree["2"]?.["4"];
+  });
+  const cases = [
+    ["another file", withFiles([csvTree, notesTree]), [csvFile, notesFile]],
+    ["another order", withFiles([imageTree, csvTree]), [imageFile, csvFile]],
+    ["another file ID", withFiles([csvTree, { ...imageTree, 1: notesFile.fileId }]), [csvFile, { name: "chart.png", fileId: notesFile.fileId }]],
+    ["another name", withFiles([csvTree, { ...imageTree, 2: "chart-2.png" }]), [csvFile, { ...imageFile, name: "chart-2.png" }]],
+    ["no file ID now", withFiles([csvTree, { 2: "chart.png" }]), [csvFile, { name: "chart.png" }]],
+    ["one more file", withFiles([csvTree, imageTree, notesTree]), [csvFile, imageFile, notesFile]],
+    ["one file less", withFiles([csvTree]), [csvFile]],
+    ["no file now", noFile, undefined],
+    ["only a file with no name now", withFiles([{ 1: notesFile.fileId }]), undefined],
+  ] as const;
+  const lines = [[1, "prompt"], [2, "attachment", [csvFile, imageFile]], [3, "error"], [4, "prompt"]];
+
+  // One comparison for all cases, so that a failure shows each case that fails.
+  assert.deepEqual(
+    cases.map(([name, again]) => [name, sendAgain(first, again)]),
+    cases.map(([name, , files]) => [name, files === undefined ? lines : [...lines, [5, "attachment", files]]]),
   );
 });
 
