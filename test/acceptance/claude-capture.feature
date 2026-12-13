@@ -54,7 +54,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the employee sends the prompt "Hello" in Claude with the capture off
     Then Claude received the same requests both times, apart from IDs and times
 
-  @wip
   Scenario: The lines of Claude name the user
     Given the Lucidio app offers only Claude
     And the employee "alex@example.org" is signed in to Claude

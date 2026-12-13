@@ -1,5 +1,5 @@
 import type { Product, RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
-import { ResponseHead, UnknownRequest } from "../exchange.ts";
+import { type Exchange, ResponseHead, UnknownRequest } from "../exchange.ts";
 import { StopGap } from "../gap-line.ts";
 import { JsonObject } from "../json-object.ts";
 import { LineWriter } from "../line-writer.ts";
@@ -9,12 +9,78 @@ import { ClaudePromptRequest } from "./claude-prompt-request.ts";
 /** The event of the HTTP status of a response. */
 type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
 
-/** A request that the reader reads: an action on a conversation, a change of the model, or a POST that it does not know. */
-type RequestKind = "action" | "model" | "unknown";
+/**
+ * A request that the reader reads: an action on a conversation, a change of
+ * the model, the account request, the sign-out, or a POST that it does not
+ * know.
+ */
+type RequestKind = "action" | "model" | "account" | "signOut" | "unknown";
 
 /**
- * The reader of Claude (plan of more AI products, tickets T07 and T14). The
- * README of the fixtures of Claude gives the paths and the field numbers
+ * A response that tells who is signed in to Claude (ticket T16): the
+ * response of the account request or of the sign-out. At the end of the
+ * response, the reader reads its JSON body, and sets the user of the next
+ * lines. It keeps only the email of the account. The response of the
+ * account request also has the name of the account and other data of the
+ * person: the reader writes none of them to a line. A body that is not JSON,
+ * or that has another form, does not change the user. The tap gives no body
+ * of an HTTP error, so an HTTP error does not change the user.
+ */
+class UserResponse implements Exchange {
+  private body = "";
+
+  private constructor(
+    /** The email in the body: an empty email when no account is signed in. Undefined when the body does not change the user. */
+    private readonly email: (body: JsonObject) => string | undefined,
+    private readonly lines: LineWriter,
+  ) {}
+
+  /**
+   * The response of the account request (README of the fixtures of Claude,
+   * app-start.response.json and bootstrap-signed-out.response.json).
+   * `account.email_address` is the email of the account. `account: null`
+   * means that no account is signed in, for example after a sign-out. An
+   * account with no email gives the user "unknown": the reader does not know
+   * who is signed in.
+   */
+  static account(lines: LineWriter): UserResponse {
+    return new UserResponse((body) => {
+      const account = body.field("account");
+      if (account === null) return "";
+      const object = JsonObject.from(account);
+      return object === undefined ? undefined : (object.text("email_address") ?? "");
+    }, lines);
+  }
+
+  /** The response of the sign-out (logout.response.json): `{"success": true}` ends the sign-in. */
+  static signOut(lines: LineWriter): UserResponse {
+    return new UserResponse((body) => (body.field("success") === true ? "" : undefined), lines);
+  }
+
+  response(): void {}
+
+  data(_time: string, text: string): void {
+    this.body += text;
+  }
+
+  finished(): void {
+    const body = JsonObject.parse(this.body);
+    const email = body === undefined ? undefined : this.email(body);
+    if (email !== undefined) this.lines.setUser(email);
+  }
+
+  failed(): void {}
+
+  redirected(): void {}
+
+  responseLost(): void {}
+
+  captureStopped(): void {}
+}
+
+/**
+ * The reader of Claude (plan of more AI products, tickets T07, T14 and T16).
+ * The README of the fixtures of Claude gives the paths and the field numbers
  * that it reads. It reads these requests of the page, each with only the
  * body that it needs:
  *
@@ -26,11 +92,20 @@ type RequestKind = "action" | "model" | "unknown";
  * - `PATCH /api/organizations/<organization ID>/model_selector_state/chat`:
  *   the person selected a model. The reader reads the model of the JSON
  *   request body.
+ * - `GET /edge-api/bootstrap/<organization ID>/app_start` and
+ *   `GET /edge-api/bootstrap`: the account. The reader reads the email of the
+ *   account from the JSON response body (see `UserResponse`).
+ * - `POST /api/auth/logout`: the sign-out. The reader reads the JSON response
+ *   body.
  * - Each other POST to the origin of Claude, with no body. To find an answer
  *   at an address that it does not know, a streamed answer to such a request
  *   gives an unknown-request gap line (see `UnknownRequest`, and rule 13 of
  *   the browser capture plan). Until ticket T15, the answer stream of Claude
  *   is such a request.
+ *
+ * Each line names the email of the account, or "unknown" until the first
+ * response of the account request. After a sign-out, the lines name
+ * "unknown" again, until the next response of the account request.
  *
  * The prompt line has the model of its request. A prompt with no model in
  * its request gets the last model that the page named before it: in an
@@ -38,7 +113,7 @@ type RequestKind = "action" | "model" | "unknown";
  * plan). When the page named no model yet, the line has no model.
  *
  * The reader reads no WebSocket. When the capture stops, it forgets the open
- * requests, and keeps the last model (see `captureStopped()`).
+ * requests, and keeps the user and the last model (see `captureStopped()`).
  */
 export class ClaudeReader implements NetworkReader {
   /** The start of the paths of the RPC service of the chat (fact F2). */
@@ -47,15 +122,21 @@ export class ClaudeReader implements NetworkReader {
   private static readonly bodies: Readonly<Record<RequestKind, ReadBodies>> = {
     action: { requestBody: true, responseBody: false, bytes: true },
     model: { requestBody: true, responseBody: false },
+    account: { requestBody: false, responseBody: true },
+    signOut: { requestBody: false, responseBody: true },
     unknown: { requestBody: false, responseBody: false },
   };
   /** The path of a change of the model, with the organization ID in it. */
   private static readonly modelPath = /^\/api\/organizations\/[^/]+\/model_selector_state\/chat$/;
+  /** The paths of the account request: with the organization ID in it, or with no organization when no account is signed in. */
+  private static readonly accountPath = /^\/edge-api\/bootstrap(?:\/[^/]+\/app_start)?$/;
+  /** The path of the sign-out. */
+  private static readonly signOutPath = "/api/auth/logout";
 
   private readonly origin: string;
   private readonly lines: LineWriter;
-  /** The unknown requests that have not ended, by the browser's request ID. */
-  private readonly requests = new Map<string, UnknownRequest>();
+  /** The requests that the reader reads after their request event and that have not ended, by the browser's request ID. */
+  private readonly requests = new Map<string, Exchange>();
   /** The last model that the page named, or undefined when the page named no model yet. */
   private model: string | undefined;
 
@@ -79,7 +160,11 @@ export class ClaudeReader implements NetworkReader {
     return false;
   }
 
-  /** The reader names no response body and no WebSocket, so it ignores the data, the lost bodies and the frames. */
+  /**
+   * The reader names a response body only of the account request and of the
+   * sign-out, as text. It names no WebSocket. Thus it ignores the bytes, the
+   * lost bodies and the frames. A lost body does not change the user.
+   */
   receive(event: NetworkEvent): void {
     switch (event.kind) {
       case "request":
@@ -88,9 +173,14 @@ export class ClaudeReader implements NetworkReader {
       case "response":
         this.response(event);
         return;
+      case "data":
+        this.requests.get(event.requestId)?.data(event.time, event.data);
+        return;
       case "finished":
+        this.end(event.requestId)?.finished(event.time);
+        return;
       case "failed":
-        this.requests.delete(event.requestId);
+        this.end(event.requestId)?.failed(event.time);
         return;
       default:
         return;
@@ -99,10 +189,11 @@ export class ClaudeReader implements NetworkReader {
 
   /**
    * The capture stopped at `time` (rule 14 of the browser capture plan). An
-   * unknown request holds no line, so the reader only forgets the open
-   * requests. It keeps the last model, as the page keeps it after a detach.
-   * Then, for each cause other than a quit, it writes a capture-stopped gap
-   * line with this time. It reads new requests as usual.
+   * open request holds no line, so the reader only forgets the open
+   * requests: an account response that is not complete does not change the
+   * user. The reader keeps the user, and the last model, as the page keeps
+   * them after a detach. Then, for each cause other than a quit, it writes a
+   * capture-stopped gap line with this time. It reads new requests as usual.
    */
   captureStopped(time: string, cause: CaptureStop): void {
     this.requests.clear();
@@ -113,7 +204,7 @@ export class ClaudeReader implements NetworkReader {
   /**
    * Only a response with a status from 200 to 299 can give a gap line. Thus
    * the reader gives no redirect and no HTTP error to the request (see
-   * `Exchange.response()`). The end of the request comes next.
+   * `Exchange.response()`). The data and the end of the request come next.
    */
   private response({ requestId, time, status, contentType }: ResponseStarted): void {
     const head = new ResponseHead(status, contentType);
@@ -128,6 +219,12 @@ export class ClaudeReader implements NetworkReader {
         return;
       case "model":
         this.modelChange(event);
+        return;
+      case "account":
+        this.requests.set(event.requestId, UserResponse.account(this.lines));
+        return;
+      case "signOut":
+        this.requests.set(event.requestId, UserResponse.signOut(this.lines));
         return;
       case "unknown":
         this.requests.set(event.requestId, new UnknownRequest(`${event.method} ${event.url}`, this.lines));
@@ -169,11 +266,20 @@ export class ClaudeReader implements NetworkReader {
     if (model !== undefined) this.model = model;
   }
 
+  /** The open request with this ID, which ends now: the reader forgets it. */
+  private end(requestId: string): Exchange | undefined {
+    const request = this.requests.get(requestId);
+    this.requests.delete(requestId);
+    return request;
+  }
+
   private requestKind(method: string, url: string): RequestKind | undefined {
     if (!url.startsWith(`${this.origin}/`)) return undefined;
     const path = url.slice(this.origin.length);
     if (method === "POST" && path === `${ClaudeReader.conversationService}/PerformAction`) return "action";
     if (method === "PATCH" && ClaudeReader.modelPath.test(path)) return "model";
+    if (method === "GET" && ClaudeReader.accountPath.test(path)) return "account";
+    if (method === "POST" && path === ClaudeReader.signOutPath) return "signOut";
     return method === "POST" ? "unknown" : undefined;
   }
 }

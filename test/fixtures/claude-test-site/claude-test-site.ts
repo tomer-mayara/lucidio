@@ -11,14 +11,28 @@ import { ClaudeChatPage } from "./claude-chat-page.ts";
 
 /**
  * A local web site that acts as the Claude web app (plan of more AI products,
- * tickets T07 and T14). It listens on 127.0.0.1, on a free port. It uses the
- * server code of the test site of ChatGPT: `LocalServer`, the sign-in of
+ * tickets T07, T14 and T16). It listens on 127.0.0.1, on a free port. It uses
+ * the server code of the test site of ChatGPT: `LocalServer`, the sign-in of
  * `SiteSignIn` and the pages of `SitePage`.
  *
- * The start page has the sign-in, the chat of `ClaudeChatPage`, and a
- * button that sends a POST to an address that the app does not know: see
- * `unknownStreamPath`. The site holds that request until
+ * The start page has the sign-in, the account, the chat of `ClaudeChatPage`,
+ * and a button that sends a POST to an address that the app does not know:
+ * see `unknownStreamPath`. The site holds that request until
  * `answerWithStream()`.
+ *
+ * The account has the part of Claude that ticket T16 needs, in the form of
+ * the fixtures of Claude:
+ *
+ * - When it opens, the page sends the account request and shows the email of
+ *   the account. With the sign-in, the request is
+ *   `GET /edge-api/bootstrap/<org>/app_start`, and the response has the
+ *   account of `useAccount()`, as app-start.response.json. With no sign-in,
+ *   the request is `GET /edge-api/bootstrap`, and the response has no
+ *   account, as bootstrap-signed-out.response.json.
+ * - With the sign-in, the page has a sign-out button. The page then sends
+ *   `POST /api/auth/logout`, with no body. The site answers as
+ *   logout.response.json, and removes the sign-in cookie. Then the page
+ *   opens the start page again, with no sign-in.
  *
  * The chat has the part of the chat of Claude that ticket T14 needs, in the
  * form of the fixtures of Claude: the actions of `PerformAction`, and the
@@ -41,8 +55,18 @@ export class ClaudeTestSite {
   static readonly streamEndedText = "The stream ended.";
   /** The path of each action on a conversation (README of the fixtures of Claude, "The paths"). */
   static readonly performActionPath = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction";
-  /** The path of the change of the model, with a fake organization ID. */
-  private static readonly modelPath = "/api/organizations/00000000-0000-4000-8000-0000000d0001/model_selector_state/chat";
+  /** The fake organization ID in the paths of the site. */
+  private static readonly organizationId = "00000000-0000-4000-8000-0000000d0001";
+  /** The path of the change of the model. */
+  private static readonly modelPath = `/api/organizations/${ClaudeTestSite.organizationId}/model_selector_state/chat`;
+  /** The path of the account request of a page with the sign-in. */
+  private static readonly appStartPath = `/edge-api/bootstrap/${ClaudeTestSite.organizationId}/app_start`;
+  /** The path of the account request of a page with no sign-in. Claude sent it after the sign-out. */
+  private static readonly bootstrapPath = "/edge-api/bootstrap";
+  /** The path of the sign-out. */
+  private static readonly logoutPath = "/api/auth/logout";
+  /** The name of the sign-out button on the start page. */
+  private static readonly signOutButton = "Sign out";
   /** The events of the stream: each one is the data of one event. */
   private static readonly streamEvents = ['{"text":"Hello"}', '{"text":" from the test Claude."}', "[DONE]"];
 
@@ -52,6 +76,8 @@ export class ClaudeTestSite {
   private readonly received: string[] = [];
   /** Each request that the site received, with its headers and its body, since the last `takeReceivedRequests()`. */
   private readonly receivedWithBodies = new ReceivedRequests(true);
+  /** The email of the account. The default is the email of app-start.response.json. */
+  private account = ClaudeTestSite.appStartAccount().email_address;
 
   private constructor(
     private readonly server: Server,
@@ -79,6 +105,11 @@ export class ClaudeTestSite {
     await new Promise<void>((resolve) => response.end(resolve));
   }
 
+  /** The account request gives the email `email` from now on, when the employee is signed in. */
+  useAccount(email: string): void {
+    this.account = email;
+  }
+
   /** The method and the target of each request that the site received, in their order, for example `GET /`. */
   receivedRequests(): readonly string[] {
     return [...this.received];
@@ -96,7 +127,11 @@ export class ClaudeTestSite {
     return LocalServer.close(this.server);
   }
 
-  /** Answers a request: the sign-in, the start page, an action of the chat, the change of the model, or a request to the stream address, which waits. */
+  /**
+   * Answers a request: the sign-in, the start page, the account request, the
+   * sign-out, an action of the chat, the change of the model, or a request to
+   * the stream address, which waits.
+   */
   private respond(request: IncomingMessage, response: ServerResponse): void {
     this.received.push(`${request.method ?? ""} ${request.url ?? ""}`);
     // The list reads the body of each request. A handler that needs the body gets the same bytes from `RequestBody`.
@@ -104,8 +139,18 @@ export class ClaudeTestSite {
     const { pathname } = SitePage.urlOf(request);
     if (SiteSignIn.handle(response, pathname)) return;
     if (pathname === "/") {
+      const signedIn = SiteSignIn.signedIn(request);
       const chat = ClaudeChatPage.html(ClaudeTestSite.performActionPath, ClaudeTestSite.modelPath);
-      SitePage.send(response, ClaudeTestSite.startPageTitle, ClaudeTestSite.startPageText, SiteSignIn.state(request) + chat + ClaudeTestSite.unknownRequest());
+      const content = SiteSignIn.state(request) + ClaudeTestSite.accountPart(signedIn) + chat + ClaudeTestSite.unknownRequest();
+      SitePage.send(response, ClaudeTestSite.startPageTitle, ClaudeTestSite.startPageText, content);
+      return;
+    }
+    if (request.method === "GET" && (pathname === ClaudeTestSite.appStartPath || pathname === ClaudeTestSite.bootstrapPath)) {
+      this.answerAccount(request, response);
+      return;
+    }
+    if (request.method === "POST" && pathname === ClaudeTestSite.logoutPath) {
+      ClaudeTestSite.answerSignOut(response);
       return;
     }
     if (request.method === "POST" && pathname === ClaudeTestSite.performActionPath) {
@@ -125,6 +170,32 @@ export class ClaudeTestSite {
     SitePage.notFound(response);
   }
 
+  /** The account of app-start.response.json. */
+  private static appStartAccount(): { readonly uuid: string; readonly email_address: string } {
+    const sample = JSON.parse(ClaudeFixtures.text("app-start.response.json")) as { account: { uuid: string; email_address: string } };
+    return sample.account;
+  }
+
+  /**
+   * Answers the account request. With the sign-in, the response has the
+   * account, with the email of `useAccount()`, as app-start.response.json.
+   * With no sign-in, it has no account, as
+   * bootstrap-signed-out.response.json.
+   */
+  private answerAccount(request: IncomingMessage, response: ServerResponse): void {
+    const body = SiteSignIn.signedIn(request)
+      ? JSON.stringify({ account: { ...ClaudeTestSite.appStartAccount(), email_address: this.account } })
+      : ClaudeFixtures.text("bootstrap-signed-out.response.json");
+    response.writeHead(200, { "content-type": "application/json" }).end(body);
+  }
+
+  /** Answers the sign-out as logout.response.json, and removes the sign-in cookie. */
+  private static answerSignOut(response: ServerResponse): void {
+    response
+      .writeHead(200, { "content-type": "application/json", "set-cookie": SiteSignIn.signOutCookie })
+      .end(ClaudeFixtures.text("logout.response.json"));
+  }
+
   /** Answers an action of `PerformAction`, after its body has come, with the response of each action: `{6: a time of the server}`. */
   private static async answerAction(request: IncomingMessage, response: ServerResponse): Promise<void> {
     await RequestBody.of(request);
@@ -135,6 +206,30 @@ export class ClaudeTestSite {
   private static async answerModel(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const model = JsonObject.parse((await RequestBody.of(request)).toString("utf8"))?.text("model");
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "chat", model }));
+  }
+
+  /**
+   * The HTML of the account on the start page: the email of the account, and
+   * the sign-out button when the employee is signed in. The page sends the
+   * account request when it opens, and shows the email when the response
+   * has come. After the sign-out, it opens the start page again.
+   */
+  private static accountPart(signedIn: boolean): string {
+    const settings = {
+      accountPath: signedIn ? ClaudeTestSite.appStartPath : ClaudeTestSite.bootstrapPath,
+      logoutPath: ClaudeTestSite.logoutPath,
+    };
+    const script = `"use strict";
+const accountSettings = ${JSON.stringify(settings)};
+fetch(accountSettings.accountPath)
+  .then((response) => response.json())
+  .then((body) => { document.getElementById("account").textContent = body.account === null ? "" : body.account.email_address; });
+document.getElementById("sign-out")?.addEventListener("click", async () => {
+  await fetch(accountSettings.logoutPath, { method: "POST" });
+  location.assign("/");
+});`;
+    const signOut = signedIn ? `<button type="button" id="sign-out">${ClaudeTestSite.signOutButton}</button>` : "";
+    return `<p id="account"></p>${signOut}<script>${script}</script>`;
   }
 
   /**

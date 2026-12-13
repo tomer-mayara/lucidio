@@ -333,6 +333,17 @@ export class BrowserCaptureWorld extends World {
     return page;
   }
 
+  /**
+   * Starts the AI products and the app, and signs the employee in to Claude.
+   * From then on, the account request of the test Claude gives the email
+   * `email` (ticket T16). Resolves with the start page of Claude.
+   */
+  async startSignedInToClaude(email: string): Promise<Page> {
+    this.claudeSite ??= await ClaudeTestSite.start();
+    this.claudeSite.useAccount(email);
+    return this.startSignedIn(undefined, "claude-webapp");
+  }
+
   /** The line of this type among the lines that the last "the event log has" step found. */
   foundLine(type: string): LogLine {
     const line = this.lines?.find((found) => found.type === type);
@@ -394,9 +405,10 @@ Then("{page} shows that the employee is signed {word}", async function (this: Br
   assert.equal(await page.getByRole("status").textContent(), text);
 });
 
-Given("the employee {string} is signed in to the AI product", async function (this: BrowserCaptureWorld, email: string) {
-  const page = await this.startSignedIn({ account: email });
-  // The page shows the email when GET /backend-api/me is complete.
+// The test site of the product gives the email in its account request. The page shows the email when the account
+// request is complete: GET /backend-api/me of ChatGPT, or GET /edge-api/bootstrap/<org>/app_start of Claude.
+Given("the employee {string} is signed in to {product}", async function (this: BrowserCaptureWorld, email: string, product: Product) {
+  const page = product === "claude-webapp" ? await this.startSignedInToClaude(email) : await this.startSignedIn({ account: email }, product);
   await page.getByText(email, { exact: true }).waitFor();
 });
 

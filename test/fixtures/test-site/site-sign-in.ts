@@ -21,10 +21,14 @@ export class SiteSignIn {
   static readonly signedOutText = "Signed out";
   /** The path of the sign-in form. */
   private static readonly path = "/sign-in";
+  /** The name of the sign-in cookie. */
+  private static readonly cookieName = "test-session";
   /** The sign-in cookie, as the browser sends it back. */
-  private static readonly cookie = "test-session=signed-in";
+  private static readonly cookie = `${SiteSignIn.cookieName}=signed-in`;
   /** The sign-in cookie expires after 30 days. */
   private static readonly seconds = 30 * 24 * 60 * 60;
+  /** The value of the `set-cookie` header of a sign-out: the browser removes the sign-in cookie. */
+  static readonly signOutCookie = `${SiteSignIn.cookieName}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax`;
 
   /**
    * Answers a request to the sign-in path: sets the sign-in cookie, and
