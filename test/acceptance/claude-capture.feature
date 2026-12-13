@@ -76,7 +76,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     Then the event log has a gap line with the reason "unreadable-request"
     And the event log has no prompt line
 
-  @wip
   Scenario: A file that goes to Claude is recorded
     Given the Lucidio app offers only Claude
     When the employee attaches the file "expenses.csv" of 2048 bytes in Claude

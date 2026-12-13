@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
-import { ClaudeReader } from "../../src/lucidio-app/capture/claude/claude-reader.ts";
-import type { NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
 import type { MessageTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
+import { ClaudeReaderHarness } from "../fixtures/claude-reader-harness.ts";
 import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
-import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
+import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
-import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
+import type { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
 // The reader of Claude (tickets T07, T14, T16, T18 and T19 of the plan of more AI products). It reads the prompts, the
 // changes of the model, the account and the sign-out, and writes an error line for a failed prompt request. A request
@@ -18,7 +16,7 @@ import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 // numbers.
 
 /** The address of Claude that the reader gets. */
-const product = new URL("https://claude.example/");
+const { product } = ClaudeReaderHarness;
 /** A path on the origin of Claude that the reader does not know. */
 const path = "/api/stream";
 /** The path of each action on a conversation: a prompt, a stop, or the settings of the draft. */
@@ -35,10 +33,8 @@ const endpoint = `POST ${product.origin}${path}`;
 const unknownMessage = "The response is an event stream, but the app does not read this address.";
 
 /** A reader of Claude that writes to a recording sink, and a feed that gives it network events. */
-function claudeReader(): { reader: NetworkReader; sink: RecordingRecordSink; feed: NetworkEventFeed } {
-  const sink = new RecordingRecordSink();
-  const reader = new ClaudeReader("claude-webapp", product, sink, new RecordSequence());
-  return { reader, sink, feed: new NetworkEventFeed(reader, product.origin) };
+function claudeReader(): ClaudeReaderHarness {
+  return new ClaudeReaderHarness();
 }
 
 /** The gap line of a streamed answer to the POST to `path`, with the product of Claude. */

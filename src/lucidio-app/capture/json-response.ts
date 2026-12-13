@@ -1,4 +1,4 @@
-import type { Exchange } from "./exchange.ts";
+import type { Exchange, ResponseHead } from "./exchange.ts";
 import { RequestGap } from "./gap-line.ts";
 import { JsonObject } from "./json-object.ts";
 import type { LineWriter } from "./line-writer.ts";
@@ -6,29 +6,33 @@ import type { LineWriter } from "./line-writer.ts";
 /**
  * A request whose JSON response body the reader reads as text, at the end of
  * the response, for example the account request of an AI product. A body
- * that is not a JSON object gives nothing. A body that the tap could not get
- * gives a not-available gap line (plan, rule 14). Then no data comes, so the
- * end of the request reads no body. A failure, a redirect and a stop of the
- * capture give no line here.
+ * that is not a JSON object gives nothing, unless the subclass writes a gap
+ * line for it (see `notAnObject()`). A body that the tap could not get gives
+ * only a not-available gap line (plan, rule 14): the end of the request then
+ * reads no body. A failure, a redirect and a stop of the capture give no
+ * line here.
  */
 export abstract class JsonResponse implements Exchange {
-  private body = "";
+  /** The body so far. Undefined when the tap could not get it. */
+  private body: string | undefined = "";
 
   constructor(
     /** The method, the origin and the path of the request. */
-    private readonly endpoint: string,
+    protected readonly endpoint: string,
     protected readonly lines: LineWriter,
   ) {}
 
-  response(): void {}
+  response(_time: string, _head: ResponseHead): void {}
 
   data(_time: string, text: string): void {
-    this.body += text;
+    if (this.body !== undefined) this.body += text;
   }
 
-  finished(): void {
+  finished(time: string): void {
+    if (this.body === undefined) return;
     const body = JsonObject.parse(this.body);
-    if (body !== undefined) this.read(body);
+    if (body === undefined) this.notAnObject(time);
+    else this.read(body, time);
   }
 
   failed(): void {}
@@ -36,11 +40,15 @@ export abstract class JsonResponse implements Exchange {
   redirected(): void {}
 
   responseLost(time: string): void {
+    this.body = undefined;
     this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time), this.endpoint));
   }
 
   captureStopped(): void {}
 
-  /** Reads the complete body, a JSON object. */
-  protected abstract read(body: JsonObject): void;
+  /** Reads the complete body, a JSON object, at `time`: the end of the response. */
+  protected abstract read(body: JsonObject, time: string): void;
+
+  /** The complete body is not a JSON object, at `time`: the end of the response. The default gives no line. */
+  protected notAnObject(_time: string): void {}
 }

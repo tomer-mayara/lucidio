@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { JsonObject } from "../../../src/lucidio-app/capture/json-object.ts";
 import { ProtobufMessage } from "../../../src/lucidio-app/capture/protobuf-message.ts";
@@ -18,9 +19,9 @@ export type PromptFailure = { readonly status: number } | "close-connection";
 
 /**
  * A local web site that acts as the Claude web app (plan of more AI products,
- * tickets T07, T14, T16 and T18). It listens on 127.0.0.1, on a free port. It uses
- * the server code of the test site of ChatGPT: `LocalServer`, the sign-in of
- * `SiteSignIn` and the pages of `SitePage`.
+ * tickets T07, T14, T16, T18, T19 and T22). It listens on 127.0.0.1, on a
+ * free port. It uses the server code of the test site of ChatGPT:
+ * `LocalServer`, the sign-in of `SiteSignIn` and the pages of `SitePage`.
  *
  * The start page has the sign-in, the account, the chat of `ClaudeChatPage`,
  * and a button that sends a POST to an address that the app does not know:
@@ -46,8 +47,12 @@ export type PromptFailure = { readonly status: number } | "close-connection";
  * change of the model. The site answers each action with the response of
  * perform-action.response.message.json, and the change of the model with the
  * form of model-selector-state.response.json. After `failPrompts()`, it fails
- * each next prompt request (ticket T18). The later tickets of the reader of
- * Claude (T15 to T23) add the other parts.
+ * each next prompt request (ticket T18). The upload of a file,
+ * `POST /api/<org>/upload` with the file in `multipart/form-data`, gets a
+ * response in the form of upload.response.json, with a new fake file ID, and
+ * with the name, the size and the media type of the file that the page sent
+ * (ticket T22). The later tickets of the reader of Claude add the other
+ * parts.
  *
  * The site keeps each request that it receives, with its headers and its
  * body: see `takeReceivedRequests()`.
@@ -67,6 +72,8 @@ export class ClaudeTestSite {
   private static readonly organizationId = "00000000-0000-4000-8000-0000000d0001";
   /** The path of the change of the model. */
   private static readonly modelPath = `/api/organizations/${ClaudeTestSite.organizationId}/model_selector_state/chat`;
+  /** The path of the upload of a file. */
+  private static readonly uploadPath = `/api/${ClaudeTestSite.organizationId}/upload`;
   /** The path of the account request of a page with the sign-in. */
   private static readonly appStartPath = `/edge-api/bootstrap/${ClaudeTestSite.organizationId}/app_start`;
   /** The path of the account request of a page with no sign-in. Claude sent it after the sign-out. */
@@ -149,8 +156,8 @@ export class ClaudeTestSite {
 
   /**
    * Answers a request: the sign-in, the start page, the account request, the
-   * sign-out, an action of the chat, the change of the model, or a request to
-   * the stream address, which waits.
+   * sign-out, an action of the chat, the change of the model, the upload of a
+   * file, or a request to the stream address, which waits.
    */
   private respond(request: IncomingMessage, response: ServerResponse): void {
     this.received.push(`${request.method ?? ""} ${request.url ?? ""}`);
@@ -160,7 +167,8 @@ export class ClaudeTestSite {
     if (SiteSignIn.handle(response, pathname)) return;
     if (pathname === "/") {
       const signedIn = SiteSignIn.signedIn(request);
-      const chat = ClaudeChatPage.html(ClaudeTestSite.performActionPath, ClaudeTestSite.modelPath);
+      const { performActionPath, modelPath, uploadPath } = ClaudeTestSite;
+      const chat = ClaudeChatPage.html({ performActionPath, modelPath, uploadPath });
       const content = SiteSignIn.state(request) + ClaudeTestSite.accountPart(signedIn) + chat + ClaudeTestSite.unknownRequest();
       SitePage.send(response, ClaudeTestSite.startPageTitle, ClaudeTestSite.startPageText, content);
       return;
@@ -180,6 +188,10 @@ export class ClaudeTestSite {
     }
     if (request.method === "PATCH" && pathname === ClaudeTestSite.modelPath) {
       ClaudeTestSite.answerModel(request, response).catch(() => response.destroy());
+      return;
+    }
+    if (request.method === "POST" && pathname === ClaudeTestSite.uploadPath) {
+      ClaudeTestSite.answerUpload(request, response).catch(() => response.destroy());
       return;
     }
     if (request.method === "POST" && pathname === ClaudeTestSite.unknownStreamPath) {
@@ -238,6 +250,28 @@ export class ClaudeTestSite {
   private static async answerModel(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const model = JsonObject.parse((await RequestBody.of(request)).toString("utf8"))?.text("model");
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "chat", model }));
+  }
+
+  /**
+   * Answers the upload of a file, in the form of upload.response.json: a new
+   * fake file ID, and the name, the size and the media type of the file in
+   * the `multipart/form-data` body. A body with no file gets the status 400.
+   */
+  private static async answerUpload(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const body = new Request("http://test-claude.invalid/", {
+      method: "POST",
+      headers: { "content-type": request.headers["content-type"] ?? "" },
+      body: new Uint8Array(await RequestBody.of(request)),
+    });
+    const file = (await body.formData()).get("file");
+    if (!(file instanceof File)) {
+      response.writeHead(400).end();
+      return;
+    }
+    const fileId = randomUUID();
+    const sample = JSON.parse(ClaudeFixtures.text("upload.response.json")) as Readonly<Record<string, unknown>>;
+    const upload = { ...sample, file_uuid: fileId, uuid: fileId, file_name: file.name, size_bytes: file.size, media_type: file.type };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(upload));
   }
 
   /**

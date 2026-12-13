@@ -1,0 +1,20 @@
+import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
+import { ClaudeReader } from "../../src/lucidio-app/capture/claude/claude-reader.ts";
+import type { NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
+import { NetworkEventFeed } from "./network-event-feed.ts";
+import { RecordingRecordSink } from "./recording-record-sink.ts";
+
+/**
+ * A ClaudeReader that writes to a recording sink, and a feed that gives it
+ * network events, as the network tap does. The reader gets a test address of
+ * Claude: no test opens Claude.
+ */
+export class ClaudeReaderHarness {
+  /** The address of Claude that the reader gets. */
+  static readonly product = new URL("https://claude.example/");
+
+  readonly sink = new RecordingRecordSink();
+  /** The reader, as the network tap sees it. */
+  readonly reader: NetworkReader = new ClaudeReader("claude-webapp", ClaudeReaderHarness.product, this.sink, new RecordSequence());
+  readonly feed = new NetworkEventFeed(this.reader, ClaudeReaderHarness.product.origin);
+}

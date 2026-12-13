@@ -5,6 +5,7 @@ import { ClaudeChatPage } from "../fixtures/claude-test-site/claude-chat-page.ts
 import { ClaudeTestSite, type PromptFailure } from "../fixtures/claude-test-site/claude-test-site.ts";
 import type { LogLine } from "../fixtures/event-log-file.ts";
 import { RequestText } from "../fixtures/request-text.ts";
+import { TestFile } from "../fixtures/test-file.ts";
 import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
@@ -70,6 +71,17 @@ When("the page of {product} sends a prompt request with no text", async function
 When("the employee sends the prompt {string} in the same conversation", async function (this: BrowserCaptureWorld, prompt: string) {
   await this.sendPrompt(prompt, false, { product: "claude-webapp" });
 });
+
+// The page of Claude uploads the file, and then sends the action that attaches it to the draft (ticket T22). If no step
+// before started the AI products and the app, the start page starts them. The step ends when the test Claude answered
+// that action.
+When(
+  "the employee attaches the file {string} of {int} bytes in {product}",
+  async function (this: BrowserCaptureWorld, name: string, size: number, product: Product) {
+    assertClaude(product);
+    await ClaudeChatPage.attachFiles(await this.startPage(product), [new TestFile(name, size).payload]);
+  },
+);
 
 /** The policy file of the scenarios of Claude, and its model rule. */
 const claudePolicy = { id: "finance-2026-12-12", rule: "finance-claude-models" } as const;
@@ -139,6 +151,17 @@ When(
     await sendFailedPrompt(this, product, answering, "close-connection");
   },
 );
+
+// All file-upload lines of the log, so that a second line for the file fails the step.
+Then("the event log has a file-upload line with the name {string} and the size {int}", async function (this: BrowserCaptureWorld, name: string, size: number) {
+  const { eventLog } = this.runningApp;
+  await eventLog.waitForTypes(["file-upload"]);
+  this.lines = (await eventLog.lines()).filter((line) => line.type === "file-upload");
+  assert.deepEqual(
+    this.lines.map((line) => [line.name, line.sizeBytes]),
+    [[name, size]],
+  );
+});
 
 Then("the event log has an error line with the category {string}", async function (this: BrowserCaptureWorld, category: string) {
   this.lines = await this.runningApp.eventLog.waitForLines(`error line with the category "${category}"`, [(line) => line.type === "error" && line.category === category]);
