@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 14 · 12 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. Two points are open: the addresses of the Google sign-in window (see T26), and the end of an answer of Claude (see T30). Version 14 has five corrections from the results of T13, T14, T16 and T29: see [Changes since version 5](#changes-since-version-5).
+Plan · Version 15 · 13 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. One point is open: the end of an answer of Claude (see T30). Version 15 has the results of T18, T19 (first part), T22, T23 and T26, and of the owner's steps of 13 December 2026: see [Changes since version 5](#changes-since-version-5).
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -119,7 +119,7 @@ Each web app has a folder in `capture/`, with a class that implements `WebProduc
 | `name` | ChatGPT | Claude | The product bar, the menu, the window title |
 | `startPage` | `https://chatgpt.com/` | `https://claude.ai/` | The page |
 | `partition` | `persist:chatgpt`, as today | `persist:claude` | The storage of the product |
-| `signInHosts` | `auth.openai.com`, `accounts.google.com`, `accounts.youtube.com` | `accounts.google.com`, `accounts.youtube.com`. The owner's check before T26 confirms them. | The page, the traffic recorder |
+| `signInHosts` | `auth.openai.com`, `accounts.google.com`, `accounts.youtube.com` | `accounts.google.com`, `accounts.youtube.com`. The owner signed in with Google with these hosts on 13 December 2026 (T26). | The page, the traffic recorder |
 | `reader(…)` | A `ChatGptReader` | A `ClaudeReader` | The capture of a page |
 | `ownRequests` (optional) | The start of the API paths (`/backend-api/`), the path of the subagent request, and the names of the sign-in headers | None | `SignedInRequests` |
 | `recordingRules` | No body of `/api/auth/session` | A body only of the paths that Claude lists (rule 15) | The traffic recorder |
@@ -178,6 +178,8 @@ The folders of `src/lucidio-app/` stay.
 | `shell/` | `ProductStorage` (from `VendorWindow`) | The storage of one product: the session of its partition, with the permission rule. There is one for each product, because Electron keeps the permission rule on the session, and each page of a product uses that session. |
 | `shell/` | `ProductView` (from `VendorWindow`) | One page. It has the navigation rule and the load. |
 | `shell/` | `SignInWindow` (new) | A sign-in window of one page (rule 13). The page opens it, and closes it. It has the window rules for the sign-in hosts of the product, and no capture. |
+| `shell/` | `NavigationRule` (new) | The navigation rule for a list of hosts. A page uses it with the host of its product and its sign-in hosts. A sign-in window uses it with the sign-in hosts only (T26). |
+| `shell/` | `ScreenPresentation` (new) | How a new window shows: `normal`, `hidden` or `background`. A window with pages and a sign-in window use it (T26). |
 | `shell/` | `AppWindow` (from `VendorWindow`) | One window. It has the bar at the top, and shows the page of the selected product below it. |
 | `shell/` | `AppWindows` (new) | The windows of the app. It opens each window, and knows the window in front. It quits the app with a function that `main.ts` gives, when the last window closes. |
 | `shell/` | `ProductBar`, `ProductBarPage` (new) | The bar. `ProductBarPage` makes its HTML from the catalog, with no input or output. |
@@ -241,9 +243,10 @@ This plan builds none of this. It only keeps the place for it.
 12. **The code that reads one request has no state.** Each product reads a prompt request in a class of its own. The class gets the request and gives the facts. ChatGPT has `ConversationRequest`. Claude gets the same kind of class.
 13. **A sign-in window (M12).** The page of a product can ask for one kind of new window: a window for an http or https address on a sign-in host of its product. The app opens it as a sign-in window. The app refuses each other new window, as today, also a new window for the host of the product.
     - **Storage.** The window uses the storage of the product, with its permission rule. Thus a cookie that the sign-in sets is also a cookie of the page. The window has no developer tools, no preload and no bar.
-    - **Addresses.** The window shows only the sign-in hosts of the product. It does not show the host of the product. The app stops each other navigation and each other redirect of the window. It does not open that address in the default browser: the address at the end of a sign-in can have a one-time code or a token. A development build writes a console line with the host only. The app refuses each new window that the sign-in window asks for, and opens its link in the default browser, as a page does. Such a link is for example the privacy text of the sign-in host.
+    - **The options of the window.** The page can name options of the window when it asks for it. The app sets these options itself, after the options of the page: the window has a frame with a title bar. The employee can close, move, focus and minimize it. It shows in the taskbar and in Mission Control. It is not transparent, not modal and not always in front. The presentation of the app decides if the window shows, as for a window with pages. The page can still set the other options that Electron lets a page name, for example the size, the place and the title. The list of these options is from Electron 45.5.0: a person reads it again after an update of Electron.
+    - **Addresses.** The window shows only the sign-in hosts of the product. It does not show the host of the product. The app stops each other navigation and each other redirect of the window, also a redirect of its first address. It does not open that address in the default browser: the address at the end of a sign-in can have a one-time code or a token. A development build writes a console line with the host only. The app refuses each new window that the sign-in window asks for, and opens its link in the default browser, as a page does. Such a link is for example the privacy text of the sign-in host.
     - **No capture.** The app attaches no debugger to the window, and writes no line for it. The window shows no AI product, so the app has nothing to record there. The traffic recorder does not record it.
-    - **The end.** The window closes when its own page closes it, and when the employee closes it. A page can have more than one sign-in window. Each of them closes when the page closes, and when the window of the page starts to close. A sign-in window never stops its close or a quit, also when its page has a `beforeunload` listener.
+    - **The end.** The window closes when its own page closes it, and when the employee closes it. A page can have more than one sign-in window. Each of them closes when the page closes, and when the window of the page starts to close. From then on, the page opens no sign-in window. It refuses the request, and it does not open the address in the default browser: the address of a sign-in can have the state of the sign-in. A development build writes a console line with the host only. A sign-in window never stops its close or a quit, also when its page has a `beforeunload` listener.
     - **Not a window with pages.** The rules 5, 9 and 10 are about windows with pages. A sign-in window is not one of them: the app does not count it as the last window, and a product item of the menu does not change it.
 14. **A reader can ask for the bytes of a body (T27).** A reader names the bodies that it reads. It can also ask for them as bytes. Then the tap gives the exact bytes of the request body and of the response data, and no text. A reader that does not ask gets text, as today. Thus nothing changes for the reader of ChatGPT.
     - **The events.** For a reader that asks for bytes, the request event has `bytes` in the place of `body`. Each piece of the response comes in a new event, `bytes`, in the place of the `data` event. The `data` event does not change: it always has text.
@@ -303,7 +306,7 @@ What these facts change in the design:
 - **Claude loads in the app.** Claude did not refuse the app's browser for the start page or for the sign-in.
 - **The link in an email works,** as C1 says. The link opens in the default browser and gives a code. The owner types the code in the app.
 - **The Google sign-in fails because of the app.** "Continue with Google" asks for a new window. The app refused the window, and the default browser opened its address. Then the page of Claude showed an error for the sign-in. M12 and T26 are the answer.
-- **We did not see the addresses of the Google window,** because the app refused it. This is the open point of T26.
+- **We did not see the addresses of the Google window,** because the app refused it. This was the open point of T26. The owner's check of 13 December 2026 closed it. Then the owner signed in with Google in a sign-in window: see T26.
 - **The sign-in with the link in an email stays after a restart.** The owner checked it on 11 December 2026, after a quit with Cmd+Q. The sign-in was in the partition of ChatGPT, because the app opened Claude in the place of ChatGPT. One time before, the app started with no sign-in, and we do not know the cause. G2 checks the restart again, with the partition `persist:claude`.
 
 **The first traffic sample (G1), 11 December 2026.** The owner recorded the ten steps of the sample list. T06 read the recording and stopped at its first step. It wrote no fixture, and no value of the recording. The recording gives no fixture, for two causes:
@@ -377,7 +380,7 @@ The samples do not show the end of an answer. A compressed frame comes at the en
 6. **M7** is the account in use, also for G1c and for G2 (see [Decisions](#decisions)).
 7. **A part of the reader starts before G1c.** T14, T16, T18, T22, T23 and the first scenario of T19 do not read the answer stream. They start after T06. T15, T17, T20, T21 and the second scenario of T19 wait for T30.
 
-G1c is short: five steps, with the account in use. The fixtures of T06 stay, and T30 adds the samples of the compressed frames.
+G1c is short: five steps, with the account in use. The owner recorded it on 13 December 2026: see G1c in [the steps of the owner](#the-first-step-and-the-steps-of-the-owner). The fixtures of T06 stay, and T30 adds the samples of the compressed frames.
 
 What the two samples change in the design:
 
@@ -385,7 +388,7 @@ What the two samples change in the design:
 - **An answer ends before its stream ends (F3).** The reader of Claude cannot use the end of a request as the end of an answer. The third sample must show the event that ends an answer.
 - **One conversation can have more than one stream (F15).** The reader cannot expect that one stream has all the answers of a conversation.
 - **The model of a later prompt (F4, F6).** The policy check needs the model of each prompt: it gives `permit` for a prompt with no model. A later prompt has no model in its request. Thus the reader keeps the last model that the page named (the owner's decision 4). The samples show the model of a conversation that the person opens again: it is in the conversation event of the stream (F12). The third sample must show a change of the model inside a conversation.
-- **A prompt that the page sends again (F9, F18).** One prompt must give one prompt line. T18 decides the lines of the later requests.
+- **A prompt that the page sends again (F9, F18).** One prompt must give one prompt line. T18 has the rule: a try gives no new prompt line only when the line and its files would say the same as the last prompt line.
 - **Some frames are compressed (F14).** The reader must remove the compression before it reads the message. T29 gives the general class, and T15 uses it.
 - **No schema.** The reader reads a field by its number. See [Risks](#risks).
 
@@ -475,25 +478,30 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 **The order.**
 
 - **G1 came first.** It needed no code, because the app of today can open another address. It tested the largest risk: that Claude does not work in the app. Claude works in the app. G1 also showed that the recorder of today cannot record the chat of Claude.
-- **P0, T01 to T14, T16 and T27 to T29 are done.** The owner did G1 and G1b. T06 wrote the fixtures from the second sample. The next steps of the owner are G1c, and the check before T26.
+- **P0, T01 to T14, T16, T18, T22, T23 and T26 to T29 are done. The first part of T19 is done.** The owner did G1, G1b and G1c, and the check before T26. T06 wrote the fixtures from the second sample. The next step is T30. After the review of T30, the owner deletes the third recording. The next step of the owner after that is G2.
 - **T07 and T27 came after T05, at the same time.** T07 changes `capture/claude/`, the catalog, the settings and the test sites. T27 changes the tap and the network events. T07 no longer needs T06: it takes the sign-in hosts from this plan, and T28 gives Claude its recording rules.
-- **After T07, the window line starts:** T08 to T13, and then T26. It changes `shell/` and the driver. It needs no fact of the traffic of Claude.
-- **The reader line has two parts.** The fixtures of T06 do not show the end of an answer, because the recorder did not read the compressed frames. The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It starts after T06. The second part waits for T30: T15, T17, the second scenario of T19, T20 and T21. The two parts change `capture/claude/` and the test site of Claude.
-- **T29, G1c and T30.** T29 changed the recorder. Now the owner records the third sample (G1c), and then T30 adds the samples of the compressed frames. T29 and the first part of the reader line went at the same time: they change different files.
+- **After T07, the window line went:** T08 to T13, and then T26. It changed `shell/` and the driver. It needed no fact of the traffic of Claude. It is done.
+- **The reader line has two parts.** The fixtures of T06 do not show the end of an answer, because the recorder did not read the compressed frames. The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It started after T06, and it is done. The second part waits for T30: T15, T17, the second scenario of T19, T20 and T21. The two parts change `capture/claude/` and the test site of Claude.
+- **T29, G1c and T30.** T29 changed the recorder. The owner recorded the third sample (G1c) on 13 December 2026. Now T30 adds the samples of the compressed frames. T29 and the first part of the reader line went at the same time: they change different files.
 - **T29 and the window line.** T29 changed `traffic-record/`, `capture/protobuf-message.ts`, a new file in `shell/`, and two lines of `shell/app-capture.ts`: the import of the class, and the call that makes the recorder. T13 changed other lines of that file, and the two changes gave no conflict.
-- **T26 comes after T13.** A sign-in window must not change the rules of the windows with pages, and T13 is the last ticket that builds these rules. Until T26, a person signs in to Claude with the link in an email.
+- **T26 came after T13.** A sign-in window must not change the rules of the windows with pages, and T13 is the last ticket that builds these rules. Before T26, a person signed in to Claude only with the link in an email. Now a person can also sign in with Google.
 - **In each line, the tickets go one after the other.** Each ticket of T14 to T23 changes `claude-reader.ts`, so two of them at the same time give conflicts.
 - **The owner can make a release from `main` at each time.** Until T25, it offers only ChatGPT. After T01, it writes format version 2, and the notes of the release say so.
 
 ## Risks
 
-- **The sign-in of `claude.ai` in the app.** G1 came first for this risk. It showed that Claude loads in the app, that the link in an email works, and that the Google sign-in needs a new window (M12, T26). Until T26, a person signs in to Claude with the link in an email.
-- **The Google sign-in window.** We did not see its addresses. If the window must show a page of `claude.ai` to end the sign-in, rule 13 stops that page, and the sign-in fails. The owner's check before T26 answers this. Google can also refuse a sign-in in the browser of an app. Only the manual scenario of G2 shows this. The Google sign-in can still fail after T26. Then the link in an email stays the way to sign in, and the team guide says so.
+- **The sign-in of `claude.ai` in the app.** G1 came first for this risk. It showed that Claude loads in the app, that the link in an email works, and that the Google sign-in needs a new window (M12, T26). T26 gave that window, and the Google sign-in then worked in a development build: see the next risk.
+- **The Google sign-in window.** On 13 December 2026, the owner signed in to Claude with Google in a sign-in window, with a development build of T26. Thus rule 13 does not stop the sign-in of today, and Google did not refuse the browser of the app. Google and Claude can change the sign-in on each day. The window can then need a page of `claude.ai`, or of a host that is not a sign-in host. Rule 13 stops that page, and the sign-in fails. A development build then writes a console line with the host. In that case the link in an email stays the way to sign in, and the team guide says so. G2 does the sign-in again, and checks it after a restart.
+- **A passkey with Touch ID in the sign-in window.** On 13 December 2026, the owner reported that each second step of the Google sign-in works in the sign-in window, except one: the passkey of the Mac with Touch ID. Rule 13 is not the cause. The app does not turn on a platform authenticator (`app.configureWebAuthn()`). Until an app does, Electron 45.5.0 tells a page that the Mac has none. Electron has two options for it, and the app of today can use neither:
+    - **The passkeys of the system** (`platformPasskeys`), which Safari also uses. The site of the sign-in must list the app in a file on its domain. A site of Google does not list Lucidio.
+    - **Touch ID passkeys of the app** (`touchID`). They stay in the keychain of the app on one Mac, so the employee must add a new passkey to the Google account. The app needs an entitlement with the Team ID of its signature. In stage A, the signature is ad hoc, with no team (rule 6 of the [macOS installer plan](../macos-installer/macos-installer-and-signed-versions.md)).
+
+    Thus this is a known limit until stage B. The employee selects another second step in the Google window, or signs in with the link in an email. T24 writes the limit in the team guide. The owner asked for a plan that makes Touch ID work after stage B: the [Touch ID passkeys plan](../touch-id-passkeys/touch-id-passkeys.md). It is a draft. On 13 December 2026, the owner decided that the app gets Touch ID passkeys only if the checks of that plan pass. One decision of that plan is open. It changes rules 6 and 16 of the macOS installer plan, and not rule 13 of this plan. Not checked: a USB security key with Google in the app. The notes of the worker of T26 say that a virtual USB key works in a sign-in window as in a window with no rule of the app. They also say that Electron 45.5.0 cannot ask for the PIN of a key.
 - **A window with no capture.** A sign-in window has no tap. Rule 13 keeps the AI product out of it: it shows only the sign-in hosts. The tests of T26 check that it does not show the host of the product.
 - **The traffic of `claude.ai` has no contract, and its chat has no schema.** It can change on each day. The reader reads a protobuf field by its number. When Claude changes a number or a type, the reader must write a gap line, and not a line with a wrong value. Thus the reader checks the type of each field that it reads, and T19 tests a field of the wrong type. A person must then change the reader and the fixtures. Each new product adds this work, and Claude adds more of it than version 9 planned.
 - **We did not read the end of an answer of Claude.** The fixtures of T06 have the text of most answers, in frames that the recorder read (F13). But a compressed frame comes at the end of each answer, and in two answers all the text was in such frames (F14). We do not know what these frames have. T29 lets the recorder read them, the third sample shows them, and T30 adds their samples. The recorder tries the three compressions that the protocol lists. If none of them gives bytes, the recording says so for each such frame. Then the manager and the owner decide before T15: for example, the tap gives the header that names the compression. The first part of the reader line, the product bar and the windows do not need these frames, so that work goes on.
 - **A token in a protobuf text.** The recorder cannot know that a short text is a token. The two samples had such texts of an unknown kind, in the same fields. Thus the owner signs out at the end of each sample, a recording stays on the owner's laptop, and the owner deletes it after the review of its fixtures. No fixture has a value of a recording: the fixtures have fake values in these fields, and the README names the fields.
-- **Data of a person in a recording.** This occurred in the two samples. Rule 15 is the answer in the code: Claude lists its paths with a body, and the request with the account is not one of them. But the chat itself can have data of the account: the second sample had the first name of the owner, the name of a connected device, and the tools of connectors. The recorder cannot find a name. The owner could not make a new account, and changed M7 to the account in use. Thus the guards of M7 are the answer: no fixture, note or report gets a value of a recording, a recording stays on the owner's laptop, and the owner deletes it after the review. The README of the fixtures names the fields that had the device, and the reader never reads them.
+- **Data of a person in a recording.** This occurred in the two samples. Rule 15 is the answer in the code: Claude lists its paths with a body, and the request with the account is not one of them. But the chat itself can have data of the account: the second sample had the first name of the owner, the name of a connected device, and the tools of connectors. The recorder cannot find a name. The owner could not make a new account, and changed M7 to the account in use. Thus the guards of M7 are the answer: no fixture, note or report gets a value of a recording, a recording stays on the owner's laptop, and the owner deletes it after the review. The README of the fixtures names the fields that had the device, and the reader never reads them. The third sample also has the requests of a sign-in, and the owner's own prompts: see the result of G1c. Thus the worker of T30 checks the file before the worker reads its content.
 - **A page that does not load stays white.** When the document of a product does not load, for example while the network is off, the window shows a white page and no message. The owner saw this in G1b. The page comes back when the employee loads it again after the network is on. This plan has no ticket for a message on such a page: the owner decides if one is necessary.
 - **The account request has no fixture from a sample.** The recorder keeps no body of this request (rule 15). T06 wrote its fixture from the field names of F7 (the owner's decision 3). The live run (G2) checks the user of a line.
 - **A prompt whose model the reader does not know.** The policy gives `permit` for a prompt with no model. T14 knows the model of a prompt from its request, from an earlier prompt, and from a model change. T15 adds the model of a conversation event. Thus, until T15, a prompt in a conversation that the person opened again can have no model in its line, and a model rule does not apply to it. Only a development build offers Claude until T25, and T25 comes after T15.
@@ -535,6 +543,11 @@ Read on 10 December 2026.
 - For version 12, the code at commit `5083c92`: `traffic-record/`, `capture/protobuf-message.ts`, `shell/app-capture.ts` and `.dependency-cruiser.json`.
 - For version 13, the code at commit `d33b608`: `test/fixtures/claude/`, `contracts/lucidio-app/capture-record.tsp`, `policy/policy.ts` and `capture/request-failure.ts`.
 - For version 14, the code at commit `a5f71d3`: `capture/claude/claude-reader.ts`, `capture/exchange.ts`, `capture/protobuf-message.ts`, `shell/message-compression.ts`, `shell/app-window.ts`, `shell/window-pages.ts`, `shell/app-windows.ts` and `shell/app-capture.ts`. Also the notes of the workers of T13, T14, T16 and T29, on 12 December 2026.
+- The owner's check before T26, and the third traffic sample (G1c), on 13 December 2026. The notes of the two guide sessions have the console line, one value of an address, and the name, the size and the time of the traffic file. They have no value of the recording. The recording was never in the repository.
+- The owner's sign-in to Claude with Google in a sign-in window, on 13 December 2026, with a development build of the branch of T26 at commit `b096c39`.
+- The program of Electron 45.5.0 in `node_modules`, read on 13 December 2026: the list of the window options that a page can name when it asks for a new window.
+- The owner's report of 13 December 2026 about the second steps of the Google sign-in, in the notes of the worker of T26. The types of Electron 45.5.0 for `app.configureWebAuthn()`. Rule 6 of the [macOS installer plan](../macos-installer/macos-installer-and-signed-versions.md) for the signature of stage A.
+- For version 15, the code at commit `c52536c`: `capture/claude/`, `capture/held-request.ts`, `capture/json-response.ts`, `capture/gap-line.ts`, `shell/sign-in-window.ts`, `shell/product-view.ts`, `shell/navigation-rule.ts`, `shell/window-presentation.ts`, `test/interface/sign-in-window.electron-test.ts` and the README of the fixtures of Claude. Also the notes of the workers of T18, T19, T22, T23 and T26, on 13 December 2026.
 
 ## Changes since version 5
 
@@ -609,6 +622,19 @@ Version 14 has five corrections. They come from the results of T13, T14, T16 and
 - **A body that the tap could not get (T19).** The reader of Claude ignores the `lost` event today, and no ticket named its gap line. T19 gets row 3 for the `not-available` gap line.
 - **T16 and T18.** An account with no email gives the user "unknown". A redirect and an HTTP error end a request of the reader. In the first part of the reader line, only a failed prompt request gives an error line. The first and the third are differences from the reader of ChatGPT: see [The reader of Claude](#the-reader-of-claude). T15 and T19 each get one point from the work of T18: a failure that loses no data, and a failure of a request that the reader cannot read. T18 also has the rule for a prompt that the page sends again.
 - The table of [Work](#work) does not change. P0, T01 to T14, T16 and T27 to T29 are done.
+
+Version 15 has the results of T18, T19 (first part), T22, T23 and T26, and of the owner's steps of 13 December 2026. The owner asked for it on 13 December 2026:
+
+- **The Google sign-in window (T26).** The open point is closed. The window starts on `accounts.google.com`, and the address names no host for its end. Then the owner signed in to Claude with Google in a sign-in window. Rule 13 and the sign-in hosts did not change for it.
+- **Rule 13 has three additions,** from the review of T26. The app sets the options of a sign-in window that tell how the employee can use it, so the page cannot change them. After a page closed its sign-in windows, it opens no new one, and sends no address to the default browser. The window also stops a redirect of its first address. T26 has the rows 6 and 7, and one more test in row 3.
+- **A prompt that the page sends again (T18, T23).** The reader compares five values, and not four: the files are the fifth. The owner decided it on 13 December 2026.
+- **The error lines of Claude (T19, T22).** Version 14 said that only a failed prompt request gives an error line. Now each failed request of `PerformAction` that can be a prompt gives one, and a failed upload gives one. The rules of [the reader of Claude](#the-reader-of-claude) have the list.
+- **T19, T22 and T23 have the choices of the workers** that the manager accepted in the reviews. One point is for T24: the `unknown-request` gap line of an action that the reader does not know.
+- **The third sample (G1c).** The owner recorded it on 13 December 2026, in one start of the app. Three things were different from the rules of G1c, and T30 has two more rules for this recording. A new worker does T30: the session of the worker of T06 is archived.
+- **G2** has one more step: a prompt with two files.
+- **One risk is new:** a passkey with Touch ID does not work in the sign-in window. It is a known limit until stage B of the macOS installer plan. T24 writes it in the team guide. The [Touch ID passkeys plan](../touch-id-passkeys/touch-id-passkeys.md) is a new draft for a way to make it work after stage B.
+- **Two parts are new** in the table of the parts: `NavigationRule` and `ScreenPresentation`.
+- The table of [Work](#work) does not change. P0, T01 to T14, T16, T18, T22, T23 and T26 to T29 are done, and the first part of T19. The results of T30 come in the next version, with the scenarios of T15, T17, T20, T21 and the second scenario of T19.
 
 The changes of version 6:
 
@@ -791,7 +817,24 @@ Rules for G1c:
 - **The end.** The owner signs out, and then quits the app with Cmd+Q, so that the traffic file is complete. The owner tells the manager that the sample is ready only after the quit.
 - The owner gives the traffic file only to the worker of T30. After the review of T30, the owner deletes the file and the data folder.
 
-**G2 · The live run.** The owner starts a development build that offers ChatGPT and Claude, and does these scenarios by hand. In Claude, the owner uses the account of M7: the account in use. If a scenario fails, the manager writes a ticket for the cause. The owner also gives each gap line of the run to the manager: a gap line shows a request that the reader does not read.
+**The result of the third sample.** The owner recorded it on 13 December 2026, in one start of the app. The development build was from `main`: it had T29, and it did not have T26. The start made one traffic file, `traffic-2026-12-13T18-15-26.084Z.jsonl`, of 1,162,454 bytes, in `$HOME/lucidio-claude-sample/traffic/`. The owner confirmed these points:
+
+- Each answer was complete before the next step, except in step 4.
+- Step 3 changed the model in the conversation of steps 1 and 2.
+- Step 4 stopped the answer after its first words showed.
+- Step 5 made Claude think and search the web.
+- No prompt had a file.
+- The owner signed out, and then quit the app.
+
+The guide session and the manager did not open the file. Three things were different from the rules of G1c:
+
+- **The sign-in.** The owner signed in while the recorder was on. Thus the file starts with the requests of a sign-in. The recorder reads a body only of the paths that Claude lists (rule 15), and the sign-in has no such path.
+- **The check before T26.** The owner did it in the same start of the app. Thus the file can have the requests of one press of "Continue with Google".
+- **The prompts.** The owner used the owner's own prompts, and the guide session did not see them. The rule of M7 is test prompts only.
+
+The guards of M7 apply as before: no fixture, test, document, note or report gets a value of the recording. T30 has two more rules for this recording.
+
+**G2 · The live run.** The owner starts a development build that offers ChatGPT and Claude, and does these scenarios by hand. In Claude, the owner uses the account of M7: the account in use. If a scenario fails, the manager writes a ticket for the cause. The owner also gives each gap line of the run to the manager: a gap line shows a request that the reader does not read. In step 8 of the sample list, the owner also sends one prompt with two files: each sample prompt has one file (T23).
 
 ```bash
 LUCIDIO_PRODUCTS=chatgpt-webapp,claude-webapp bun run app
@@ -1083,7 +1126,7 @@ They fail first because the catalog does not have `claude-webapp`, so the start 
 
 **Refactor.** The two readers share only the general classes of `capture/`. If the reader of Claude needs code that `ChatGptReader` has, for example for the stops, move that code to `capture/`. Do not copy it, and do not make a parent class.
 
-**The sign-in hosts and the recording rules.** The sign-in hosts are those of the Google sign-in. Google goes to `accounts.youtube.com` after 2-Step Verification, as the declaration of ChatGPT says. The owner's check before T26 confirms the hosts. T28 gives Claude its recording rules. Until T28, the traffic recorder is not correct for Claude, and the owner does not record Claude.
+**The sign-in hosts and the recording rules.** The sign-in hosts are those of the Google sign-in. Google goes to `accounts.youtube.com` after 2-Step Verification, as the declaration of ChatGPT says. The owner signed in with Google with these hosts on 13 December 2026 (T26). T28 gives Claude its recording rules. Until T28, the traffic recorder is not correct for Claude, and the owner does not record Claude.
 
 ### The binary traffic of Claude
 
@@ -1235,7 +1278,7 @@ It fails first because the recorder writes `unread` for a frame with the flag 1.
 
 #### T30 · The fixtures of Claude have the samples of the compressed frames
 
-**Outcome.** The fixtures show each message of an answer stream, also the messages that Claude compresses. The README tells the event that ends an answer. T30 changes only test files. It uses the third sample (G1c). The worker of T06 does T30, because that worker knows the fixtures.
+**Outcome.** The fixtures show each message of an answer stream, also the messages that Claude compresses. The README tells the event that ends an answer. T30 changes only test files. It uses the third sample (G1c). A new worker does T30, with the README of the fixtures and the notes of the worker of T06: the session of that worker is archived.
 
 **Specification first.** A unit test, in `test/unit/claude-fixtures.test.ts`:
 
@@ -1255,7 +1298,10 @@ It fails first because the loader does not know the form of a compressed message
 | 2 | Unit | The specification of T06 passes for each new sample and each changed sample. | The worker makes each answer stream sample complete from the recording of G1c, with fake values: each event has a tree. A sample of the second recording that G1c does not show again stays as it is, and the README says so. The samples show the end of a complete answer, the end of a stopped answer with text, and a prompt after a change of the model inside a conversation. |
 | 3 | — | No test: a person reads the README. | The README tells the event that ends an answer, and where all the text of an answer is. It says for the facts F6, F13 and F14 if the new samples confirm them. Its open point about the compressed frames is closed, or it names what is still open. |
 
-**Rules for the recording.** The rules of T06 apply. The worker reads a traffic file only after the owner said that the app quit. A complete file ends with the line `capture-stopped`.
+**Rules for the recording.** The rules of T06 apply. The worker reads a traffic file only after the owner said that the app quit. A complete file ends with the line `capture-stopped`. The third recording also has the requests of a sign-in, and it can have the requests of one press of "Continue with Google" (see the result of G1c). Thus T30 has two more rules:
+
+- **A check first.** Before the worker reads the content, a script checks that the file has no email address, no cookie and no known form of a token. The script prints only counts and kinds, and never a value. If the check finds one, the worker stops, changes nothing, and reports the count, the kind and the path of the request.
+- **No sample of the sign-in.** The worker writes no sample from the requests of the sign-in or of the Google button.
 
 **If no compression gives bytes.** Then the recording has `unread` for each compressed frame. The worker stops, and reports the count and the sizes of these frames. The manager and the owner decide the next step (see [Risks](#risks)).
 
@@ -1450,7 +1496,7 @@ The first scenario fails first because a closed window is not a stop today: the 
 
 **Outcome.** The employee signs in to Claude with Google in the app (M12). The Google sign-in opens in a small window of the app. Each other new window still opens in the default browser.
 
-**Before T26 starts: the open point.** The app of today refuses the Google window, so we did not see its addresses. The owner does this check with the app of today:
+**Before T26 started: the open point.** The app from before T26 refused the Google window, so we did not see its addresses. The owner did this check with that app:
 
 1. The owner presses "Continue with Google" in Claude. The default browser opens the address of the Google window.
 2. The owner copies the console line of the development build for this window: `Lucidio refused a new window for <host>, and sent the link to the default browser.` The line has the host only.
@@ -1459,6 +1505,14 @@ The first scenario fails first because a closed window is not a stop today: the 
 The console line tells where the window starts. Claude can ask for a window on `claude.ai` that then goes to Google, and the default browser shows only the last address. The value of `redirect_uri` tells where the window goes after the sign-in.
 
 The start or the end can be an address of `claude.ai`, or of a host that is not a sign-in host. Then rule 13 refuses the window, or stops its last page. In this case the manager changes rule 13 or the sign-in hosts first. Else rule 13 stays.
+
+**The result of the check.** The owner did it on 13 December 2026, in the app of the third sample (see the result of G1c).
+
+- **The start.** The console line named `accounts.google.com`, and no line named `claude.ai`. The default browser showed the page `/v3/signin/accountchooser` of that host.
+- **The end.** The value of `redirect_uri` was `gis_transform`. It is not an address, and it names no host. Thus the check could not show the last page of the window.
+- **The decision.** The start is a sign-in host of Claude, and the end names no other host. Thus rule 13 and the sign-in hosts stayed as they were.
+
+**The live sign-in.** On 13 December 2026, the owner signed in to Claude with Google in a sign-in window, and the sign-in worked. The owner used a development build of the branch of T26 at commit `b096c39`. `main` has the same files at commit `c52536c`. One second step of the Google sign-in did not work: the passkey of the Mac with Touch ID (see [Risks](#risks)). G2 does this scenario again, and the scenario of the restart.
 
 **A fact of Electron.** Electron makes a `BrowserWindow` for a new window that the app allows. `AppWindow` is a `BaseWindow` with views. Thus the rows below name the presentation and the close of the sign-in window: they do not come from `AppWindow`.
 
@@ -1485,11 +1539,15 @@ They fail first because a page refuses each new window.
 |---|---|---|---|
 | 1 | Interface (Electron) | The first scenario. The sign-in window uses the session of the product: a cookie that the sign-in page sets goes with the next request of the page. The sign-in page can send a message to the page that opened it. The window has no developer tools and no preload. The sign-in page gets no permission. The page of the product still has its clipboard writing after the sign-in window opens: the sign-in window does not change the permission rule of the session. A development build writes one console line for the window, with the host only. | `shell/sign-in-window.ts` (new). `ProductView` allows the window. |
 | 2 | Interface (Electron) | The window opens with the presentation of the app: `hidden` in the tests in Electron, `background` with `LUCIDIO_WINDOW=background`, and `normal` in other cases. Thus a test shows no window and takes no focus. | `ProductView` gets the presentation, and gives it to the sign-in window. |
-| 3 | Interface (Electron) | The second scenario. The address of the AI product has a code in the test, and the default browser gets no address. The same result for a navigation and for a redirect to a host that is not a sign-in host. A development build writes a console line with the host only. The app refuses a new window that the sign-in window asks for, and the default browser gets its link. The app attaches no debugger to the sign-in window. | `SignInWindow` |
+| 3 | Interface (Electron) | The second scenario. The address of the AI product has a code in the test, and the default browser gets no address. The same result for a navigation and for a redirect to a host that is not a sign-in host. The same result when the first address of the window redirects to the AI product. A development build writes a console line with the host only. The app refuses a new window that the sign-in window asks for, and the default browser gets its link. The app attaches no debugger to the sign-in window. | `SignInWindow` |
 | 4 | Interface (Electron) | A page with two open sign-in windows closes: the two windows close. When the window of a page starts to close, the sign-in windows of its pages close at once, before the capture of the pages ends (T13). | `ProductView` keeps the sign-in windows that it opened, and closes them. `AppWindow` tells its pages when it starts to close. |
 | 5 | Interface (Electron) | The test sign-in page has a `beforeunload` listener. The sign-in window still closes, with no dialog. Thus it does not stop a quit: in Electron, a window that stops its close also stops the quit of the app. | `SignInWindow` stops the event `will-prevent-unload` of its page. |
+| 6 | Interface (Electron) | The page names options of the window in the features of `window.open`. The features set the size of the sign-in window. They cannot show it, hide it, keep it in front, or stop the employee from closing it. | `SignInWindow` gives the options of rule 13 to Electron. Electron sets them after the features of the page. |
+| 7 | Interface (Electron) | After a page closed its sign-in windows, it refuses a new sign-in window, and the default browser gets no address. A development build writes a console line with the host only. A sign-in window that Electron gives after that closes at once, with no message. | `ProductView` |
 
-**Refactor.** A page and a sign-in window use one class for the navigation rule, with the hosts as its input. Do not copy the rule.
+Rows 6 and 7, and the test of the first address in row 3, came from the review of T26.
+
+**Refactor.** A page and a sign-in window use one class for the navigation rule, with the hosts as its input. Do not copy the rule. The class is `NavigationRule`. A window with pages and a sign-in window also use one class for the presentation: `ScreenPresentation`.
 
 **Guard.**
 
@@ -1497,12 +1555,25 @@ They fail first because a page refuses each new window.
 - `app-windows.test.ts` and `app-menu.electron-test.ts`: with a sign-in window in front, a product item of the menu changes the window with pages that had the focus last. The app quits when the last window with pages closes.
 - The scenario "A new window uses the sign-in of its AI product".
 
+**More facts of Electron 45.5.0,** from the work of T26:
+
+- A new window gets only some settings of the page that opens it. The setting for the developer tools is not one of them. Thus `SignInWindow` sets it.
+- A new window keeps the link to the page that opened it only when the two have the same sandbox setting. Thus a sign-in window stays in a sandbox, as the page does.
+- Electron sets the options of the app after the features of the page. The features can name only the options of a list in the program of Electron. The app sets 13 options of that list (rule 13), and the presentation sets `show`. The list does not have `kiosk` or `fullscreen`.
+- Electron also closes a sign-in window when its page is deleted. The app closes it itself, because rule 13 closes it earlier: when the window of the page starts to close.
+
+**For later.** These points have no ticket:
+
+- The test driver counts a sign-in window as a window of the app. No acceptance scenario opens one today. A later scenario that opens one must change the driver first.
+- On Linux, a sign-in window has the menu bar of the app, and no app icon.
+- A page can name the place of a sign-in window. We did not check if a page can put the window outside of the screen.
+
 ### The reader of Claude
 
 These rules apply to T14 to T23:
 
 - The scenarios are in `claude-capture.feature`. Each starts with `Given the Lucidio app offers only Claude`.
-- **The line has two parts** (the owner's decision 7). The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. Its scenarios are in the feature file, with their final words and with `@wip`. The second part waits for T30: T15, T17, the second scenario of T19, T20 and T21. Its scenarios and its rows are drafts until then.
+- **The line has two parts** (the owner's decision 7). The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It is done: its scenarios are in the feature file with no `@wip`, and they pass. The second part waits for T30: T15, T17, the second scenario of T19, T20 and T21. Its scenarios and its rows are drafts until then.
 - The tickets of a part go one after the other, in their order. Each ticket changes `claude-reader.ts`.
 - **The [README](../../../../test/fixtures/claude/README.md) of the fixtures** is the contract for the traffic. A ticket reads a field by the number that the README gives. The reader never reads the fields `1.1.2.42` and `1.1.2.43` of a conversation event: they had a device of the person.
 - Each ticket adds its part of the chat to the test site of Claude, in the form of the fixtures (a driver row).
@@ -1511,10 +1582,14 @@ These rules apply to T14 to T23:
 - **The model of a prompt** is the last model that the page named before it (the owner's decision 4). T14 keeps the model of a prompt and of a model change. T15 adds the model of a conversation event. The reader of T14 keeps one last model for a page: see T15 for a prompt in another conversation.
 - Some frames of an answer stream are compressed (F14). The reader removes the compression with the `MessageCompression` of T29, and then reads the message. A frame whose compression the reader cannot remove is a body that the app cannot read (T19).
 - **A redirect and an HTTP error end a request** when the status comes, as the general `Exchange` says (T16). The request gets no more events, and the reader ignores the end of the request that comes next. The request to the new address of a redirect is a new request, with the same request ID.
-- **Differences from the reader of ChatGPT** (rule 11). T19 writes them in the README of the fixtures, and T24 writes them in the log structure.
+- **Differences from the reader of ChatGPT** (rule 11). T19 wrote them in the README of the fixtures, and T24 writes them in the log structure.
   - **The user.** An account response with no email gives the user "unknown" (T16). The reader of ChatGPT keeps the user that it had. Thus a line of Claude never names an earlier account.
-  - **The error lines.** In the first part of the line, only a failed prompt request gives an error line (T18). A failed account request, sign-out, change of the model, or action that is not a prompt gives none. Such a request has no prompt and no answer. The reader of ChatGPT writes an error line for its account request. The stream request (T15) and the upload (T22) follow rule 11 of the browser capture plan: a failed request gives an error line. T17 decides the error line of a failed stop.
-- **A body that the tap could not get** gives a `not-available` gap line, as rule 14 of the browser capture plan says. This is not a difference from the reader of ChatGPT. The reader of today ignores the `lost` event, and T19 adds the gap line.
+  - **The error lines.** In the first part of the line, the reader gives an error line only for two kinds of failed request (T18, T19, T22):
+    - A request of `PerformAction` that can be a prompt: a prompt request, a request with an `unreadable-request` gap line, or a request whose body the tap could not get.
+    - The upload of a file. Its error line has no thread ID and no file ID.
+
+    A failed account request, sign-out or change of the model gives none. A failed action of the fields 3, 9 and 15, and a failed action that the reader does not know, also give none. Such a request has no prompt and no answer. The reader of ChatGPT writes an error line for its account request. The upload (T22) and the stream request (T15) follow rule 11 of the browser capture plan: a failed request gives an error line. T17 decides the error line of a failed stop.
+- **A body that the tap could not get** gives a `not-available` gap line, as rule 14 of the browser capture plan says. This is not a difference from the reader of ChatGPT. T19 added the gap line.
 
 #### T14 · A prompt in Claude is recorded
 
@@ -1643,12 +1718,14 @@ The samples show no response with the status 401. The owner decided that no new 
 
 The manager decided four points for T18:
 
-- **Only a failed prompt request gives an error line.** A failed account request, sign-out, change of the model, or action that is not a prompt gives none. This is a difference from the reader of ChatGPT (see the rules of [the reader of Claude](#the-reader-of-claude)).
+- **Only a failed prompt request gives an error line** in T18. A failed account request, sign-out, change of the model, or action that is not a prompt gives none. This is a difference from the reader of ChatGPT. T19 and T22 each added failed requests that give an error line: the rules of [the reader of Claude](#the-reader-of-claude) have the list.
 - **An abort of the request by the page is not a failure,** as the general `RequestFailure` says.
 - **The place of an HTTP error.** T16 made the reader end a request when the status of an HTTP error comes. T18 writes the error line there. The tap gives no body of an HTTP error.
-- **A prompt that the page sends again.** The reader gives no new prompt line only when that line would say the same as the last prompt line. It compares four values: the conversation ID, the ID of the prompt message, the text and the model. It keeps these values of the last prompt line only, so the same prompt after another prompt gives a new prompt line. Thus the reader never drops a line that says something new, for example the same message with another model. The owner agreed on 12 December 2026.
+- **A prompt that the page sends again.** The reader gives no new prompt line only when that line would say the same as the last prompt line. It compares five values: the conversation ID, the ID of the prompt message, the text, the model and the files. It keeps these values of the last prompt line only, so the same prompt after another prompt gives a new prompt line. Thus the reader never drops a line that says something new, for example the same message with another model or with another file. A prompt with no ID of the prompt message always gives a prompt line.
+  - **The files are the fifth value.** T18 compared four values, and the owner agreed on 12 December 2026. The review of T18 proposed the files, the owner decided it on 13 December 2026, and T23 added them.
+  - **Two lists of files are the same** when they have the same count and the same order, and each file has the same name and the same file ID. The reader does not compare the size or the media type.
 
-The error line has the conversation ID of the prompt as its thread ID. Until T19, a failure of a request that the reader cannot read gives no error line.
+The error line has the conversation ID of the prompt as its thread ID. T19 added the error line for a failure of a request that the reader cannot read.
 
 #### T19 · A request or an answer of Claude that the app cannot read is a gap
 
@@ -1663,7 +1740,7 @@ The error line has the conversation ID of the prompt as its thread ID. Until T19
     Then the event log has a prompt line, and a gap line with the reason "unreadable-response"
 ```
 
-They fail first because the reader ignores a body that it cannot read. The first scenario and rows 1, 3 and 4 are in the first part of the line. The second scenario and row 2 wait for T15.
+They fail first because the reader ignores a body that it cannot read. The first scenario and rows 1, 3 and 4 are in the first part of the line: they are done. The second scenario and row 2 wait for T15.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
@@ -1672,7 +1749,15 @@ They fail first because the reader ignores a body that it cannot read. The first
 | 3 | Unit | `claude-reader.test.ts`: the tap could not get a body that the reader names (the `lost` event). For a lost request body of `PerformAction` or of a change of the model, the reader writes one `not-available` gap line. The line has the time of the `lost` event and the endpoint. The request gives no prompt line and no `unreadable-request` gap line. A later failure of a request of `PerformAction` still gives its error line. The result is the same when the tap cannot remove the gzip of a large request body (rule 14). A lost response body of the account request or of the sign-out gives one `not-available` gap line, and does not change the user. | `ClaudeReader`, with the general `RequestGap`. |
 | 4 | — | No test: a person reads the README. | The README of the fixtures gets a part with the differences from the reader of ChatGPT (rule 11): the two differences in the rules of [the reader of Claude](#the-reader-of-claude). |
 
-Row 3 follows rule 14 of the browser capture plan. The reader of ChatGPT waits for the next event of a request with no body. Thus a lost body gives one gap line, and not two. If the reader of Claude needs the same code, the code moves to `capture/`: `bun run duplication` fails on a copy.
+Row 3 follows rule 14 of the browser capture plan. The reader of ChatGPT waits for the next event of a request with no body. Thus a lost body gives one gap line, and not two. The reader of Claude needed the same code, so the code moved to `capture/`: the general `HeldRequest`. `JsonResponse` is a second general class from T19, for a JSON response that a reader reads at its end. The two readers use the two classes.
+
+**Choices of the first part.** The manager accepted them in the review of T19:
+
+- **More than one action field.** A body with field 2 is a prompt. Else a body with an action that the reader knows is that action. Else the first field that the reader does not know gives the `unknown-request` gap line.
+- **No action.** A body with only field 1 gives an `unreadable-request` gap line: it has no number for an `unknown-request` gap line. A request with no body, or with a body of 0 bytes, gives an `unreadable-request` gap line with the message "The request has no body."
+- **The `unknown-request` gap line** has the time of the request, and the conversation ID as its thread ID when the reader can read it. A failure of that request gives no error line. In ChatGPT, an `unknown-request` gap line is only for an answer at an address that the reader does not know. The README does not name this as a difference. T24 decides if the log structure names it.
+- **The error lines.** A failed request of `PerformAction` gives its error line also when the tap could not get its body: the request can be a prompt.
+- **The message of a lost body** is the general text, which names 5 seconds. The line has this text also when the tap could not remove the gzip of the body. The reader of ChatGPT has the same text.
 
 #### T20 · A tool call and the tool response in Claude are recorded
 
@@ -1718,6 +1803,14 @@ It fails first because the reader names no upload request.
 |---|---|---|---|
 | 1 | Unit | `claude-uploads.test.ts` (new): the upload response of the fixtures (`upload.response.json`) gives the file ID, the name, the size and the media type. The reader names the upload by the form of its path (F8). It asks only for the body of the response, so it never reads the bytes of the file. | A class in `capture/claude/`, and `ClaudeReader`. |
 
+**Choices of T22,** from the work and the review. They follow rules 7, 11, 13 and 14 of the browser capture plan:
+
+- **The time.** The file-upload line has the time of the upload request: the time when the file went to Claude. It has no thread ID. A file ID or a media type that is absent or empty is not in the line.
+- **A response that the reader cannot read.** The body is not a JSON object, or it has no name, or no size that is a whole number from 0. Then the reader writes one `unreadable-response` gap line, and no file-upload line. The gap line has the file ID when the response has one.
+- **A failed upload** gives an error line, with no thread ID and no file ID.
+- **Only a status from 200 to 299** gives the `unreadable-response` gap line. Another status that is not an error and not a redirect, for example 304, gives no gap line. A correct body with such a status still gives the file-upload line.
+- **A response body that the tap could not get** gives only a `not-available` gap line, with no file ID.
+
 #### T23 · The files of a prompt in Claude are in an attachment line
 
 ```gherkin
@@ -1732,6 +1825,13 @@ It fails first because the reader writes no attachment line.
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
 | 1 | Unit | `claude-reader.test.ts`: a prompt with files gives an attachment line after the prompt line. The line has the ID of the prompt message, and the name and the file ID of each file. A prompt with no file gives no attachment line. | `ClaudeReader` |
+
+**Details of T23.** They came from the work and the review:
+
+- **The line** has only the name and the file ID of each file, in the order of the request. The file-upload line has the size and the media type. The line has the time, the thread ID and the ID of the prompt message of its prompt line, and it comes right after that line.
+- **The file ID** is the `file_uuid` of the upload response (T22). Thus a program can link an attachment line to its file-upload lines.
+- **No attachment line.** A prompt with no ID of the prompt message gives none, because the line needs that ID. A request with a gap line gives none. A try that gives no new prompt line gives none (see T18).
+- **More than one file.** Each sample prompt has one file. The reader reads `2.4` as a list, in the order of the request. G2 checks a prompt with two files.
 
 ### The documents and the release
 
@@ -1755,6 +1855,8 @@ It fails first because the log structure has no example of `claude-webapp`.
 |---|---|---|---|
 | 1 | Interface | The scenario. | The log structure gets the notes of Claude: its example lines, tool names, thread IDs and model IDs, and the differences from ChatGPT. It tells how the app knows the model of a prompt in Claude (the owner's decision 4). The comment of `model` in `capture-record.tsp` gets the same words. No field, no type and no `formatVersion` changes. |
 | 2 | — | No test: a person reads these texts. | The README tells about the product bar and the windows. The team guide tells the two ways to sign in to Claude: with Google in the sign-in window, and with the link in an email. It also tells how to use the product bar and the windows (its parts 6 to 8). The owner approves the text. |
+
+T19 has one more point for row 1: the `unknown-request` gap line of an action that the reader of Claude does not know. Row 2 has one more point: the team guide tells that a passkey with Touch ID does not work in the sign-in window (see [Risks](#risks)).
 
 #### T25 · The packaged app offers Claude
 
