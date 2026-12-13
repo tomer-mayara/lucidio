@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { After, Given, Then, When, World, defineParameterType, setDefaultTimeout, setWorldConstructor } from "@cucumber/cucumber";
 import type { Page } from "playwright";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { ClaudeChatPage } from "../fixtures/claude-test-site/claude-chat-page.ts";
 import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import type { LogLine } from "../fixtures/event-log-file.ts";
 import { LucidioAppDriver, type AppOptions, type AppWindowName } from "../fixtures/lucidio-app-driver.ts";
@@ -95,6 +96,8 @@ export class BrowserCaptureWorld extends World {
   answering?: Promise<string>;
   /** The text of the last complete answer of the AI product. */
   lastAnswer?: string;
+  /** The text of the last prompt that the employee sent. */
+  lastPrompt?: string;
   /** The folder of the traffic recordings of the app, when a step asked the app to record the traffic. The scenario deletes it at its end. */
   trafficFolder?: string;
   /** How the driver starts the app. A step can set it before the app starts. */
@@ -135,6 +138,18 @@ export class BrowserCaptureWorld extends World {
   async start(options?: TestSiteOptions): Promise<void> {
     const site = await this.startSite(options);
     this.app = await LucidioAppDriver.start(await this.addresses(site), this.appOptions);
+  }
+
+  /**
+   * Starts a new run of the app, with the options of the app that the steps
+   * before set, and with the capture on or off (plan, item 8). If no step
+   * started the AI products, they start first, and the test site of ChatGPT
+   * keeps the requests that it receives. The world keeps the app as its app.
+   */
+  async startRun(capture: boolean): Promise<LucidioAppDriver> {
+    const site = this.site ?? (await this.startSite({ keepReceived: true }));
+    this.app = await LucidioAppDriver.start(await this.addresses(site), { ...this.appOptions, capture });
+    return this.app;
   }
 
   /**
@@ -235,10 +250,18 @@ export class BrowserCaptureWorld extends World {
    * The employee sends a prompt with the chat of the start page of
    * `product` in `window`, with web search on or off. The default product is
    * the product that the window shows. With no `window`, the page is in the
-   * one window of the app.
+   * one window of the app. The chat of the test Claude has no web search,
+   * and the step ends when the test Claude answered the request of the
+   * prompt (ticket T14).
    */
   async sendPrompt(prompt: string, webSearch = false, { product, window }: Partial<ProductPage> = {}): Promise<void> {
     const page = await this.startPage(product, window);
+    this.lastPrompt = prompt;
+    if (product === "claude-webapp") {
+      assert.equal(webSearch, false, "The test Claude has no web search");
+      await ClaudeChatPage.sendPrompt(page, prompt);
+      return;
+    }
     await page.getByLabel(ChatPage.webSearchLabel).setChecked(webSearch);
     await page.getByLabel(ChatPage.promptLabel).fill(prompt);
     await page.getByRole("button", { name: ChatPage.sendButton }).click();
