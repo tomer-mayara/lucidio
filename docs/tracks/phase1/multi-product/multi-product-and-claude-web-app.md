@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 13 · 12 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. Two points are open: the addresses of the Google sign-in window (see T26), and the end of an answer of Claude (see T30). Version 13 has the result of T06: the fixtures of Claude, the owner's decisions after T06, a shorter third sample (G1c), and the ticket T30 for the samples of the compressed frames.
+Plan · Version 14 · 12 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. Two points are open: the addresses of the Google sign-in window (see T26), and the end of an answer of Claude (see T30). Version 14 has five corrections from the results of T13, T14, T16 and T29: see [Changes since version 5](#changes-since-version-5).
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -143,7 +143,7 @@ Each reader has its own code for the traffic of its product. The readers share c
 
 - **A page** is one product in one window. It has its own debugger. It uses the storage partition of its product.
 - **The product bar** is a page of Lucidio with one link for each product. It has no script, and it has a session of its own, which the app keeps in memory only. Each link has an address of its own. The shell reads a click on a link as a navigation, stops the navigation, and shows the product. A click with Cmd or with the middle button asks for a new window: the shell stops it, and shows the product in the same way. After each selection, the app loads the bar again, to mark the selected product. Thus the bar needs no message channel to the main process. A test in Electron must show that this works (T08). If it does not, the bar gets a preload with one message.
-- **The menu** has "New Window" (Cmd+N), and one item for each product (Cmd+1, Cmd+2 and so on). A product item changes the window in front: the window that had the focus last. The app has the default menu of Electron today. The new menu keeps the items that the employee uses there: Quit, Close Window (Cmd+W), the Edit items, Reload, the zoom items and the Window items. It has no item for developer tools. In the code, each shortcut is `CommandOrControl`: Cmd on macOS, and Ctrl on Linux, where CI runs the tests in Electron.
+- **The menu** has "New Window" (Cmd+N), and one item for each product (Cmd+1, Cmd+2 and so on). A product item changes the window in front: the window that had the focus last. A window that closes is not the window in front (T13). The app has the default menu of Electron today. The new menu keeps the items that the employee uses there: Quit, Close Window (Cmd+W), the Edit items, Reload, the zoom items and the Window items. It has no item for developer tools. In the code, each shortcut is `CommandOrControl`: Cmd on macOS, and Ctrl on Linux, where CI runs the tests in Electron.
 - **More than one window (M8).** Each window has its own bar and its own pages. Two windows can show the same product, as two tabs of a browser do: they share its sign-in. The title of a window names its product.
 - **A sign-in window (M12).** The Google sign-in of Claude asks for a new window. G1 showed that a sign-in in the default browser does not sign in the page in the app. Thus the app allows one kind of new window: a small window on a sign-in host of the product of the page. The window uses the storage of the product. It shows only the sign-in hosts, and it has no bar and no capture. Rule 13 has the details.
 - **An app that offers one product shows no bar.** Then a window is as it is today.
@@ -160,7 +160,7 @@ page of Claude  → NetworkTap → ClaudeReader  ─┘
 - All readers write to one policy check and one event log, and take each `seq` from one counter. Thus "sort by `time`, and then by `seq`" still gives the order of the events.
 - Each reader keeps its own user: the account that its page shows.
 - A page that is not visible keeps its capture. The employee can send a prompt in ChatGPT, go to Claude, and the app still records the answer of ChatGPT.
-- When the employee closes a window, the app first ends the capture of its pages, as at quit, and then closes the pages. Each reader writes the lines that it holds, and no gap line for the stop. The event log stays open for the other windows.
+- When the employee closes a window, the app first ends the capture of its pages, as at quit, and then closes the pages. Each reader writes the lines that it holds, and no gap line for the stop. The event log stays open for the other windows. The window asks its pages for this end, and `AppCapture` ends the sessions of these pages (T13).
 - **The chat of Claude is binary.** The page of Claude sends a prompt as a protobuf message. It gets the answer as protobuf messages in an event stream (see [the first traffic sample](#the-claude-web-app-what-we-know)). Thus a reader can ask the tap for the bytes of a body (rule 14). `capture/` gets two general classes, in one file. `ProtobufMessage` reads the fields of a message with no schema. `ProtobufFrame` reads a frame: 1 flag byte, 4 bytes of length, and a message. The reader of Claude reads a field by its number. The traffic recorder uses the same two classes (rule 15). Some frames have a compressed message. A class in `shell/` removes the compression, because `capture/` imports no module of Node.js. The traffic recorder gets this class, and the reader of Claude gets it later (T29, T15).
 
 ### The parts
@@ -475,12 +475,12 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 **The order.**
 
 - **G1 came first.** It needed no code, because the app of today can open another address. It tested the largest risk: that Claude does not work in the app. Claude works in the app. G1 also showed that the recorder of today cannot record the chat of Claude.
-- **P0, T01 to T12, T27 and T28 are done.** The owner did G1 and G1b. T06 wrote the fixtures from the second sample.
+- **P0, T01 to T14, T16 and T27 to T29 are done.** The owner did G1 and G1b. T06 wrote the fixtures from the second sample. The next steps of the owner are G1c, and the check before T26.
 - **T07 and T27 came after T05, at the same time.** T07 changes `capture/claude/`, the catalog, the settings and the test sites. T27 changes the tap and the network events. T07 no longer needs T06: it takes the sign-in hosts from this plan, and T28 gives Claude its recording rules.
 - **After T07, the window line starts:** T08 to T13, and then T26. It changes `shell/` and the driver. It needs no fact of the traffic of Claude.
 - **The reader line has two parts.** The fixtures of T06 do not show the end of an answer, because the recorder did not read the compressed frames. The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It starts after T06. The second part waits for T30: T15, T17, the second scenario of T19, T20 and T21. The two parts change `capture/claude/` and the test site of Claude.
-- **T29, G1c and T30.** T29 changes the recorder. Then the owner records the third sample (G1c), and T30 adds the samples of the compressed frames. T29 and the first part of the reader line can go at the same time: they change different files.
-- **T29 and the window line.** T29 changes `traffic-record/`, `capture/protobuf-message.ts`, a new file in `shell/`, and one line of `shell/app-capture.ts`. T13 can change `shell/app-capture.ts` too. If two tickets change that file at the same time, the second of the two merges `main` first.
+- **T29, G1c and T30.** T29 changed the recorder. Now the owner records the third sample (G1c), and then T30 adds the samples of the compressed frames. T29 and the first part of the reader line went at the same time: they change different files.
+- **T29 and the window line.** T29 changed `traffic-record/`, `capture/protobuf-message.ts`, a new file in `shell/`, and two lines of `shell/app-capture.ts`: the import of the class, and the call that makes the recorder. T13 changed other lines of that file, and the two changes gave no conflict.
 - **T26 comes after T13.** A sign-in window must not change the rules of the windows with pages, and T13 is the last ticket that builds these rules. Until T26, a person signs in to Claude with the link in an email.
 - **In each line, the tickets go one after the other.** Each ticket of T14 to T23 changes `claude-reader.ts`, so two of them at the same time give conflicts.
 - **The owner can make a release from `main` at each time.** Until T25, it offers only ChatGPT. After T01, it writes format version 2, and the notes of the release say so.
@@ -497,6 +497,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **A page that does not load stays white.** When the document of a product does not load, for example while the network is off, the window shows a white page and no message. The owner saw this in G1b. The page comes back when the employee loads it again after the network is on. This plan has no ticket for a message on such a page: the owner decides if one is necessary.
 - **The account request has no fixture from a sample.** The recorder keeps no body of this request (rule 15). T06 wrote its fixture from the field names of F7 (the owner's decision 3). The live run (G2) checks the user of a line.
 - **A prompt whose model the reader does not know.** The policy gives `permit` for a prompt with no model. T14 knows the model of a prompt from its request, from an earlier prompt, and from a model change. T15 adds the model of a conversation event. Thus, until T15, a prompt in a conversation that the person opened again can have no model in its line, and a model rule does not apply to it. Only a development build offers Claude until T25, and T25 comes after T15.
+- **A prompt with the model of another conversation.** The reader of T14 keeps one last model for a page, and not one for each conversation. A later prompt has no model in its request (F6). Thus, when the person goes to another conversation on the same page, the next prompt there can get the model of the conversation before. Then the prompt line has a wrong model, and a model rule gives its decision for that model. A conversation event of a stream names the model of its conversation (F12), and each prompt has its conversation ID (F4). T15 reads the streams, and step 3 of G1c shows where a change of the model inside a conversation occurs. Thus the manager decides before T15, with the facts of the third sample, if the reader keeps the last model for each conversation. Until T25, only a development build offers Claude.
 - **T03, T04 and T05 change the structure of the capture of ChatGPT.** They change no behavior for the employee. The scenarios of today must pass with no change. T05 changes two tests of `CaptureSession`, because the session no longer closes the event log.
 - **A page in the background.** Chromium can slow the timers of a page that is not visible, or of a window behind another window. The capture reads the network, so it does not use these timers, but the page of the product can act differently. T04 tests it, and the live run checks a long answer in the background. If they show a problem, the page gets the web preference `backgroundThrottling` off.
 - **Memory.** Each page is a set of Chromium processes, and each window has its own pages. A page starts only when the employee selects its product. The app has no limit for the number of windows.
@@ -533,6 +534,7 @@ Read on 10 December 2026.
 - For version 10, the code at commit `b4d3c49`: `shell/network-tap.ts`, `capture/network-event.ts`, `capture/web-product.ts`, `traffic-record/` and `.dependency-cruiser.json`.
 - For version 12, the code at commit `5083c92`: `traffic-record/`, `capture/protobuf-message.ts`, `shell/app-capture.ts` and `.dependency-cruiser.json`.
 - For version 13, the code at commit `d33b608`: `test/fixtures/claude/`, `contracts/lucidio-app/capture-record.tsp`, `policy/policy.ts` and `capture/request-failure.ts`.
+- For version 14, the code at commit `a5f71d3`: `capture/claude/claude-reader.ts`, `capture/exchange.ts`, `capture/protobuf-message.ts`, `shell/message-compression.ts`, `shell/app-window.ts`, `shell/window-pages.ts`, `shell/app-windows.ts` and `shell/app-capture.ts`. Also the notes of the workers of T13, T14, T16 and T29, on 12 December 2026.
 
 ## Changes since version 5
 
@@ -598,6 +600,15 @@ Version 13 has the result of T06. The owner asked for it on 12 December 2026, af
 - The reader line has two parts. T14, T16, T18, T22, T23 and the first scenario of T19 start after T06, and their scenarios are in `claude-capture.feature`. The other tickets of the reader wait for T30.
 - T14 has two new scenarios for the model of a later prompt. T18 gives one error line for each failed try of a prompt. T19 gives a gap line for an action that the reader does not know.
 - One risk is new: a prompt whose model the reader does not know. The risk about the answers of Claude, and the risk about the account of a recording, have the result of T06.
+
+Version 14 has five corrections. They come from the results of T13, T14, T16 and T29. The owner asked for them on 12 December 2026:
+
+- **The model of another conversation (T14, T15).** The reader keeps one last model for a page. Thus a prompt can get the model that the page named in another conversation. One risk is new. The manager decides before T15, with the facts of the third sample.
+- **T29.** `ProtobufFrame` has a third property, for a flag with a bit that the protocol does not name. `ZlibMessageCompression` gives the bytes of a message with their own memory. T29 changed two lines of `shell/app-capture.ts`: version 13 said one line. One test in Electron is new.
+- **T13.** The window asks its pages to end their capture: `AppWindow`, then `WindowPages`, then `AppCapture`. Version 13 said that `AppWindows` tells `AppCapture`. A window that closes is not the window in front.
+- **A body that the tap could not get (T19).** The reader of Claude ignores the `lost` event today, and no ticket named its gap line. T19 gets row 3 for the `not-available` gap line.
+- **T16 and T18.** An account with no email gives the user "unknown". A redirect and an HTTP error end a request of the reader. In the first part of the reader line, only a failed prompt request gives an error line. The first and the third are differences from the reader of ChatGPT: see [The reader of Claude](#the-reader-of-claude). T15 and T19 each get one point from the work of T18: a failure that loses no data, and a failure of a request that the reader cannot read. T18 also has the rule for a prompt that the page sends again.
+- The table of [Work](#work) does not change. P0, T01 to T14, T16 and T27 to T29 are done.
 
 The changes of version 6:
 
@@ -1210,14 +1221,15 @@ It fails first because the recorder writes `unread` for a frame with the flag 1.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `message-compression.test.ts` (new): the class removes gzip, zstd and brotli from the bytes of a message, and names the compression: `gzip`, `zstd` or `br`. It tries them in this order, and uses the first that gives bytes with no error. Bytes with none of the three give a cause. A message of more than 4 MiB after the removal gives a cause, and the class does not try the next compression. The test runs in Node.js and in Bun. | `capture/protobuf-message.ts` gets the interface `MessageCompression`, with no import. `shell/message-compression.ts` (new) has the class `ZlibMessageCompression`: the synchronous functions of `node:zlib`, each with a `maxOutputLength` of 4 MiB. |
-| 2 | Unit | The specification, with each of the three compressions. A request body that is one frame with the flag 1 has the same form in its line. The same ID in a compressed message and in a message with no compression gets the same placeholder. | `ProtobufFrame` tells if its message is compressed, and if the frame ends a stream. `ProtobufTrees` gets the `MessageCompression`, and reads a frame with the flag 1. `TrafficRecorder` gets it from `shell/app-capture.ts`, as a necessary parameter. `traffic-line.ts` gets the form. |
-| 3 | Unit | Four events that the recorder still cannot read. Each stays in its place in the list, with `unread` and its size. Three of them are frames with the flag 1: one has none of the three compressions, one has a message of more than 4 MiB, and one has bytes that are not a correct message after the removal. The fourth is a frame with the flag 2 or 3. The tests of T28 that have a frame with the flag 1 as an event that the recorder cannot read change: see rows 6 and 7 of T28. | `ProtobufTrees` |
+| 1 | Unit | `message-compression.test.ts` (new): the class removes gzip, zstd and brotli from the bytes of a message, and names the compression: `gzip`, `zstd` or `br`. It tries them in this order, and uses the first that gives bytes with no error. Bytes with none of the three give a cause. A message of more than 4 MiB after the removal gives a cause, and the class does not try the next compression. A message of 0 bytes gives the cause of bytes with none of the three. The bytes that the class gives have their own memory, so they hold no bytes of another message. The test runs in Node.js and in Bun. | `capture/protobuf-message.ts` gets the interface `MessageCompression`, with no import. `shell/message-compression.ts` (new) has the class `ZlibMessageCompression`: the synchronous functions of `node:zlib`, each with a `maxOutputLength` of 4 MiB. The class copies the bytes of each message, as `NetworkTap` does: `node:zlib` can give a small message as a view of memory that it shares with other messages. |
+| 2 | Unit | The specification, with each of the three compressions. A request body that is one frame with the flag 1 has the same form in its line. The same ID in a compressed message and in a message with no compression gets the same placeholder. | `ProtobufFrame` tells three facts of its flag: its message is compressed, the frame ends a stream, and the flag has a bit that the protocol does not name (`unknownFlag`). `ProtobufTrees` gets the `MessageCompression`, and reads a frame with the flag 1. `TrafficRecorder` gets it from `shell/app-capture.ts`, as a necessary parameter. `traffic-line.ts` gets the form. |
+| 3 | Unit | Five events that the recorder still cannot read. Each stays in its place in the list, with `unread` and its size. Three of them are frames with the flag 1: one has none of the three compressions, one has a message of more than 4 MiB, and one has bytes that are not a correct message after the removal. The fourth is a frame with the flag 2 or 3. The fifth is a frame whose flag has another bit, for example the flag 5: the recorder does not remove a compression from it. The tests of T28 that have a frame with the flag 1 as an event that the recorder cannot read change: see rows 6 and 7 of T28. | `ProtobufTrees` |
 | 4 | Guard | The limits of T28 apply to the tree of a compressed message: a tree of more than 1 MiB, and a stream of more than 1 MiB. | — |
 | 5 | — | See the rule of the recorder fail one time: import `node:zlib` in `traffic-record/protobuf-tree.ts`, run `bun run boundaries`, and remove the import. | `.dependency-cruiser.json` does not change. |
 | 6 | — | No test: a person reads these texts. | The comments of `ProtobufFrame`, `ProtobufTrees`, `TrafficRecorder` and `traffic-line.ts` tell the flags and the new form. The README tells that the recorder reads a compressed message of Claude. |
+| 7 | Integration (Electron) | `product-facts.electron-test.ts`: with the traffic recorder on, a page gets a stream with one compressed frame of each of the three compressions. The traffic file has the tree of each message. The test came from the review of T29: it shows that the compressions work in the runtime of the app. | — |
 
-**Refactor.** `ProtobufFrame` is the only code that reads the flag of a frame. `ZlibMessageCompression` is the only code that removes the compression of a message. The reader of Claude uses the two from T15.
+**Refactor.** `ProtobufFrame` is the only code that reads the flag of a frame. `ZlibMessageCompression` is the only code that removes the compression of a message. The reader of Claude uses the two from T15. It reads the message of a frame only when the frame does not end a stream and has no unknown flag.
 
 **Guards.** Each other test of `traffic-recorder.test.ts` and of `protobuf-message.test.ts` passes with no change, apart from the call that makes the recorder. The tap does not change: it still removes gzip only from a request body (rule 14).
 
@@ -1426,8 +1438,9 @@ The first scenario fails first because a closed window is not a stop today: the 
 |---|---|---|---|
 | 1 | Interface (Electron) | `app-window.electron-test.ts`: when the employee closes a window, the window goes out of view, its sessions end, and then its pages close. The window stops its close one time only, while its sessions still end. It does not stop the close after its sessions ended: in Electron, a window that stops its close also stops the quit of the app. `capture-session.electron-test.ts`: the session gives one quit stop to its reader, and no detach stop. The tap can still read the bodies from the page. Nothing starts the capture again. | `AppWindow` and `CaptureSession` |
 | 2 | Unit | `app-capture.test.ts`: a closed window ends only the sessions of that window. The event log stays open. A later quit ends the other sessions, and closes the log one time. No session ends two times. A quit that starts while a window ends its capture waits for that window. | `AppCapture` |
-| 3 | Integration (Electron) | `app-capture.electron-test.ts`: one of two windows closes while its page gets an answer. The response line that is not complete is in the log before the quit, and the other page is still recorded. | `AppWindows` tells `AppCapture`. |
+| 3 | Integration (Electron) | `app-capture.electron-test.ts`: one of two windows closes while its page gets an answer. The response line that is not complete is in the log before the quit, and the other page is still recorded. | `AppWindow` asks `WindowPages` to end the capture of its pages, and `WindowPages` asks `AppCapture` (`PageCaptures.endPages()`). `AppWindows` knows no page and no capture, so it does not change. |
 | 4 | Integration (Electron) | `app-capture.electron-test.ts`: the employee quits with two windows open. The app ends. Each session ended one time, and the event log closed one time. | At a quit, `AppCapture` ends each session first. Then no window stops its close. |
+| 5 | Unit | `app-windows.test.ts`: a window that starts to close is not the window in front. A product item of the menu then changes the window that had the focus before it. When each window closes, the item does nothing. This row came from the review of T13. | `AppWindow` tells that it closes (`isClosing`), and `AppWindows` reads it. |
 
 **Guard.** The scenario "An answer that has not ended is recorded when the employee quits".
 
@@ -1495,8 +1508,13 @@ These rules apply to T14 to T23:
 - Each ticket adds its part of the chat to the test site of Claude, in the form of the fixtures (a driver row).
 - Each ticket follows rule 11.
 - The reader asks for the bytes of each protobuf body (rule 14), and reads it with the general `ProtobufMessage`. It checks the type of each field that it reads. A field of the wrong type is a body that the app cannot read (T19).
-- **The model of a prompt** is the last model that the page named before it (the owner's decision 4). T14 keeps the model of a prompt and of a model change. T15 adds the model of a conversation event.
+- **The model of a prompt** is the last model that the page named before it (the owner's decision 4). T14 keeps the model of a prompt and of a model change. T15 adds the model of a conversation event. The reader of T14 keeps one last model for a page: see T15 for a prompt in another conversation.
 - Some frames of an answer stream are compressed (F14). The reader removes the compression with the `MessageCompression` of T29, and then reads the message. A frame whose compression the reader cannot remove is a body that the app cannot read (T19).
+- **A redirect and an HTTP error end a request** when the status comes, as the general `Exchange` says (T16). The request gets no more events, and the reader ignores the end of the request that comes next. The request to the new address of a redirect is a new request, with the same request ID.
+- **Differences from the reader of ChatGPT** (rule 11). T19 writes them in the README of the fixtures, and T24 writes them in the log structure.
+  - **The user.** An account response with no email gives the user "unknown" (T16). The reader of ChatGPT keeps the user that it had. Thus a line of Claude never names an earlier account.
+  - **The error lines.** In the first part of the line, only a failed prompt request gives an error line (T18). A failed account request, sign-out, change of the model, or action that is not a prompt gives none. Such a request has no prompt and no answer. The reader of ChatGPT writes an error line for its account request. The stream request (T15) and the upload (T22) follow rule 11 of the browser capture plan: a failed request gives an error line. T17 decides the error line of a failed stop.
+- **A body that the tap could not get** gives a `not-available` gap line, as rule 14 of the browser capture plan says. This is not a difference from the reader of ChatGPT. The reader of today ignores the `lost` event, and T19 adds the gap line.
 
 #### T14 · A prompt in Claude is recorded
 
@@ -1559,6 +1577,10 @@ It fails first because the app writes no response line for Claude.
 | 2 | Unit | `claude-reader.test.ts`: at the end of the answer, the reader writes one response line with the complete text and the thread ID of its prompt. The stream can stay open after it (F3). | `ClaudeReader`, with the general `Exchange`. |
 | 3 | Unit | `claude-reader.test.ts`: the model of a conversation event is a model that the page named (the owner's decision 4). A prompt in a conversation that the person opened again gets this model. | `ClaudeReader` |
 
+**The model of another conversation.** The reader of T14 keeps one last model for a page. Thus a prompt can get the model that the page named in another conversation (see [Risks](#risks)). Before T15 starts, the manager decides if the reader keeps the last model for each conversation, with the facts of the third sample (T30). A conversation event of a stream names the model of its conversation (F12), and a prompt has its conversation ID (F4). The fixture of a model change has no conversation ID (F6), and step 3 of G1c shows what the page sends after such a change. The decision can change the words of the owner's decision 4. Then the manager asks the owner first.
+
+**A failure that loses no data.** The reader of T18 does not read `failureLosesNoData` of the general `Exchange`, because no request of Claude sets it. If the answer request of T15 sets it, T15 adds the check to the reader, as the reader of ChatGPT has it.
+
 #### T16 · The lines of Claude name the user
 
 ```gherkin
@@ -1572,9 +1594,12 @@ It fails first because the lines of Claude have the user "unknown".
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `claude-reader.test.ts`: the reader reads the email of the account from the response of the account request (`app-start.response.json`). The next lines have this user. Before that response, the lines have "unknown". After a sign-out, they have "unknown" again. A sign-out is the response of the sign-out request (`logout.response.json`), or an account response with no account (`bootstrap-signed-out.response.json`). | `ClaudeReader` |
+| 1 | Unit | `claude-reader.test.ts`: the reader reads the email of the account from the response of the account request (`app-start.response.json`). The next lines have this user. Before that response, the lines have "unknown". After a sign-out, they have "unknown" again. A sign-out is the response of the sign-out request (`logout.response.json`), or an account response with no account (`bootstrap-signed-out.response.json`). An account with no email gives "unknown". The reader keeps only the email: it writes no other value of the account response to a line. | `ClaudeReader` |
+| 2 | Unit | `claude-reader.test.ts`: a body in another form and a response with no body do not change the user. An HTTP error, a redirect, a failed request, an abort and a stop of the capture also do not change it. A redirect and an HTTP error end the request, so a body after them does not change the user. A response with the status 304 is a usual response. This row came from the work and the review of T16. | `ClaudeReader` |
 
 The fixture of the account request comes from the field names of F7, because the recorder keeps no body of the account request (rule 15). The owner decided that no new recording is necessary (decision 3). G2 checks the user of a line.
+
+T16 writes no error line for a failed account request or sign-out. It also writes no gap line for a response body that the tap could not get. See the rules of [the reader of Claude](#the-reader-of-claude): the first is a difference from the reader of ChatGPT, and T19 adds the second.
 
 #### T17 · A stopped answer in Claude is recorded as not complete
 
@@ -1616,6 +1641,15 @@ It fails first because the reader writes no error line.
 
 The samples show no response with the status 401. The owner decided that no new recording is necessary (decision 2): the test site answers the prompt request with 401.
 
+The manager decided four points for T18:
+
+- **Only a failed prompt request gives an error line.** A failed account request, sign-out, change of the model, or action that is not a prompt gives none. This is a difference from the reader of ChatGPT (see the rules of [the reader of Claude](#the-reader-of-claude)).
+- **An abort of the request by the page is not a failure,** as the general `RequestFailure` says.
+- **The place of an HTTP error.** T16 made the reader end a request when the status of an HTTP error comes. T18 writes the error line there. The tap gives no body of an HTTP error.
+- **A prompt that the page sends again.** The reader gives no new prompt line only when that line would say the same as the last prompt line. It compares four values: the conversation ID, the ID of the prompt message, the text and the model. It keeps these values of the last prompt line only, so the same prompt after another prompt gives a new prompt line. Thus the reader never drops a line that says something new, for example the same message with another model. The owner agreed on 12 December 2026.
+
+The error line has the conversation ID of the prompt as its thread ID. Until T19, a failure of a request that the reader cannot read gives no error line.
+
 #### T19 · A request or an answer of Claude that the app cannot read is a gap
 
 ```gherkin
@@ -1629,12 +1663,16 @@ The samples show no response with the status 401. The owner decided that no new 
     Then the event log has a prompt line, and a gap line with the reason "unreadable-response"
 ```
 
-They fail first because the reader ignores a body that it cannot read. The first scenario and row 1 are in the first part of the line. The second scenario and row 2 wait for T15.
+They fail first because the reader ignores a body that it cannot read. The first scenario and rows 1, 3 and 4 are in the first part of the line. The second scenario and row 2 wait for T15.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `claude-reader.test.ts`: the cause from the prompt request class gives an `unreadable-request` gap line with the cause as its message, and no prompt line. A field of the wrong type is such a cause. An action whose field number the reader does not know gives an `unknown-request` gap line, with the number in its message. The reader knows the prompt, the stop, and the two settings actions of the README. | `ClaudeReader`, with the general `RequestGap`. |
-| 2 | Unit | `claude-answer-stream.test.ts` and `claude-reader.test.ts`: a stream with no part that the class knows gives an `unreadable-response` gap line, and no response line. | The answer stream class and `ClaudeReader`. |
+| 1 | Unit | `claude-reader.test.ts`: the cause from the prompt request class gives an `unreadable-request` gap line with the cause as its message, and no prompt line. A field of the wrong type is such a cause. An action whose field number the reader does not know gives an `unknown-request` gap line, with the number in its message. The reader knows the prompt, the stop, and the two settings actions of the README. A later failure of a request with an `unreadable-request` gap line still gives its error line, with the thread ID when the reader knows it (rule 13 of the browser capture plan). | `ClaudeReader`, with the general `RequestGap`. |
+| 2 | Unit | `claude-answer-stream.test.ts` and `claude-reader.test.ts`: a stream with no part that the class knows gives an `unreadable-response` gap line, and no response line. A stream whose response body the tap could not get gives a `not-available` gap line, and no response line. | The answer stream class and `ClaudeReader`. |
+| 3 | Unit | `claude-reader.test.ts`: the tap could not get a body that the reader names (the `lost` event). For a lost request body of `PerformAction` or of a change of the model, the reader writes one `not-available` gap line. The line has the time of the `lost` event and the endpoint. The request gives no prompt line and no `unreadable-request` gap line. A later failure of a request of `PerformAction` still gives its error line. The result is the same when the tap cannot remove the gzip of a large request body (rule 14). A lost response body of the account request or of the sign-out gives one `not-available` gap line, and does not change the user. | `ClaudeReader`, with the general `RequestGap`. |
+| 4 | — | No test: a person reads the README. | The README of the fixtures gets a part with the differences from the reader of ChatGPT (rule 11): the two differences in the rules of [the reader of Claude](#the-reader-of-claude). |
+
+Row 3 follows rule 14 of the browser capture plan. The reader of ChatGPT waits for the next event of a request with no body. Thus a lost body gives one gap line, and not two. If the reader of Claude needs the same code, the code moves to `capture/`: `bun run duplication` fails on a copy.
 
 #### T20 · A tool call and the tool response in Claude are recorded
 
