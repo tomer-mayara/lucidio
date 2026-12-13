@@ -98,52 +98,41 @@ test("a sign-in window of an app in the background shows in the background, and 
   }
 });
 
+/**
+ * For each feature of `window.open` in the test: the feature that the page
+ * asks for, the window option that it sets, and the value of that option in
+ * the sign-in window.
+ */
+const featureCases: readonly (readonly [string, keyof BrowserWindowConstructorOptions, unknown])[] = [
+  ["width=480", "width", 480],
+  ["height=640", "height", 640],
+  ["show=yes", "show", false],
+  ["closable=no", "closable", true],
+  ["frame=no", "frame", true],
+  ["titleBarStyle=hidden", "titleBarStyle", "default"],
+  ["transparent=yes", "transparent", false],
+  ["opacity=0", "opacity", 1],
+  ["hasShadow=no", "hasShadow", true],
+  ["skipTaskbar=yes", "skipTaskbar", false],
+  ["hiddenInMissionControl=yes", "hiddenInMissionControl", false],
+  ["alwaysOnTop=yes", "alwaysOnTop", false],
+  ["modal=yes", "modal", false],
+  ["focusable=no", "focusable", true],
+  ["movable=no", "movable", true],
+  ["minimizable=no", "minimizable", true],
+];
+
 test("the features of window.open set the size of a sign-in window, but cannot show it, hide it, keep it in front, or stop the employee from closing it", async (t) => {
   const harness = await SignInWindowHarness.open(t);
   const options = nextWindowOptions(harness.page.webContents);
-  const features = [
-    "popup",
-    "width=480",
-    "height=640",
-    "show=yes",
-    "closable=no",
-    "frame=no",
-    "titleBarStyle=hidden",
-    "transparent=yes",
-    "opacity=0",
-    "hasShadow=no",
-    "skipTaskbar=yes",
-    "hiddenInMissionControl=yes",
-    "alwaysOnTop=yes",
-    "modal=yes",
-    "focusable=no",
-    "movable=no",
-    "minimizable=no",
-  ];
+  const features = ["popup", ...featureCases.map(([feature]) => feature)].join(",");
 
-  const signInWindow = await harness.openSignInWindow({ features: features.join(",") });
+  const signInWindow = await harness.openSignInWindow({ features });
 
-  const { width, height, show, closable, frame, titleBarStyle, transparent, opacity, hasShadow, skipTaskbar, hiddenInMissionControl, alwaysOnTop, modal, focusable, movable, minimizable } = await options;
+  const used = await options;
   assert.deepEqual(
-    { width, height, show, closable, frame, titleBarStyle, transparent, opacity, hasShadow, skipTaskbar, hiddenInMissionControl, alwaysOnTop, modal, focusable, movable, minimizable },
-    {
-      width: 480,
-      height: 640,
-      show: false,
-      closable: true,
-      frame: true,
-      titleBarStyle: "default",
-      transparent: false,
-      opacity: 1,
-      hasShadow: true,
-      skipTaskbar: false,
-      hiddenInMissionControl: false,
-      alwaysOnTop: false,
-      modal: false,
-      focusable: true,
-      movable: true,
-      minimizable: true,
-    },
+    featureCases.map(([feature, option]) => [feature, used[option]]),
+    featureCases.map(([feature, , value]) => [feature, value]),
   );
   assert.equal(signInWindow.isVisible(), false);
 });
