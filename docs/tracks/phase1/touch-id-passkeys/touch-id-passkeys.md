@@ -1,6 +1,6 @@
 # Touch ID passkeys in the Lucidio app
 
-Draft plan · Version 1 · 13 December 2026 · The owner asked for this plan on 13 December 2026. The worker of T26 wrote the first draft, and the manager checked it against its sources. The decisions TP1 to TP6 are open, and each has a recommendation. No code changes before stage B of the [macOS installer plan](../macos-installer/macos-installer-and-signed-versions.md), and before the checks TV1 to TV4.
+Draft plan · Version 2 · 13 December 2026 · The owner asked for this plan on 13 December 2026. The worker of T26 wrote the first draft, and the manager checked it against its sources. On the same day, the owner accepted the recommendations of the decisions TP1 to TP5. TP6 is open: it waits for the check TV1. No code changes before stage B of the [macOS installer plan](../macos-installer/macos-installer-and-signed-versions.md), and before the checks TV1 to TV4.
 
 ## Contents
 
@@ -136,6 +136,8 @@ The two specifications of the selection, as tests in Electron:
 
 ## Decisions for the owner
 
+On 13 December 2026, the owner accepted the recommendations of TP1 to TP5. Thus the app gets Touch ID passkeys only when the checks TV1, TV2 and TV4 pass, and only TV1 starts before the Apple account. TP6 is open: it waits for TV1. The alternatives stay here as a record.
+
 | ID | Question | Recommendation | Alternative |
 |---|---|---|---|
 | TP1 | Does the app get Touch ID passkeys, and when? | Yes, but only when the checks TV1, TV2 and TV4 pass. Do TV1 now. Do no other work before the Apple account (I8). If a check fails, the limit of today stays. The reason: each employee must make one more passkey for each AI product, and the other second steps work today. | Decide now to build it as the first item of stage B. Or decide now that the limit stays, and stop this plan. |
@@ -163,7 +165,7 @@ No step other than TV1 starts before the Apple account.
 | Step | Outcome | Who | Needs |
 |---|---|---|---|
 | TV1 | We know where Google makes a passkey | Owner | — |
-| Decisions | The owner decides TP1 to TP6 | Owner | TV1 for TP6 |
+| Decisions | The owner decided TP1 to TP5 on 13 December 2026. The owner decides TP6. | Owner | TV1 for TP6 |
 | TV2 to TV4 | A test build shows that Touch ID works with Google in the app | Owner and worker | The Apple account (I8). Work item 7 of the macOS installer plan |
 | K1 | The macOS installer plan has the entitlement, the profile and their release checks | Manager | TV2 to TV4 |
 | K2 | The release puts the entitlement and the profile into the app | Worker | K1 |
