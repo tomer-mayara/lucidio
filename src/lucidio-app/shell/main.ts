@@ -1,4 +1,5 @@
 import { app } from "electron";
+import type { Product } from "../audit-log/capture-record.ts";
 import { AppCapture } from "./app-capture.ts";
 import { AppIcon } from "./app-icon.ts";
 import { AppMenu } from "./app-menu.ts";
@@ -72,7 +73,10 @@ app.setPath("userData", settings.dataFolderIn(app.getPath("appData")));
 // stop the next start. A second app with the same data folder stops before it captures or sends.
 if (!app.requestSingleInstanceLock()) stopStart(new Error("Another Lucidio app uses the same data folder."));
 if (settings.backgroundWindow) app.dock?.hide();
-app.on("window-all-closed", () => app.quit());
+// The app quits when the last window with pages closes: AppWindows calls app.quit() then (plan of more AI products,
+// rule 9). Without a listener of its own, Electron also quits when its last window closes, and it counts each window,
+// also a sign-in window (ticket T26). This listener stops that rule of Electron, so that AppWindows alone decides.
+app.on("window-all-closed", () => {});
 
 /** Only in development: the file of the traffic recording, or undefined when the app does not record the traffic. */
 const trafficFile = settings.trafficRecordFolder === undefined ? undefined : openTrafficFile(settings.trafficRecordFolder);
@@ -117,16 +121,24 @@ async function startNewVersion(version: string, capture: AppCapture<ProductView>
   app.exit(0);
 }
 
+/** The storage of each AI product, by its ID. The app makes it at the first page of the product. */
+const storages = new Map<Product, ProductStorage>();
+
 /**
  * Makes the page of an AI product that the employee selects in a window
  * (plan of more AI products, rule 5). The page uses the storage of its
  * product, in the partition of the product: see ProductStorage. Thus the
- * sign-in of one product does not sign in another product (rule 4). A window
- * has one page for each product, so each product has one storage.
+ * sign-in of one product does not sign in another product, and the pages of
+ * one product in two windows share its sign-in (rule 4).
  */
 function newPage({ product, address }: OfferedProduct): ProductView {
+  let storage = storages.get(product.id);
+  if (storage === undefined) {
+    storage = new ProductStorage(product.partition, address);
+    storages.set(product.id, storage);
+  }
   return new ProductView({
-    storage: new ProductStorage(product.partition, address),
+    storage,
     signInHosts: product.signInHosts,
     externalLinks: new DefaultBrowser(),
     log: settings.development ? (message) => console.error(message) : undefined,
@@ -154,24 +166,35 @@ app
     // rule 5). At the first start, and after a file that is not correct, it is the first product that the app offers.
     const [first, ...others] = settings.products;
     const state = AppState.open(app.getPath("userData"), [first.product.id, ...others.map(({ product }) => product.id)]);
-    // The menu of the app has an item for each product that the app offers (ticket T11). A product item selects its
-    // product in the window in front. The menu replaces the default menu of Electron, before the window opens.
-    const windows = new AppWindows();
+    // Each window shows the product that the employee selected last when it opens, and saves each selection in the
+    // state file. It makes the page of a product at the first selection of the product. The capture of the page starts
+    // on a blank page, before the AI product loads, so that the tap sees the first requests. With no capture, the page
+    // loads in the same way, with the empty page first. The first window and each new window open in the same way, with
+    // the same pages, capture and state (ticket T12). The app quits when the last window closes.
+    const pages = { newPage, capture, state, reportError: (message: string, error: unknown) => console.error(message, error) };
+    const windows = new AppWindows({
+      newWindow: () =>
+        new AppWindow({
+          icon: appIcon.windowIcon(),
+          presentation: settings.backgroundWindow ? "background" : "normal",
+          products: { offered: settings.products },
+          pages,
+        }),
+      quit: () => app.quit(),
+    });
+    // The menu of the app has "New Window", and an item for each product that the app offers (tickets T11 and T12). A
+    // product item selects its product in the window in front. With the traffic recorder on, the app opens no second
+    // window (rule 10). The menu replaces the default menu of Electron, before the first window opens.
     ApplicationMenu.set(
-      new AppMenu({ platform: process.platform, products: settings.products.map(({ product }) => product), select: (product) => void windows.select(product) }),
-    );
-    // The window shows the product that the employee selected last, and saves each selection in the state file. It
-    // makes the page of a product at the first selection of the product. The capture of the page starts on a blank
-    // page, before the AI product loads, so that the tap sees the first requests. With no capture, the page loads in
-    // the same way, with the empty page first.
-    windows.add(
-      new AppWindow({
-        icon: appIcon.windowIcon(),
-        presentation: settings.backgroundWindow ? "background" : "normal",
-        products: { offered: settings.products },
-        pages: { newPage, capture, state, reportError: (message, error) => console.error(message, error) },
+      new AppMenu({
+        platform: process.platform,
+        products: settings.products.map(({ product }) => product),
+        select: (product) => void windows.select(product),
+        openWindow: () => void windows.open(),
+        recordsTraffic: trafficFile !== undefined,
       }),
     );
+    windows.open();
   })
   .catch((error: unknown) => {
     console.error("Lucidio could not open the AI product.", error);

@@ -16,20 +16,17 @@ Feature: More than one window in the Lucidio app
   Background:
     Given the Lucidio app offers ChatGPT and Claude
 
-  @wip
   Scenario: Two windows show two AI products at the same time
     Given the Lucidio app shows ChatGPT
     And the employee opened a new window
     When the employee selects "Claude" in the product bar of the new window
     Then one window shows ChatGPT and the other window shows Claude
 
-  @wip
   Scenario: A new window uses the sign-in of its AI product
     Given the employee signed in to ChatGPT in the Lucidio app
     When the employee opens a new window
     Then ChatGPT in the new window shows that the employee is signed in
 
-  @wip
   Scenario: A prompt in one of two windows is recorded one time
     Given two windows show ChatGPT
     When the employee sends the prompt "Hello" in the second window

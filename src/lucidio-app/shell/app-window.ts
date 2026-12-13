@@ -54,7 +54,10 @@ export interface AppWindowOptions {
  * of its pages and its bar.
  *
  * The window makes the page of a product at the first selection of the
- * product, and then only shows it: see `WindowPages`. After a selection in a
+ * product, and then only shows it: see `WindowPages`. The title of the
+ * window is the name of the product that it shows (ticket T12). On macOS, the
+ * Window menu lists each window by its title. The title of a page does not
+ * change it. After a selection in a
  * `normal` window, the page gets the keyboard focus, so that the employee can
  * type in it, and Reload and the zoom items of the menu act on it, not on the
  * bar. A window in the `background` or `hidden` does not give the focus to a
@@ -70,6 +73,8 @@ export class AppWindow implements WindowWithPages {
   private readonly window: BaseWindow;
   /** How the window appears on screen. Only a `normal` window gives the keyboard focus to its pages. */
   private readonly presentation: WindowPresentation;
+  /** The products that the app offers, in their order. None when the window has no `products` option. */
+  private readonly offered: readonly OfferedProduct[];
   /** The pages of the window, in the order of their first `show()`. */
   private readonly pages: ProductView[] = [];
   /** The product bar, or undefined when the app offers only one product. */
@@ -82,6 +87,7 @@ export class AppWindow implements WindowWithPages {
   constructor(options: AppWindowOptions = {}) {
     const presentation = options.presentation ?? "normal";
     this.presentation = presentation;
+    this.offered = options.products?.offered ?? [];
     this.window = new BaseWindow({
       width: 1280,
       height: 860,
@@ -118,13 +124,15 @@ export class AppWindow implements WindowWithPages {
       this.window.showInactive();
     }
     // The window shows the product that the employee selected last (rule 5). This is not a selection of the employee.
+    if (this.selection !== undefined) this.showTitle(this.selection.first);
     this.started = this.selection?.start() ?? Promise.resolve();
   }
 
   /**
    * The selection of the employee, in the product bar or in the menu of the
-   * app (ticket T11): the bar marks `product`, and the window shows its page.
-   * In a `normal` window, the page gets the keyboard focus. The first
+   * app (ticket T11): the bar marks `product`, the window shows its page, and
+   * the title of the window is the name of the product. In a `normal`
+   * window, the page gets the keyboard focus. The first
    * selection of a product makes its page, opens its capture, and loads the
    * page. A later selection only shows the page. Each selection saves the
    * product as the product that the employee selected last (ticket T10).
@@ -135,7 +143,9 @@ export class AppWindow implements WindowWithPages {
   async select(product: Product): Promise<void> {
     if (this.window.isDestroyed()) return;
     this.bar?.mark(product);
-    await this.selection?.select(product);
+    if (this.selection === undefined) return;
+    this.showTitle(product);
+    await this.selection.select(product);
   }
 
   /**
@@ -183,6 +193,16 @@ export class AppWindow implements WindowWithPages {
    */
   private focus(page: ProductView): void {
     if (this.presentation === "normal") page.webContents.focus();
+  }
+
+  /**
+   * Makes the name of `product` the title of the window. A product that the
+   * app does not offer changes nothing, as its selection does. Electron
+   * keeps this title: a page in a view does not change it.
+   */
+  private showTitle(product: Product): void {
+    const shown = this.offered.find((each) => each.product.id === product);
+    if (shown !== undefined) this.window.setTitle(shown.product.name);
   }
 
   private async closePages(): Promise<void> {

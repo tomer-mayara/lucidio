@@ -23,6 +23,13 @@ export interface PageState {
   readonly loaded: boolean;
 }
 
+/**
+ * A window of the app, as a step names it (plan of more AI products, ticket
+ * T12): the window that opened first, the window that opened second, or the
+ * new window, which the employee opened last.
+ */
+export type AppWindowName = "first window" | "second window" | "new window";
+
 /** How the driver starts the app. A restart uses the same options. */
 export interface AppOptions {
   /**
@@ -72,6 +79,12 @@ export interface AppOptions {
  * `LUCIDIO_WINDOW=background`, so acceptance tests do not take focus or
  * disturb the desktop. Set `LUCIDIO_WINDOW=normal` to show the window when
  * debugging.
+ *
+ * The app can have more than one window (ticket T12). Each window has its
+ * own product bar and its own pages, and two windows can show the same
+ * product. A method that gets no window acts on the one window of the app,
+ * and fails when the app has more than one: then the step must name its
+ * window.
  */
 export class LucidioAppDriver {
   /** The folder of package.json. Electron reads the name, the version and the main file of the app there. */
@@ -115,19 +128,27 @@ export class LucidioAppDriver {
   private static readonly outputLines = 40;
   /** The AI products of the app, with the name of each in the product bar. */
   private static readonly catalog = ProductCatalog.ofTheApp();
+  /** The name of the menu item that opens a new window (ticket T12). */
+  private static readonly newWindowItem = "New Window";
 
   /** The event log that the app writes. */
   readonly eventLog: EventLogFile;
   /** False after a quit, until a restart. */
   private running = true;
   /**
-   * The AI product that the window shows: the product that the employee
-   * selected last, or the first product that the app offers when the
-   * employee selected none (plan of more AI products, rule 5). A restart
-   * keeps it, because the app keeps the product that the employee selected
-   * last in its data folder (ticket T10).
+   * The AI product that the employee selected last, or the first product
+   * that the app offers when the employee selected none (plan of more AI
+   * products, rule 5). The one window of the app shows it, and so does a new
+   * window when it opens. A restart keeps it, because the app keeps the
+   * product that the employee selected last in its data folder (ticket T10).
    */
-  private shownProduct: Product;
+  private lastProduct: Product;
+  /**
+   * The IDs of the Electron windows of the app, in the order that they
+   * opened. The driver adds the first window when a step needs it, and each
+   * window that it opens. A restart clears the list.
+   */
+  private readonly windowIds: number[] = [];
   /**
    * Each line of the error output of the app since the driver started it,
    * also after a restart, with no lines about the D-Bus of Linux. The
@@ -142,7 +163,7 @@ export class LucidioAppDriver {
     private readonly options: AppOptions,
   ) {
     this.eventLog = new EventLogFile(LucidioAppDriver.eventLogPath(dataFolder));
-    this.shownProduct = this.firstProduct;
+    this.lastProduct = this.firstProduct;
     this.keepOutput(application);
   }
 
@@ -193,20 +214,38 @@ export class LucidioAppDriver {
   }
 
   /**
-   * The page of the AI product, when it has loaded the start page of
-   * `product`. The default is the product that the window shows. The page can
+   * The page of `product` in `window`, when it has loaded the start page of
+   * the product. With no `window`, the page in the one window of the app.
+   * The default product is the product that the window shows. The page can
    * be a page that the window does not show.
    */
-  async startPage(product: Product = this.shownProduct): Promise<Page> {
-    const address = this.addresses[product];
+  async startPage(product?: Product, window?: AppWindowName): Promise<Page> {
+    const shown = product ?? (window === undefined ? this.lastProduct : await this.productIn(window));
+    const address = this.addresses[shown];
     // The window can also have the product bar. The page of the product is the page on the origin of its test site.
     const page = await Poll.until(
-      `page of ${product}`,
-      () => this.application.windows().find((each) => LucidioAppDriver.originOf(each.url()) === address.origin),
+      `page of ${shown}`,
+      () => this.pageIn(window, (url) => LucidioAppDriver.originOf(url) === address.origin),
       LucidioAppDriver.startTimeout,
     );
     await page.waitForURL(address.href, { waitUntil: "load" });
     return page;
+  }
+
+  /**
+   * Clicks "New Window" in the menu of the app, as the employee does (ticket
+   * T12), and waits until the new window has loaded the start page of the
+   * product that the employee selected last (plan of more AI products, rule
+   * 5). Then the new window is "new window" and the next window in the order
+   * of the windows. The main process clicks the item: see `clickMenuItem()`.
+   */
+  async openNewWindow(): Promise<void> {
+    const before = [...(await this.knownWindowIds())];
+    await this.clickMenuItem(LucidioAppDriver.newWindowItem);
+    const opened = await Poll.until("new window", async () => (await this.appWindowIds()).find((id) => !before.includes(id)));
+    this.windowIds.push(opened);
+    await this.waitForShownProduct(this.lastProduct, "new window");
+    await this.startPage(this.lastProduct, "new window");
   }
 
   /**
@@ -306,45 +345,37 @@ export class LucidioAppDriver {
     return bar.getByRole("link").allTextContents();
   }
 
-  /** True when the app shows a product bar now. */
-  showsProductBar(): boolean {
-    return this.productBarPage() !== undefined;
+  /** True when the one window of the app shows a product bar now. */
+  async showsProductBar(): Promise<boolean> {
+    return (await this.productBarPage()) !== undefined;
   }
 
   /**
-   * Clicks the name of `product` in the product bar, as the employee does,
-   * and waits until the window shows the page of the product (plan of more
-   * AI products, rule 5). Rejects when the window does not show it. The bar
-   * has no script, but Playwright can click it. The click waits for the
-   * navigation that the bar stops. It ends because the bar loads its page
-   * again after a selection.
+   * Clicks the name of `product` in the product bar of `window`, as the
+   * employee does, and waits until the window shows the page of the product
+   * (plan of more AI products, rule 5). With no `window`, the bar of the one
+   * window of the app. Rejects when the window does not show the product.
+   * The bar has no script, but Playwright can click it. The click waits for
+   * the navigation that the bar stops. It ends because the bar loads its
+   * page again after a selection.
    */
-  async selectInProductBar(product: Product): Promise<void> {
+  async selectInProductBar(product: Product, window?: AppWindowName): Promise<void> {
     const name = LucidioAppDriver.nameOf(product);
-    const bar = await Poll.until("product bar", () => this.productBarPage());
+    const bar = await Poll.until("product bar", () => this.productBarPage(window));
     await bar.waitForLoadState("load");
     await bar.getByRole("link", { name, exact: true }).click();
-    await this.waitForShownProduct(product);
+    await this.waitForShownProduct(product, window);
   }
 
   /**
    * Clicks the item of `product` in the menu of the app, and waits until the
-   * window shows the page of the product (plan of more AI products, ticket
-   * T11). Rejects when the menu has no item with the name of the product, or
-   * the window does not show it. Playwright cannot click a menu of the
-   * system, and the window of a test has no keyboard focus. Thus the main
-   * process of the app clicks the item, as the menu does after a click of the
-   * employee: Electron calls the click function of the item.
+   * one window of the app shows the page of the product (plan of more AI
+   * products, ticket T11). Rejects when the menu has no item with the name of
+   * the product, or the window does not show it. The main process clicks the
+   * item: see `clickMenuItem()`.
    */
   async selectInMenu(product: Product): Promise<void> {
-    const name = LucidioAppDriver.nameOf(product);
-    const clicked = await this.application.evaluate(({ Menu }, label) => {
-      const items = (Menu.getApplicationMenu()?.items ?? []).flatMap((menu) => menu.submenu?.items ?? []);
-      const item = items.find((each) => each.label === label);
-      item?.click();
-      return item !== undefined;
-    }, name);
-    if (!clicked) throw new Error(`The menu of the app has no item ${name}.`);
+    await this.clickMenuItem(LucidioAppDriver.nameOf(product));
     await this.waitForShownProduct(product);
   }
 
@@ -354,16 +385,17 @@ export class LucidioAppDriver {
   }
 
   /**
-   * Waits until the product bar marks only `product`, as the employee sees
-   * it. The bar loads its page again after each selection, so the mark comes
-   * a short time after the window shows the product. Rejects with the names
+   * Waits until the product bar of `window` marks only `product`, as the
+   * employee sees it. With no `window`, the bar of the one window of the app.
+   * The bar loads its page again after each selection, so the mark comes a
+   * short time after the window shows the product. Rejects with the names
    * that the bar marks when it does not mark `product` in 10 seconds.
    */
-  async waitForProductBarMark(product: Product): Promise<void> {
+  async waitForProductBarMark(product: Product, window?: AppWindowName): Promise<void> {
     const name = LucidioAppDriver.nameOf(product);
     // While the bar loads its page again, Playwright cannot read the page. Then the poll reads again.
     const marked = async (): Promise<string[] | undefined> =>
-      this.productBarPage()
+      (await this.productBarPage(window))
         ?.locator('a[aria-current="page"]')
         .allTextContents()
         .catch(() => undefined);
@@ -374,16 +406,22 @@ export class LucidioAppDriver {
   }
 
   /**
-   * The AI products whose pages the windows show now: each visible page on
-   * the origin of the test site of a product. A page that the window does
-   * not show, and a page that has not loaded its product yet, are not in the
-   * list. It goes through the main process of the app.
+   * The AI products whose pages `window` shows now, or with no `window`, the
+   * windows of the app: each visible page on the origin of the test site of
+   * a product. Two windows that show the same product give it one time. A
+   * page that the window does not show, and a page that has not loaded its
+   * product yet, are not in the list. It goes through the main process of
+   * the app.
    */
-  async shownProducts(): Promise<Product[]> {
-    const addresses = await this.application.evaluate(({ BaseWindow, WebContentsView }) =>
-      BaseWindow.getAllWindows()
-        .flatMap((window) => window.contentView.children)
-        .flatMap((view) => (view instanceof WebContentsView && view.getVisible() ? [view.webContents.getURL()] : [])),
+  async shownProducts(window?: AppWindowName): Promise<Product[]> {
+    const id = window === undefined ? undefined : await this.windowId(window);
+    const addresses = await this.application.evaluate(
+      ({ BaseWindow, WebContentsView }, id) =>
+        BaseWindow.getAllWindows()
+          .filter((each) => id === undefined || each.id === id)
+          .flatMap((each) => each.contentView.children)
+          .flatMap((view) => (view instanceof WebContentsView && view.getVisible() ? [view.webContents.getURL()] : [])),
+      id,
     );
     const origins = new Set(addresses.map((address) => LucidioAppDriver.originOf(address)));
     return (Object.entries(this.addresses) as [Product, URL][]).filter(([, address]) => origins.has(address.origin)).map(([product]) => product);
@@ -408,6 +446,8 @@ export class LucidioAppDriver {
     await this.quit();
     this.application = await LucidioAppDriver.launch(this.addresses, this.dataFolder, this.options);
     this.running = true;
+    // The app starts with one window, which the driver finds when a step needs it.
+    this.windowIds.length = 0;
     this.keepOutput(this.application);
   }
 
@@ -434,7 +474,7 @@ export class LucidioAppDriver {
           .getAllWebContents()
           .filter((contents) => URL.canParse(contents.getURL()) && new URL(contents.getURL()).origin === origin)
           .map((contents) => contents.debugger.isAttached()),
-      this.addresses[this.shownProduct].origin,
+      this.addresses[this.lastProduct].origin,
     );
     const [page, ...others] = attached;
     if (page === undefined || others.length > 0) throw new Error(`The app has ${attached.length} pages of the AI product, not one.`);
@@ -497,7 +537,7 @@ export class LucidioAppDriver {
         .find((contents) => !contents.isDestroyed() && URL.canParse(contents.getURL()) && new URL(contents.getURL()).origin === origin);
       if (found === undefined) throw new Error("The app has no page of the AI product.");
       return found;
-    }, this.addresses[this.shownProduct].origin);
+    }, this.addresses[this.lastProduct].origin);
     try {
       // Playwright gives the action the argument with each handle in it unboxed. TypeScript cannot compare that type
       // with a type parameter. The arguments of the driver have no handle, so the action gets the argument as it is.
@@ -508,18 +548,117 @@ export class LucidioAppDriver {
   }
 
   /**
-   * The page of the product bar, or undefined when the app shows no bar. The
-   * bar is the one page of the app with a `data:` address: it loads nothing
-   * from the network.
+   * The page of the product bar of `window`, or with no `window`, of the one
+   * window of the app. Undefined when the window shows no bar. The bar is the
+   * one page of a window with a `data:` address: it loads nothing from the
+   * network.
    */
-  private productBarPage(): Page | undefined {
-    return this.application.windows().find((page) => page.url().startsWith("data:"));
+  private productBarPage(window?: AppWindowName): Promise<Page | undefined> {
+    return this.pageIn(window, (url) => url.startsWith("data:"));
   }
 
-  /** Waits until the window shows the page of `product`, and no other page, after a selection of the employee. */
-  private async waitForShownProduct(product: Product): Promise<void> {
-    await Poll.until(`window that shows ${product}`, async () => (isDeepStrictEqual(await this.shownProducts(), [product]) ? true : undefined));
-    this.shownProduct = product;
+  /**
+   * Waits until `window`, or with no `window` the one window of the app,
+   * shows the page of `product`, and no other page, after a selection of the
+   * employee.
+   */
+  private async waitForShownProduct(product: Product, window?: AppWindowName): Promise<void> {
+    await Poll.until(`window that shows ${product}`, async () => (isDeepStrictEqual(await this.shownProducts(window), [product]) ? true : undefined));
+    this.lastProduct = product;
+  }
+
+  /**
+   * Clicks the item with the name `label` in a menu of the menu of the app.
+   * Rejects when the menu has no such item. Playwright cannot click a menu
+   * of the system, and the window of a test has no keyboard focus. Thus the
+   * main process of the app clicks the item, as the menu does after a click
+   * of the employee: Electron calls the click function of the item.
+   */
+  private async clickMenuItem(label: string): Promise<void> {
+    const clicked = await this.application.evaluate(({ Menu }, label) => {
+      const items = (Menu.getApplicationMenu()?.items ?? []).flatMap((menu) => menu.submenu?.items ?? []);
+      const item = items.find((each) => each.label === label);
+      item?.click();
+      return item !== undefined;
+    }, label);
+    if (!clicked) throw new Error(`The menu of the app has no item ${label}.`);
+  }
+
+  /**
+   * The first page of `window` whose address `matches`, or undefined when the
+   * window has none. With no `window`, the first such page of the app, which
+   * must have one window: else it throws, because the step must name its
+   * window.
+   */
+  private async pageIn(window: AppWindowName | undefined, matches: (address: string) => boolean): Promise<Page | undefined> {
+    const pages = this.application.windows().filter((page) => matches(page.url()));
+    if (window === undefined) {
+      if (this.windowIds.length > 1) throw new Error(`The app has ${this.windowIds.length} windows. The step must name its window.`);
+      return pages[0];
+    }
+    const id = await this.windowId(window);
+    for (const page of pages) if ((await this.windowOf(page)) === id) return page;
+    return undefined;
+  }
+
+  /**
+   * The ID of the Electron window that has `page` as a view, or undefined
+   * when no window has it, for example after the page closed. Playwright
+   * gives the DevTools target ID of the page, and the main process finds the
+   * web contents of that target (Electron 45.5.0,
+   * `webContents.fromDevToolsTargetId()`). The session only reads the facts
+   * of its target: it changes nothing in the page.
+   */
+  private async windowOf(page: Page): Promise<number | undefined> {
+    let targetId: string;
+    try {
+      const session = await this.application.context().newCDPSession(page);
+      try {
+        ({ targetInfo: { targetId } } = await session.send("Target.getTargetInfo"));
+      } finally {
+        await session.detach();
+      }
+    } catch {
+      // The page closed.
+      return undefined;
+    }
+    return this.application.evaluate(({ BaseWindow, WebContentsView, webContents }, targetId) => {
+      const contents = webContents.fromDevToolsTargetId(targetId);
+      if (contents === undefined) return undefined;
+      return BaseWindow.getAllWindows().find((window) => window.contentView.children.some((view) => view instanceof WebContentsView && view.webContents === contents))?.id;
+    }, targetId);
+  }
+
+  /** The ID of the Electron window of `window`. Rejects when the app has no such window. */
+  private async windowId(window: AppWindowName): Promise<number> {
+    const ids = await this.knownWindowIds();
+    const id = { "first window": ids[0], "second window": ids[1], "new window": ids.at(-1) }[window];
+    if (id === undefined) throw new Error(`The app has no ${window}: it has ${ids.length} windows.`);
+    return id;
+  }
+
+  /** The IDs of the windows of the app, in the order that they opened. The first time, waits until the app has its first window. */
+  private async knownWindowIds(): Promise<readonly number[]> {
+    if (this.windowIds.length === 0) {
+      const [first] = await Poll.until("window of the app", async () => {
+        const ids = await this.appWindowIds();
+        return ids.length > 0 ? ids : undefined;
+      }, LucidioAppDriver.startTimeout);
+      if (first !== undefined && this.windowIds.length === 0) this.windowIds.push(first);
+    }
+    return this.windowIds;
+  }
+
+  /** The IDs of the Electron windows of the app now. It goes through the main process of the app. */
+  private appWindowIds(): Promise<number[]> {
+    return this.application.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().map((window) => window.id));
+  }
+
+  /** The AI product that `window` shows now. Rejects when it shows none, or more than one. */
+  private async productIn(window: AppWindowName): Promise<Product> {
+    const [product, ...others] = await this.shownProducts(window);
+    if (product === undefined || others.length > 0) throw new Error(`The ${window} shows ${others.length + (product === undefined ? 0 : 1)} AI products, not one.`);
+    return product;
   }
 
   /** The name of `product` in the product bar and in the menu of the app. */

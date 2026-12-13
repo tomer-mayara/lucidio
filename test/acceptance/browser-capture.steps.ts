@@ -7,7 +7,7 @@ import type { Page } from "playwright";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import type { LogLine } from "../fixtures/event-log-file.ts";
-import { LucidioAppDriver, type AppOptions } from "../fixtures/lucidio-app-driver.ts";
+import { LucidioAppDriver, type AppOptions, type AppWindowName } from "../fixtures/lucidio-app-driver.ts";
 import type { ProductAddresses } from "../fixtures/product-settings.ts";
 import type { AnswerDelivery, AnswerOptions } from "../fixtures/test-site/chat-backend.ts";
 import type { ChatChange } from "../fixtures/test-site/chat-form.ts";
@@ -37,6 +37,41 @@ defineParameterType({
   name: "product",
   regexp: /the AI product|ChatGPT|Claude/,
   transformer: productNamed,
+});
+
+/** The names of the windows in a step (plan of more AI products, ticket T12). "The new window" is the window that the employee opened last. */
+const windowNames: Readonly<Record<string, AppWindowName>> = { "the first window": "first window", "the second window": "second window", "the new window": "new window" };
+
+/** The window with this name in a step. */
+function windowNamed(name: string): AppWindowName {
+  const window = windowNames[name];
+  assert.ok(window !== undefined, `No window has the name ${name}`);
+  return window;
+}
+
+defineParameterType({
+  name: "window",
+  regexp: /the first window|the second window|the new window/,
+  transformer: windowNamed,
+});
+
+/** The page of an AI product in a step: the product, and its window when the step names one. */
+export interface ProductPage {
+  readonly product: Product;
+  /** The window of the page. When a step names no window, the app has one window. */
+  readonly window?: AppWindowName;
+}
+
+// The page of an AI product: the name of the product, and the window when the app has more than one window (ticket
+// T12), for example "ChatGPT in the new window". The regular expression has no capture group, so the transformer gets
+// all of the text.
+defineParameterType({
+  name: "page",
+  regexp: /(?:the AI product|ChatGPT|Claude)(?: in (?:the first window|the second window|the new window))?/,
+  transformer: (text: string): ProductPage => {
+    const [product = "", window] = text.split(" in ");
+    return { product: productNamed(product), ...(window === undefined ? {} : { window: windowNamed(window) }) };
+  },
 });
 
 /** The state of one scenario: the AI products, the app, and the log lines that a step found. */
@@ -186,22 +221,24 @@ export class BrowserCaptureWorld extends World {
   }
 
   /**
-   * The start page of `product`. The default is the product that the app
+   * The start page of `product` in `window`. With no `window`, in the one
+   * window of the app. The default product is the product that the window
    * shows. If no step before started the AI products and the app, starts
    * them first.
    */
-  async startPage(product?: Product): Promise<Page> {
+  async startPage(product?: Product, window?: AppWindowName): Promise<Page> {
     if (this.site === undefined) await this.start();
-    return this.runningApp.startPage(product);
+    return this.runningApp.startPage(product, window);
   }
 
   /**
    * The employee sends a prompt with the chat of the start page of
-   * `product`, with web search on or off. The default product is the product
-   * that the app shows.
+   * `product` in `window`, with web search on or off. The default product is
+   * the product that the window shows. With no `window`, the page is in the
+   * one window of the app.
    */
-  async sendPrompt(prompt: string, webSearch = false, product?: Product): Promise<void> {
-    const page = await this.startPage(product);
+  async sendPrompt(prompt: string, webSearch = false, { product, window }: Partial<ProductPage> = {}): Promise<void> {
+    const page = await this.startPage(product, window);
     await page.getByLabel(ChatPage.webSearchLabel).setChecked(webSearch);
     await page.getByLabel(ChatPage.promptLabel).fill(prompt);
     await page.getByRole("button", { name: ChatPage.sendButton }).click();
@@ -291,12 +328,13 @@ Then("the app shows the start page of {product}", async function (this: BrowserC
 });
 
 // Each test site has the same sign-in. Only the storage partition of each AI product keeps the sign-in of one product
-// from the page of another product (plan of more AI products, rule 4).
-Then("{product} shows that the employee is signed {word}", async function (this: BrowserCaptureWorld, product: Product, state: string) {
+// from the page of another product (plan of more AI products, rule 4). The pages of one product in two windows share
+// the sign-in (ticket T12).
+Then("{page} shows that the employee is signed {word}", async function (this: BrowserCaptureWorld, { product, window }: ProductPage, state: string) {
   const texts: Readonly<Record<string, string>> = { in: SiteSignIn.signedInText, out: SiteSignIn.signedOutText };
   const text = texts[state];
   assert.ok(text !== undefined, `The employee is signed in or signed out, not signed ${state}`);
-  const page = await this.runningApp.startPage(product);
+  const page = await this.runningApp.startPage(product, window);
   assert.equal(await page.getByRole("status").textContent(), text);
 });
 
@@ -325,7 +363,7 @@ When("the employee sends/sent the prompt {string}", async function (this: Browse
 });
 
 When("the employee sends/sent the prompt {string} in {product}", async function (this: BrowserCaptureWorld, prompt: string, product: Product) {
-  await this.sendPrompt(prompt, false, product);
+  await this.sendPrompt(prompt, false, { product });
 });
 
 When("{product} answers {string}", async function (this: BrowserCaptureWorld, product: Product, answer: string) {

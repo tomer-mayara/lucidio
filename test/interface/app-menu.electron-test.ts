@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Menu, type MenuItem } from "electron";
 import { AppMenu } from "../../src/lucidio-app/shell/app-menu.ts";
+import type { AppWindow } from "../../src/lucidio-app/shell/app-window.ts";
 import { AppWindows } from "../../src/lucidio-app/shell/app-windows.ts";
 import { ApplicationMenu } from "../../src/lucidio-app/shell/application-menu.ts";
 import { ProductBarHarness } from "../fixtures/product-bar-harness.ts";
@@ -30,15 +31,48 @@ interface TestMenu {
 }
 
 /**
- * Makes the menu of an app that offers ChatGPT and Claude the menu of the
- * test runner. Its product items select in `windows`. The test runner gets
- * its menu back when the test ends.
+ * The windows of the app in a test. `AppWindows` makes each window with a
+ * function. Here the function gives the window that the test opened last,
+ * because a window of a test opens with its test sites, after a wait. The
+ * quit function does nothing: a test does not quit the test run.
  */
-function useAppMenu(t: TestContext, windows: AppWindows): TestMenu {
+class TestWindows {
+  readonly windows = new AppWindows<AppWindow>({ newWindow: () => this.take(), quit: () => undefined });
+  /** The window that the test opened, and that `windows` did not get yet. */
+  private opened: AppWindow | undefined;
+
+  /** Gives `window`, which the test opened, to the windows of the app, as `main.ts` gives each window that it makes. */
+  add(window: AppWindow): void {
+    this.opened = window;
+    this.windows.open();
+  }
+
+  private take(): AppWindow {
+    const window = this.opened;
+    assert.ok(window !== undefined, "The test opened no window.");
+    this.opened = undefined;
+    return window;
+  }
+}
+
+/**
+ * Makes the menu of an app that offers ChatGPT and Claude the menu of the
+ * test runner. Its product items select in `windows`. "New Window" does
+ * nothing here. The test runner gets its menu back when the test ends.
+ */
+function useAppMenu(t: TestContext, windows: AppWindows<AppWindow>): TestMenu {
   const before = Menu.getApplicationMenu();
   t.after(() => Menu.setApplicationMenu(before));
   const selections: Promise<void>[] = [];
-  ApplicationMenu.set(new AppMenu({ platform: process.platform, products: [chatGpt, claude], select: (product) => selections.push(windows.select(product)) }));
+  ApplicationMenu.set(
+    new AppMenu({
+      platform: process.platform,
+      products: [chatGpt, claude],
+      select: (product) => selections.push(windows.select(product)),
+      openWindow: () => undefined,
+      recordsTraffic: false,
+    }),
+  );
   return { selections };
 }
 
@@ -67,7 +101,7 @@ async function clickItem(menu: TestMenu, label: string): Promise<void> {
  * has the focus when it is added, as a `normal` window does after it opened.
  * The test does not ask the system for the focus.
  */
-async function openWindow(t: TestContext, windows: AppWindows, hasFocus = false): Promise<SelectionWindow> {
+async function openWindow(t: TestContext, windows: TestWindows, hasFocus = false): Promise<SelectionWindow> {
   const errors: string[] = [];
   const window = await SelectionWindow.open(t, undefined, [chatGpt, claude], (message, error) => errors.push(`${message} ${String(error)}`));
   t.after(() => assert.deepEqual(errors, []));
@@ -78,15 +112,20 @@ async function openWindow(t: TestContext, windows: AppWindows, hasFocus = false)
 
 /** The menu of the app, and two windows of the app in the order that they opened. Each window shows ChatGPT. */
 async function twoWindows(t: TestContext): Promise<{ menu: TestMenu; first: SelectionWindow; second: SelectionWindow }> {
-  const windows = new AppWindows();
-  const menu = useAppMenu(t, windows);
+  const windows = new TestWindows();
+  const menu = useAppMenu(t, windows.windows);
   return { menu, first: await openWindow(t, windows), second: await openWindow(t, windows) };
 }
 
-test("the app has the menu of AppMenu: an item for each product in the View menu, with its shortcut, and the items of the default menu that the employee uses, with no item for developer tools", (t) => {
-  useAppMenu(t, new AppWindows());
+test("the app has the menu of AppMenu: New Window first in the File menu, an item for each product in the View menu, each with its shortcut, and the items of the default menu that the employee uses, with no item for developer tools", (t) => {
+  useAppMenu(t, new TestWindows().windows);
   const items = itemsOf(Menu.getApplicationMenu());
   const roles = new Set(items.map(roleOf));
+
+  const file = Menu.getApplicationMenu()?.items.find((menu) => roleOf(menu) === "filemenu");
+  assert.equal(file?.label, "File");
+  const [newWindow] = file?.submenu?.items ?? [];
+  assert.deepEqual({ label: newWindow?.label, accelerator: newWindow?.accelerator }, { label: "New Window", accelerator: "CommandOrControl+N" });
 
   const view = Menu.getApplicationMenu()?.items.find((menu) => roleOf(menu) === "viewmenu");
   assert.equal(view?.label, "View");
@@ -131,8 +170,8 @@ test("a click on a product item selects the product in the window that had the f
 // A `normal` window gets the focus when it opens, and Electron sends its "focus" event later. The window that has the
 // focus when it is added is in front at once (review of PR #70).
 test("a window that has the focus when it is added is the window in front, also before its focus event", async (t) => {
-  const windows = new AppWindows();
-  const menu = useAppMenu(t, windows);
+  const windows = new TestWindows();
+  const menu = useAppMenu(t, windows.windows);
   const first = await openWindow(t, windows);
   first.electronWindow().emit("focus");
   const second = await openWindow(t, windows, true);
@@ -154,8 +193,8 @@ test("a closed window is not the window in front: a click on a product item sele
 });
 
 test("after a selection in the menu, the bar of the window marks the product, and loads its page one time", async (t) => {
-  const windows = new AppWindows();
-  const menu = useAppMenu(t, windows);
+  const windows = new TestWindows();
+  const menu = useAppMenu(t, windows.windows);
   const window = await openWindow(t, windows);
   const bar = window.bar();
   assert.deepEqual(await ProductBarHarness.linksWhen(bar, ProductBarHarness.marking("ChatGPT")), ProductBarHarness.marking("ChatGPT"));
@@ -168,8 +207,8 @@ test("after a selection in the menu, the bar of the window marks the product, an
 });
 
 test("a selection in the menu saves the product, as a click in the bar does", async (t) => {
-  const windows = new AppWindows();
-  const menu = useAppMenu(t, windows);
+  const windows = new TestWindows();
+  const menu = useAppMenu(t, windows.windows);
   const window = await openWindow(t, windows);
 
   await clickItem(menu, "Claude");

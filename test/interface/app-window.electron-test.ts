@@ -401,3 +401,44 @@ test("a selection after the window closed makes no page, sends no request and wr
   assert.deepEqual(window.site("claude-webapp").received, []);
   assert.deepEqual(errors, []);
 });
+
+// The title of a window names the product that the window shows (plan of more AI products, "Windows, the product bar
+// and pages", ticket T12). On macOS, the Window menu lists each window by its title. A BaseWindow does not take the
+// title of a page (Electron 45.5.0: only a BrowserWindow sets its title from its page, in
+// BrowserWindow::OnPageTitleUpdated()). The start page of a test product has the title "Test product".
+
+test("the title of a window is the name of the product that it shows: at its start, after the page loaded, and after each selection", async (t) => {
+  const errors: string[] = [];
+  const window = await openSelectionWindow(t, errors);
+  const titles = [window.electronWindow().getTitle()];
+
+  await window.select("claude-webapp");
+  titles.push(window.electronWindow().getTitle());
+  await window.select("chatgpt-webapp");
+  titles.push(window.electronWindow().getTitle());
+
+  assert.deepEqual(titles, ["ChatGPT", "Claude", "ChatGPT"]);
+  assert.deepEqual(errors, []);
+});
+
+test("a window that starts with the product that the employee selected last has the name of that product as its title", async (t) => {
+  const window = await SelectionWindow.open(t, undefined, [chatGpt.product, claude.product], () => undefined, "background", "claude-webapp");
+
+  assert.equal(window.electronWindow().getTitle(), "Claude");
+});
+
+test("with one product, the title of the window is the name of that product", async (t) => {
+  const window = await SelectionWindow.open(t, undefined, [claude.product], () => undefined);
+
+  assert.equal(window.electronWindow().getTitle(), "Claude");
+});
+
+test("each of two windows has the name of its own product as its title: a selection changes only the title of its window", async (t) => {
+  const errors: string[] = [];
+  const [first, second] = [await openSelectionWindow(t, errors), await openSelectionWindow(t, errors)];
+
+  await second.select("claude-webapp");
+
+  assert.deepEqual([first.electronWindow().getTitle(), second.electronWindow().getTitle()], ["ChatGPT", "Claude"]);
+  assert.deepEqual(errors, []);
+});

@@ -6,7 +6,7 @@ import { AppWindow, type WindowPresentation } from "../../src/lucidio-app/shell/
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
-import type { PageCaptures } from "../../src/lucidio-app/shell/window-pages.ts";
+import type { PageCaptures, ProductPages } from "../../src/lucidio-app/shell/window-pages.ts";
 import { FakeAppState } from "./fake-app-state.ts";
 import { ProductPageHarness } from "./product-page-harness.ts";
 import { ProductWindow } from "./product-window.ts";
@@ -24,18 +24,22 @@ import { RecordingServer } from "./signed-in-requests-harness.ts";
  * The test counts each request for the keyboard focus that a page gets. The
  * request does not go to the operating system, so the window never takes
  * the keys of the person who runs the tests.
+ *
+ * A test can open a new window of the same app (ticket T12): it has the same
+ * test sites, the same state of the app and the same capture, and its own
+ * pages, as a new window of `main.ts` has.
  */
 export class SelectionWindow {
   private constructor(
+    private readonly t: TestContext,
     /** The window of the app, for example for the windows of the app (`AppWindows`). */
     readonly window: AppWindow,
-    private readonly sites: ReadonlyMap<Product, RecordingServer>,
+    /** What each window of the app shares. */
+    private readonly app: SelectionApp,
     /** The page of each product that the window made, by the ID of the product. */
     private readonly pages: ReadonlyMap<Product, ProductView>,
     /** The product of the page of each request for the keyboard focus, in their order. */
     private readonly focused: readonly Product[],
-    /** The state of the app in memory, which keeps each product that the window saved. */
-    private readonly state: FakeAppState,
   ) {}
 
   /**
@@ -63,31 +67,41 @@ export class SelectionWindow {
       sites.set(product.id, site);
       offered.push({ product, address: site.url });
     }
+    return SelectionWindow.make(t, { sites, offered, capture, state: new FakeAppState(lastProduct), reportError, presentation });
+  }
+
+  /**
+   * Opens a new window of the same app, as "New Window" does (ticket T12).
+   * It shows first the product that the employee selected last. Resolves
+   * when its page has loaded.
+   */
+  openNewWindow(): Promise<SelectionWindow> {
+    return SelectionWindow.make(this.t, this.app);
+  }
+
+  /** Opens a window of `app`, with pages of its own. Resolves when the page that it shows first has loaded. */
+  private static async make(t: TestContext, app: SelectionApp): Promise<SelectionWindow> {
     const pages = new Map<Product, ProductView>();
     const focused: Product[] = [];
-    const state = new FakeAppState(lastProduct);
-    const window = new AppWindow({
-      presentation,
-      products: { offered },
-      pages: {
-        newPage: ({ product, address }) => {
-          const page = ProductWindow.newPage(new ProductStorage(product.partition, address), { signInHosts: product.signInHosts });
-          pages.set(product.id, page);
-          page.webContents.focus = () => {
-            focused.push(product.id);
-          };
-          return page;
-        },
-        capture,
-        state,
-        reportError,
+    const productPages: ProductPages<ProductView> = {
+      newPage: ({ product, address }) => {
+        const page = ProductWindow.newPage(new ProductStorage(product.partition, address), { signInHosts: product.signInHosts });
+        pages.set(product.id, page);
+        page.webContents.focus = () => {
+          focused.push(product.id);
+        };
+        return page;
       },
-    });
+      capture: app.capture,
+      state: app.state,
+      reportError: app.reportError,
+    };
+    const window = new AppWindow({ presentation: app.presentation, products: { offered: app.offered }, pages: productPages });
     // At once, so that the window also closes when the start of the test fails: the tests after it share the Electron app.
     t.after(() => window.close());
     // The window shows the product at once, as at the start of the app. This is not a selection: it saves nothing.
     await window.started;
-    return new SelectionWindow(window, sites, pages, focused, state);
+    return new SelectionWindow(t, window, app, pages, focused);
   }
 
   /** Selects `product`, as a click on its name in the bar does. Resolves when the page of the product has loaded. */
@@ -119,7 +133,7 @@ export class SelectionWindow {
 
   /** Each product that the window saved as the product that the employee selected last, in their order. */
   savedProducts(): readonly Product[] {
-    return [...this.state.saved];
+    return [...this.app.state.saved];
   }
 
   /** The Electron window of the app window. The window has at least one page: the page of the product that it shows first. */
@@ -139,7 +153,7 @@ export class SelectionWindow {
 
   /** The test server of `product`. */
   site(product: Product): RecordingServer {
-    const site = this.sites.get(product);
+    const site = this.app.sites.get(product);
     if (site === undefined) throw new Error(`The window does not offer ${product}.`);
     return site;
   }
@@ -148,4 +162,17 @@ export class SelectionWindow {
   post(product: Product, path: string, body: string): Promise<void> {
     return ProductPageHarness.postFrom(this.page(product), path, {}, body);
   }
+}
+
+/** What each window of the app in a test shares. */
+interface SelectionApp {
+  /** The test server of each product, by the ID of the product. */
+  readonly sites: ReadonlyMap<Product, RecordingServer>;
+  /** The products that the app offers, in their order, each with the address of its test server. */
+  readonly offered: readonly OfferedProduct[];
+  readonly capture: PageCaptures<ProductView> | undefined;
+  /** The state of the app in memory, which keeps each product that a window saved. */
+  readonly state: FakeAppState;
+  readonly reportError: (message: string, error: unknown) => void;
+  readonly presentation: Exclude<WindowPresentation, "normal">;
 }
