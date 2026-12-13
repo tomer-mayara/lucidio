@@ -684,6 +684,25 @@ test("a failed prompt with no model in its request, sent again with no change of
   }
 });
 
+test("a prompt with no ID of the prompt message gives a prompt line each time, also when the page sends the same body again", () => {
+  const { sink, feed } = claudeReader();
+  const noMessageId = changedBody(firstPrompt, (tree) => {
+    delete tree["2"]?.["1"];
+  });
+
+  const first = sendBody(feed, "p1", noMessageId);
+  const failed = feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+  const again = sendBody(feed, "p2", noMessageId);
+  feed.response("p2", 200, "application/proto");
+  feed.finished("p2");
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${first}`, `error network ${failed}`, `prompt ${again}`]);
+  assert.deepEqual(
+    sink.records.map((record) => (record.type === "prompt" ? record.messageId : "no prompt line")),
+    [undefined, "no prompt line", undefined],
+  );
+});
+
 test("the reader keeps the values of the last prompt line only: the same prompt after another prompt gives a new prompt line", () => {
   const { sink, feed } = claudeReader();
 
