@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { MessageTree, UnreadEvent } from "../../../src/lucidio-app/traffic-record/traffic-line.ts";
+import type { MessageTree, ProtobufTree, UnreadEvent } from "../../../src/lucidio-app/traffic-record/traffic-line.ts";
+import { ConnectCompressions } from "../connect-compressions.ts";
 import { MessageTreeBytes } from "../message-tree-bytes.ts";
 import { ProtobufBytes } from "../protobuf-bytes.ts";
 import { RepositoryFolder } from "../repository-folder.ts";
@@ -8,7 +9,9 @@ import { RepositoryFolder } from "../repository-folder.ts";
 /**
  * The Claude traffic fixtures in test/fixtures/claude/. The README there describes them. A protobuf sample is a tree
  * (rule 15 of the plan of more AI products). The loader gives the bytes that the page sends or receives: it makes
- * the message from the tree, and puts it in a frame or in an event stream when the sample has one.
+ * the message from the tree, and puts it in a frame or in an event stream when the sample has one. When the tree of
+ * an event names a compression, the loader compresses the message with it, with `node:zlib`. The app has no such
+ * code: it only removes a compression.
  */
 export class ClaudeFixtures {
   private static readonly folder = RepositoryFolder.path("test", "fixtures", "claude");
@@ -24,10 +27,13 @@ export class ClaudeFixtures {
     return JSON.parse(ClaudeFixtures.text(name)) as MessageTree;
   }
 
-  /** The trees of the events of a stream sample (`.events.json`), with an `UnreadEvent` for each frame that the recorder did not read. */
-  static eventTrees(name: string): (MessageTree | UnreadEvent)[] {
+  /**
+   * The trees of the events of a stream sample (`.events.json`): a message, a compressed message, or an `UnreadEvent`
+   * for each frame that the recorder did not read.
+   */
+  static eventTrees(name: string): (ProtobufTree | UnreadEvent)[] {
     if (!name.endsWith(".events.json")) throw new Error(`${name} is not a stream sample.`);
-    return JSON.parse(ClaudeFixtures.text(name)) as (MessageTree | UnreadEvent)[];
+    return JSON.parse(ClaudeFixtures.text(name)) as (ProtobufTree | UnreadEvent)[];
   }
 
   /** The bytes of the body of a sample of one message, or of one frame with the flag 0. */
@@ -47,17 +53,27 @@ export class ClaudeFixtures {
   }
 
   /**
-   * The frame of an event: a frame with the flag 0 and the message of the tree, or, for a frame that the recorder did
-   * not read, a frame with its flag and as many zero bytes as the sample tells.
+   * The frame of an event. For a message: a frame with the flag 0 and the message of the tree. For a compressed
+   * message: a frame with the flag 1, and the message of the tree with the compression that the tree names. For a
+   * frame that the recorder did not read: a frame with its flag and as many zero bytes as the sample tells.
    */
-  private static frame(event: MessageTree | UnreadEvent): Uint8Array {
-    if (!ClaudeFixtures.isUnread(event)) return ProtobufBytes.frame(0, MessageTreeBytes.message(event));
-    const flag = /^frame flag (\d+)$/.exec(event.unread)?.[1];
-    if (flag === undefined) throw new Error(`An event has the cause "${event.unread}". The loader makes a frame only for the cause "frame flag N".`);
-    return ProtobufBytes.frame(Number(flag), new Uint8Array(event.bytes));
+  private static frame(event: ProtobufTree | UnreadEvent): Uint8Array {
+    if (ClaudeFixtures.isUnread(event)) {
+      const flag = /^frame flag (\d+)$/.exec(event.unread)?.[1];
+      if (flag === undefined) throw new Error(`An event has the cause "${event.unread}". The loader makes a frame only for the cause "frame flag N".`);
+      return ProtobufBytes.frame(Number(flag), new Uint8Array(event.bytes));
+    }
+    if (!ClaudeFixtures.isCompressed(event)) return ProtobufBytes.frame(0, MessageTreeBytes.message(event));
+    const compression = ConnectCompressions.all.find(({ name }) => name === event.compressed);
+    if (compression === undefined) throw new Error(`An event has the compression "${event.compressed}". The loader knows gzip, zstd and br.`);
+    return ProtobufBytes.frame(1, compression.compress(MessageTreeBytes.message(event.message)));
   }
 
-  private static isUnread(event: MessageTree | UnreadEvent): event is UnreadEvent {
-    return typeof event.unread === "string";
+  private static isUnread(event: ProtobufTree | UnreadEvent): event is UnreadEvent {
+    return "unread" in event;
+  }
+
+  private static isCompressed(event: ProtobufTree): event is Extract<ProtobufTree, { readonly compressed: unknown }> {
+    return typeof event.compressed === "string";
   }
 }

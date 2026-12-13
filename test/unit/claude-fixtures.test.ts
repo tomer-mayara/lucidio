@@ -3,7 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type ProtobufField, ProtobufFrame, ProtobufMessage } from "../../src/lucidio-app/capture/protobuf-message.ts";
-import type { MessageTree, UnreadEvent, ValueTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
+import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
+import type { MessageTree, ProtobufTree, UnreadEvent, ValueTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
@@ -11,8 +12,8 @@ import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 // Scenario: The samples of Claude have fake values only (ticket T06 of the plan of more AI products).
 //   Given the files of the folder of the fixtures of Claude
 //   When the check reads each file
-// The samples come from the second traffic sample of Claude (G1b). Each value in them is fake. The README of the folder
-// tells the facts.
+// The samples come from the second and the third traffic sample of Claude (G1b and G1c). Each value in them is fake.
+// The README of the folder tells the facts, and which sample comes from which recording.
 
 /** The folder of the fixtures of Claude. */
 const folder = RepositoryFolder.path("test", "fixtures", "claude");
@@ -26,6 +27,9 @@ const sampleName = /^[a-z0-9]+(?:-[a-z0-9]+)*\.(?:request|response)\.(?:(?:messa
 
 /** The largest field number of protobuf. */
 const maxFieldNumber = 536_870_911;
+
+/** The names of the compressions of a compressed message (rule 15). */
+const compressionNames: readonly string[] = ["gzip", "zstd", "br"];
 
 /** The sample files of the folder, in the order of their names: each file but the README and the code. */
 function sampleNames(): string[] {
@@ -74,11 +78,18 @@ class TreeForm {
     return undefined;
   }
 
-  /** An event of a stream: a message, or an event that the recorder did not read. */
+  /**
+   * An event of a stream: a message, a compressed message, or an event that the recorder did not read. Only an event
+   * can be a compressed message: a frame with the flag 1 comes only in a stream.
+   */
   static event(value: unknown, path: string): string | undefined {
     if (isObject(value) && "unread" in value) {
       const ok = hasKeys(value, "unread", "bytes") && typeof value.unread === "string" && TreeForm.isCount(value.bytes);
       return ok ? undefined : `${path} is not { "unread": …, "bytes": … }`;
+    }
+    if (isObject(value) && "compressed" in value) {
+      const ok = hasKeys(value, "compressed", "message") && typeof value.compressed === "string" && compressionNames.includes(value.compressed);
+      return ok ? TreeForm.message(value.message, `${path}(compressed)`) : `${path} is not { "compressed": "gzip", "zstd" or "br", "message": … }`;
     }
     return TreeForm.message(value, path);
   }
@@ -173,6 +184,16 @@ test("each protobuf sample is a tree in the form of rule 15", () => {
   }
 });
 
+test("the check of the form accepts a compressed message only as an event of a stream", () => {
+  const compressed = { compressed: "gzip", message: { "1": "Hello" } };
+  for (const name of compressionNames) assert.equal(TreeForm.event({ ...compressed, compressed: name }, ""), undefined, name);
+  assert.notEqual(TreeForm.event({ ...compressed, compressed: "deflate" }, ""), undefined, "a compression that the protocol does not list");
+  assert.notEqual(TreeForm.event({ ...compressed, bytes: 5 }, ""), undefined, "one more key");
+  assert.notEqual(TreeForm.event({ compressed: "gzip", message: {} }, ""), undefined, "an empty message");
+  assert.notEqual(TreeForm.message(compressed, ""), undefined, "a sample of one message");
+  assert.notEqual(TreeForm.event({ "1": compressed }, ""), undefined, "a value of a field");
+});
+
 test("the README names each file, and the fact that it shows", () => {
   const readme = fileText("README.md");
   const rows = readme.split("\n").filter((line) => line.startsWith("|"));
@@ -222,8 +243,12 @@ function readFrame(bytes: Uint8Array, at: string): ProtobufFrame {
   return read;
 }
 
-function isUnread(event: MessageTree | UnreadEvent): event is UnreadEvent {
+function isUnread(event: ProtobufTree | UnreadEvent): event is UnreadEvent {
   return "unread" in event;
+}
+
+function isCompressed(event: ProtobufTree | UnreadEvent): event is Extract<ProtobufTree, { readonly compressed: unknown }> {
+  return "compressed" in event;
 }
 
 /** Checks that the message has the fields of the tree and no other field, in the order of the field numbers. */
@@ -256,6 +281,22 @@ function assertSameValue(field: ProtobufField | undefined, value: ValueTree, at:
   if ("bytes" in value && typeof value.bytes === "number") return assert.equal(field.bytes.length, value.bytes, at);
   assert.ok(!("text" in value && "message" in value), `${at} has two readings`);
   assertSameFields(readMessage(field.bytes, at), value as MessageTree, at);
+}
+
+/** The frame of one event of a stream: a `data` line with base64 of the frame, and the empty line at its end. */
+function eventFrame(event: string | undefined, at: string): ProtobufFrame {
+  const data = event === undefined ? undefined : /^data: ([A-Za-z0-9+/]+=*)\n\n$/.exec(event)?.[1];
+  assert.ok(data !== undefined, `${at} is not one data line`);
+  return readFrame(new Uint8Array(Buffer.from(data, "base64")), at);
+}
+
+/** Checks that a frame has the flag 1, and that its message has the fields of the tree after the removal of the compression that the tree names. */
+function assertCompressedFrame(frame: ProtobufFrame, tree: Extract<ProtobufTree, { readonly compressed: unknown }>, at: string): void {
+  assert.equal(frame.flag, 1, `${at}: the flag`);
+  const removed = new ZlibMessageCompression().remove(frame.message);
+  assert.ok("compression" in removed, `${at}: no compression gives bytes`);
+  assert.equal(removed.compression, tree.compressed, `${at}: the compression`);
+  assertSameFields(readMessage(removed.bytes, at), tree.message, at);
 }
 
 test("the loader gives the text of each sample by its name", () => {
@@ -306,18 +347,35 @@ test("for each stream sample, the loader gives each event as a data line with ba
     assert.equal(ClaudeFixtures.stream(name), events.join(""), name);
     for (const [index, event] of events.entries()) {
       const at = `${name}, event ${index}`;
-      const data = /^data: ([A-Za-z0-9+/]+=*)\n\n$/.exec(event)?.[1];
-      assert.ok(data !== undefined, `${at} is not one data line`);
-      const frame = readFrame(new Uint8Array(Buffer.from(data, "base64")), at);
+      const frame = eventFrame(event, at);
       const tree = trees[index];
       assert.ok(tree !== undefined, at);
       if (isUnread(tree)) {
         assert.equal(`frame flag ${frame.flag}`, tree.unread, at);
         assert.equal(frame.message.length, tree.bytes, at);
+      } else if (isCompressed(tree)) {
+        assertCompressedFrame(frame, tree, at);
       } else {
         assert.equal(frame.flag, 0, at);
         assertSameFields(readMessage(frame.message, at), tree, at);
       }
     }
   }
+});
+
+// Scenario: A sample of a compressed message gives a compressed frame (ticket T30 of the plan of more AI products).
+//   Given a stream sample with an event that names the compression "gzip"
+//   When the loader gives the events of the stream
+//   Then the frame of that event has the flag 1
+//   And the message of the frame has the fields of the tree, after the removal of gzip
+// The third sample of Claude (G1c) has only gzip.
+test("a sample of a compressed message gives a compressed frame", () => {
+  const name = "answer-complete.response.events.json";
+  const trees = ClaudeFixtures.eventTrees(name);
+  const index = trees.findIndex((tree) => isCompressed(tree) && tree.compressed === "gzip");
+  const tree = trees[index];
+  assert.ok(tree !== undefined && isCompressed(tree), `${name} has no event that names the compression "gzip"`);
+
+  const at = `${name}, event ${index}`;
+  assertCompressedFrame(eventFrame(ClaudeFixtures.events(name)[index], at), tree, at);
 });

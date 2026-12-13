@@ -1,6 +1,6 @@
 # Claude traffic fixtures
 
-These files are samples of the traffic of the Claude web app (`claude.ai`). They come from the second traffic sample (G1b) of the [plan of more AI products](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md). The owner recorded it on 12 December 2026, with the traffic recorder of ticket T28. The samples are the contract for the reader of Claude (tickets T14 to T23).
+These files are samples of the traffic of the Claude web app (`claude.ai`). They come from two traffic samples of the [plan of more AI products](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md): the second sample (G1b) and the third sample (G1c). The owner recorded G1b on 12 December 2026, with the traffic recorder of ticket T28. The owner recorded G1c on 13 December 2026, with the recorder of ticket T29, which also reads the compressed frames of an answer stream. Ticket T06 wrote the samples of G1b, and ticket T30 added the samples of G1c. The samples are the contract for the reader of Claude (tickets T14 to T23).
 
 - The form of each body is real: the paths, the field numbers, the types of the values and the order of the events.
 - Each value is fake: each ID, name, text, model, tool, time, email and address. No value comes from the recording.
@@ -8,15 +8,31 @@ These files are samples of the traffic of the Claude web app (`claude.ai`). They
 - The counts of bytes of the frames that the recorder did not read are near the counts of the recording, but not the same.
 - Never add a real body, a recording or a real token here.
 
-**The account of the recording.** The owner could not make a new test account. On 12 December 2026, the owner decided to record with an account in use. Thus M7 of the plan does not apply to these samples. The recording had the first name of the owner, the name of a connected device and the tools of the connectors of the owner. No sample has them. The samples have a short fake list of tools, and no field of a device.
+**The account of the recording.** The owner could not make a new test account. On 12 December 2026, the owner decided to record with an account in use. Thus M7 of the plan does not apply to these samples. The recording had the first name of the owner, the name of a connected device and the tools of the connectors of the owner. No sample has them. The samples have a short fake list of tools, and no field of a device. The third sample was also recorded with the account in use. It also had the requests of a sign-in, and the owner's own prompts and answers. No sample comes from the sign-in, and each text in the samples of G1c is fake.
 
 ## The recordings
+
+The second sample (G1b) had three recordings.
 
 | Recording | What it has |
 |---|---|
 | First | Steps 1 to 9 of the sample list of G1b. Then the owner reloaded the page with the network off. The page did not load: two `GET /chat/<conversation ID>` failed with `net::ERR_INTERNET_DISCONNECTED`, and then the app quit. |
 | Second | Only the load of the page. It gave no sample. |
 | Third | A new start of the app with the network on, then the extra step and step 10. The page loaded with the sign-in. Claude Code did these steps in the app, on the owner's request: it opened the conversation of step 2 from the list, sent a prompt, and signed out. |
+
+The third sample (G1c) had one recording, in one start of the app. The owner signed in with the recorder on, did the five steps of G1c in one conversation, signed out, and quit the app.
+
+| Step of G1c | What the recording has |
+|---|---|
+| Sign-in | The requests of the sign-in, and then the load of the page. No sample comes from them. |
+| 1 | A prompt and its short answer, in a new conversation. |
+| 2 | Two prompts in the same conversation: the owner sent one prompt more than the list. We do not know which of the two is step 2. One of the two answers had the thinking, three tools and text. |
+| 3 | A change of the model in the conversation, and then a prompt. |
+| 4 | A prompt for a long text, and the stop after the first words of the answer. |
+| 5 | A prompt that made Claude think and search the web. |
+| End | The sign-out. The open stream failed at the sign-out. |
+
+The page opened the stream of the conversation before the prompt of step 1. Before the next prompt, it aborted that stream and opened a new stream with a position in `2.1`. The new stream stayed open until the sign-out.
 
 ## The form of a sample
 
@@ -26,14 +42,14 @@ The name of a sample is `<what>.<request or response>.<form>`. The end of the na
 |---|---|---|
 | `.message.json` | One protobuf message. | The tree of the message. |
 | `.frame.json` | A frame of the Connect protocol, with the flag 0 and a message. | The tree of the message. |
-| `.events.json` | An event stream. Each event has one `data` line, with base64 of a frame. | A list with one item for each event: the tree of the message of its frame, or `{"unread": "frame flag N", "bytes": n}` for a frame that the recorder did not read. `bytes` is the count of the bytes of the message of the frame. |
+| `.events.json` | An event stream. Each event has one `data` line, with base64 of a frame. | A list with one item for each event: the tree of the message of its frame, `{"compressed": "gzip", "message": …}` for a compressed message, or `{"unread": "frame flag N", "bytes": n}` for a frame that the recorder did not read. `bytes` is the count of the bytes of the message of the frame. |
 | `.json` | A JSON body. | The body. |
 
-A tree has the form of rule 15 (`MessageTree` in `src/lucidio-app/traffic-record/traffic-line.ts`): one key for each field number. When the recording had two readings of a value, the sample has the reading that the page used. That is the text for the locale, the time zone and the media type of a file. It is the message for the file of the draft (`15.1.4`) and for the thinking (`1.1.5.12` and `1.2.6`).
+A tree has the form of rule 15 (`MessageTree` in `src/lucidio-app/traffic-record/traffic-line.ts`): one key for each field number. A compressed message (`CompressedTree` in the same file) has the name of the compression, and the tree of the message after the removal of the compression. Only an event of a stream can be a compressed message. When the recording had two readings of a value, the sample has the reading that the page used. That is the text for the locale, the time zone and the media type of a file. It is the message for the file of the draft (`15.1.4`) and for the thinking (`1.1.5.12` and `1.2.6`).
 
 A path such as `2.3` names field 3 in the message of field 2. We have no schema, so a field has a number and no name. The names in this README are our guesses from the samples.
 
-`claude-fixtures.ts` gives each sample by its name. For a protobuf sample, it gives the bytes that the page sends or receives. It makes the message from the tree, and puts it in a frame or in an event stream. For a frame that the recorder did not read, it gives a frame with the same flag, and with as many zero bytes as the sample tells.
+`claude-fixtures.ts` gives each sample by its name. For a protobuf sample, it gives the bytes that the page sends or receives. It makes the message from the tree, and puts it in a frame or in an event stream. For a compressed message, it compresses the message with the compression that the tree names (`gzip`, `zstd` or `br`), with `node:zlib`, and gives a frame with the flag 1. For a frame that the recorder did not read, it gives a frame with the same flag, and with as many zero bytes as the sample tells.
 
 ## The paths
 
@@ -49,7 +65,7 @@ Each path is on `https://claude.ai`. `<org>` is the organization ID.
 | `GET /edge-api/bootstrap/<org>/app_start` | None. | JSON with the account (F7). The recorder does not keep it. |
 | `GET /edge-api/bootstrap` | None. | JSON. The page sent it after the sign-out. The recorder does not keep it. |
 
-The recorder also keeps the bodies of `GetNewConversationDefaults` and `ReadConversation` (rule 15). The page sent `GetNewConversationDefaults` at each load of the page, and before a new conversation. Its response is a message of about 90 bytes, with no field that the reader uses. The page sent no `ReadConversation`. It opened a conversation again with `StreamTimeline`.
+The recorder also keeps the bodies of `GetNewConversationDefaults` and `ReadConversation` (rule 15). The page sent `GetNewConversationDefaults` at each load of the page, and before a new conversation. Its response is a message of about 90 bytes, with no field that the reader uses. In the second sample, the page sent no `ReadConversation`: it opened a conversation again with `StreamTimeline`. In the third sample, the page sent one `ReadConversation` at the load after the sign-in, for another conversation of the account. Its request has the conversation ID in `1`. Its response has the conversation in `2` and a list of messages in `3`. There is no sample, because the steps did not use that conversation.
 
 ## The actions of PerformAction
 
@@ -57,7 +73,7 @@ Field 1 is the head of each action.
 
 | Field | What it is |
 |---|---|
-| `1.1` | `{1: the ID of the page, 2: the counter}`. Only in a prompt, a stop and the action of field 9. The page makes the ID. The recording had a different ID in each conversation, and again after a new start of the app. The counter adds 1 for each of these actions. The stream gives the same two values back, in `1.14.1` and `1.5.1`. Treat the ID as a secret. It has 20 characters. The samples have a fake value of the same form. |
+| `1.1` | `{1: the ID of the page, 2: the counter}`. Only in a prompt, a stop, a change of the model (field 27) and the action of field 9. The page makes the ID. The recording had a different ID in each conversation, and again after a new start of the app. The counter adds 1 for each of these actions. The stream gives the same two values back, in `1.14.1` and `1.5.1`. Treat the ID as a secret. It has 20 characters. The samples have a fake value of the same form. |
 | `1.2` | The conversation ID. It is the thread ID. |
 | `1.3` | 3 in each action. |
 | `1.7` | Flags. Each flag is a varint 1. |
@@ -73,8 +89,9 @@ Then the action has one more field. Its number tells the action.
 | `3` | A stop. `3.1` is the ID of the answer message, and `3.2` is 1. |
 | `9` | A setting of the conversation. In the recording, `9.1.17` was a word for the effort of the thinking. There is no sample. |
 | `15` | The settings of the draft. `15.1.4.1` is the file ID of an attached file, `15.1.7.2` is the model before the first prompt, `15.1.8` has the tools, `15.1.12` is the time zone and `15.1.13` is the locale. It is not a prompt. |
+| `27` | A change of the model inside a conversation (third sample). `27.1.2` is the model, in the form of `2.7.2`. The conversation ID is in `1.2`. |
 
-The reader knows these four actions (ticket T19). A body with field 2 is a prompt. Else a field 3, 9 or 15 tells the action. Another field next to one of these four does not change the action. When no field after field 1 is one of these four, the reader does not know the action. Then it writes an `unknown-request` gap line, with the number of the first field after field 1. A body with only field 1 is a body that the reader cannot read.
+The reader knows these four actions (ticket T19). A body with field 2 is a prompt. Else a field 3, 9 or 15 tells the action. Another field next to one of these four does not change the action. When no field after field 1 is one of these four, the reader does not know the action. Then it writes an `unknown-request` gap line, with the number of the first field after field 1. A body with only field 1 is a body that the reader cannot read. The reader of today does not know the action of field 27: it writes an `unknown-request` gap line for it. See [Open points](#open-points).
 
 The prompt, field 2:
 
@@ -84,7 +101,7 @@ The prompt, field 2:
 | `2.2` | The ID of the answer message. The page makes it. |
 | `2.3` | The text of the prompt. |
 | `2.4` | A file: `2.4.1` the file ID, `2.4.2` the name, `2.4.3` the size in bytes, `2.4.4` the media type. The file ID is the `file_uuid` of the upload response. Each sample prompt has one file. Protobuf repeats a field for a list, so the reader reads each value of `2.4` as one file, in their order. The samples do not show a prompt with more than one file. The attachment line has only the name and the file ID (ticket T23). |
-| `2.7.2` | The model. Only in the first prompt of a new conversation. |
+| `2.7.2` | The model. Only in the first prompt of a new conversation. The prompt after a change of the model inside a conversation has no model (third sample). |
 | `2.8` | The tools of the connectors. `2.8.1.8.1` is a list, and `.1` of each item is the name of a tool. Only in the first prompt of a new conversation. |
 | `2.12` | The time zone. |
 | `2.13` | The locale. |
@@ -103,10 +120,10 @@ The stream stays open after the answer. It ends with a frame with the flag 2, or
 The response is an event stream. Each event has one `data` line, with base64 of a frame. The flag of the frame tells its form:
 
 - **Flag 0.** A message. The samples have its tree.
-- **Flag 1.** A compressed message. The recorder did not read it. The Connect protocol compresses a message with the encoding that the page and the server agree on. The recorder does not keep the headers, so we do not know the encoding.
+- **Flag 1.** A compressed message. The Connect protocol compresses a message with the encoding that the page and the server agree on. The recorder does not get the headers, so the recorder of T29 tries gzip, zstd and brotli. In the third sample, each compressed message was gzip, and the recorder read each one. After the removal of gzip, the message has the same fields as a message in a frame with the flag 0. The samples of the second sample have `unread` for these frames, because the recorder of T28 did not read them.
 - **Flag 2.** The end of the stream.
 
-Each message has field 1. A message with a conversation event also has field 4: `{1: a counter, 2: one character}`.
+Each message has field 1. A message with a conversation event also has field 4: `{1: a counter, 2: one character}`. In the third sample, field 4 of the event at the end of an answer can also have `3` and `4`. The reader does not need field 4.
 
 | Field | What it is |
 |---|---|
@@ -117,72 +134,98 @@ Each message has field 1. A message with a conversation event also has field 4: 
 | `1.5.1` | The server applied the action: the same two values, and `1.5.2` is 1. After the stop, a second `1.5` came, with `1.5.4` = 1. |
 | `1.23.1` | 2. We do not know what it is. |
 | `1.1.2` | The conversation: `.1` the ID, `.2` the title, `.3` 1 when no answer runs and 2 while an answer runs, `.4` and `.5` the times of the start and of the last change, `.6.2` the model, `.7` the last message, `.23` the last prompt message, `.24` the last answer message. |
-| `1.1.3` | A message of the answer: `.1` the ID of the answer message, `.2` the conversation ID, `.3` 2, `.4` the place of the message in the conversation, `.9` a time, `.11` the ID of the prompt message. |
-| `1.1.4` | A group of blocks: `.1` the group ID, `.2` the ID of the answer message, `.4` 1 for text and 2 for a tool or the thinking, `.5` a title, `.6` 1 when the group is done. One group, or a list of groups. |
-| `1.1.5` | A block: `.1` the block ID, `.2` the group ID, `.4` 1 when the block is complete, `.10.1` the kind (1 the thinking, 2 text). One block, or a list of blocks. |
+| `1.1.3` | A message: `.1` the ID of the message, `.2` the conversation ID, `.3` 1 for the prompt message and 2 for the answer message, `.4` the place of the message in the conversation, `.6` 1 when the message is complete, `.7` 1 at the end of the answer, `.9` a time, `.11` the ID of the message before it. For an answer message, `.11` is the ID of its prompt message. For a prompt message, it is the ID of the answer message before it. The second sample shows only the answer message, and no `.6` or `.7`. |
+| `1.1.4` | A group of blocks: `.1` the group ID, `.2` the ID of the message, `.3` the place of the group in the message (no field for the first group), `.4` 1 for text and 2 for a tool or the thinking, `.5` a title, `.6` 1 when the group is done, `.9` a summary of the tools of the group, which the reader does not need. One group, or a list of groups. |
+| `1.1.5` | A block: `.1` the block ID, `.2` the group ID, `.3` the place of the block in its group (no field for the first block), `.4` 1 when the block is complete, `.5` a title, `.8` 1 while a thinking block or a tool block runs and 2 when it is done, `.10.1` the kind (1 the thinking, 2 text; a tool block has no `.10`), `.24` 1 or 3 on a text block (we do not know what it is). One block, or a list of blocks. |
 | `1.1.5.9` | All the text of a text block so far. |
-| `1.1.5.12.1` | The text of a thinking block. `.21` has the times of its start and its end. |
-| `1.1.5.40` | The name of the tool of a tool block. `.41` is the ID of the tool call, `.15` is the name that the page shows, `.16` is the input, `.13` is the output, and `.8` is 1 while the tool runs and 2 when it is done. The output of a page that Claude read is `.13.4.1`: `1` the title, `3` the address, `5` a summary, `6` the name of the site. The output of the weather tool of a connector is `.13.13`. |
+| `1.1.5.12` | The text of a thinking block: one `{1: the text}` for each part of the thinking (`1.2.6`), in their order. One item, or a list. `.21` has the times of its start and its end. |
+| `1.1.5.40` | The name of the tool of a tool block. `.41` is the ID of the tool call, `.15` is the name that the page shows, `.16` is the input, `.13` is the output, and `.8` is 1 while the tool runs and 2 when it is done. `.28` is the kind of the tool: 7 for a web search, 10 for a tool of a connector, and 1 for a tool with no input and no output. `.29` is 6 for a web search. The output of a web search is `.13.4`: each page in `.13.4.1` has `1` the title, `2` the host, `3` the address, `5` a summary and `6` the name of the site. The output of the weather tool of a connector is `.13.13`. |
 | `1.1.11`, `1.1.12` | The IDs of the next group and of the next block. |
 | `1.2` | A part of a block: `.1` the block ID, `.2` more text of a text block, `.6.1` more text of the thinking. |
 | `1.4` | The limits of use of the account. The reader does not need it. |
 
 **Links.** The answer of a prompt has the answer message ID of the prompt: `2.2` of the prompt is `1.1.3.1` and `1.1.4.2` in the stream. `1.1.3.11` is `2.1` of the prompt. A block names its group in `1.1.5.2`, and a part names its block in `1.2.1`. The conversation ID is `1.2` of an action, `1` of the stream request and `1.1.2.1` in the stream.
 
-**The text of an answer.** Keep the last `1.1.5.9` of each text block, and add each `1.2.2` of the block that comes after it, in order. In the samples, a later `1.1.5.9` always had the text of the parts before it.
+**The prompt in the stream (third sample).** After the action of a prompt came, the stream gave the prompt back: a prompt message (`1.1.3.3` = 1), its own group, and a text block with the text of the prompt in `1.1.5.9`. Thus the reader takes the text of an answer only from the text blocks of the groups of the answer message: `1.1.4.2` of the group is the answer message ID.
 
-**The model of a prompt.** The first prompt of a new conversation has the model in `2.7.2`. Another prompt has no model. The conversation event of the stream has the model of the conversation in `1.1.2.6.2`, also when the person opens the conversation again.
+**The text of an answer.** Keep the last `1.1.5.9` of each text block of the answer, and add each `1.2.2` of the block that comes after it, in order. In the samples, a later `1.1.5.9` always started with the text of the parts before it. The third sample confirms this rule for each text block, when the reader also reads the compressed frames. A `1.1.5.9` can be in a compressed frame, and it can have text that came in no part.
+
+**The model of a prompt.** The first prompt of a new conversation has the model in `2.7.2`. Another prompt has no model. The conversation event of the stream has the model of the conversation in `1.1.2.6.2`, also when the person opens the conversation again. In the third sample, each answer had a conversation event with `1.1.2.6.2` before the first event of its answer message.
+
+**A change of the model inside a conversation (third sample).** The page sent the action of field 27, with the new model in `27.1.2`. The stream gave `1.14` with the counter of the action, a compressed conversation event with `1.1.2.3` = 1 and the new model in `1.1.2.6.2`, and `1.5`. The next prompt had no model. The page also sent `PATCH /api/account/settings`, whose body the recorder does not keep. It sent no `PATCH` of `model_selector_state`.
 
 ## The end of an answer
 
-The samples do not show an event that ends an answer, in the frames that the recorder read.
+The third sample shows the event that ends an answer. It came at the end of each of the six answers, also at the end of the stopped answer. It is a compressed message, and it has:
 
-- At the end of each of the nine answers, the stream has a compressed frame (flag 1). The recorder did not read it.
-- Four answers have `1.1.5.4` = 1 on their last text block: steps 2, 3, the image of step 8, and the extra step. Two answers do not have it on their last text block that the recorder read: steps 4 and 6.
-- In two answers, all the text was in compressed frames: step 7, and the CSV file of step 8.
-- Our guess is that the compressed frame after an answer has the conversation event with `1.1.2.3` = 1, or the end of the message. The samples cannot confirm it.
+- the conversation `1.1.2`, with `1.1.2.3` = 1: no answer runs;
+- the answer message `1.1.3`, with `.6` = 1 and `.7` = 1;
+- the last group of the answer, with `.6` = 1;
+- in two of the six answers, also the last text block: complete, with all its text in `1.1.5.9`, and `1.1.5.24` = 3.
 
-Thus the reader cannot find the end of an answer, or all of its text, in the frames that the recorder read. See [Open points](#open-points).
+The reader finds the end of an answer by `1.1.3.7` = 1 on the answer message. Only this event has `1.1.3.7`. `1.1.2.3` = 1 alone is not the end of an answer: it also came at the start of the first stream, and after the change of the model. The prompt message also gets `1.1.3.6` = 1, but it never has `1.1.3.7`.
 
-**A stopped answer.** After the stop, the stream had `1.14` and `1.5` with the counter of the stop, a second `1.5` with `1.5.4` = 1, the tool block again, and then a compressed frame. The answer had no text, because Claude had started a tool.
+**All the text of an answer** is in the text blocks of the answer, with the rule of [The text of an answer](#how-to-read-an-answer-stream). The reader must also read the compressed frames: in the third sample, a text block of one answer came first in a compressed frame, with all its text so far in `1.1.5.9`. In each answer of the third sample, the last `1.1.5.9` of each text block had all the text of the block, and no part came after it. In two of the six answers, that last `1.1.5.9` was in the event that ends the answer.
+
+**A stopped answer with text (third sample, step 4).** The stop is the action of field 3. After the stop, the stream had `1.14` and `1.5` with the counter of the stop, and a second `1.5` with `1.5.4` = 1. Then more parts of the text came, the complete text block, the answer message, and the event that ends the answer. That event has the same form as for a complete answer: no field of it marks the stop. The parts after the stop are a part of the text of the answer.
+
+**A stopped answer with no text (second sample, step 5).** After the stop, the stream had `1.14` and `1.5` with the counter of the stop, a second `1.5` with `1.5.4` = 1, the tool block again, and then a compressed frame that the recorder did not read. The answer had no text, because Claude had started a tool.
+
+**The second sample.** Its recorder did not read the compressed frames, so its samples do not show the event that ends an answer. At the end of each of its nine answers, the stream has a compressed frame. In two of its answers, all the text was in compressed frames: step 7, and the CSV file of step 8.
 
 ## Files
 
-| File | Step | The fact that it shows |
+The column "Sample, step" tells the traffic sample and its step. A sample of G1c that has the place of a sample of G1b keeps its fake IDs, its fake page ID and the fake text of its prompt. Thus each answer stream links to its prompt sample: the IDs of the messages and the counter of the page are the same.
+
+| File | Sample, step | The fact that it shows |
 |---|---|---|
-| `app-start.response.json` | 1 | The account: `account.uuid` and `account.email_address`. It comes from the field names of F7, not from the second sample, because the recorder keeps no body of this request (rule 15). |
-| `draft-settings.request.message.json` | 2 | The action of field 15 before the first prompt: the model in `15.1.7.2`, and the tools in `15.1.8`. It is not a prompt. |
-| `stream-open.request.frame.json` | 2 | The first request of the stream of a conversation: a frame with the conversation ID in `1`, and no position. |
-| `prompt-new-conversation.request.message.json` | 2 | The first prompt of a new conversation, with the model in `2.7.2` and the tools in `2.8`. |
-| `perform-action.response.message.json` | 2 | The response of each action: `6` is a time of the server, in milliseconds. |
-| `answer-complete.response.events.json` | 2 | A complete answer with text only: the conversation, the message, a text block, a part of the text, the complete block, the limits, a compressed frame and the end of the stream. |
-| `stream-resume.request.frame.json` | 3 | The request of the stream for the next prompt in the same page, with the position in `2.1`. |
-| `prompt-next.request.message.json` | 3 | The next prompt in the same conversation. It has no model. |
-| `model-selector-state.request.json` | 4 | The model that the person selected. |
-| `model-selector-state.response.json` | 4 | The response has the same model. The sample leaves out the settings of the thinking for each model. |
-| `prompt-other-model.request.message.json` | 4 | The first prompt of a new conversation, with the other model in `2.7.2`. |
-| `prompt-to-stop.request.message.json` | 5 | The prompt of the answer that the person stopped. |
-| `stop.request.message.json` | 5 | The stop: the action of field 3, with the ID of the answer message in `3.1`. |
-| `answer-stopped.response.events.json` | 5 | The stopped answer: a tool block that runs, the stop in `1.14` and `1.5`, the second `1.5` with `1.5.4` = 1, and a compressed frame. It has no text. |
-| `answer-thinking-and-tool.response.events.json` | 6 | An answer with a thinking block, a tool of a connector with its input and its output, and text. Its last text block has no `1.1.5.4`. The prompt asked for a web search, and Claude used the weather tool of a connector. |
-| `answer-web-search.response.events.json` | 7 | An answer with the thinking on: a web search, a page that Claude read with its output, and two parts of the thinking. The text of the answer was only in the compressed frames at the end. |
-| `upload.response.json` | 8 | The response of the upload of a CSV file, with `file_uuid`, `file_name`, `size_bytes` and `media_type`. |
-| `attach-file.request.message.json` | 8 | The action of field 15 that attaches the file to the draft, with the file ID in `15.1.4.1`. |
-| `prompt-with-file.request.message.json` | 8 | A prompt with a CSV file in `2.4`. |
-| `prompt-with-image.request.message.json` | 8 | A prompt with an image in `2.4`. |
-| `conversation-opened.response.events.json` | Extra | The stream when the person opens a conversation from the list, after a new start of the app. It has the title and the model of the conversation before a prompt, and then the end of the stream. |
-| `prompt-reopened-conversation.request.message.json` | Extra | A prompt in the opened conversation. It has no model, and a new ID of the page with the counter 1. |
-| `answer-reopened-conversation.response.events.json` | Extra | The answer in the opened conversation. Its conversation event has the model of the conversation in `1.1.2.6.2`, and its text block ends with `1.1.5.4` = 1. |
-| `logout.response.json` | 10 | The response of the sign-out: `success`. |
-| `bootstrap-signed-out.response.json` | 10 | The account after the sign-out is `null`. It comes from F7, because the recorder keeps no body of this request. |
+| `app-start.response.json` | G1b, 1 | The account: `account.uuid` and `account.email_address`. It comes from the field names of F7, not from the second sample, because the recorder keeps no body of this request (rule 15). |
+| `draft-settings.request.message.json` | G1b, 2 | The action of field 15 before the first prompt: the model in `15.1.7.2`, and the tools in `15.1.8`. It is not a prompt. |
+| `stream-open.request.frame.json` | G1b, 2 | The first request of the stream of a conversation: a frame with the conversation ID in `1`, and no position. |
+| `prompt-new-conversation.request.message.json` | G1b, 2 | The first prompt of a new conversation, with the model in `2.7.2` and the tools in `2.8`. |
+| `perform-action.response.message.json` | G1b, 2 | The response of each action: `6` is a time of the server, in milliseconds. |
+| `stream-resume.request.frame.json` | G1b, 3 | The request of the stream for the next prompt in the same page, with the position in `2.1`. |
+| `prompt-next.request.message.json` | G1b, 3 | The next prompt in the same conversation. It has no model. |
+| `model-selector-state.request.json` | G1b, 4 | The model that the person selected. |
+| `model-selector-state.response.json` | G1b, 4 | The response has the same model. The sample leaves out the settings of the thinking for each model. |
+| `prompt-other-model.request.message.json` | G1b, 4 | The first prompt of a new conversation, with the other model in `2.7.2`. |
+| `prompt-to-stop.request.message.json` | G1b, 5 | The prompt of the answer that the person stopped. The two stopped answers, of G1b and of G1c, are answers to it. |
+| `stop.request.message.json` | G1b, 5 | The stop: the action of field 3, with the ID of the answer message in `3.1`. |
+| `answer-stopped.response.events.json` | G1b, 5 | The stopped answer with no text: a tool block that runs, the stop in `1.14` and `1.5`, the second `1.5` with `1.5.4` = 1, and a compressed frame that the recorder did not read. G1c does not show a stop while a tool runs, so this sample stays as it was. |
+| `upload.response.json` | G1b, 8 | The response of the upload of a CSV file, with `file_uuid`, `file_name`, `size_bytes` and `media_type`. |
+| `attach-file.request.message.json` | G1b, 8 | The action of field 15 that attaches the file to the draft, with the file ID in `15.1.4.1`. |
+| `prompt-with-file.request.message.json` | G1b, 8 | A prompt with a CSV file in `2.4`. |
+| `prompt-with-image.request.message.json` | G1b, 8 | A prompt with an image in `2.4`. |
+| `conversation-opened.response.events.json` | G1b, extra | The stream when the person opens a conversation from the list, after a new start of the app. It has the title and the model of the conversation before a prompt, and then the end of the stream. G1c does not show this step, so this sample stays as it was, with its compressed frame that the recorder did not read. |
+| `prompt-reopened-conversation.request.message.json` | G1b, extra | A prompt in the opened conversation. It has no model, and a new ID of the page with the counter 1. |
+| `answer-reopened-conversation.response.events.json` | G1b, extra | The answer in the opened conversation. Its conversation event has the model of the conversation in `1.1.2.6.2`, and its text block ends with `1.1.5.4` = 1. G1c does not show this step, so this sample stays as it was, with its compressed frames that the recorder did not read. |
+| `logout.response.json` | G1b, 10 | The response of the sign-out: `success`. |
+| `bootstrap-signed-out.response.json` | G1b, 10 | The account after the sign-out is `null`. It comes from F7, because the recorder keeps no body of this request. |
+| `answer-complete.response.events.json` | G1c, 1 | A complete answer with text only, in a new conversation. It has four compressed messages: the conversation event at the start of the stream, the conversation when the answer starts, the prompt in the stream, and the event that ends the answer, with all the text in `1.1.5.9`. It also has the parts of the text, the complete block, the limits and the end of the stream. It has the place of the sample of G1b, step 2. |
+| `answer-thinking-and-tool.response.events.json` | G1c, 2 | An answer with the thinking, three tools and text. One tool has no input and no output (`.28` = 1). The weather tool of a connector has its output in `.13.13`, in a compressed frame. A web search has its output in `.13.4`. One thinking block never gets text or an end. The text block comes first in a compressed frame. It has the place of the sample of G1b, step 6. |
+| `model-change.request.message.json` | G1c, 3 | The change of the model inside a conversation: the action of field 27, with the new model in `27.1.2`. |
+| `answer-after-model-change.response.events.json` | G1c, 3 | The stream at the change of the model: `1.14`, a compressed conversation event with `1.1.2.3` = 1 and the new model in `1.1.2.6.2`, and `1.5`. Then the next prompt and its complete answer, with the event that ends the answer. |
+| `prompt-after-model-change.request.message.json` | G1c, 3 | The prompt after the change of the model. It has no model in `2.7.2`. |
+| `answer-stopped-with-text.response.events.json` | G1c, 4 | A stopped answer with text: the thinking, a text block, the stop in `1.14` and `1.5`, the second `1.5` with `1.5.4` = 1, more parts of the text after the stop, and the event that ends the answer. |
+| `answer-web-search.response.events.json` | G1c, 5 | An answer with the thinking on: two thinking blocks, a web search with its output in a compressed frame, and text. The complete text block is in a compressed frame, and then the event that ends the answer. It has the place of the sample of G1b, step 7. |
 
 **Steps with no sample.**
 
+The second sample (G1b):
+
 - **Step 1.** The load of the page sent `GetNewConversationDefaults`, `ListRecents` and `GET /edge-api/bootstrap/<org>/app_start`. Only the account has a sample, from F7.
-- **The answers of steps 3 and 4, and the image of step 8.** They have the form of `answer-complete.response.events.json`.
-- **The answer to the CSV file of step 8.** Claude used a terminal tool. The text of the answer was only in compressed frames.
+- **The answers of steps 3 and 4, and the image of step 8.** They have the form of `answer-complete.response.events.json`. The samples of G1c replace the answers of steps 2, 6 and 7.
+- **The answer to the CSV file of step 8.** Claude used a terminal tool. The text of the answer was only in compressed frames. G1c has no prompt with a file.
 - **Step 9, the network off.** No body. The prompt request and the stream request failed with `net::ERR_INTERNET_DISCONNECTED`, as failed lines. The page sent the prompt 8 times, with the same `1.1`, `2.1`, `2.2` and text. A test can send the same prompt sample again.
 - **Step 10, the request of the chat after the sign-out.** The page sent no request of the chat after the sign-out. It went to `/login`, and the stream of the conversation stayed open until the app quit. There was no status 401.
+
+The third sample (G1c):
+
+- **The sign-in and the button "Continue with Google".** No sample comes from these requests (rule of T30).
+- **The `ReadConversation` at the load after the sign-in.** It was for another conversation of the account. See [The paths](#the-paths).
+- **The other answer of step 2.** It has the form of `answer-complete.response.events.json`.
+- **The settings of the draft before each prompt, and `PATCH /api/account/settings` at the change of the model.** They have the form of `draft-settings.request.message.json`, with no model after the first prompt. The recorder keeps no body of the `PATCH`.
+- **The sign-out.** It has the form of the samples of G1b, step 10.
 
 ## Facts C1 to C5 and F1 to F10
 
@@ -204,9 +247,21 @@ Thus the reader cannot find the end of an answer, or all of its text, in the fra
 | F9 | Yes. The page sent the same prompt 8 times: the first time and seven times again. |
 | F10 | In part. `POST /api/auth/logout` has no body, and its response is `{"success": true}`. There was no status 401: see step 10 in [Steps with no sample](#files). |
 
+## Facts F3, F6 and F12 to F14 in the third sample
+
+The plan lists these facts. The third sample is the first that shows the compressed frames.
+
+| # | Does the third sample confirm it? |
+|---|---|
+| F3 | Yes. The stream request is a frame with the flag 0. The events are frames with the flags 0 and 1, and a stream can end with a frame with the flag 2. Each frame with the flag 1 was gzip, and the recorder read each one. |
+| F6 | In part. The next prompt had no model in `2.7.2`, as F6 says. But inside a conversation, the page changed the model with the action of field 27 of `PerformAction`, with the model in `27.1.2` and the conversation ID in `1.2`. It sent no `PATCH` of `model_selector_state`. The stream gave the new model in `1.1.2.6.2` before the answer. |
+| F12 | Yes. Also, `1.1.2.3` is 1 when no answer runs and 2 while an answer runs, and the stream gives the prompt back as a message with `1.1.3.3` = 1. |
+| F13 | Yes. The rule of [The text of an answer](#how-to-read-an-answer-stream) gives all the text of each answer, when the reader also reads the compressed frames. |
+| F14 | Yes, with one difference. The recording has 26 compressed frames, each gzip. A large one came at the start of the first stream, but not at the start of the second stream, which had a position. One came at the end of each of the six answers: the event that ends the answer. The other compressed frames had the prompt in the stream, the start of an answer, the change of the model, the output of a tool, or the text of a block. |
+
 ## Sign-in hosts
 
-The sign-in hosts are those of T07: `ClaudeProduct.signInHosts` has `accounts.google.com` and `accounts.youtube.com`. The samples do not show a sign-in.
+The sign-in hosts are those of T07: `ClaudeProduct.signInHosts` has `accounts.google.com` and `accounts.youtube.com`. The samples do not show a sign-in. The third recording had the requests of a sign-in, but no sample comes from them.
 
 ## Differences from the reader of ChatGPT
 
@@ -226,12 +281,16 @@ The reader of Claude follows rules 1 to 14 of the [browser capture plan](../../.
 - **Flags.** `1.7` of an action and `4` of the stream request had more flags.
 - **The limits.** The words in `1.4` are fake.
 - **The image of step 8.** Its upload response also had addresses of a thumbnail and of a preview, and the size of the image. The samples have only the response of the CSV file.
+- **Events of the third sample.** The samples of G1c have fewer heartbeats (`1.6`) than the recording, and fewer copies of the same group or block.
+- **Other fields of the third sample.** Some fields came one or two times: numbers in `1.1.1`, `1.1.27` and `1.1.35`, a text in `1.1.28`, the ID of the page and a counter in `1.1.20`, and a text in `1.1.3.34` of one message. The status of a group of tools in `1.1.4.9.2` was a sentence. The samples leave them out.
+- **The titles.** The titles of the groups and of the blocks of G1c are fake words such as "Group title 2".
 
 ## Open points
 
-These points needed a decision of the manager and the owner before T14 to T23 use them. On 12 December 2026, the owner decided points 2 to 4: see "The owner's decisions after T06" in [the Claude web app: what we know](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md#the-claude-web-app-what-we-know), in the plan. Point 1 stays open until T30.
+These points needed a decision of the manager and the owner before T14 to T23 use them. On 12 December 2026, the owner decided points 2 to 4: see "The owner's decisions after T06" in [the Claude web app: what we know](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md#the-claude-web-app-what-we-know), in the plan. T30 closed point 1 and found point 5.
 
-1. **The compressed frames.** Open. The reader cannot find the end of an answer, or all of its text, in frames with the flag 0 only. The recorder and the reader must read the frames with the flag 1, and a new sample must show what they have.
+1. **The compressed frames.** Closed by T30. Each compressed frame of the third sample was gzip, and the recorder read it. The samples of G1c show the event that ends an answer, and all the text of each answer: see [The end of an answer](#the-end-of-an-answer). One thing stays open: no sample shows zstd or brotli. The recorder and the loader know them, but Claude did not use them.
 2. **The status 401 after the sign-out** (F10, T18). The sample has none. Decided (decision 2): no new recording. An error of the prompt request is an HTTP status, and the test site of Claude answers the prompt request with 401.
 3. **The account request** (F7, T16). The recorder keeps no body of it, so the sample comes from F7. Decided (decision 3): no new recording. The fixture comes from the field names of F7, and the live run (G2) checks the user of a line.
-4. **A change of the model inside a conversation** (F6, T14). The sample does not show it. Decided (decision 4): the model of a prompt is the last model that the page named before the prompt: in `2.7.2` of a prompt, in the `PATCH` of `model_selector_state`, or in `1.1.2.6.2` of a conversation event of a stream. One step of G1c confirms it for a change of the model inside a conversation.
+4. **A change of the model inside a conversation** (F6, T14). The sample does not show it. Decided (decision 4): the model of a prompt is the last model that the page named before the prompt: in `2.7.2` of a prompt, in the `PATCH` of `model_selector_state`, or in `1.1.2.6.2` of a conversation event of a stream. G1c shows a change of the model inside a conversation: see point 5.
+5. **The action of field 27** (F6, T14). Open. Inside a conversation, the page names the new model in `27.1.2` of this action, and not in a `PATCH` of `model_selector_state`. Decision 4 does not name this place. Today the reader writes an `unknown-request` gap line for the action, and the next prompt gets the model that the page named before. The stream has the new model in `1.1.2.6.2` before the answer, but the reader does not read the stream yet (T15). The manager and the owner decide if the reader reads field 27.
