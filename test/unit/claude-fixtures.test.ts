@@ -1,0 +1,323 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { type ProtobufField, ProtobufFrame, ProtobufMessage } from "../../src/lucidio-app/capture/protobuf-message.ts";
+import type { MessageTree, UnreadEvent, ValueTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
+import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
+import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
+import { RepositoryFolder } from "../fixtures/repository-folder.ts";
+
+// Scenario: The samples of Claude have fake values only (ticket T06 of the plan of more AI products).
+//   Given the files of the folder of the fixtures of Claude
+//   When the check reads each file
+// The samples come from the second traffic sample of Claude (G1b). Each value in them is fake. The README of the folder
+// tells the facts.
+
+/** The folder of the fixtures of Claude. */
+const folder = RepositoryFolder.path("test", "fixtures", "claude");
+
+/**
+ * The name of a sample: what it is, `request` or `response`, and the form of its body. A protobuf sample ends in
+ * `.message.json` (one message), `.frame.json` (a message in a frame) or `.events.json` (an event stream). Another
+ * sample is the JSON body itself.
+ */
+const sampleName = /^[a-z0-9]+(?:-[a-z0-9]+)*\.(?:request|response)\.(?:(?:message|frame|events)\.)?json$/;
+
+/** The largest field number of protobuf. */
+const maxFieldNumber = 536_870_911;
+
+/** The sample files of the folder, in the order of their names: each file but the README and the code. */
+function sampleNames(): string[] {
+  assert.ok(existsSync(folder), "test/fixtures/claude/ does not exist");
+  const names = readdirSync(folder)
+    .filter((name) => name !== "README.md" && !name.endsWith(".ts"))
+    .sort();
+  assert.notEqual(names.length, 0, "test/fixtures/claude/ has no sample");
+  return names;
+}
+
+/** Each file that the check reads: the samples and the README. */
+function checkedNames(): string[] {
+  return [...sampleNames(), "README.md"];
+}
+
+function fileText(name: string): string {
+  return readFileSync(join(folder, name), "utf8");
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** True when the object has exactly these keys. */
+function hasKeys(value: Record<string, unknown>, ...keys: string[]): boolean {
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => own.includes(key));
+}
+
+/**
+ * Checks the form of a tree of rule 15 (see `MessageTree` and `ValueTree` in `traffic-line.ts`). Each method gives
+ * the first problem, with the path of its field, or undefined.
+ */
+class TreeForm {
+  static message(value: unknown, path: string): string | undefined {
+    if (!isObject(value)) return `${path} is not a message`;
+    const keys = Object.keys(value);
+    if (keys.length === 0) return `${path} is an empty message: a value of 0 bytes is { "bytes": 0 }`;
+    for (const key of keys) {
+      const field = path === "" ? key : `${path}.${key}`;
+      if (!/^[1-9]\d*$/.test(key) || Number(key) > maxFieldNumber) return `${field} is not a field number`;
+      const problem = TreeForm.field(value[key], field);
+      if (problem !== undefined) return problem;
+    }
+    return undefined;
+  }
+
+  /** An event of a stream: a message, or an event that the recorder did not read. */
+  static event(value: unknown, path: string): string | undefined {
+    if (isObject(value) && "unread" in value) {
+      const ok = hasKeys(value, "unread", "bytes") && typeof value.unread === "string" && TreeForm.isCount(value.bytes);
+      return ok ? undefined : `${path} is not { "unread": …, "bytes": … }`;
+    }
+    return TreeForm.message(value, path);
+  }
+
+  /** A field: one value, or a list of two values or more. */
+  private static field(value: unknown, path: string): string | undefined {
+    if (!Array.isArray(value)) return TreeForm.value(value, path);
+    if (value.length < 2) return `${path} is a list of fewer than two values`;
+    for (const [index, item] of value.entries()) {
+      const problem = TreeForm.value(item, `${path}[${index}]`);
+      if (problem !== undefined) return problem;
+    }
+    return undefined;
+  }
+
+  private static value(value: unknown, path: string): string | undefined {
+    if (typeof value === "number") return TreeForm.isCount(value) ? undefined : `${path} is not a varint of a safe size`;
+    if (typeof value === "string") return undefined;
+    if (!isObject(value)) return `${path} is not a value of a tree`;
+    if ("varint" in value) return hasKeys(value, "varint") && TreeForm.isLargeVarint(value.varint) ? undefined : `${path} is not a large varint`;
+    if ("fixed32" in value) return TreeForm.isHex(value, "fixed32", 8) ? undefined : `${path} is not a 32-bit value`;
+    if ("fixed64" in value) return TreeForm.isHex(value, "fixed64", 16) ? undefined : `${path} is not a 64-bit value`;
+    if ("bytes" in value) return hasKeys(value, "bytes") && TreeForm.isCount(value.bytes) ? undefined : `${path} is not a count of bytes`;
+    if ("text" in value || "message" in value) {
+      if (!hasKeys(value, "text", "message") || typeof value.text !== "string") return `${path} is not two readings`;
+      return TreeForm.message(value.message, `${path}(message)`);
+    }
+    return TreeForm.message(value, path);
+  }
+
+  private static isCount(value: unknown): boolean {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  }
+
+  private static isLargeVarint(value: unknown): boolean {
+    if (typeof value !== "string" || !/^\d+$/.test(value)) return false;
+    const varint = BigInt(value);
+    return varint > BigInt(Number.MAX_SAFE_INTEGER) && varint < 2n ** 64n;
+  }
+
+  private static isHex(value: Record<string, unknown>, key: string, digits: number): boolean {
+    const hex = value[key];
+    return hasKeys(value, key) && typeof hex === "string" && new RegExp(`^[0-9a-f]{${digits}}$`).test(hex);
+  }
+}
+
+test("each JSON file and each stream file has a correct form", () => {
+  for (const name of sampleNames()) {
+    assert.match(name, sampleName, `${name} has no name of a sample`);
+    const sample: unknown = JSON.parse(fileText(name));
+    if (name.endsWith(".events.json")) {
+      assert.ok(Array.isArray(sample) && sample.length > 0, `${name} is not a list of events`);
+    } else {
+      assert.ok(isObject(sample), `${name} is not a JSON object`);
+    }
+  }
+});
+
+test("each email is at example.com or example.org", () => {
+  for (const name of checkedNames()) {
+    for (const [email, domain] of fileText(name).matchAll(/[\w.%+-]+@([\w-]+(?:\.[\w-]+)+)/g)) {
+      assert.ok(domain === "example.com" || domain === "example.org", `${name} has the email ${email}`);
+    }
+  }
+});
+
+test("no file has a request header, a cookie or a token", () => {
+  const forbidden: readonly (readonly [string, RegExp])[] = [
+    ["a header or a cookie as a JSON field", /"(?:authorization|cookie|set-cookie|x-api-key|anthropic-[\w-]+)"\s*:/i],
+    ["a header line or a cookie line", /^(?:authorization|cookie|set-cookie|x-api-key):/im],
+    ["a bearer token", /\bbearer\s+[\w.~+/-]+/i],
+    ["a JSON web token", /\beyJ[\w-]+\.[\w-]+\.[\w-]+/],
+    ["a key of Anthropic", /\bsk-ant-/i],
+    ["a session key", /sessionkey/i],
+    ["a run of 20 letters and digits or more, as in a token or in base64", /(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{20,}/],
+  ];
+  for (const name of checkedNames()) {
+    const text = fileText(name);
+    for (const [what, pattern] of forbidden) assert.doesNotMatch(text, pattern, `${name} has ${what}`);
+  }
+});
+
+test("each protobuf sample is a tree in the form of rule 15", () => {
+  for (const name of sampleNames().filter((sample) => /\.(?:message|frame|events)\.json$/.test(sample))) {
+    const sample: unknown = JSON.parse(fileText(name));
+    const problems = Array.isArray(sample) ? sample.map((event, index) => TreeForm.event(event, `event ${index}: `)) : [TreeForm.message(sample, "")];
+    assert.deepEqual(
+      problems.filter((problem) => problem !== undefined),
+      [],
+      name,
+    );
+  }
+});
+
+test("the README names each file, and the fact that it shows", () => {
+  const readme = fileText("README.md");
+  const rows = readme.split("\n").filter((line) => line.startsWith("|"));
+  const names = sampleNames();
+  for (const name of names) {
+    const row = rows.find((line) => line.includes(`\`${name}\``));
+    assert.ok(row !== undefined, `The README has no row for ${name}`);
+    const facts = row
+      .split("|")
+      .map((cell) => cell.trim())
+      .filter((cell) => cell !== "" && !cell.includes(`\`${name}\``));
+    assert.ok(
+      facts.some((cell) => cell.split(" ").length >= 4),
+      `The README names ${name}, but not the fact that it shows`,
+    );
+  }
+  for (const [, named] of readme.matchAll(/`([a-z0-9-]+\.(?:request|response)\.(?:(?:message|frame|events)\.)?json)`/g)) {
+    assert.ok(named !== undefined && names.includes(named), `The README names ${named}, which is not in the folder`);
+  }
+});
+
+// The loader of the samples (row 2 of ticket T06). For a protobuf sample, it gives the bytes that the page sends or
+// receives. Each form of a value in a tree has one meaning (T28), so the test knows the bytes of each value, and
+// `ProtobufMessage` must read the bytes back to the same fields.
+
+/** The protobuf samples with this end of the name. */
+function protobufNames(end: ".message.json" | ".frame.json" | ".events.json"): string[] {
+  const names = sampleNames().filter((name) => name.endsWith(end));
+  assert.notEqual(names.length, 0, `No sample ends with ${end}`);
+  return names;
+}
+
+/** The bytes of these hex digits. Spaces are for the person who reads the test. */
+function hex(digits: string): Uint8Array {
+  return new Uint8Array(Buffer.from(digits.replaceAll(" ", ""), "hex"));
+}
+
+function readMessage(bytes: Uint8Array, at: string): ProtobufMessage {
+  const read = ProtobufMessage.read(bytes);
+  assert.ok(read instanceof ProtobufMessage, `${at} is not a message: ${"cause" in read ? read.cause : ""}`);
+  return read;
+}
+
+function readFrame(bytes: Uint8Array, at: string): ProtobufFrame {
+  const read = ProtobufFrame.read(bytes);
+  assert.ok(read instanceof ProtobufFrame, `${at} is not a frame: ${"cause" in read ? read.cause : ""}`);
+  return read;
+}
+
+function isUnread(event: MessageTree | UnreadEvent): event is UnreadEvent {
+  return "unread" in event;
+}
+
+/** Checks that the message has the fields of the tree and no other field, in the order of the field numbers. */
+function assertSameFields(message: ProtobufMessage, tree: MessageTree, at: string): void {
+  const numbers = Object.keys(tree).map(Number);
+  assert.deepEqual([...new Set(message.fields.map((field) => field.number))], numbers, `${at}: the field numbers`);
+  for (const number of numbers) {
+    const value = tree[number];
+    const values: readonly ValueTree[] = value === undefined ? [] : Array.isArray(value) ? value : [value];
+    const fields = message.field(number);
+    assert.equal(fields.length, values.length, `${at}.${number}: the count of values`);
+    values.forEach((item, index) => assertSameValue(fields[index], item, `${at}.${number}`));
+  }
+}
+
+/** Checks one value of a field against its form in the tree. */
+function assertSameValue(field: ProtobufField | undefined, value: ValueTree, at: string): void {
+  assert.ok(field !== undefined, `${at}: no field`);
+  const { number } = field;
+  if (typeof value === "number") return assert.deepEqual(field, { number, wireType: "varint", varint: BigInt(value) }, at);
+  if (typeof value === "string") {
+    assert.equal(field.wireType === "length" ? ProtobufMessage.text(field.bytes) : undefined, value, at);
+    return;
+  }
+  if ("varint" in value && typeof value.varint === "string") return assert.deepEqual(field, { number, wireType: "varint", varint: BigInt(value.varint) }, at);
+  if ("fixed32" in value && typeof value.fixed32 === "string") return assert.deepEqual(field, { number, wireType: "fixed32", bytes: hex(value.fixed32) }, at);
+  if ("fixed64" in value && typeof value.fixed64 === "string") return assert.deepEqual(field, { number, wireType: "fixed64", bytes: hex(value.fixed64) }, at);
+  assert.equal(field.wireType, "length", at);
+  if (field.wireType !== "length") return;
+  if ("bytes" in value && typeof value.bytes === "number") return assert.equal(field.bytes.length, value.bytes, at);
+  assert.ok(!("text" in value && "message" in value), `${at} has two readings`);
+  assertSameFields(readMessage(field.bytes, at), value as MessageTree, at);
+}
+
+test("the loader gives the text of each sample by its name", () => {
+  for (const name of sampleNames()) assert.equal(ClaudeFixtures.text(name), fileText(name), name);
+});
+
+test("the bytes of a tree have each form of a value, in the order of the field numbers", () => {
+  const bytes = MessageTreeBytes.message({
+    "1": 150,
+    "2": { fixed64: "0102030405060708" },
+    "3": "abc",
+    "4": { fixed32: "0a0b0c0d" },
+    "5": { varint: "18446744073709551615" },
+    "6": { "1": 1 },
+    "7": { bytes: 2 },
+    "8": [1, 2],
+  });
+
+  assert.deepEqual(
+    bytes,
+    hex("08 96 01   11 01 02 03 04 05 06 07 08   1a 03 61 62 63   25 0a 0b 0c 0d   28 ff ff ff ff ff ff ff ff ff 01   32 02 08 01   3a 02 00 00   40 01 40 02"),
+  );
+});
+
+test("the loader refuses a value with two readings, because a sample has one reading of each value", () => {
+  assert.throws(() => MessageTreeBytes.message({ "1": { text: "a", message: { "1": 1 } } }), /two readings/);
+});
+
+test("for each sample of one message, ProtobufMessage reads the bytes of the loader back to the same fields", () => {
+  for (const name of protobufNames(".message.json")) {
+    assertSameFields(readMessage(ClaudeFixtures.body(name), name), ClaudeFixtures.tree(name), name);
+  }
+});
+
+test("for each sample of a frame, the loader gives a frame with the flag 0, and its message has the same fields", () => {
+  for (const name of protobufNames(".frame.json")) {
+    const frame = readFrame(ClaudeFixtures.body(name), name);
+    assert.equal(frame.flag, 0, name);
+    assertSameFields(readMessage(frame.message, name), ClaudeFixtures.tree(name), name);
+  }
+});
+
+test("for each stream sample, the loader gives each event as a data line with base64 of a frame, with the same fields", () => {
+  for (const name of protobufNames(".events.json")) {
+    const trees = ClaudeFixtures.eventTrees(name);
+    const events = ClaudeFixtures.events(name);
+    assert.equal(events.length, trees.length, name);
+    assert.equal(ClaudeFixtures.stream(name), events.join(""), name);
+    for (const [index, event] of events.entries()) {
+      const at = `${name}, event ${index}`;
+      const data = /^data: ([A-Za-z0-9+/]+=*)\n\n$/.exec(event)?.[1];
+      assert.ok(data !== undefined, `${at} is not one data line`);
+      const frame = readFrame(new Uint8Array(Buffer.from(data, "base64")), at);
+      const tree = trees[index];
+      assert.ok(tree !== undefined, at);
+      if (isUnread(tree)) {
+        assert.equal(`frame flag ${frame.flag}`, tree.unread, at);
+        assert.equal(frame.message.length, tree.bytes, at);
+      } else {
+        assert.equal(frame.flag, 0, at);
+        assertSameFields(readMessage(frame.message, at), tree, at);
+      }
+    }
+  }
+});
