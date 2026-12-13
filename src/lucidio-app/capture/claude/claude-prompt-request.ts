@@ -175,9 +175,9 @@ export class ClaudePromptRequest {
    * facts of the prompt, `notAPrompt` when the action is another action that
    * the class knows, an `UnknownAction` when the class does not know the
    * action, or the cause when the class cannot read the body: the request has
-   * no body, the body is not a protobuf message, the body has no field after
-   * field 1, the prompt has no conversation ID or no text, or a field that the
-   * class reads has the wrong type or more than one value.
+   * no body or a body of 0 bytes, the body is not a protobuf message, the body
+   * has only field 1, the prompt has no conversation ID or no text, or a field
+   * that the class reads has the wrong type or more than one value.
    *
    * The body has field 2: it is a prompt. Else a field 3, 9 or 15 tells
    * another action that the class knows. A field that the class does not
@@ -186,7 +186,8 @@ export class ClaudePromptRequest {
    * out.
    */
   static read(request: RequestSent): ClaudePromptRequest | NotAPrompt | UnknownAction | UnreadablePrompt {
-    if (request.bytes === undefined) return ClaudePromptRequest.noBody;
+    // A body of 0 bytes is a protobuf message with no field: it has no field 1 either.
+    if (request.bytes === undefined || request.bytes.length === 0) return ClaudePromptRequest.noBody;
     const body = FieldPath.read(request.bytes);
     if (body instanceof UnreadablePrompt) return body;
     if (body.has(ClaudePromptRequest.promptField)) return ClaudePromptRequest.prompt(body);

@@ -124,8 +124,10 @@ test("the stop, the settings of the draft and the action that attaches a file ar
   }
 });
 
-test("a request with no body, or a body that is not a protobuf message, gives the cause", () => {
+test("a request with no body, or with a body of 0 bytes, or a body that is not a protobuf message, gives the cause", () => {
   assert.equal(cause(performAction()), "The request has no body.");
+  // A body of 0 bytes is a protobuf message with no field, also no field 1: the request has no body.
+  assert.equal(cause(performAction(new Uint8Array(0))), "The request has no body.");
   // A frame of the Connect protocol starts with the flag 0: a tag with the field number 0.
   assert.equal(cause(performAction(ProtobufBytes.frame(0, ClaudeFixtures.body("prompt-next.request.message.json")))), "The body is not a protobuf message: field number not from 1 to 536870911.");
 });
@@ -220,7 +222,7 @@ test("a cause after the class read field 1.2 has the conversation ID, and a caus
   assert.equal(read(noText).conversationId, conversation1);
   assert.equal(read(performAction(MessageTreeBytes.message({ 1: stopHead } as MessageTree))).conversationId, conversation2);
   assert.equal(read(performAction(MessageTreeBytes.message({ 1: stopHead } as MessageTree))).cause, "The body has no action: it has only field 1.");
-  for (const request of [wrongConversation, performAction(), performAction(ProtobufBytes.frame(0, ClaudeFixtures.body("prompt-next.request.message.json")))]) {
+  for (const request of [wrongConversation, performAction(), performAction(new Uint8Array(0)), performAction(ProtobufBytes.frame(0, ClaudeFixtures.body("prompt-next.request.message.json")))]) {
     assert.equal(read(request).conversationId, undefined);
   }
 });
