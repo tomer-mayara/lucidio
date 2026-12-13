@@ -32,7 +32,6 @@ Feature: More than one window in the Lucidio app
     When the employee sends the prompt "Hello" in the second window
     Then the event log has one prompt line with the text "Hello"
 
-  @wip
   Scenario: An answer that has not ended is recorded when the employee closes its window
     Given two windows show ChatGPT
     And ChatGPT started to answer the prompt "Write a long story" in the first window
@@ -41,7 +40,6 @@ Feature: More than one window in the Lucidio app
     Then the response line has the text "Once upon a time" and is not complete
     And the event log has no gap line
 
-  @wip
   Scenario: The app records the other windows after the employee closes a window
     Given two windows show ChatGPT
     And the employee closed the first window

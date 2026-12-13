@@ -68,7 +68,7 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
   nextLoadFailure: Error | undefined;
 
   constructor({ capture = true } = {}) {
-    this.capture = capture ? { session: (page, product, address) => this.session(page, product, address) } : undefined;
+    this.capture = capture ? { session: (page, product, address) => this.session(page, product, address), endPages: (pages) => this.endPages(pages) } : undefined;
   }
 
   readonly reportError = (message: string, error: unknown): void => {
@@ -110,5 +110,10 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
       },
       end: () => Promise.resolve(),
     };
+  }
+
+  private endPages(pages: readonly FakeProductPage[]): Promise<void> {
+    this.events.push(`the capture ends the sessions of ${pages.map(({ product }) => product).join(" and ")}`);
+    return Promise.resolve();
   }
 }

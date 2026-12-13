@@ -51,6 +51,22 @@ When("the employee sends/sent the prompt {string} in {window}", async function (
   await this.sendPrompt(prompt, false, { window });
 });
 
+// The employee sends the prompt with the chat of the page of the product in the window.
+Given("{product} started to answer the prompt {string} in {window}", async function (this: BrowserCaptureWorld, product: Product, prompt: string, window: AppWindowName) {
+  await this.sendPrompt(prompt, false, { product, window });
+});
+
+// The AI product sends nothing more until the employee stops the answer. The step ends when the page shows the part.
+Given("{product} sent the first part {string} in {window}", async function (this: BrowserCaptureWorld, product: Product, part: string, window: AppWindowName) {
+  await this.sendFirstPart(product, part, window);
+});
+
+// A closed window stops only its own capture (plan of more AI products, rule 9, ticket T13). The step ends when the app
+// no longer has the window. The other window stays open, so the next steps read the event log while the app runs.
+When("the employee closes/closed {window}", async function (this: BrowserCaptureWorld, window: AppWindowName) {
+  await this.runningApp.closeWindow(window);
+});
+
 // Each page has its own capture, also two pages of the same product (plan of more AI products, rule 6). The step waits
 // for the prompt line, and then reads each line of the event log.
 Then("the event log has one prompt line with the text {string}", async function (this: BrowserCaptureWorld, text: string) {

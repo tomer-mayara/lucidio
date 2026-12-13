@@ -82,9 +82,10 @@ export interface AppOptions {
  *
  * The app can have more than one window (ticket T12). Each window has its
  * own product bar and its own pages, and two windows can show the same
- * product. A method that gets no window acts on the one window of the app,
- * and fails when the app has more than one: then the step must name its
- * window.
+ * product. A method that gets no window acts on the one open window of the
+ * app, and fails when the app has more than one: then the step must name its
+ * window. The employee can close a window (ticket T13). Then the other
+ * windows keep their names.
  */
 export class LucidioAppDriver {
   /** The folder of package.json. Electron reads the name, the version and the main file of the app there. */
@@ -146,9 +147,13 @@ export class LucidioAppDriver {
   /**
    * The IDs of the Electron windows of the app, in the order that they
    * opened. The driver adds the first window when a step needs it, and each
-   * window that it opens. A restart clears the list.
+   * window that it opens. A window that the employee closed stays in the
+   * list, so that "the second window" still names the window that opened
+   * second. A restart clears the list.
    */
   private readonly windowIds: number[] = [];
+  /** The IDs of the windows that the employee closed (ticket T13). A restart clears the set. */
+  private readonly closedWindowIds = new Set<number>();
   /**
    * Each line of the error output of the app since the driver started it,
    * also after a restart, with no lines about the D-Bus of Linux. The
@@ -246,6 +251,20 @@ export class LucidioAppDriver {
     this.windowIds.push(opened);
     await this.waitForShownProduct(this.lastProduct, "new window");
     await this.startPage(this.lastProduct, "new window");
+  }
+
+  /**
+   * Closes `window`, as the employee does with the close button of the
+   * window, and waits until the app no longer has the window (ticket T13).
+   * The main process asks the window to close: Electron then sends the same
+   * "close" event as for a click on the close button. The other windows stay
+   * open, and keep their names.
+   */
+  async closeWindow(window: AppWindowName): Promise<void> {
+    const id = await this.windowId(window);
+    await this.application.evaluate(({ BaseWindow }, id) => BaseWindow.fromId(id)?.close(), id);
+    await Poll.until(`close of the ${window}`, async () => ((await this.appWindowIds()).includes(id) ? undefined : true));
+    this.closedWindowIds.add(id);
   }
 
   /**
@@ -448,6 +467,7 @@ export class LucidioAppDriver {
     this.running = true;
     // The app starts with one window, which the driver finds when a step needs it.
     this.windowIds.length = 0;
+    this.closedWindowIds.clear();
     this.keepOutput(this.application);
   }
 
@@ -587,13 +607,14 @@ export class LucidioAppDriver {
   /**
    * The first page of `window` whose address `matches`, or undefined when the
    * window has none. With no `window`, the first such page of the app, which
-   * must have one window: else it throws, because the step must name its
+   * must have one open window: else it throws, because the step must name its
    * window.
    */
   private async pageIn(window: AppWindowName | undefined, matches: (address: string) => boolean): Promise<Page | undefined> {
     const pages = this.application.windows().filter((page) => matches(page.url()));
     if (window === undefined) {
-      if (this.windowIds.length > 1) throw new Error(`The app has ${this.windowIds.length} windows. The step must name its window.`);
+      const open = this.windowIds.filter((id) => !this.closedWindowIds.has(id)).length;
+      if (open > 1) throw new Error(`The app has ${open} windows. The step must name its window.`);
       return pages[0];
     }
     const id = await this.windowId(window);
@@ -629,11 +650,12 @@ export class LucidioAppDriver {
     }, targetId);
   }
 
-  /** The ID of the Electron window of `window`. Rejects when the app has no such window. */
+  /** The ID of the Electron window of `window`. Rejects when the app has no such window, and when the employee closed it. */
   private async windowId(window: AppWindowName): Promise<number> {
     const ids = await this.knownWindowIds();
     const id = { "first window": ids[0], "second window": ids[1], "new window": ids.at(-1) }[window];
     if (id === undefined) throw new Error(`The app has no ${window}: it has ${ids.length} windows.`);
+    if (this.closedWindowIds.has(id)) throw new Error(`The employee closed the ${window}.`);
     return id;
   }
 

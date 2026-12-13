@@ -114,6 +114,32 @@ export class SelectionWindow {
     return this.window.close();
   }
 
+  /**
+   * Asks the Electron window to close, as a click on its close button does,
+   * and as Electron does at a quit (ticket T13). Gives true when the window
+   * stopped this close. In Electron, a window that stops its close also stops
+   * the quit of the app. The test reads the "close" event after the window:
+   * Electron gives it while it closes the window.
+   */
+  requestClose(): boolean {
+    const window = this.electronWindow();
+    const stops: boolean[] = [];
+    const listener = (event: { readonly defaultPrevented: boolean }): void => {
+      stops.push(event.defaultPrevented);
+    };
+    window.on("close", listener);
+    window.close();
+    window.removeListener("close", listener);
+    const [stopped, ...others] = stops;
+    if (stopped === undefined || others.length > 0) throw new Error(`The window gave ${stops.length} close events, not one.`);
+    return stopped;
+  }
+
+  /** True when each page of the window is closed. */
+  pagesClosed(): boolean {
+    return [...this.pages.values()].every((page) => page.isClosed && page.webContents.isDestroyed());
+  }
+
   /** The page of `product`. Throws when the window has no page of the product. */
   page(product: Product): ProductView {
     const page = this.pages.get(product);

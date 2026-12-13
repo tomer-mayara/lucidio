@@ -50,8 +50,10 @@ export interface AppWindowOptions {
  * capture. When the app offers more than one product, the window has a
  * product bar at the top, and the visible page fills the rest of the window.
  * Else the visible page fills the window. The views keep these places after
- * a change of the size of the window. When the window closes, it closes each
- * of its pages and its bar.
+ * a change of the size of the window. When the window closes, it first ends
+ * the capture of its pages, as at quit, and then closes each of its pages and
+ * its bar (rule 9, ticket T13). The event log stays open for the other
+ * windows.
  *
  * The window makes the page of a product at the first selection of the
  * product, and then only shows it: see `WindowPages`. The title of the
@@ -83,6 +85,10 @@ export class AppWindow implements WindowWithPages {
   private readonly selection: WindowPages<ProductView> | undefined;
   /** Resolves when the window is closed, and each of its pages is gone. */
   private readonly closed: Promise<void>;
+  /** True after the first "close" event of the window. Then the window does not stop a close again. */
+  private closeStarted = false;
+  /** The end of the capture of the pages that the close started, or undefined when the close started no end. */
+  private captureEnd: Promise<void> | undefined;
 
   constructor(options: AppWindowOptions = {}) {
     const presentation = options.presentation ?? "normal";
@@ -114,6 +120,8 @@ export class AppWindow implements WindowWithPages {
     // On macOS the content view also changes its bounds for each change of the size of the window. No test
     // shows this on Linux, so the window also fits its views on "resize". The two read the same size.
     this.window.on("resize", () => this.fitViews());
+    // The employee closes the window, or the app quits. The capture of the pages ends before the pages close.
+    this.window.on("close", (event) => this.startClose(event));
     // A BaseWindow does not close the pages of its views.
     this.closed = new Promise((resolve) => {
       this.window.once("closed", () => resolve(this.closePages()));
@@ -137,11 +145,12 @@ export class AppWindow implements WindowWithPages {
    * page. A later selection only shows the page. Each selection saves the
    * product as the product that the employee selected last (ticket T10).
    * Resolves when the first load of the page has ended. Never rejects. Does
-   * nothing when the window is closed. A window with no `pages` option only
-   * marks the product.
+   * nothing when the window closes or is closed: then no page and no capture
+   * starts after the end of the capture of the window. A window with no
+   * `pages` option only marks the product.
    */
   async select(product: Product): Promise<void> {
-    if (this.window.isDestroyed()) return;
+    if (this.closeStarted || this.window.isDestroyed()) return;
     this.bar?.mark(product);
     if (this.selection === undefined) return;
     this.showTitle(product);
@@ -179,10 +188,43 @@ export class AppWindow implements WindowWithPages {
     for (const each of this.pages) each.view.setVisible(each === page);
   }
 
-  /** Closes the window and each of its pages. Resolves when the pages are gone. */
+  /**
+   * Closes the window as the employee does: the capture of its pages ends
+   * first, and then the window closes each of its pages. Resolves when the
+   * pages are gone. When the close started already, only waits for it.
+   */
   async close(): Promise<void> {
-    if (!this.window.isDestroyed()) this.window.close();
+    if (!this.closeStarted && !this.window.isDestroyed()) this.window.close();
     await this.closed;
+  }
+
+  /**
+   * The start of the close of the window: the employee closes it, or
+   * Electron closes it at a quit (plan of more AI products, rule 9, ticket
+   * T13). While the capture of its pages still has to end, the window stops
+   * this close and goes out of view. The capture of each page ends, as at
+   * quit, and the reader of each page writes the lines that it holds. The
+   * pages stay open meanwhile, so that the tap can still read their bodies.
+   * Then the window closes, and closes its pages.
+   *
+   * In Electron, a window that stops its close also stops the quit of the
+   * app. Thus the window stops its close one time only, and never when the
+   * capture of its pages has ended: at a quit, the capture of the app ends
+   * the capture of each page before Electron closes the windows. A second
+   * close while the capture still ends closes the window, but the pages
+   * still close only after the end of their capture.
+   */
+  private startClose(event: { preventDefault(): void }): void {
+    if (this.closeStarted) return;
+    this.closeStarted = true;
+    const ending = this.selection?.endCapture();
+    if (ending === undefined) return;
+    this.captureEnd = ending;
+    event.preventDefault();
+    this.window.hide();
+    void ending.then(() => {
+      if (!this.window.isDestroyed()) this.window.close();
+    });
   }
 
   /**
@@ -205,7 +247,9 @@ export class AppWindow implements WindowWithPages {
     if (shown !== undefined) this.window.setTitle(shown.product.name);
   }
 
+  /** Closes each page and the bar, after the end of the capture of the pages that the close started. */
   private async closePages(): Promise<void> {
+    await this.captureEnd;
     await Promise.all([...this.pages.map((page) => page.close()), this.bar?.close()]);
   }
 

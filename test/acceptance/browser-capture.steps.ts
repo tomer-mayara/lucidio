@@ -268,10 +268,42 @@ export class BrowserCaptureWorld extends World {
     await page.getByRole("button", { name: ChatPage.sendButton }).click();
   }
 
-  /** Waits until the page of the AI product that answers shows this text of the answer, also when the app shows another product. */
-  async waitForAnswer(text: string): Promise<void> {
-    const page = await this.runningApp.startPage(BrowserCaptureWorld.chatProduct);
+  /**
+   * Waits until the page of the AI product that answers shows this text of
+   * the answer, also when the app shows another product. With no `window`,
+   * the page is in the one window of the app.
+   */
+  async waitForAnswer(text: string, window?: AppWindowName): Promise<void> {
+    const page = await this.runningApp.startPage(BrowserCaptureWorld.chatProduct, window);
     await page.getByText(text, { exact: true }).waitFor();
+  }
+
+  /**
+   * `product` sends the first part of its answer to the prompt that the
+   * employee sent, and then nothing more until the employee stops the
+   * answer. Resolves when the page in `window` shows the first part. With no
+   * `window`, the page is in the one window of the app. Only the test site
+   * of ChatGPT answers a prompt.
+   */
+  async sendFirstPart(product: Product, part: string, window?: AppWindowName): Promise<void> {
+    assert.equal(product, BrowserCaptureWorld.chatProduct, "Only the test site of ChatGPT answers a prompt");
+    const answering = this.runningSite.startAnswer(part);
+    // A later step waits for the end of the answer. Until then, an error of the answer must not stop the test run.
+    answering.catch(() => {});
+    this.answering = answering;
+    await this.waitForAnswer(part, window);
+  }
+
+  /**
+   * The response line that the last "the event log has" step found. When no
+   * such step ran, waits until the event log has a response line, and gives
+   * the first one.
+   */
+  async responseLine(): Promise<LogLine> {
+    if (this.lines !== undefined) return this.foundLine("response");
+    const [response] = await this.runningApp.eventLog.waitForTypes(["response"]);
+    assert.ok(response, "The event log has no response line");
+    return response;
   }
 
   /** The AI product answers the prompt with the complete answer `text`. Resolves when the page shows it. */
@@ -403,17 +435,13 @@ Given(
   },
 );
 
-Given("the AI product started to answer the prompt {string}", async function (this: BrowserCaptureWorld, prompt: string) {
-  await this.sendPrompt(prompt);
+Given("{product} started to answer the prompt {string}", async function (this: BrowserCaptureWorld, product: Product, prompt: string) {
+  await this.sendPrompt(prompt, false, { product });
 });
 
-Given("the AI product sent the first part {string}", async function (this: BrowserCaptureWorld, part: string) {
-  // The AI product sends nothing more until the employee stops the answer.
-  const answering = this.runningSite.startAnswer(part);
-  // A later step waits for the end of the answer. Until then, an error of the answer must not stop the test run.
-  answering.catch(() => {});
-  this.answering = answering;
-  await this.waitForAnswer(part);
+// The AI product sends nothing more until the employee stops the answer.
+Given("{product} sent the first part {string}", async function (this: BrowserCaptureWorld, product: Product, part: string) {
+  await this.sendFirstPart(product, part);
 });
 
 When("the employee stops the answer", async function (this: BrowserCaptureWorld) {
@@ -496,8 +524,10 @@ Then("the response line has the complete text {string}", function (this: Browser
   assert.equal(response.complete, true);
 });
 
-Then("the response line has the text {string} and is not complete", function (this: BrowserCaptureWorld, text: string) {
-  const response = this.foundLine("response");
+// A step before can find the lines, for example "the event log has a prompt line and a response line, in this order".
+// Else the step waits for the response line.
+Then("the response line has the text {string} and is not complete", async function (this: BrowserCaptureWorld, text: string) {
+  const response = await this.responseLine();
   assert.equal(response.text, text);
   assert.equal(response.complete, false);
 });
