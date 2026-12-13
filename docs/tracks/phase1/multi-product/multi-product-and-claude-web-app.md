@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 11 · 11 December 2026 · The owner decided M1 to M12. Two points are open: the addresses of the Google sign-in window (see T26), and the form of the answers of Claude (see T06). Version 11 has the changes from the review of T28: three points of rule 15, and rows 1 and 11 of T28. The pull request of T28 has the code.
+Plan · Version 12 · 12 December 2026 · The owner decided M1 to M12. Two points are open: the addresses of the Google sign-in window (see T26), and the form of the answers of Claude (see T06). Version 12 has the result of the second traffic sample (G1b): the ticket T29 for the compressed frames of Claude, and the third sample (G1c).
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -154,7 +154,7 @@ page of Claude  → NetworkTap → ClaudeReader  ─┘
 - Each reader keeps its own user: the account that its page shows.
 - A page that is not visible keeps its capture. The employee can send a prompt in ChatGPT, go to Claude, and the app still records the answer of ChatGPT.
 - When the employee closes a window, the app first ends the capture of its pages, as at quit, and then closes the pages. Each reader writes the lines that it holds, and no gap line for the stop. The event log stays open for the other windows.
-- **The chat of Claude is binary.** The page of Claude sends a prompt as a protobuf message. It gets the answer as protobuf messages in an event stream (see [the first traffic sample](#the-claude-web-app-what-we-know)). Thus a reader can ask the tap for the bytes of a body (rule 14). `capture/` gets two general classes, in one file. `ProtobufMessage` reads the fields of a message with no schema. `ProtobufFrame` reads a frame: 1 flag byte, 4 bytes of length, and a message. The reader of Claude reads a field by its number. The traffic recorder uses the same two classes (rule 15).
+- **The chat of Claude is binary.** The page of Claude sends a prompt as a protobuf message. It gets the answer as protobuf messages in an event stream (see [the first traffic sample](#the-claude-web-app-what-we-know)). Thus a reader can ask the tap for the bytes of a body (rule 14). `capture/` gets two general classes, in one file. `ProtobufMessage` reads the fields of a message with no schema. `ProtobufFrame` reads a frame: 1 flag byte, 4 bytes of length, and a message. The reader of Claude reads a field by its number. The traffic recorder uses the same two classes (rule 15). Some frames have a compressed message. A class in `shell/` removes the compression, because `capture/` imports no module of Node.js. The traffic recorder gets this class, and the reader of Claude gets it later (T29, T15).
 
 ### The parts
 
@@ -181,6 +181,7 @@ The folders of `src/lucidio-app/` stay.
 | `shell/` | `CaptureSession` (changed) | It keeps the capture of one page on, as today. It does not close the event log. |
 | `shell/` | `SignedInRequests`, `LaunchSettings` (changed) | They get the values of the product. |
 | `shell/` | `NetworkTap` (changed) | It gives the bytes of the bodies to a reader that asks for them (rule 14). |
+| `shell/` | `ZlibMessageCompression` (new) | It removes the compression of the message of a frame: gzip, zstd or brotli (rule 15). It is the `MessageCompression` of `capture/protobuf-message.ts`. The traffic recorder gets it (T29), and the reader of Claude gets it from T15. |
 | `traffic-record/` | `TrafficRecorder` (changed) | For a product that lists its paths with a body, it reads a body only of these paths. It writes a protobuf body as a tree (rule 15). |
 
 ### What is shared, and what each product has
@@ -251,8 +252,10 @@ This plan builds none of this. It only keeps the place for it.
     - **Each form in a tree has one meaning.** A JSON number is a varint, a JSON string is a text, and an object with field numbers is a message. Each other form is an object with a key that is a word, for example `{ "bytes": 32 }`. A word is never a field number. Thus the test code of T06 can make the bytes of a message from a tree. T28 has the table of the forms.
     - **The forms of a protobuf body.** A request body is one message, or one frame: 1 flag byte, 4 bytes of length, and the message. A response is one message (`application/proto`), or an event stream in which each `data` is base64 of a frame. For a stream, `protobuf` is the list of the trees, in the order of the events. A response of JSON on a protobuf path is recorded as text, as today.
     - **A message or a frame.** No field has the number 0, so a correct message never starts with a byte from 0 to 7. A frame of the Connect protocol has a flag from 0 to 3, so it starts with such a byte. Thus the recorder reads a body as a message first. It reads the body as a frame only when the body is not a correct message.
-    - **A frame with another flag than 0.** The recorder reads the message only of a frame with the flag 0. In the Connect protocol, a frame with the flag 1 has a compressed message, and a frame with the flag 2 ends a response stream. The recorder writes only the flag and the size of such a frame. The frame that ends a Connect stream can have the trailers of the response, and a recording has no header.
-    - **An event of a stream that the recorder cannot read.** It stays in its place in the list, as `{ "unread": cause, "bytes": count }`. Examples are a frame with another flag than 0, base64 that is not correct, and a frame whose message is not correct. The other events of the stream stay in the recording.
+    - **The flag of a frame.** In the Connect protocol, the flag is a set of bits. The first bit tells that the message is compressed. The second bit tells that the frame ends a response stream. Thus the flag 0 is a message, the flag 1 is a compressed message, and the flags 2 and 3 end a stream. The recorder reads the message of a frame with the flag 0 or 1. For each other flag, it writes only the flag and the size of the frame. The frame that ends a stream can have the trailers of the response, and a recording has no header.
+    - **A compressed message (T29).** The second sample has frames with the flag 1 in each answer stream. The protocol names the compression of a stream in the header `Connect-Content-Encoding`, and the recorder gets no header. The protocol lists three compressions: `gzip`, `br` and `zstd`. Thus the recorder tries gzip, then zstd, then brotli, and uses the first that gives bytes with no error. Brotli is the last, because only the bytes of gzip and of zstd have a fixed start. Each frame has its own compression: the protocol keeps no state between two messages. Then the recorder reads the bytes as a message, as for a frame with the flag 0. The tree names the compression: `{ "compressed": "gzip", "message": … }`. Thus T06 can write a fixture with the same compression.
+    - **Where the compression is removed.** `shell/` removes it, as it removes gzip from a request body (rule 14). `capture/` and `traffic-record/` import no module of Node.js. The recorder reads each event when the event is complete, and keeps the order of the events. Thus the code uses the synchronous functions of `node:zlib`, with a limit of 4 MiB for the message after the removal. With this limit, a small frame cannot fill the memory, and the main process waits only some milliseconds.
+    - **An event of a stream that the recorder cannot read.** It stays in its place in the list, as `{ "unread": cause, "bytes": count }`. Examples are a frame that ends a stream, base64 that is not correct, and a frame whose message is not correct. For a compressed message, examples are bytes with none of the three compressions, and a message of more than 4 MiB. The other events of the stream stay in the recording.
     - **A body of one message or one frame that the recorder cannot read.** The line has the size of the body, and the cause in the field `unread`. It has no part of the body.
     - **A frame of a WebSocket.** A listed path names the bodies of a request. It names no WebSocket. Thus, for a product that lists its paths, the line of a frame has the size of the frame, and no part of its text. For a product that lists no path, the line of a frame is as today.
     - **What the rules still cannot find.** They cannot find a name. They also cannot know that a short text is a token. Thus M7 stays: the test account, test prompts and test files only. Claude does not list the request with the account, so the response with the name of the account is not in a recording.
@@ -301,7 +304,7 @@ What these facts change in the design:
 1. **The account was not the test account of M7.** It was an account in use, with data of a person. The recorder cannot find a name in a text (item 12 of the browser capture plan, decision 4). Thus the file had names in plain text. The owner deletes the recording.
 2. **The chat of Claude is binary, and the recorder of today is for text.** Its rule for a long string of letters and digits also finds base64, so it replaced most events of each answer stream. It replaced values in the text of a protobuf body, so the body no longer parsed. It did not read a body with gzip. It kept no response with the media type `application/proto`. A second recording with the same recorder has the same result. Thus T27 and T28 change the tap and the recorder, and then the owner records the second sample (G1b).
 
-The worker of T06 reported the forms below. They have no value of the recording. No fixture confirms them yet: T06 does that, with the second sample. A number such as `2.3` is a path of field numbers in a protobuf message: field 3 in the message of field 2. We have no schema, so a field has a number and no name.
+The worker of T06 reported the forms below. They have no value of the recording. No fixture confirms them yet: T06 does that, with the third sample. A number such as `2.3` is a path of field numbers in a protobuf message: field 3 in the message of field 2. We have no schema, so a field has a number and no name.
 
 | # | Fact of the first sample |
 |---|---|
@@ -318,12 +321,35 @@ The worker of T06 reported the forms below. They have no value of the recording.
 
 The first sample does not show the text of an answer, a tool call or the thinking. It does not show the end of a complete answer or of a stopped answer. It also does not show the response of `PerformAction` or the sign-in of Claude.
 
-What the first sample changes in the design:
+**The second traffic sample (G1b), 12 December 2026.** The owner recorded the sample with the recorder of T28. T06 read the first file of the recording, and stopped at its first step again. It wrote no fixture, and no value of the recording. The recorder did its work: the file has the requests of steps 1 to 9, and a body only for the listed paths. It has no cookie, no email and no known form of a token. But the recording gives no fixture, for three causes:
 
-- **A prompt and its answer are two requests (F2, F3).** In ChatGPT, the answer starts in the response of the prompt request. In Claude, the reader must link the two requests. The prompt has the conversation ID and the ID of the answer message (F4). The second sample must show that the events of the stream have them. T15 decides if the general `Exchange` fits.
-- **An answer ends before its stream ends (F3).** The reader of Claude cannot use the end of a request as the end of an answer. The second sample must show the event that ends an answer.
-- **The model of a later prompt (F4, F6).** The policy check needs the model of each prompt. The second sample must show where it is, also for a conversation that the person opens again.
-- **A prompt that the page sends again (F9).** One prompt must give one prompt line. T18 decides the lines of the later requests.
+1. **The recording had data of a person.** The first name of a person was in the name of a device that is connected to the account, and in the text of two answers. Each new conversation also sent a list of more than 300 tools of connectors. The rule of T06 is to stop for a value of a real person, and for data that a new test account does not have. The owner deletes the recording.
+2. **Some frames of each answer stream are compressed (F14).** The recorder of T28 writes only the flag and the size of such a frame. Thus we do not know what these frames have. A third recording with the same recorder has the same result. Thus T29 changes the recorder, and then the owner records the third sample (G1c).
+3. **The recording was not complete.** The owner loaded the page again while the network was off, and the page stayed white. The owner started the app again for the last steps. That second file was not complete when T06 read it: the app was still open.
+
+The worker of T06 reported the forms below. They have no value of the recording, and no fixture confirms them yet.
+
+| # | Fact of the second sample |
+|---|---|
+| F11 | **The tap gives each body with no gzip (rule 14).** Each request body of `PerformAction` is a correct message, from 117 to 29221 bytes. The response of `PerformAction` is a message with one varint, in field 6. |
+| F12 | **A stream names its conversation and its messages.** An event with `1.1.2` has the conversation: `1.1.2.1` is its ID, `1.1.2.2` is its title, in later events, and `1.1.2.6.2` is its model, in the form of `2.7.2` of the prompt (F4). `1.1.2.7`, `1.1.2.23` and `1.1.2.24` have the IDs of the prompt message and of the answer message. |
+| F13 | **The text of an answer** is in events that the recorder read. `1.2.2` is a part of the text, with the ID of its block in `1.2.1`. `1.1.5.9` is the text of the block until then. |
+| F14 | **Compressed frames.** Each of the four answer streams has frames with the flag 1: 4 of 27 events, 2 of 21, 4 of 16, and 21 of 155. A large one, of about 9 KB, comes at the start of each stream, and one stream has three of them. Each other one has from 669 to 1676 bytes. |
+| F15 | **A stream can end.** Two of the four streams ended with a frame with the flag 2, of 48 bytes, and then with `net::ERR_ABORTED`. The next prompt of that conversation had a new stream, and the request of the new stream has a position in `2.1`. One other stream stayed open for four steps. |
+| F16 | **The settings action comes before each prompt.** It is the action of field 15 of `PerformAction` (F8). In step 4, with another model, it has the model in `15.1.7.2`. |
+| F17 | **The stop (F5)** has the ID of the answer message in `3.1`: the value of `2.2` of the prompt. |
+| F18 | **With the network off (F9),** the page sent the prompt request eight times, with the same message IDs. Each try failed with `net::ERR_INTERNET_DISCONNECTED`. |
+
+T06 did not read steps 5 to 8 in full before it stopped: the stopped answer, the web search, the thinking and the files. The first file does not have the extra step of G1b or the sign-out.
+
+What the two samples change in the design:
+
+- **A prompt and its answer are two requests (F2, F3).** In ChatGPT, the answer starts in the response of the prompt request. In Claude, the reader must link the two requests. The prompt has the conversation ID and the ID of the answer message (F4), and the events of the stream have them too (F12). T15 decides if the general `Exchange` fits.
+- **An answer ends before its stream ends (F3).** The reader of Claude cannot use the end of a request as the end of an answer. The third sample must show the event that ends an answer.
+- **One conversation can have more than one stream (F15).** The reader cannot expect that one stream has all the answers of a conversation.
+- **The model of a later prompt (F4, F6).** The policy check needs the model of each prompt. The events of a stream have the model of the conversation (F12, F16). The third sample must show the model of a conversation that the person opens again.
+- **A prompt that the page sends again (F9, F18).** One prompt must give one prompt line. T18 decides the lines of the later requests.
+- **Some frames are compressed (F14).** The reader must remove the compression before it reads the message. T29 gives the general class, and T15 uses it.
 - **No schema.** The reader reads a field by its number. See [Risks](#risks).
 
 ## The four constraints
@@ -353,11 +379,20 @@ The binary traffic of Claude (T27, T28) has its own decisions:
 | Architecture | One rule changes. Today the traffic recorder can import one file of `capture/`: the network events. With T28 it can import four: the network events, the recording rules, `EventStreamParser`, and the file of `ProtobufMessage` and `ProtobufFrame`. Each of these files has no import, and no input or output. The rule also checks `import type`. The tap removes the gzip encoding, so `capture/` and `traffic-record/` still import no module of Node.js. No new package. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json) (T28) | `bun run boundaries`. T28 sees the changed rule fail one time. |
 | Interface | `ReadBodies` gets the optional member `bytes`. With it, the request event has `bytes` in the place of `body`, and each piece of the response comes in the new event `bytes`. The `data` event does not change. Thus `ChatGptReader` and `TrafficRecorder` need no change in T27. `RecordingRules` moves to its own file, and gets the optional member `pathsWithBody`. A line of a recording gets `protobuf` and `unread`. These types are inside the app, and the lines of a recording are a format for the team. Thus they have no TypeSpec contract. The line contract of the event log does not change. | `capture/network-event.ts`, `capture/recording-rules.ts` (new) and `traffic-record/traffic-line.ts`. Item 12 of the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md) names rule 15. | The tests of T27 and T28. `bun run typecheck`. |
 
+The compressed frames of Claude (T29) have their own decisions:
+
+| Constraint | Decision | Artifact | Check |
+|---|---|---|---|
+| Behavior | T29 gives no outcome for the employee: it changes a development tool. Thus it has a specification, not an acceptance scenario: a unit test, with a frame that the test compresses. The acceptance test is the manual scenario of G1c. | `test/unit/traffic-recorder.test.ts` and `test/unit/message-compression.test.ts` (new). `claude-capture.feature` has the manual scenario. | `bun run test`. The third sample (G1c). |
+| Observability | The event log does not change. A line of a recording names the compression of each compressed message that the recorder read. For a compressed message that the recorder could not read, the list has the size and the cause, as for each other event that it cannot read. | `traffic-record/traffic-line.ts` | The tests of T29 |
+| Architecture | No rule changes. The interface of the compression is in `capture/protobuf-message.ts`, which the traffic recorder can import today. The class with `node:zlib` is in `shell/`, and `shell/app-capture.ts` gives it to the recorder. Thus `capture/` and `traffic-record/` still import no module of Node.js. No new package. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json), with no change | `bun run boundaries`. T29 sees the rule of the recorder fail one time. |
+| Interface | `capture/protobuf-message.ts` gets the interface `MessageCompression`. A line of a recording gets one more form: a compressed message, with the name of its compression. These types are inside the app, and the lines of a recording are a format for the team. Thus they have no TypeSpec contract. The line contract of the event log does not change. | `capture/protobuf-message.ts`, `shell/message-compression.ts` (new) and `traffic-record/traffic-line.ts` | The tests of T29. `bun run typecheck`. |
+
 ## Work
 
 The [tickets](#appendix-tickets) are the work. Each ticket starts with its acceptance test, and then has its TDD steps. `bun run check` passes after each ticket. The manager gives one ticket to one worker and reviews the result. The manager writes no code: a worker does P0 and each ticket. At most four workers work at the same time ([AGENTS.md](../../../../AGENTS.md)).
 
-**The owner does the steps G1, G1b, G2 and G3.** An agent never signs in to an account, and never starts the app with a real account.
+**The owner does the steps G1, G1b, G1c, G2 and G3.** An agent never signs in to an account, and never starts the app with a real account.
 
 | Step | Outcome | Who | Needs |
 |---|---|---|---|
@@ -372,7 +407,9 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 | T27 | A reader gets the exact bytes of a body | Worker | T05 |
 | T28 | The traffic recorder records the chat of Claude | Worker | T07, T27 |
 | G1b | The owner records the second traffic sample, with the test account | Owner | T28 |
-| T06 | The fixtures of Claude have fake values only | Worker | G1b |
+| T29 | The traffic recorder reads a compressed frame | Worker | T28 |
+| G1c | The owner records the third traffic sample, with a new test account | Owner | T29 |
+| T06 | The fixtures of Claude have fake values only | Worker | G1c |
 | T08 | The app shows a bar with each AI product | Worker | T07 |
 | T09 | The employee selects another AI product | Worker | T08 |
 | T10 | The app starts with the product that the employee used last | Worker | T09 |
@@ -398,11 +435,11 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 **The order.**
 
 - **G1 came first.** It needed no code, because the app of today can open another address. It tested the largest risk: that Claude does not work in the app. Claude works in the app. G1 also showed that the recorder of today cannot record the chat of Claude.
-- **T01 to T05 are done.**
-- **T07 and T27 come next, at the same time.** T07 changes `capture/claude/`, the catalog, the settings and the test sites. T27 changes the tap and the network events. T07 no longer needs T06: it takes the sign-in hosts from this plan, and T28 gives Claude its recording rules.
+- **P0, T01 to T05, T07 to T11, T27 and T28 are done.** The owner did G1 and G1b.
+- **T07 and T27 came after T05, at the same time.** T07 changes `capture/claude/`, the catalog, the settings and the test sites. T27 changes the tap and the network events. T07 no longer needs T06: it takes the sign-in hosts from this plan, and T28 gives Claude its recording rules.
 - **After T07, the window line starts:** T08 to T13, and then T26. It changes `shell/` and the driver. It needs no fact of the traffic of Claude.
-- **The reader line waits for the second sample.** T28 comes after T07 and T27. Then the owner records the second sample (G1b), and T06 writes the fixtures. Then T14 to T23 change `capture/claude/` and the test site of Claude.
-- **T28 and the window line.** T28 changes `traffic-record/` and `capture/`, and one line of `shell/app-capture.ts`. If a ticket of the window line changes that file at the same time, the second of the two merges `main` first.
+- **The reader line waits for the third sample.** T28 came after T07 and T27, and the owner recorded the second sample (G1b). It gave no fixture. Thus T29 changes the recorder, the owner records the third sample (G1c), and T06 writes the fixtures. Then T14 to T23 change `capture/claude/` and the test site of Claude.
+- **T29 and the window line.** T29 changes `traffic-record/`, `capture/protobuf-message.ts`, a new file in `shell/`, and one line of `shell/app-capture.ts`. T13 can change `shell/app-capture.ts` too. If two tickets change that file at the same time, the second of the two merges `main` first.
 - **T26 comes after T13.** A sign-in window must not change the rules of the windows with pages, and T13 is the last ticket that builds these rules. Until T26, a person signs in to Claude with the link in an email.
 - **In each line, the tickets go one after the other.** Each ticket of T14 to T23 changes `claude-reader.ts`, so two of them at the same time give conflicts.
 - **The owner can make a release from `main` at each time.** Until T25, it offers only ChatGPT. After T01, it writes format version 2, and the notes of the release say so.
@@ -413,9 +450,10 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **The Google sign-in window.** We did not see its addresses. If the window must show a page of `claude.ai` to end the sign-in, rule 13 stops that page, and the sign-in fails. The owner's check before T26 answers this. Google can also refuse a sign-in in the browser of an app. Only the manual scenario of G2 shows this. The Google sign-in can still fail after T26. Then the link in an email stays the way to sign in, and the team guide says so.
 - **A window with no capture.** A sign-in window has no tap. Rule 13 keeps the AI product out of it: it shows only the sign-in hosts. The tests of T26 check that it does not show the host of the product.
 - **The traffic of `claude.ai` has no contract, and its chat has no schema.** It can change on each day. The reader reads a protobuf field by its number. When Claude changes a number or a type, the reader must write a gap line, and not a line with a wrong value. Thus the reader checks the type of each field that it reads, and T19 tests a field of the wrong type. A person must then change the reader and the fixtures. Each new product adds this work, and Claude adds more of it than version 9 planned.
-- **We did not see an answer of Claude.** The first sample has no text of an answer, no tool and no thinking. The second sample can show that the app cannot read the answers, for example because each frame is compressed. The recording then shows the flag and the size of each such frame (rule 15). Then the manager and the owner decide before T14. The product bar and the windows do not need the reader, so that work goes on.
-- **A token in a protobuf text.** The recorder cannot know that a short text is a token. The first sample had two such texts of an unknown kind. Thus the second sample comes from the test account, the owner signs out at its end, and the owner deletes the file after T06. No fixture has a value of the recording.
-- **The wrong account in a recording.** This occurred in the first sample. Rule 15 is the answer in the code: Claude lists its paths with a body, and the request with the account is not one of them. G1b is the answer in the steps: a new account, with no data of a person.
+- **We did not read each frame of an answer of Claude.** The second sample has the text of an answer, in frames that the recorder read (F13). But each answer stream also has compressed frames (F14), and we do not know what they have. T29 lets the recorder read them, and the third sample shows them. The recorder tries the three compressions that the protocol lists. If none of them gives bytes, the recording says so for each such frame. Then the manager and the owner decide before T14: for example, the tap gives the header that names the compression. The product bar and the windows do not need the reader, so that work goes on.
+- **A token in a protobuf text.** The recorder cannot know that a short text is a token. The two samples had such texts of an unknown kind, in the same fields. Thus each sample comes from the test account, the owner signs out at its end, and the owner deletes the file after T06. No fixture has a value of a recording.
+- **Data of a person in a recording.** This occurred in the two samples. Rule 15 is the answer in the code: Claude lists its paths with a body, and the request with the account is not one of them. But the chat itself can have data of the account: the second sample had the name of a connected device, and the tools of connectors. The recorder cannot find a name. Thus G1c is the answer in the steps: a new account, and a check of its settings before the recording.
+- **A page that does not load stays white.** When the document of a product does not load, for example while the network is off, the window shows a white page and no message. The owner saw this in G1b. The page comes back when the employee loads it again after the network is on. This plan has no ticket for a message on such a page: the owner decides if one is necessary.
 - **The account request has no fixture from a sample.** The recorder keeps no body of this request (rule 15). T06 writes its fixture from the field names of F7. The live run (G2) checks the user of a line.
 - **T03, T04 and T05 change the structure of the capture of ChatGPT.** They change no behavior for the employee. The scenarios of today must pass with no change. T05 changes two tests of `CaptureSession`, because the session no longer closes the event log.
 - **A page in the background.** Chromium can slow the timers of a page that is not visible, or of a window behind another window. The capture reads the network, so it does not use these timers, but the page of the product can act differently. T04 tests it, and the live run checks a long answer in the background. If they show a problem, the page gets the web preference `backgroundThrottling` off.
@@ -446,7 +484,11 @@ Read on 10 December 2026.
 - The first traffic sample of G1, and the report of the worker of T06, on 11 December 2026. The report has forms only. The recording was never in the repository.
 - Two checks in Electron 45.5.0, with Chromium 156.0.8078.109, on 11 December 2026 (see T27). They show what CDP gives for a binary request body, for the name of a request header, and for a form with a file. They used a local page and a local server.
 - The [Connect protocol](https://connectrpc.com/docs/protocol), read on 11 December 2026: the flags of a frame, and the frame that ends a response stream. The forms of F2 and F3 agree with this protocol. We did not see that Claude sends a frame with another flag than 0.
+- The second traffic sample of G1b, and the report of the worker of T06, on 12 December 2026. The report has forms only. The recording was never in the repository. It showed frames with the flags 1 and 2.
+- The [Connect protocol](https://connectrpc.com/docs/protocol), read again on 12 December 2026. The flag of a frame is a set of bits: the first bit is for a compressed message, and the second bit is for the end of a response stream. The header `Connect-Content-Encoding` names the compression of the messages of a stream. The protocol lists `identity`, `gzip`, `br` and `zstd`, and it keeps no state of the compression between two messages. The frame that ends a stream is JSON.
+- A check of `node:zlib` on 12 December 2026, in Node.js 26.13.1, Bun 1.4.3 and Electron 45.5.0 (with Node.js 24.22.3). Each has `gunzipSync`, `zstdDecompressSync` and `brotliDecompressSync`, and each of these functions stops with an error at its `maxOutputLength`. In Electron, each removed the compression of a message of 4 MiB in 1 to 7 ms, on the Mac of the owner.
 - For version 10, the code at commit `b4d3c49`: `shell/network-tap.ts`, `capture/network-event.ts`, `capture/web-product.ts`, `traffic-record/` and `.dependency-cruiser.json`.
+- For version 12, the code at commit `5083c92`: `traffic-record/`, `capture/protobuf-message.ts`, `shell/app-capture.ts` and `.dependency-cruiser.json`.
 
 ## Changes since version 5
 
@@ -494,6 +536,14 @@ Version 11 has the changes from the review of T28, on 11 December 2026:
 - Rule 15 and the table of the forms: a value with two readings keeps a reading only when it shows no token and no ID that the rules find in one of the two readings. The recorder checks each place of such a value, so an ID that occurs two times must be hidden two times.
 - Rule 15: the recorder gives each text of a tree to the rules as a JSON string. For the rules, a bare text of 16 digits or more is a JSON number, and they do not replace it.
 - T28, row 1: a varint has 64 bits or fewer. `ProtobufMessage` does not accept a larger varint of 10 bytes.
+
+Version 12 has the result of the second traffic sample (G1b). The owner asked for it on 12 December 2026, after T06 stopped again:
+
+- T06 wrote no fixture. The recording had data of a person, it was not complete, and some frames of each answer stream are compressed.
+- The facts F11 to F18 are new. The second sample shows the text of an answer, and where a stream names its conversation, its messages and its model.
+- Rule 15: the recorder reads a compressed message. It tries gzip, zstd and brotli, and the tree names the compression. `shell/` removes the compression, with a limit of 4 MiB.
+- T29 is a new ticket. G1c is a new step of the owner: the third sample. Its rules name a check of the account before the recording, the network before the reload, and the quit before T06 starts. T06 needs G1c.
+- T06 and T15 name the compressed frames. The risk about the answers of Claude, and the risk about the account of a recording, have the result of the second sample. One risk is new: a page that does not load stays white.
 
 The changes of version 6:
 
@@ -634,6 +684,53 @@ Rules for G1b:
 - **The sign-in.** The owner signs in with the link in an email, before the recording starts. Then the owner quits the app with Cmd+Q, and starts the recording.
 - **The steps.** The owner does the sample list of G1, with one more step before the sign-out. The owner loads the page again with Cmd+R, opens the conversation of step 2 from the list of conversations, and sends a prompt. This step shows how the reader can know the model of a conversation that it did not see from its start.
 - **The end.** The sign-out is the last step. Then the owner quits the app with Cmd+Q, so that the traffic file is complete.
+- The owner gives the traffic file only to the worker of T06. After T06, the owner deletes the file and the data folder.
+
+**The result of the second sample.** The owner recorded it on 12 December 2026. T06 could not use it: see [the second traffic sample](#the-claude-web-app-what-we-know). The recording had data of a person, and the recorder could not read the compressed frames of the answers. G1c records the sample again, after T29. The feature file has the scenario of G1c in the place of the scenario of G1b.
+
+**G1c · The third traffic sample of Claude.** The owner does G1c after T29, with a development build that offers only Claude. The recorder of T29 also reads the compressed messages of an answer stream (rule 15).
+
+```gherkin
+  @manual @wip
+  Scenario: The owner records a traffic sample of Claude
+    Given the owner is signed in to a new test account of Claude, with no connector and no connected device
+    And the owner started a development build that offers only Claude, with the traffic recorder on
+    When the owner does each step of the sample list
+    Then the traffic file has the requests of each step
+    And the traffic file has the text of each prompt and of each answer
+    And the traffic file has the tree of each compressed message of an answer stream
+    And the traffic file has a body only for the paths that Claude lists
+    And the traffic file has no token, no cookie, and no name or email of a real person
+```
+
+The commands are those of G1b. The first is for the sign-in and for the check of the account, with the capture off. The second is for the recording. Before the first command, the owner deletes the folder of G1b, with its recording and its data folder:
+
+```bash
+rm -rf "$HOME/lucidio-claude-sample"
+```
+
+The sample list of G1c. It has the steps of G1b, in an order that gives a complete file:
+
+1. The page loads, with the owner signed in.
+2. A prompt and its complete answer, in a new conversation.
+3. A second prompt in the same conversation.
+4. A prompt with another model.
+5. An answer that the owner stops.
+6. A prompt that makes Claude search the web.
+7. A prompt with the thinking on.
+8. A prompt with a CSV file, and a prompt with an image. The repository has `test/fixtures/chatgpt/expenses.csv` and `assets/icons/lucidio-icon-512.png` for this step.
+9. A prompt while the network is off.
+10. The owner turns the network on, sends a prompt, and sees its answer.
+11. The owner loads the page again with Cmd+R, opens the conversation of step 2 from the list of conversations, and sends a prompt.
+12. The sign-out.
+
+Rules for G1c:
+
+- **A new account (M7).** The owner makes a new Claude account for the test, with an email address that the owner uses for nothing else. Its name is not the name of a real person. The owner signs in to this account only in the Lucidio app. We do not know how the device of the second sample came to its account.
+- **The sign-in, and the check of the account.** The owner signs in with the link in an email, with the capture off. Then the owner opens the settings of Claude in the app, and makes sure of three things: the name of the account is not the name of a real person, the account has no connector, and the account has no connected device. The owner removes each connector and each device that the settings show. If the owner cannot remove one of them, the owner tells the manager before the recording. Then the owner quits the app with Cmd+Q, and starts the recording.
+- **One start of the app.** Each start of the app makes a new traffic file. The owner does all the steps in one start. If the app must start again, the owner tells the manager which steps each file has.
+- **The network.** The owner loads the page again only after step 10. While the network is off, the page does not load, and the window stays white.
+- **The end.** The sign-out is the last step. Then the owner quits the app with Cmd+Q, so that the traffic file is complete. The owner tells the manager that the sample is ready only after the quit.
 - The owner gives the traffic file only to the worker of T06. After T06, the owner deletes the file and the data folder.
 
 **G2 · The live run.** The owner starts a development build that offers ChatGPT and Claude, and does these scenarios by hand. In Claude, the owner uses the test account of M7. If a scenario fails, the manager writes a ticket for the cause. The owner also gives each gap line of the run to the manager: a gap line shows a request that the reader does not read.
@@ -861,7 +958,7 @@ They fail first because `AppCapture` and `ProductSession` do not exist, and each
 
 #### T06 · The fixtures of Claude have fake values only
 
-**Outcome.** `test/fixtures/claude/` has the samples of the traffic of Claude, and a README with the facts. They are the contract for the reader of Claude. T06 changes only test files. It uses the second sample (G1b), because the first sample gave no fixture.
+**Outcome.** `test/fixtures/claude/` has the samples of the traffic of Claude, and a README with the facts. They are the contract for the reader of Claude. T06 changes only test files. It uses the third sample (G1c), because the first two samples gave no fixture.
 
 **Specification first.** A unit test, `test/unit/claude-fixtures.test.ts` (new):
 
@@ -880,18 +977,19 @@ It fails first because the folder does not exist.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | The specification. | The worker writes each sample from the recording of G1b, with fake values. A protobuf sample is a tree in the form of rule 15. Where the recording has two readings of a value, the worker selects one. The README tells the facts: the paths, and the form of each request and of the answer stream. It also tells the field numbers that the reader uses, and the event that ends an answer. It says for each fact of C1 to C5 and of F1 to F10 if the sample confirms it. The fixture of the account request comes from the field names of F7, and the README says so. The sign-in hosts are those of T07. |
-| 2 | Unit | `claude-fixtures.test.ts`: the loader gives each sample by its name, as the loader of the ChatGPT fixtures does. For a protobuf sample, it gives the bytes that the page sends or receives. It makes the message from the tree, and puts it in a frame or in an event stream when the sample has one. Each form in a tree has one meaning (T28), so the test code knows the bytes of each value. `ProtobufMessage` reads these bytes back to the same fields. | `test/fixtures/claude/claude-fixtures.ts`, with test code that makes the bytes of a message from a tree. The app has no such code. |
+| 1 | Unit | The specification. | The worker writes each sample from the recording of G1c, with fake values. A protobuf sample is a tree in the form of rule 15. Where the recording has two readings of a value, the worker selects one. A sample of a compressed message keeps the name of its compression. The README tells the facts: the paths, and the form of each request and of the answer stream. It also tells the field numbers that the reader uses, and the event that ends an answer. It says for each fact of C1 to C5 and of F1 to F18 if the sample confirms it. The fixture of the account request comes from the field names of F7, and the README says so. The sign-in hosts are those of T07. |
+| 2 | Unit | `claude-fixtures.test.ts`: the loader gives each sample by its name, as the loader of the ChatGPT fixtures does. For a protobuf sample, it gives the bytes that the page sends or receives. It makes the message from the tree, and puts it in a frame or in an event stream when the sample has one. For a compressed message, it compresses the bytes with `node:zlib`, with the compression that the tree names. Each form in a tree has one meaning (T28), so the test code knows the bytes of each value. `ProtobufMessage` reads these bytes back to the same fields. | `test/fixtures/claude/claude-fixtures.ts`, with test code that makes the bytes of a message from a tree. The app has no such code. |
 
 **Rules for the recording.**
 
+- The worker reads a traffic file only after the owner said that the app quit. A complete file ends with the line `capture-stopped`.
 - The worker reads the recording only where it is, and copies no part of it. No fixture, test, document, commit message or report has a value of the recording.
 - The worker stops when the recording has a value of a real person, or data that a new test account does not have. The report then names the line and the field, and not the value.
 - A step of the sample list that the recording does not show gets no sample. The worker does not guess a form. The README and the report name the step, and the owner records it again.
 
 **Done when** the owner deleted the recording. Then the manager does three things:
 
-1. The manager replaces the facts C1 to C5 and F1 to F10 of this plan with the facts of the README.
+1. The manager replaces the facts C1 to C5 and F1 to F18 of this plan with the facts of the README.
 2. The manager compares the facts with the line contract. If Claude needs a value that the contract does not have, the manager and the owner decide before a ticket uses it (see [Risks](#risks)).
 3. The manager writes the final words of the scenarios of T14 to T23 into `claude-capture.feature`.
 
@@ -1022,6 +1120,7 @@ The forms of a tree. A key that is a word is never a field number, so each form 
 | A value with a length that can be the two | `{ "text": …, "message": … }`. When one reading would show a token or an ID that the rules find in one of the two readings, the tree has only the other reading. When each reading would show such a value, the tree has `{ "bytes": … }`. |
 | A value with a length of 0 | `{ "bytes": 0 }` |
 | Another value with a length | `{ "bytes": 32 }`: the count of its bytes |
+| The message of a frame with the flag 1 (T29) | `{ "compressed": "gzip", "message": { "1": … } }`: the name of the compression, and the form of a message. The name is `gzip`, `zstd` or `br`. |
 | In a stream, an event that the recorder cannot read | `{ "unread": "frame flag 2", "bytes": 2 }` |
 
 A tree has 16 levels of messages or fewer. At level 16, the recorder does not read a value with a length as a message: the value is text, or the count of its bytes. Thus bytes with many levels of lengths cannot make the recorder slow, and cannot stop it.
@@ -1043,6 +1142,36 @@ Claude does not list the account request (F7), because its response has the name
 **Refactor.** The recorder has one function for a text body, and one for a protobuf body. `ProtobufMessage` is the only code that reads the bytes of a message, and `ProtobufFrame` is the only code that reads a frame. The reader of Claude uses the first from T14, and the second from T15.
 
 **Guards.** `traffic-recorder.test.ts`: each test of today passes, because ChatGPT lists no path. Only the call that makes the recorder can change, because the recorder now gets the recording rules. `traffic-redaction.test.ts` passes with no change, because the rules of the redaction do not change.
+
+#### T29 · The traffic recorder reads a compressed frame
+
+**Outcome.** A recording of Claude has the tree of each compressed message of an answer stream, with the name of its compression (rule 15). Thus the third sample (G1c) can show each message of an answer. A recording of ChatGPT does not change.
+
+**Specification first.** A unit test, in `test/unit/traffic-recorder.test.ts`:
+
+```gherkin
+  Scenario: A compressed message of a stream is recorded as a tree
+    Given a product that lists the path "/rpc/Stream" with protobuf bodies
+    When the page gets a stream with two events: a frame with the flag 0, and a frame with the flag 1 whose message has gzip
+    Then the response line has the tree of each of the two messages, in the order of the events
+    And the tree of the second message names the compression "gzip"
+    And the tree of the second message has a placeholder in the place of a UUID
+```
+
+It fails first because the recorder writes `unread` for a frame with the flag 1.
+
+| # | Level | Test first (red) | Then the code (green) |
+|---|---|---|---|
+| 1 | Unit | `message-compression.test.ts` (new): the class removes gzip, zstd and brotli from the bytes of a message, and names the compression: `gzip`, `zstd` or `br`. It tries them in this order, and uses the first that gives bytes with no error. Bytes with none of the three give a cause. A message of more than 4 MiB after the removal gives a cause, and the class does not try the next compression. The test runs in Node.js and in Bun. | `capture/protobuf-message.ts` gets the interface `MessageCompression`, with no import. `shell/message-compression.ts` (new) has the class `ZlibMessageCompression`: the synchronous functions of `node:zlib`, each with a `maxOutputLength` of 4 MiB. |
+| 2 | Unit | The specification, with each of the three compressions. A request body that is one frame with the flag 1 has the same form in its line. The same ID in a compressed message and in a message with no compression gets the same placeholder. | `ProtobufFrame` tells if its message is compressed, and if the frame ends a stream. `ProtobufTrees` gets the `MessageCompression`, and reads a frame with the flag 1. `TrafficRecorder` gets it from `shell/app-capture.ts`, as a necessary parameter. `traffic-line.ts` gets the form. |
+| 3 | Unit | Four events that the recorder still cannot read. Each stays in its place in the list, with `unread` and its size. Three of them are frames with the flag 1: one has none of the three compressions, one has a message of more than 4 MiB, and one has bytes that are not a correct message after the removal. The fourth is a frame with the flag 2 or 3. The tests of T28 that have a frame with the flag 1 as an event that the recorder cannot read change: see rows 6 and 7 of T28. | `ProtobufTrees` |
+| 4 | Guard | The limits of T28 apply to the tree of a compressed message: a tree of more than 1 MiB, and a stream of more than 1 MiB. | — |
+| 5 | — | See the rule of the recorder fail one time: import `node:zlib` in `traffic-record/protobuf-tree.ts`, run `bun run boundaries`, and remove the import. | `.dependency-cruiser.json` does not change. |
+| 6 | — | No test: a person reads these texts. | The comments of `ProtobufFrame`, `ProtobufTrees`, `TrafficRecorder` and `traffic-line.ts` tell the flags and the new form. The README tells that the recorder reads a compressed message of Claude. |
+
+**Refactor.** `ProtobufFrame` is the only code that reads the flag of a frame. `ZlibMessageCompression` is the only code that removes the compression of a message. The reader of Claude uses the two from T15.
+
+**Guards.** Each other test of `traffic-recorder.test.ts` and of `protobuf-message.test.ts` passes with no change, apart from the call that makes the recorder. The tap does not change: it still removes gzip only from a request body (rule 14).
 
 ### The product bar
 
@@ -1289,7 +1418,8 @@ These rules apply to T14 to T23:
 - Each ticket adds its part of the chat to the test site of Claude, in the form of the fixtures (a driver row).
 - Each ticket follows rule 11.
 - The reader asks for the bytes of each protobuf body (rule 14), and reads it with the general `ProtobufMessage`. It checks the type of each field that it reads. A field of the wrong type is a body that the app cannot read (T19).
-- The rows below are drafts too. The first sample changed the facts (F1 to F10): a prompt and its answer are two requests, and an answer ends before its stream ends.
+- Some frames of an answer stream are compressed (F14). The reader removes the compression with the `MessageCompression` of T29, and then reads the message. A frame whose compression the reader cannot remove is a body that the app cannot read (T19).
+- The rows below are drafts too. The two samples changed the facts (F1 to F18): a prompt and its answer are two requests, an answer ends before its stream ends, and some frames are compressed.
 
 #### T14 · A prompt in Claude is recorded
 
@@ -1333,7 +1463,7 @@ It fails first because the app writes no response line for Claude.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
-| 1 | Unit | `claude-answer-stream.test.ts` (new): the class reads each answer stream of the fixtures, and gives the parts of the text and the end of the answer. | A class in `capture/claude/`, with the general `EventStreamParser`, `ProtobufFrame` and `ProtobufMessage`. |
+| 1 | Unit | `claude-answer-stream.test.ts` (new): the class reads each answer stream of the fixtures, and gives the parts of the text and the end of the answer. | A class in `capture/claude/`, with the general `EventStreamParser`, `ProtobufFrame`, `ProtobufMessage` and `MessageCompression`. |
 | 2 | Unit | `claude-reader.test.ts`: at the end of the answer, the reader writes one response line with the complete text and the thread ID of its prompt. The stream can stay open after it (F3). | `ClaudeReader`, with the general `Exchange`. |
 
 #### T16 · The lines of Claude name the user
