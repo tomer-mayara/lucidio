@@ -138,9 +138,17 @@ export class AppWindow implements WindowWithPages {
     await this.selection?.select(product);
   }
 
-  /** Calls `listener` each time the window gets the focus. A window in the `background` or `hidden` never asks for it. */
+  /**
+   * Calls `listener` each time the window gets the focus, and at once when
+   * the window has the focus now. A `normal` window gets the focus in its
+   * constructor, but Electron 45.5.0 sends the "focus" event in a later task
+   * (`BaseWindow::OnWindowFocus()` calls `EmitEventSoon()`), and a caller can
+   * wait before it calls `onFocus`. A window in the `background` or `hidden`
+   * never asks for the focus.
+   */
   onFocus(listener: () => void): void {
     this.window.on("focus", listener);
+    if (!this.window.isDestroyed() && this.window.isFocused()) listener();
   }
 
   /** Calls `listener` when the window has closed. */

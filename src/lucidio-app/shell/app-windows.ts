@@ -2,7 +2,7 @@ import type { Product } from "../audit-log/capture-record.ts";
 
 /** A window with pages, as the windows of the app keep it. `AppWindow` is one. */
 export interface WindowWithPages {
-  /** Calls `listener` each time the window gets the focus. */
+  /** Calls `listener` each time the window gets the focus, and at once when the window has the focus now. */
   onFocus(listener: () => void): void;
   /** Calls `listener` when the window has closed. */
   onClosed(listener: () => void): void;
@@ -28,13 +28,9 @@ export class AppWindows {
   private readonly focused: WindowWithPages[] = [];
 
   /**
-   * Keeps `window`, which opened now, until it closes. Add a window in the
-   * same task that makes it: do not wait between `new AppWindow()` and
-   * `add()`. A `normal` window gets the focus when it opens, in its
-   * constructor. Electron 45.5.0 sends the "focus" event in a later task
-   * (`BaseWindow::OnWindowFocus()` calls `EmitEventSoon()`, in
-   * `shell/browser/api/electron_api_base_window.cc`), so the windows then
-   * get that event too.
+   * Keeps `window`, which opened now, until it closes. A window that has the
+   * focus when it is added is the window in front at once: a `normal` window
+   * gets the focus when it opens, before its "focus" event.
    */
   add(window: WindowWithPages): void {
     this.windows.push(window);

@@ -63,12 +63,15 @@ async function clickItem(menu: TestMenu, label: string): Promise<void> {
 /**
  * Opens a window in the background that offers ChatGPT and Claude, and
  * shows ChatGPT, and adds it to `windows`. The test fails when the window
- * writes a console error.
+ * writes a console error. With `hasFocus`, the Electron window says that it
+ * has the focus when it is added, as a `normal` window does after it opened.
+ * The test does not ask the system for the focus.
  */
-async function openWindow(t: TestContext, windows: AppWindows): Promise<SelectionWindow> {
+async function openWindow(t: TestContext, windows: AppWindows, hasFocus = false): Promise<SelectionWindow> {
   const errors: string[] = [];
   const window = await SelectionWindow.open(t, undefined, [chatGpt, claude], (message, error) => errors.push(`${message} ${String(error)}`));
   t.after(() => assert.deepEqual(errors, []));
+  if (hasFocus) window.electronWindow().isFocused = () => true;
   windows.add(window.window);
   return window;
 }
@@ -123,6 +126,21 @@ test("a click on a product item selects the product in the window that had the f
 
   assert.deepEqual(first.shownProducts(), ["claude-webapp"]);
   assert.deepEqual(second.shownProducts(), ["chatgpt-webapp"]);
+});
+
+// A `normal` window gets the focus when it opens, and Electron sends its "focus" event later. The window that has the
+// focus when it is added is in front at once (review of PR #70).
+test("a window that has the focus when it is added is the window in front, also before its focus event", async (t) => {
+  const windows = new AppWindows();
+  const menu = useAppMenu(t, windows);
+  const first = await openWindow(t, windows);
+  first.electronWindow().emit("focus");
+  const second = await openWindow(t, windows, true);
+
+  await clickItem(menu, "Claude");
+
+  assert.deepEqual(second.shownProducts(), ["claude-webapp"]);
+  assert.deepEqual(first.shownProducts(), ["chatgpt-webapp"]);
 });
 
 test("a closed window is not the window in front: a click on a product item selects the product in the other window", async (t) => {
