@@ -7,6 +7,7 @@ import { LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import { RequestFailure } from "../request-failure.ts";
 import { ClaudePromptRequest, UnknownAction, UnreadablePrompt } from "./claude-prompt-request.ts";
+import { ClaudeUploadResponse } from "./claude-upload-response.ts";
 import { ClaudeUserResponse } from "./claude-user-response.ts";
 
 /** The event of the HTTP status of a response. */
@@ -14,10 +15,10 @@ type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
 
 /**
  * A request that the reader reads: an action on a conversation, a change of
- * the model, the account request, the sign-out, or a POST that it does not
- * know.
+ * the model, the account request, the sign-out, the upload of a file, or a
+ * POST that it does not know.
  */
-type RequestKind = "action" | "model" | "account" | "signOut" | "unknown";
+type RequestKind = "action" | "model" | "account" | "signOut" | "upload" | "unknown";
 
 /** A request that the reader reads, from its request event to its end. */
 interface OpenRequest {
@@ -25,10 +26,10 @@ interface OpenRequest {
   readonly exchange: Exchange;
   /**
    * The method, the origin and the path of a request whose failure gives an
-   * error line: a prompt request (ticket T18), and a request of
-   * `PerformAction` with an unreadable-request gap line or with a lost body
-   * (ticket T19). Absent for each other request: its failure gives no error
-   * line.
+   * error line: a prompt request (ticket T18), a request of `PerformAction`
+   * with an unreadable-request gap line or with a lost body (ticket T19), and
+   * the upload of a file (ticket T22). Absent for each other request: its
+   * failure gives no error line.
    */
   readonly errorEndpoint?: string;
 }
@@ -47,8 +48,8 @@ interface PromptLine {
 }
 
 /**
- * The reader of Claude (plan of more AI products, tickets T07, T14, T16, T18
- * and T19).
+ * The reader of Claude (plan of more AI products, tickets T07, T14, T16, T18,
+ * T19 and T22).
  * The README of the fixtures of Claude gives the paths and the field numbers
  * that it reads. It reads these requests of the page, each with only the
  * body that it needs:
@@ -69,6 +70,11 @@ interface PromptLine {
  *   account from the JSON response body (see `ClaudeUserResponse`).
  * - `POST /api/auth/logout`: the sign-out. The reader reads the JSON response
  *   body.
+ * - `POST /api/<organization ID>/upload`: the upload of a file. The reader
+ *   reads only the JSON response body, never the request body with the
+ *   file. The response gives a file-upload line (see
+ *   `ClaudeUploadResponse`). A failed upload gives an error line, with no
+ *   thread ID and no file ID (see `failed()`).
  * - Each other POST to the origin of Claude, with no body. To find an answer
  *   at an address that it does not know, a streamed answer to such a request
  *   gives an unknown-request gap line (see `UnknownRequest`, and rule 13 of
@@ -107,6 +113,7 @@ export class ClaudeReader implements NetworkReader {
     model: { requestBody: true, responseBody: false },
     account: { requestBody: false, responseBody: true },
     signOut: { requestBody: false, responseBody: true },
+    upload: { requestBody: false, responseBody: true },
     unknown: { requestBody: false, responseBody: false },
   };
   /** The path of a change of the model, with the organization ID in it. */
@@ -115,6 +122,8 @@ export class ClaudeReader implements NetworkReader {
   private static readonly accountPath = /^\/edge-api\/bootstrap(?:\/[^/]+\/app_start)?$/;
   /** The path of the sign-out. */
   private static readonly signOutPath = "/api/auth/logout";
+  /** The path of the upload of a file, with the organization ID in it (fact F8). */
+  private static readonly uploadPath = /^\/api\/[^/]+\/upload$/;
 
   private readonly origin: string;
   private readonly lines: LineWriter;
@@ -148,12 +157,12 @@ export class ClaudeReader implements NetworkReader {
   }
 
   /**
-   * The reader names a response body only of the account request and of the
-   * sign-out, as text. It names no WebSocket. Thus it ignores the bytes and
-   * the frames. A body that the tap could not get gives a not-available gap
-   * line (ticket T19, and rule 14 of the browser capture plan). A request
-   * event with no body waits for the next event, to know if its body is
-   * lost (see `HeldRequest`).
+   * The reader names a response body only of the account request, of the
+   * sign-out and of the upload, as text. It names no WebSocket. Thus it
+   * ignores the bytes and the frames. A body that the tap could not get gives
+   * a not-available gap line (ticket T19, and rule 14 of the browser capture
+   * plan). A request event with no body waits for the next event, to know if
+   * its body is lost (see `HeldRequest`).
    */
   receive(event: NetworkEvent): void {
     const lost = this.held.release(event);
@@ -223,11 +232,12 @@ export class ClaudeReader implements NetworkReader {
    * The request ended at `time` with no complete response. The exchange ends
    * first. Then a request with an error endpoint gives the error line of
    * `failure`, with the endpoint, and with the conversation ID as the thread
-   * ID when the reader knows it (tickets T18 and T19): a prompt request, a
-   * request of `PerformAction` with an unreadable-request gap line, and a
-   * request of `PerformAction` whose body is lost. The reader writes nothing
-   * more when the page aborted the request (`failure` is undefined), and for
-   * each other request.
+   * ID when the reader knows it (tickets T18, T19 and T22): a prompt request,
+   * a request of `PerformAction` with an unreadable-request gap line, a
+   * request of `PerformAction` whose body is lost, and the upload of a file.
+   * The error line of an upload has no thread ID and no file ID. The reader
+   * writes nothing more when the page aborted the request (`failure` is
+   * undefined), and for each other request.
    */
   private failed(requestId: string, time: string, failure: RequestFailure | undefined): void {
     const request = this.end(requestId);
@@ -274,6 +284,8 @@ export class ClaudeReader implements NetworkReader {
         return { exchange: ClaudeUserResponse.account(endpoint, this.lines) };
       case "signOut":
         return { exchange: ClaudeUserResponse.signOut(endpoint, this.lines) };
+      case "upload":
+        return { exchange: new ClaudeUploadResponse(endpoint, this.lines, event.time), errorEndpoint: endpoint };
       case "unknown":
         return { exchange: new UnknownRequest(endpoint, this.lines) };
       case undefined:
@@ -381,6 +393,7 @@ export class ClaudeReader implements NetworkReader {
     if (method === "PATCH" && ClaudeReader.modelPath.test(path)) return "model";
     if (method === "GET" && ClaudeReader.accountPath.test(path)) return "account";
     if (method === "POST" && path === ClaudeReader.signOutPath) return "signOut";
+    if (method === "POST" && ClaudeReader.uploadPath.test(path)) return "upload";
     return method === "POST" ? "unknown" : undefined;
   }
 }

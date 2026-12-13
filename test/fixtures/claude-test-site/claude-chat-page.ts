@@ -1,5 +1,16 @@
 import type { Page } from "playwright";
 import { ClaudeFixtures } from "../claude/claude-fixtures.ts";
+import type { FilePayload } from "../test-file.ts";
+
+/** The paths to which the chat sends its requests. */
+export interface ChatPaths {
+  /** The path of each action on a conversation. */
+  readonly performActionPath: string;
+  /** The path of the change of the model. */
+  readonly modelPath: string;
+  /** The path of the upload of a file. */
+  readonly uploadPath: string;
+}
 
 /**
  * The chat part of the start page of the test Claude (plan of more AI
@@ -22,11 +33,21 @@ import { ClaudeFixtures } from "../claude/claude-fixtures.ts";
  *   text. When an action fails, with an HTTP error or with no
  *   response, the page shows `promptFailedText()` (ticket T18). The page does
  *   not send the prompt again.
+ * - When the employee attaches files, the page uploads each file at once
+ *   (ticket T22): `POST /api/<org>/upload`, with the file in
+ *   `multipart/form-data`. The response gives the file ID, as in
+ *   upload.response.json. Then the page sends the action of field 15 that
+ *   attaches the file to the draft, with the file ID in `15.1.4.1`, as in
+ *   attach-file.request.message.json. When the response of that action
+ *   comes, the page shows `fileAttachedText()`. The prompt does not name the
+ *   file yet (ticket T23).
  * - The page makes the conversation ID and the IDs of the two messages of
  *   each prompt with `crypto.randomUUID()`. The ID of the page and the 32
  *   bytes of `1.15` are the fake values of the fixtures.
  * - The page starts with no conversation. Its first prompt starts a new
- *   conversation, and each next prompt goes to the same conversation.
+ *   conversation, and each next prompt goes to the same conversation. An
+ *   attached file before the first prompt gets the conversation ID of that
+ *   prompt.
  *
  * The page does not open the answer stream: the reader of T14 does not read
  * it (ticket T15).
@@ -40,6 +61,8 @@ export class ClaudeChatPage {
   static readonly promptLabel = "Prompt";
   /** The name of the button that sends the prompt. */
   static readonly sendButton = "Send";
+  /** The label of the file input. */
+  static readonly attachLabel = "Attach files";
 
   /** The text that the page shows when the test Claude saved the model that the employee selected. */
   static modelSavedText(model: string): string {
@@ -52,6 +75,11 @@ export class ClaudeChatPage {
   /** The text that the page shows when the test Claude answered the request of the prompt `text`. */
   static promptSentText(text: string): string {
     return `Sent: ${text}`;
+  }
+
+  /** The text that the page shows when the test Claude answered the action that attaches the file `name` to the draft. */
+  static fileAttachedText(name: string): string {
+    return `Attached: ${name}`;
   }
 
   /** The text that the page shows when the request of the prompt `text` failed. */
@@ -83,17 +111,27 @@ export class ClaudeChatPage {
     await page.getByText(ClaudeChatPage.promptFailedText(text), { exact: true }).waitFor();
   }
 
-  /** The HTML of the chat, with its script. The page sends the actions to `performActionPath`, and the model to `modelPath`. */
-  static html(performActionPath: string, modelPath: string): string {
+  /**
+   * The employee attaches the files in one selection. Resolves when the test
+   * Claude answered the action that attaches each file to the draft.
+   */
+  static async attachFiles(page: Page, files: readonly FilePayload[]): Promise<void> {
+    await page.getByLabel(ClaudeChatPage.attachLabel).setInputFiles([...files]);
+    for (const { name } of files) await page.getByText(ClaudeChatPage.fileAttachedText(name), { exact: true }).waitFor();
+  }
+
+  /** The HTML of the chat, with its script. The page sends its requests to `paths`. */
+  static html(paths: ChatPaths): string {
     const options = ClaudeChatPage.models.map((model) => `<option>${model}</option>`).join("");
     return (
       `<form id="composer">` +
       `<label>${ClaudeChatPage.modelLabel} <select name="model">${options}</select></label>` +
       `<label>${ClaudeChatPage.promptLabel} <textarea name="prompt"></textarea></label>` +
+      `<label>${ClaudeChatPage.attachLabel} <input type="file" id="files" multiple></label>` +
       `<button>${ClaudeChatPage.sendButton}</button>` +
       `</form>` +
-      `<p id="model-state"></p><p id="chat-state"></p>` +
-      `<script>${ClaudeChatPage.script(performActionPath, modelPath)}</script>`
+      `<p id="model-state"></p><p id="chat-state"></p><ul id="files-state"></ul>` +
+      `<script>${ClaudeChatPage.script(paths)}</script>`
     );
   }
 
@@ -104,23 +142,25 @@ export class ClaudeChatPage {
     await page.getByRole("button", { name: ClaudeChatPage.sendButton, exact: true }).click();
   }
 
-  private static script(performActionPath: string, modelPath: string): string {
+  private static script(paths: ChatPaths): string {
     const settings = {
-      performActionPath,
-      modelPath,
+      ...paths,
       modelSaved: ClaudeChatPage.modelSavedText("MODEL"),
       promptSent: ClaudeChatPage.promptSentText("TEXT"),
       noTextSent: ClaudeChatPage.noTextSentText,
       promptFailed: ClaudeChatPage.promptFailedText("TEXT"),
+      fileAttached: ClaudeChatPage.fileAttachedText("NAME"),
       // The page changes the fields of the conversation, of the messages, of the text and of the model in these trees.
       draft: ClaudeFixtures.tree("draft-settings.request.message.json"),
       firstPrompt: ClaudeFixtures.tree("prompt-new-conversation.request.message.json"),
       nextPrompt: ClaudeFixtures.tree("prompt-next.request.message.json"),
+      attachFile: ClaudeFixtures.tree("attach-file.request.message.json"),
     };
     return `"use strict";
 const settings = ${JSON.stringify(settings)};
 const encoder = new TextEncoder();
-// conversationId: undefined until the first prompt. counter: the counter of the page in 1.1.2 of each prompt.
+// conversationId: undefined until the first prompt or the first attached file. counter: the counter of the page in
+// 1.1.2 of each prompt, and the number of prompts.
 const chat = { conversationId: undefined, counter: 0 };
 
 document.querySelector("select[name=model]").addEventListener("change", async (event) => {
@@ -140,8 +180,8 @@ document.getElementById("composer").addEventListener("submit", (event) => {
 async function send(model, text) {
   const state = document.getElementById("chat-state");
   state.textContent = "";
-  const first = chat.conversationId === undefined;
-  if (first) chat.conversationId = crypto.randomUUID();
+  const first = chat.counter === 0;
+  chat.conversationId ??= crypto.randomUUID();
   chat.counter += 1;
   const draft = structuredClone(settings.draft);
   draft[1][2] = chat.conversationId;
@@ -160,6 +200,27 @@ async function send(model, text) {
   } catch {
     state.textContent = settings.promptFailed.replace("TEXT", text);
   }
+}
+
+// As Claude does: each file uploads when the employee attaches it, and then an action attaches it to the draft.
+document.getElementById("files").addEventListener("change", (event) => {
+  for (const file of event.currentTarget.files) attach(file);
+});
+
+async function attach(file) {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await fetch(settings.uploadPath, { method: "POST", body: form });
+  if (!response.ok) throw new Error("The upload failed.");
+  const uploaded = await response.json();
+  chat.conversationId ??= crypto.randomUUID();
+  const action = structuredClone(settings.attachFile);
+  action[1][2] = chat.conversationId;
+  action[15][1][4][1] = uploaded.file_uuid;
+  await performAction(action);
+  const item = document.createElement("li");
+  item.textContent = settings.fileAttached.replace("NAME", file.name);
+  document.getElementById("files-state").append(item);
 }
 
 // Rejects when the request gets an HTTP error, or no response.

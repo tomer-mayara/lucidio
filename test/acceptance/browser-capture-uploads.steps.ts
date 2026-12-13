@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { Given, Then, When } from "@cucumber/cucumber";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
+import { TestFile } from "../fixtures/test-file.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
@@ -11,48 +11,15 @@ export interface UploadWorld extends BrowserCaptureWorld {
 }
 
 /**
- * A file that the employee attaches: text of an exact size in bytes, with a
- * marker that no other file has, so that a step can search for the content.
- * The media type comes from the extension of the name.
+ * The employee attaches the files in one selection, with the file input of
+ * the start page. Resolves when the AI product has the whole upload of each
+ * file: the claim of its reservation, or its process request.
  */
-class TestFile {
-  /** The size of a file when the scenario does not give one. */
-  private static readonly defaultSize = 2048;
-  private static readonly mediaTypes: ReadonlyMap<string, string> = new Map([
-    ["csv", "text/csv"],
-    ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
-  ]);
-
-  /** A text that only the content of this file has. */
-  readonly marker = `Lucidio test file ${randomUUID()}`;
-  /** The content. It is ASCII, so each character is one byte. */
-  readonly content: string;
-  readonly mimeType: string;
-
-  constructor(
-    readonly name: string,
-    size = TestFile.defaultSize,
-  ) {
-    const mimeType = TestFile.mediaTypes.get(name.slice(name.lastIndexOf(".") + 1));
-    assert.ok(mimeType !== undefined, `The test has no media type for ${name}`);
-    const start = `${this.marker}\n`;
-    assert.ok(size >= start.length, `${name} must have ${start.length} bytes or more, for its marker`);
-    this.mimeType = mimeType;
-    this.content = start.padEnd(size, "x");
-  }
-
-  /**
-   * The employee attaches the files in one selection, with the file input of
-   * the start page. Resolves when the AI product has the whole upload of
-   * each file: the claim of its reservation, or its process request.
-   */
-  static async attach(world: UploadWorld, files: readonly TestFile[]): Promise<void> {
-    const page = await world.startPage();
-    const payloads = files.map(({ name, mimeType, content }) => ({ name, mimeType, buffer: Buffer.from(content, "ascii") }));
-    await page.getByLabel(ChatPage.attachLabel).setInputFiles(payloads);
-    world.attachedFiles = [...(world.attachedFiles ?? []), ...files];
-    await Promise.all(files.map((file) => world.runningSite.uploaded(file.name)));
-  }
+async function attachFiles(world: UploadWorld, files: readonly TestFile[]): Promise<void> {
+  const page = await world.startPage();
+  await page.getByLabel(ChatPage.attachLabel).setInputFiles(files.map((file) => file.payload));
+  world.attachedFiles = [...(world.attachedFiles ?? []), ...files];
+  await Promise.all(files.map((file) => world.runningSite.uploaded(file.name)));
 }
 
 Given("the AI product uploads files with a reservation", function (this: UploadWorld) {
@@ -64,11 +31,11 @@ Given("the AI product uploads files with a create request", function (this: Uplo
 });
 
 When("the employee attaches/attached the file {string} of {int} bytes", async function (this: UploadWorld, name: string, size: number) {
-  await TestFile.attach(this, [new TestFile(name, size)]);
+  await attachFiles(this, [new TestFile(name, size)]);
 });
 
 Given("the employee attached the files {string} and {string}", async function (this: UploadWorld, first: string, second: string) {
-  await TestFile.attach(this, [new TestFile(first), new TestFile(second)]);
+  await attachFiles(this, [new TestFile(first), new TestFile(second)]);
 });
 
 // All file-upload lines of the log, so that a second line for the file fails the step.

@@ -213,12 +213,11 @@ The sign-in hosts are those of T07: `ClaudeProduct.signInHosts` has `accounts.go
 The reader of Claude follows rules 1 to 14 of the [browser capture plan](../../../docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md), as the reader of ChatGPT does (rule 11 of the plan of more AI products). In two points, the reader of Claude is different. Ticket T24 also writes them in the log structure.
 
 - **The user (ticket T16).** An account response with an account that has no email gives the user "unknown". The reader of ChatGPT keeps the user that it had when the response of its account request has no email. Thus a line of Claude never names an earlier account.
-- **The error lines (tickets T18 and T19).** Rule 11 of the browser capture plan gives an error line for a failed request that the reader reads. The reader of Claude gives an error line only for a failed request of `PerformAction` that can be a prompt:
-  - a prompt request;
-  - a request with an `unreadable-request` gap line;
-  - a request whose body the tap could not get.
+- **The error lines (tickets T18, T19 and T22).** Rule 11 of the browser capture plan gives an error line for a failed request that the reader reads. The reader of Claude gives an error line only for these failed requests:
+  - a request of `PerformAction` that can be a prompt: a prompt request, a request with an `unreadable-request` gap line, or a request whose body the tap could not get;
+  - the upload of a file, `POST /api/<org>/upload` (ticket T22). Its error line has no thread ID and no file ID.
 
-  No error line comes for a failed account request, sign-out, change of the model, action of the fields 3, 9 and 15, or unknown action. Such a request has no prompt and no answer. The reader of ChatGPT writes an error line for its account request. The reader does not read the stream request (ticket T15) and the upload (ticket T22) yet. They follow rule 11: a failed request gives an error line. Ticket T17 decides the error line of a failed stop.
+  No error line comes for a failed account request, sign-out, change of the model, action of the fields 3, 9 and 15, or unknown action. Such a request has no prompt and no answer. The reader of ChatGPT writes an error line for its account request. The reader now reads the upload, and a failed upload gives an error line, as rule 11 says. The reader does not read the stream request yet (ticket T15). It follows rule 11: a failed request gives an error line. Ticket T17 decides the error line of a failed stop.
 
 ## What the samples leave out
 
