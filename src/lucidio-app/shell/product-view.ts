@@ -22,8 +22,9 @@ export interface ProductViewOptions {
   readonly presentation: WindowPresentation;
   /**
    * In development, receives a message for each link that the page keeps out
-   * of the app, for each sign-in window that the page opens, and for each
-   * navigation that a sign-in window stops. A message has the host only.
+   * of the app, for each sign-in window that the page opens or refuses, and
+   * for each navigation that a sign-in window stops. A message has the host
+   * only.
    */
   readonly log?: (message: string) => void;
 }
@@ -49,7 +50,8 @@ export interface ProductViewOptions {
  *
  * The page keeps the sign-in windows that it opened. They close when the
  * page closes, and when the window of the page starts to close: see
- * `closeSignInWindows()`.
+ * `closeSignInWindows()`. After that, the page refuses each new sign-in
+ * window, and does not send its address to the default browser.
  */
 export class ProductView {
   /** The empty page that loads before the AI product. */
@@ -189,23 +191,33 @@ export class ProductView {
   /**
    * The answer to a new window that the page asks for. A window for an http
    * or https address on a sign-in host of the product opens as a sign-in
-   * window, with the presentation of the app. Each other new window stays
-   * out of the app.
+   * window, with the presentation of the app. When the page or its window
+   * closes, the page refuses it, and its address does not go to the default
+   * browser: the address of a sign-in can have the state of the sign-in.
+   * Each other new window stays out of the app.
    */
   private newWindow(address: string): WindowOpenHandlerResponse {
-    if (!this.signInEnded && this.signInHosts.allows(address)) {
-      return { action: "allow", overrideBrowserWindowOptions: SignInWindow.windowOptions(this.presentation) };
+    if (!this.signInHosts.allows(address)) {
+      this.keepOut(address, "refused a new window for");
+      return { action: "deny" };
     }
-    this.keepOut(address, "refused a new window for");
-    return { action: "deny" };
+    if (this.signInEnded) {
+      this.options.log?.(`Lucidio refused a sign-in window for ${WebAddress.hostForMessage(address)}, because its page closes.`);
+      return { action: "deny" };
+    }
+    return { action: "allow", overrideBrowserWindowOptions: SignInWindow.windowOptions(this.presentation) };
   }
 
   /**
    * Keeps the window that Electron made for a sign-in window of the page,
-   * until it closes. When the window of the page started to close meanwhile,
-   * the sign-in window closes at once.
+   * until it closes. When the page or its window started to close after the
+   * page asked for the window, the window closes at once.
    */
   private keepSignInWindow(window: BrowserWindow, address: string): void {
+    if (this.signInEnded) {
+      window.destroy();
+      return;
+    }
     const signIn = new SignInWindow(window, {
       signInHosts: this.signInHosts,
       presentation: this.presentation,
@@ -215,7 +227,6 @@ export class ProductView {
     this.signInWindows.add(signIn);
     void signIn.closed.then(() => this.signInWindows.delete(signIn));
     this.options.log?.(`Lucidio opened a sign-in window for ${WebAddress.hostForMessage(address)}.`);
-    if (this.signInEnded) void signIn.close();
   }
 
   /** Keeps a link out of the app. An http or https link opens in the default browser. */

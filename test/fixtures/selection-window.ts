@@ -86,7 +86,10 @@ export class SelectionWindow {
     const focused: Product[] = [];
     const productPages: ProductPages<ProductView> = {
       newPage: ({ product, address }) => {
-        const page = ProductWindow.newPage(new ProductStorage(product.partition, address), { signInHosts: product.signInHosts });
+        const page = ProductWindow.newPage(new ProductStorage(product.partition, address), {
+          signInHosts: product.signInHosts,
+          presentation: app.presentation,
+        });
         pages.set(product.id, page);
         page.webContents.focus = () => {
           focused.push(product.id);

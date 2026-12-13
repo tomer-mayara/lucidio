@@ -67,13 +67,35 @@ export class SignInWindow {
 
   /**
    * The options that the page gives to Electron for a new sign-in window.
-   * Electron sets them last, after the options that the page asks for. A
-   * new window does not get the developer tools setting or the preload of
-   * the page that opens it, so the options set them. The window stays in a
-   * sandbox, as the page does: else it does not keep the link to the page.
+   *
+   * - Electron sets them last, after the options that the page asks for in
+   *   the features of `window.open`. Thus the features can set the size and
+   *   the place of the window, but not these options: the window has a frame
+   *   with a title bar, the employee can close, move, focus and minimize it,
+   *   it shows in the taskbar and in Mission Control, and it is not
+   *   transparent, not modal and not always in front. The presentation comes
+   *   after them: it sets `show`, and a `background` window is transparent.
+   * - A new window does not get the developer tools setting of the page that
+   *   opens it, so the options set it. The window has no preload: the page
+   *   has none, and Electron ignores a preload in the features.
+   * - The window stays in a sandbox, as the page does: else it does not keep
+   *   the link to the page.
    */
   static windowOptions(presentation: ScreenPresentation): BrowserWindowConstructorOptions {
     return {
+      closable: true,
+      frame: true,
+      titleBarStyle: "default",
+      transparent: false,
+      opacity: 1,
+      hasShadow: true,
+      skipTaskbar: false,
+      hiddenInMissionControl: false,
+      alwaysOnTop: false,
+      modal: false,
+      focusable: true,
+      movable: true,
+      minimizable: true,
       ...presentation.windowOptions(),
       webPreferences: { devTools: false, contextIsolation: true, sandbox: true, nodeIntegration: false },
     };

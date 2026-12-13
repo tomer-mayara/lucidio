@@ -1,5 +1,6 @@
 import type { TestContext } from "node:test";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
+import type { WindowPresentation } from "../../src/lucidio-app/shell/window-presentation.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
 import { ProductWindow } from "./product-window.ts";
 import { TestSitePage } from "./test-site-page.ts";
@@ -12,11 +13,13 @@ export interface ProductViewHarnessOptions {
   readonly signInHost?: string;
   /** The options of the test site. */
   readonly site?: TestSiteOptions;
+  /** How the window of the page and its sign-in windows appear on screen. The default is `"hidden"`. */
+  readonly presentation?: Exclude<WindowPresentation, "normal">;
 }
 
 /**
- * The page of a product that shows the test site, in a hidden window of the
- * app, with a fake default browser. Runs only in Electron. The AI product is
+ * The page of a product that shows the test site, by default in a hidden
+ * window of the app, with a fake default browser. Runs only in Electron. The AI product is
  * the test site at 127.0.0.1, and by default the same site at localhost is
  * its sign-in host. With `capitalSignInHost`, the product gives its sign-in
  * host in capital letters.
@@ -33,7 +36,7 @@ export class ProductViewHarness {
 
   private constructor(
     readonly site: TestSite,
-    { capitalSignInHost = false, signInHost: givenHost }: ProductViewHarnessOptions,
+    { capitalSignInHost = false, signInHost: givenHost, presentation }: ProductViewHarnessOptions,
   ) {
     this.signInPage = site.page("/other");
     this.signInPage.hostname = "localhost";
@@ -42,6 +45,7 @@ export class ProductViewHarness {
       signInHosts: [capitalSignInHost ? signInHost.toUpperCase() : signInHost],
       externalLinks: this.opener,
       log: (message) => this.messages.push(message),
+      presentation,
     });
     this.page = this.window.page;
     this.sitePage = new TestSitePage(this.page.webContents);

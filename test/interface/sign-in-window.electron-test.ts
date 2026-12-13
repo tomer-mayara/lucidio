@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
-import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
+import { BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { FakePageCaptures } from "../fixtures/fake-page-captures.ts";
 import { Poll } from "../fixtures/poll.ts";
@@ -18,6 +18,12 @@ import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
 /** A host that is not a host of the test product or of its sign-in. */
 const otherHost = "blocked.invalid";
+
+/** The options that Electron uses for the next new window of `page`. */
+async function nextWindowOptions(page: WebContents): Promise<BrowserWindowConstructorOptions> {
+  const [, details] = await once(page, "did-create-window");
+  return (details as { options: BrowserWindowConstructorOptions }).options;
+}
 
 /** Waits until the Electron window `window` is closed. */
 async function waitForClose(window: BrowserWindow): Promise<void> {
@@ -50,7 +56,7 @@ test("a page signs in with a sign-in window: the sign-in page gives the result t
 
 test("a sign-in window uses the storage of the product, keeps the link to the page that opened it, and has no developer tools and no preload", async (t) => {
   const harness = await SignInWindowHarness.open(t);
-  const options = once(harness.page.webContents, "did-create-window").then(([, details]) => (details as { options: BrowserWindowConstructorOptions }).options);
+  const options = nextWindowOptions(harness.page.webContents);
 
   const signInWindow = await harness.openSignInWindow();
 
@@ -79,6 +85,67 @@ test("a sign-in window opens with the presentation of the app: in the tests it i
   const signInWindow = await harness.openSignInWindow();
 
   assert.deepEqual({ visible: signInWindow.isVisible(), focused: signInWindow.isFocused() }, { visible: false, focused: false });
+});
+
+test("a sign-in window of an app in the background shows in the background, and takes no focus", async (t) => {
+  const harness = await SignInWindowHarness.open(t, { presentation: "background" });
+
+  const signInWindow = await harness.openSignInWindow();
+
+  assert.deepEqual({ visible: signInWindow.isVisible(), focused: signInWindow.isFocused() }, { visible: true, focused: false });
+  if (process.platform === "darwin") {
+    assert.deepEqual({ opacity: signInWindow.getOpacity(), shadow: signInWindow.hasShadow() }, { opacity: 0, shadow: false });
+  }
+});
+
+test("the features of window.open set the size of a sign-in window, but cannot show it, hide it, keep it in front, or stop the employee from closing it", async (t) => {
+  const harness = await SignInWindowHarness.open(t);
+  const options = nextWindowOptions(harness.page.webContents);
+  const features = [
+    "popup",
+    "width=480",
+    "height=640",
+    "show=yes",
+    "closable=no",
+    "frame=no",
+    "titleBarStyle=hidden",
+    "transparent=yes",
+    "opacity=0",
+    "hasShadow=no",
+    "skipTaskbar=yes",
+    "hiddenInMissionControl=yes",
+    "alwaysOnTop=yes",
+    "modal=yes",
+    "focusable=no",
+    "movable=no",
+    "minimizable=no",
+  ];
+
+  const signInWindow = await harness.openSignInWindow({ features: features.join(",") });
+
+  const { width, height, show, closable, frame, titleBarStyle, transparent, opacity, hasShadow, skipTaskbar, hiddenInMissionControl, alwaysOnTop, modal, focusable, movable, minimizable } = await options;
+  assert.deepEqual(
+    { width, height, show, closable, frame, titleBarStyle, transparent, opacity, hasShadow, skipTaskbar, hiddenInMissionControl, alwaysOnTop, modal, focusable, movable, minimizable },
+    {
+      width: 480,
+      height: 640,
+      show: false,
+      closable: true,
+      frame: true,
+      titleBarStyle: "default",
+      transparent: false,
+      opacity: 1,
+      hasShadow: true,
+      skipTaskbar: false,
+      hiddenInMissionControl: false,
+      alwaysOnTop: false,
+      modal: false,
+      focusable: true,
+      movable: true,
+      minimizable: true,
+    },
+  );
+  assert.equal(signInWindow.isVisible(), false);
 });
 
 test("a sign-in window shows only the sign-in hosts: it stops a navigation to an address of the AI product, and the default browser gets no address", async (t) => {
@@ -153,8 +220,8 @@ test("the app attaches no debugger to a sign-in window, also when the page of th
 
 test("a page with two open sign-in windows closes: the two windows close", async (t) => {
   const harness = await SignInWindowHarness.open(t);
-  const first = await harness.openSignInWindow("first");
-  const second = await harness.openSignInWindow("second");
+  const first = await harness.openSignInWindow({ name: "first" });
+  const second = await harness.openSignInWindow({ name: "second" });
 
   await harness.page.close();
 
@@ -181,6 +248,32 @@ test("when the window of a page starts to close, the sign-in windows of its page
   await waitForClose(signInWindow);
   assert.equal(stopped, true);
   assert.deepEqual({ ended: captures.ended(), pagesClosed: window.pagesClosed() }, { ended: [false], pagesClosed: false });
+});
+
+test("after the page closes its sign-in windows, it refuses a new sign-in window, and the default browser gets no address", async (t) => {
+  const harness = await SignInWindowHarness.open(t);
+  await harness.page.closeSignInWindows();
+
+  const refused = await new TestSitePage(harness.page.webContents).runInPage(`window.open(${JSON.stringify(harness.host.signInPage.href)}, "sign-in", "popup") === null`);
+
+  assert.equal(refused, true);
+  assert.deepEqual(harness.opener.links, []);
+  assert.deepEqual(harness.messages, [`Lucidio refused a sign-in window for ${harness.host.url.host}, because its page closes.`]);
+});
+
+test("a sign-in window that Electron gives after the page closed its sign-in windows closes at once, and the page writes no message for it", async (t) => {
+  const harness = await SignInWindowHarness.open(t);
+  await harness.page.closeSignInWindows();
+  const window = new BrowserWindow({ show: false });
+  t.after(() => {
+    if (!window.isDestroyed()) window.destroy();
+  });
+
+  // As Electron does when the page asked for the window just before its window started to close.
+  harness.page.webContents.emit("did-create-window", window, { url: harness.host.signInPage.href });
+
+  assert.equal(window.isDestroyed(), true);
+  assert.deepEqual(harness.messages, []);
 });
 
 test("a sign-in window whose page asks to stay with a beforeunload listener still closes: it does not stop a quit", async (t) => {

@@ -15,6 +15,14 @@ export interface SignInHostOptions {
   readonly stayOnUnload?: boolean;
 }
 
+/** How a page asks for a new window: the arguments of `window.open`. */
+export interface NewWindowOptions {
+  /** The name of the new window. The default is "sign-in". */
+  readonly name?: string;
+  /** The features of the new window. The default is a popup of 480 by 640 pixels, as the Google sign-in asks for. */
+  readonly features?: string;
+}
+
 /**
  * A local server that acts as a sign-in host of a test product, as
  * `accounts.google.com` is a sign-in host of Claude (plan of more AI
@@ -71,15 +79,14 @@ export class SignInHost {
 
   /**
    * Makes `page` ask for a new window with `address`, as the sign-in button
-   * of a page does, with the name `name`. When the window sends the result
-   * of the sign-in, the page loads again: then it shows the sign-in. Gives
-   * the Electron window when it has loaded `address`. Rejects when the app
-   * refuses the window.
+   * of a page does. When the window sends the result of the sign-in, the
+   * page loads again: then it shows the sign-in. Gives the Electron window
+   * when it has loaded `address`. Rejects when the app refuses the window.
    */
-  static async openWindowFrom(page: WebContents, address: URL, name = "sign-in"): Promise<BrowserWindow> {
+  static async openWindowFrom(page: WebContents, address: URL, { name = "sign-in", features = "popup,width=480,height=640" }: NewWindowOptions = {}): Promise<BrowserWindow> {
     const created = once(page, "did-create-window") as Promise<[BrowserWindow]>;
     const script =
-      `{ const signIn = window.open(${JSON.stringify(address.href)}, ${JSON.stringify(name)}, "popup,width=480,height=640");` +
+      `{ const signIn = window.open(${JSON.stringify(address.href)}, ${JSON.stringify(name)}, ${JSON.stringify(features)});` +
       ` window.addEventListener("message", (event) => { if (event.source === signIn && event.data === ${JSON.stringify(SignInHost.result)}) location.reload(); });` +
       ` signIn !== null; }`;
     if ((await page.executeJavaScript(script, true)) !== true) throw new Error(`The app refused a new window for ${address.href}.`);

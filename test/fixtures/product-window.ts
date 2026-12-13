@@ -14,13 +14,13 @@ export interface ProductPageOptions {
   readonly externalLinks?: ExternalLinkOpener;
   /** Receives a message for each link that the page keeps out of the app. */
   readonly log?: (message: string) => void;
+  /** How the window of the page and the sign-in windows of the page appear on screen. The default is `"hidden"`. */
+  readonly presentation?: WindowPresentation;
 }
 
 export interface ProductWindowOptions extends ProductPageOptions {
   /** The app icon for the window on Linux and Windows. */
   readonly icon?: NativeImage;
-  /** How the window appears on screen. The default is `"hidden"`. */
-  readonly presentation?: WindowPresentation;
   /** The products that the app offers, and the product that the window shows first. The default is none: the window has no product bar. */
   readonly products?: WindowProducts;
 }
@@ -49,15 +49,15 @@ export class ProductWindow {
 
   /**
    * A new page of the product of `storage`, as the app makes it. The page is
-   * in no window. Its sign-in windows are hidden: a test shows no window and
-   * takes no focus.
+   * in no window. By default, its sign-in windows are hidden: a test shows no
+   * window and takes no focus.
    */
   static newPage(storage: ProductStorage, options: ProductPageOptions = {}): ProductView {
     return new ProductView({
       storage,
       signInHosts: options.signInHosts ?? [],
       externalLinks: options.externalLinks ?? new FakeExternalLinkOpener(),
-      presentation: "hidden",
+      presentation: options.presentation ?? "hidden",
       log: options.log,
     });
   }
