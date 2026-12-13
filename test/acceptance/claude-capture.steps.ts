@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { ClaudeChatPage } from "../fixtures/claude-test-site/claude-chat-page.ts";
-import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
+import { ClaudeTestSite, type PromptFailure } from "../fixtures/claude-test-site/claude-test-site.ts";
 import type { LogLine } from "../fixtures/event-log-file.ts";
 import { RequestText } from "../fixtures/request-text.ts";
 import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
@@ -103,6 +103,38 @@ Then("the prompt line has the decision {string}", async function (this: BrowserC
 
 Then("the prompt line names the user {string}", async function (this: BrowserCaptureWorld, email: string) {
   assert.equal((await lastPromptLine(this)).user, email);
+});
+
+/**
+ * The employee sends a prompt in `product`, and `answering` fails the prompt
+ * request (ticket T18). If no step before started the AI products and the
+ * app, the start page starts them. The step ends when the page shows that
+ * the request failed.
+ */
+async function sendFailedPrompt(world: BrowserCaptureWorld, product: Product, answering: Product, failure: PromptFailure): Promise<void> {
+  assertClaude(product);
+  assert.equal(answering, product, "The AI product of the page answers the prompt");
+  const page = await world.startPage(product);
+  world.runningClaudeSite.failPrompts(failure);
+  await ClaudeChatPage.sendFailedPrompt(page, "Hello");
+}
+
+When(
+  "the employee sends a prompt in {product}, and {product} answers with the status {int}",
+  async function (this: BrowserCaptureWorld, product: Product, answering: Product, status: number) {
+    await sendFailedPrompt(this, product, answering, { status });
+  },
+);
+
+When(
+  "the employee sends a prompt in {product}, and {product} answers with a closed connection",
+  async function (this: BrowserCaptureWorld, product: Product, answering: Product) {
+    await sendFailedPrompt(this, product, answering, "close-connection");
+  },
+);
+
+Then("the event log has an error line with the category {string}", async function (this: BrowserCaptureWorld, category: string) {
+  this.lines = await this.runningApp.eventLog.waitForLines(`error line with the category "${category}"`, [(line) => line.type === "error" && line.category === category]);
 });
 
 /**

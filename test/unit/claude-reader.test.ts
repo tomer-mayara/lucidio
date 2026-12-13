@@ -3,12 +3,15 @@ import { test } from "node:test";
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 import { ClaudeReader } from "../../src/lucidio-app/capture/claude/claude-reader.ts";
 import type { NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
+import type { MessageTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
+import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07, T14 and T16 of the plan of more AI products). It reads the prompts, the changes of
-// the model, the account and the sign-out. It reads no answer yet. It names each other POST to the origin of Claude with
+// The reader of Claude (tickets T07, T14, T16 and T18 of the plan of more AI products). It reads the prompts, the
+// changes of the model, the account and the sign-out, and writes an error line for a failed prompt request. It reads no
+// answer yet. It names each other POST to the origin of Claude with
 // no body, to find an answer at an address that it does not know (rule 13 of the browser capture plan). The tests give
 // the reader a test address: no test opens Claude. The README of the fixtures of Claude gives the paths and the field
 // numbers.
@@ -369,7 +372,7 @@ test("after a sign-out, the lines name the user unknown again, until the next ac
     answerJson(feed, "s1", method, path, [ClaudeFixtures.text(name)]);
     sendAction(feed, "p2", "prompt-next.request.message.json");
     answerJson(feed, "a2", "GET", appStartPath, [appStart]);
-    sendAction(feed, "p3", "prompt-next.request.message.json");
+    sendAction(feed, "p3", "prompt-to-stop.request.message.json");
 
     assert.deepEqual(users(sink), [email, "unknown", email], `${method} ${path}`);
   }
@@ -403,7 +406,7 @@ test("an account response or a sign-out response with a body of another form doe
   assert.deepEqual(users(sink), [email]);
 });
 
-test("an account request or a sign-out with no body, an HTTP error, a redirect, a failure or an abort does not change the user", () => {
+test("an account request or a sign-out with no body, an HTTP error, a redirect, a failure or an abort does not change the user, and gives no error line", () => {
   const { sink, feed } = claudeReader();
   answerJson(feed, "a0", "GET", appStartPath, [appStart]);
 
@@ -482,4 +485,263 @@ test("after a stop of the capture, the reader keeps the user, and forgets an acc
   sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
 
   assert.deepEqual(users(sink), [email, email]);
+});
+
+/** The endpoint of PerformAction on the error line of a prompt request. */
+const performActionEndpoint = `POST ${product.origin}${performActionPath}`;
+/** The sample of the first prompt of a new conversation. */
+const firstPrompt = "prompt-new-conversation.request.message.json";
+/** The fields of each error line of a request of `firstPrompt`: the thread ID is its conversation ID. */
+const errorBase = {
+  formatVersion: 2,
+  product: "claude-webapp",
+  source: "browser",
+  user: "unknown",
+  type: "error",
+  threadId: "00000000-0000-4000-8000-0000000c0001",
+  endpoint: performActionEndpoint,
+} as const;
+
+/** The page sends a request to PerformAction with this body. Returns the time of the request. The test gives its end. */
+function sendBody(feed: NetworkEventFeed, requestId: string, body: Uint8Array): string {
+  return feed.requestBytes(requestId, "POST", performActionPath, body);
+}
+
+/** The body of the sample with this name, after `change` changed a copy of its tree. */
+function changedBody(name: string, change: (tree: Record<string, Record<string, unknown>>) => void): Uint8Array {
+  const tree = structuredClone(ClaudeFixtures.tree(name)) as Record<string, Record<string, unknown>>;
+  change(tree);
+  return MessageTreeBytes.message(tree as unknown as MessageTree);
+}
+
+/** The type and the time of each line of the sink, and the category of an error line, in the order of the lines. */
+function typesAndTimes(sink: RecordingRecordSink): string[] {
+  return sink.records.map((record) => (record.type === "error" ? `error ${record.category} ${record.time}` : `${record.type} ${record.time}`));
+}
+
+test("a prompt request with an HTTP error gives its prompt line, and then one error line at the time of the response, with the endpoint, the category and the status", () => {
+  for (const [status, category] of [
+    [401, "auth"],
+    [500, "server"],
+  ] as const) {
+    const { sink, feed } = claudeReader();
+    sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+
+    const refused = feed.response("p1", status, "application/json");
+    // The tap gives no body of an HTTP error: the end of the request comes next.
+    feed.finished("p1");
+
+    assert.deepEqual(
+      sink.records.map((record) => record.type),
+      ["prompt", "error"],
+      `${status}`,
+    );
+    assert.deepEqual(sink.records[1], { ...errorBase, time: refused, seq: 2, category, httpStatus: status }, `${status}`);
+  }
+});
+
+test("a prompt request whose connection closes, before or after the start of the response, gives one network error line with the browser's error text", () => {
+  for (const [responseStarted, errorText] of [
+    [false, "net::ERR_INTERNET_DISCONNECTED"],
+    [true, "net::ERR_CONNECTION_RESET"],
+  ] as const) {
+    const { sink, feed } = claudeReader();
+    sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+    if (responseStarted) feed.response("p1", 200, "application/proto");
+
+    const closed = feed.failed("p1", errorText);
+
+    assert.deepEqual(
+      sink.records.map((record) => record.type),
+      ["prompt", "error"],
+      errorText,
+    );
+    assert.deepEqual(sink.records[1], { ...errorBase, time: closed, seq: 2, category: "network", detail: errorText }, errorText);
+  }
+});
+
+test("an abort of a prompt request by the page, a redirect and a complete response give no error line", () => {
+  const { sink, feed } = claudeReader();
+
+  const aborted = sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+  feed.failed("p1", "net::ERR_ABORTED");
+  const redirected = sendBody(feed, "p2", ClaudeFixtures.body("prompt-next.request.message.json"));
+  feed.redirect("p2", 307);
+  const answered = sendAction(feed, "p3", "prompt-other-model.request.message.json");
+  // A failure with the ID of a request that ended gives no line: the reader forgot the request.
+  for (const requestId of ["p1", "p2", "p3"]) feed.failed(requestId, "net::ERR_CONNECTION_RESET");
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${aborted}`, `prompt ${redirected}`, `prompt ${answered}`]);
+});
+
+test("the page sends a failed prompt again with the same message IDs: the reader writes the prompt line one time, and one error line for each failed try", () => {
+  const { sink, feed } = claudeReader();
+  const body = ClaudeFixtures.body(firstPrompt);
+
+  // The first two tries fail as in step 9 of the README of the fixtures of Claude (the network off). The third try gets
+  // an HTTP error, and the fourth try gets its response.
+  const sent = sendBody(feed, "p1", body);
+  const first = feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+  sendBody(feed, "p2", body);
+  const second = feed.failed("p2", "net::ERR_INTERNET_DISCONNECTED");
+  sendBody(feed, "p3", body);
+  const third = feed.response("p3", 401, "application/json");
+  feed.finished("p3");
+  sendAction(feed, "p4", firstPrompt);
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`, `error network ${first}`, `error network ${second}`, `error auth ${third}`]);
+  assert.deepEqual(
+    sink.records.map((record) => record.seq),
+    [1, 2, 3, 4],
+  );
+});
+
+test("after a failed prompt, a prompt with another prompt message, or with the same prompt message in another conversation, gives its own prompt line", () => {
+  const otherConversation = changedBody(firstPrompt, (tree) => {
+    Object.assign(tree["1"] ?? {}, { 2: "00000000-0000-4000-8000-0000000c0009" });
+  });
+  for (const [name, body] of [
+    ["another prompt message", ClaudeFixtures.body("prompt-next.request.message.json")],
+    ["another conversation", otherConversation],
+  ] as const) {
+    const { sink, feed } = claudeReader();
+    const sent = sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+    const failed = feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+
+    const next = sendBody(feed, "p2", body);
+    feed.response("p2", 200, "application/proto");
+    feed.finished("p2");
+
+    assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`, `error network ${failed}`, `prompt ${next}`], name);
+  }
+});
+
+/** The text of `firstPrompt`. */
+const firstText = "Say hello in one short sentence.";
+/** The body of `firstPrompt` with no model in its request (no field 2.7). */
+const firstPromptWithNoModel = changedBody(firstPrompt, (tree) => {
+  delete tree["2"]?.["7"];
+});
+
+/** The text and the model of each prompt line of the sink, in the order of the lines. */
+function textsAndModels(sink: RecordingRecordSink): string[] {
+  return sink.records.flatMap((record) => (record.type === "prompt" ? [`${record.text} | ${record.model ?? "no model"}`] : []));
+}
+
+test("after a failed prompt, a prompt with the same IDs and another text or another model in its request gives a new prompt line with the new values", () => {
+  for (const [name, body, line] of [
+    [
+      "another text",
+      changedBody(firstPrompt, (tree) => {
+        Object.assign(tree["2"] ?? {}, { 3: "Say hi in one short sentence." });
+      }),
+      "Say hi in one short sentence. | claude-a",
+    ],
+    [
+      "another model",
+      changedBody(firstPrompt, (tree) => {
+        Object.assign(tree["2"] ?? {}, { 7: { 2: "claude-b" } });
+      }),
+      `${firstText} | claude-b`,
+    ],
+  ] as const) {
+    const { sink, feed } = claudeReader();
+    sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+    feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+
+    sendBody(feed, "p2", body);
+    feed.response("p2", 200, "application/proto");
+    feed.finished("p2");
+
+    assert.deepEqual(textsAndModels(sink), [`${firstText} | claude-a`, line], name);
+  }
+});
+
+test("after a failed prompt with no model in its request, a change of the model gives a new prompt line with the new model, for the same prompt", () => {
+  const { sink, feed } = claudeReader();
+  changeModel(feed, "m1", '{"model":"claude-a"}');
+  sendBody(feed, "p1", firstPromptWithNoModel);
+  feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+
+  // The body of model-selector-state.request.json names the model claude-b.
+  changeModel(feed, "m2", ClaudeFixtures.text("model-selector-state.request.json"));
+  sendBody(feed, "p2", firstPromptWithNoModel);
+  feed.response("p2", 200, "application/proto");
+  feed.finished("p2");
+
+  assert.deepEqual(textsAndModels(sink), [`${firstText} | claude-a`, `${firstText} | claude-b`]);
+});
+
+test("a failed prompt with no model in its request, sent again with no change of the model, gives one prompt line, also when the page named no model", () => {
+  for (const pageModel of [undefined, "claude-a"]) {
+    const { sink, feed } = claudeReader();
+    if (pageModel !== undefined) changeModel(feed, "m1", JSON.stringify({ model: pageModel }));
+
+    sendBody(feed, "p1", firstPromptWithNoModel);
+    feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+    sendBody(feed, "p2", firstPromptWithNoModel);
+    feed.response("p2", 200, "application/proto");
+    feed.finished("p2");
+
+    assert.deepEqual(textsAndModels(sink), [`${firstText} | ${pageModel ?? "no model"}`], pageModel ?? "no model");
+  }
+});
+
+test("a prompt with no ID of the prompt message gives a prompt line each time, also when the page sends the same body again", () => {
+  const { sink, feed } = claudeReader();
+  const noMessageId = changedBody(firstPrompt, (tree) => {
+    delete tree["2"]?.["1"];
+  });
+
+  const first = sendBody(feed, "p1", noMessageId);
+  const failed = feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+  const again = sendBody(feed, "p2", noMessageId);
+  feed.response("p2", 200, "application/proto");
+  feed.finished("p2");
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${first}`, `error network ${failed}`, `prompt ${again}`]);
+  assert.deepEqual(
+    sink.records.map((record) => (record.type === "prompt" ? record.messageId : "no prompt line")),
+    [undefined, "no prompt line", undefined],
+  );
+});
+
+test("the reader keeps the values of the last prompt line only: the same prompt after another prompt gives a new prompt line", () => {
+  const { sink, feed } = claudeReader();
+
+  const first = sendAction(feed, "p1", firstPrompt);
+  const next = sendAction(feed, "p2", "prompt-next.request.message.json");
+  const again = sendAction(feed, "p3", firstPrompt);
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${first}`, `prompt ${next}`, `prompt ${again}`]);
+});
+
+test("a failed action that is not a prompt, and a failed change of the model, give no line", () => {
+  const { sink, feed } = claudeReader();
+
+  for (const [index, name] of ["draft-settings.request.message.json", "stop.request.message.json", "attach-file.request.message.json"].entries()) {
+    sendBody(feed, `a${index}-401`, ClaudeFixtures.body(name));
+    feed.response(`a${index}-401`, 401, "application/json");
+    feed.finished(`a${index}-401`);
+    sendBody(feed, `a${index}-closed`, ClaudeFixtures.body(name));
+    feed.failed(`a${index}-closed`, "net::ERR_INTERNET_DISCONNECTED");
+  }
+  feed.request("m1", "PATCH", modelPath, ClaudeFixtures.text("model-selector-state.request.json"));
+  feed.response("m1", 500, "application/json");
+  feed.finished("m1");
+  feed.request("m2", "PATCH", modelPath, ClaudeFixtures.text("model-selector-state.request.json"));
+  feed.failed("m2", "net::ERR_INTERNET_DISCONNECTED");
+
+  assert.deepEqual(sink.records, []);
+});
+
+test("after a stop of the capture, the reader forgets an open prompt request: a later failure of it gives no error line", () => {
+  const { sink, feed } = claudeReader();
+  const sent = sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+
+  const stopped = feed.captureStopped("detach");
+  // No event of the open request comes after the stop. This event shows that the reader forgot the request.
+  feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`, `gap ${stopped}`]);
 });

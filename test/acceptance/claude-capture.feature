@@ -60,7 +60,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     When the employee sends the prompt "Hello" in Claude
     Then the prompt line names the user "alex@example.org"
 
-  @wip
   Scenario Outline: A failed request to Claude is recorded as an error line
     Given the Lucidio app offers only Claude
     When the employee sends a prompt in Claude, and Claude answers with <failure>
