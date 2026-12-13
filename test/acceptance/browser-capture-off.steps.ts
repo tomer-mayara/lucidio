@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { Then, When } from "@cucumber/cucumber";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
-import { LucidioAppDriver } from "../fixtures/lucidio-app-driver.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { RequestText } from "../fixtures/request-text.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
@@ -116,10 +115,9 @@ class CaptureRun {
 
   /** The employee sends the prompt in a new run of the app, with the capture on or off. */
   static async send(world: CaptureSettingWorld, prompt: string, setting: CaptureSetting): Promise<CaptureRun> {
-    const site = world.site ?? (await world.startSite({ keepReceived: true }));
-    const app = await LucidioAppDriver.start(await world.addresses(site), { capture: setting === "on" });
     // The steps of the world act on this app. If the run fails, the world closes it.
-    world.app = app;
+    const app = await world.startRun(setting === "on");
+    const site = world.runningSite;
     await world.sendPrompt(prompt);
     await world.answer(CaptureRun.answer);
     // With the capture on, the run ends when the event log has the complete answer too.

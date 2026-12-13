@@ -1,0 +1,187 @@
+import type { CaptureRecord } from "../../audit-log/capture-record.ts";
+import type { RequestSent } from "../network-event.ts";
+import { type ProtobufField, ProtobufMessage } from "../protobuf-message.ts";
+
+/** One file of a prompt: its name, and its file ID when the request has one. */
+type PromptFile = Extract<CaptureRecord, { type: "attachment" }>["files"][number];
+
+/**
+ * A body of `PerformAction` that the reader cannot read, and the cause. The
+ * cause is a fixed text. It names field numbers only, never a value of the
+ * request.
+ */
+export class UnreadablePrompt {
+  constructor(readonly cause: string) {}
+}
+
+/** A body of `PerformAction` whose action is not a prompt, for example a stop or the settings of the draft. */
+interface NotAPrompt {
+  readonly notAPrompt: true;
+}
+
+/**
+ * The fields of a protobuf message with no schema, read by the path of
+ * their numbers, for example 2, 7, 2 for the model. Each method checks the
+ * type of each field on the path. A field that the message does not have
+ * gives undefined, as an absent field of protobuf. A field that is not a
+ * list must have one value. An empty path names no field.
+ */
+class FieldPath {
+  private constructor(
+    private readonly message: ProtobufMessage,
+    /** The path of the message in the body, for the causes. Empty for the body. */
+    private readonly path: readonly number[],
+  ) {}
+
+  /** The fields of the body, or the cause when the bytes are not a protobuf message. */
+  static read(bytes: Uint8Array): FieldPath | UnreadablePrompt {
+    const message = ProtobufMessage.read(bytes);
+    return message instanceof ProtobufMessage ? new FieldPath(message, []) : new UnreadablePrompt(`The body is not a protobuf message: ${message.cause}.`);
+  }
+
+  /** True when the message has the field with this number. */
+  has(number: number): boolean {
+    return this.message.field(number).length > 0;
+  }
+
+  /** The text at the path. */
+  text(...path: readonly number[]): string | undefined | UnreadablePrompt {
+    const field = this.one(path);
+    if (field === undefined || field instanceof UnreadablePrompt) return field;
+    const text = field.wireType === "length" ? ProtobufMessage.text(field.bytes) : undefined;
+    return text ?? FieldPath.wrongType([...this.path, ...path], "a text");
+  }
+
+  /** Each value of the last field of the path, as a message, in the order of the message. */
+  messages(...path: readonly number[]): FieldPath[] | UnreadablePrompt {
+    const [number, ...rest] = path;
+    if (number === undefined) return [];
+    if (rest.length > 0) {
+      const child = this.child(number);
+      return child === undefined ? [] : child instanceof UnreadablePrompt ? child : child.messages(...rest);
+    }
+    const messages: FieldPath[] = [];
+    for (const field of this.message.field(number)) {
+      const message = this.asMessage(field);
+      if (message instanceof UnreadablePrompt) return message;
+      messages.push(message);
+    }
+    return messages;
+  }
+
+  /** The one value of the field at the path. */
+  private one(path: readonly number[]): ProtobufField | undefined | UnreadablePrompt {
+    const [number, ...rest] = path;
+    if (number === undefined) return undefined;
+    if (rest.length > 0) {
+      const child = this.child(number);
+      return child === undefined || child instanceof UnreadablePrompt ? child : child.one(rest);
+    }
+    const [field, ...others] = this.message.field(number);
+    return others.length > 0 ? new UnreadablePrompt(`Field ${[...this.path, number].join(".")} has more than one value.`) : field;
+  }
+
+  /** The one value of the field with this number, as a message. */
+  private child(number: number): FieldPath | undefined | UnreadablePrompt {
+    const field = this.one([number]);
+    return field === undefined || field instanceof UnreadablePrompt ? field : this.asMessage(field);
+  }
+
+  /** A field of this message, as a message. */
+  private asMessage(field: ProtobufField): FieldPath | UnreadablePrompt {
+    const path = [...this.path, field.number];
+    const message = field.wireType === "length" ? ProtobufMessage.read(field.bytes) : undefined;
+    return message instanceof ProtobufMessage ? new FieldPath(message, path) : FieldPath.wrongType(path, "a message");
+  }
+
+  private static wrongType(path: readonly number[], kind: string): UnreadablePrompt {
+    return new UnreadablePrompt(`Field ${path.join(".")} is not ${kind}.`);
+  }
+}
+
+/**
+ * The facts of one prompt of Claude (plan of more AI products, rule 12, and
+ * ticket T14). The page sends each change of a conversation as
+ * `POST …/ConversationService/PerformAction`, with one protobuf message as
+ * its body. The class reads the body with no schema, by the field numbers of
+ * the README of the fixtures of Claude. Field 1 is the head of each action,
+ * and one more field tells the action: field 2 is a prompt. In a prompt:
+ *
+ * - `1.2` is the conversation ID;
+ * - `2.1` is the ID of the prompt message;
+ * - `2.3` is the text;
+ * - `2.7.2` is the model, only in the first prompt of a new conversation;
+ * - `2.4` is each file: `2.4.1` its file ID, and `2.4.2` its name.
+ *
+ * The class reads only these fields. It never reads the ID of the page in
+ * `1.1` or the bytes of `1.15`: they are secret values of the page. It has
+ * no state.
+ */
+export class ClaudePromptRequest {
+  /** The result of a body whose action is not a prompt. */
+  static readonly notAPrompt: NotAPrompt = { notAPrompt: true };
+  private static readonly noBody = new UnreadablePrompt("The request has no body.");
+  private static readonly noConversation = new UnreadablePrompt("The body has no conversation ID in field 1.2.");
+  private static readonly noText = new UnreadablePrompt("The prompt has no text in field 2.3.");
+
+  private constructor(
+    /** The conversation ID. It is the thread ID of the lines. */
+    readonly conversationId: string,
+    /** The ID of the prompt message. */
+    readonly messageId: string | undefined,
+    /** The model of the request. Only the first prompt of a new conversation has it. */
+    readonly model: string | undefined,
+    readonly text: string,
+    /** The files of the prompt, in the order of the request. */
+    readonly files: readonly PromptFile[],
+  ) {}
+
+  /**
+   * Reads the bytes of the body of a request of `PerformAction`. Gives the
+   * facts of the prompt, `notAPrompt` when the action is not a prompt, or the
+   * cause when the class cannot read the body: the request has no body, the
+   * body is not a protobuf message, the prompt has no conversation ID or no
+   * text, or a field that the class reads has the wrong type or more than one
+   * value. An empty ID, model or name counts as absent. A file with no name is
+   * left out.
+   */
+  static read(request: RequestSent): ClaudePromptRequest | NotAPrompt | UnreadablePrompt {
+    if (request.bytes === undefined) return ClaudePromptRequest.noBody;
+    const body = FieldPath.read(request.bytes);
+    if (body instanceof UnreadablePrompt) return body;
+    if (!body.has(2)) return ClaudePromptRequest.notAPrompt;
+    const conversationId = body.text(1, 2);
+    if (conversationId instanceof UnreadablePrompt) return conversationId;
+    if (conversationId === undefined || conversationId === "") return ClaudePromptRequest.noConversation;
+    const text = body.text(2, 3);
+    if (text instanceof UnreadablePrompt) return text;
+    if (text === undefined || text === "") return ClaudePromptRequest.noText;
+    const messageId = body.text(2, 1);
+    if (messageId instanceof UnreadablePrompt) return messageId;
+    const model = body.text(2, 7, 2);
+    if (model instanceof UnreadablePrompt) return model;
+    const files = ClaudePromptRequest.filesOf(body);
+    if (files instanceof UnreadablePrompt) return files;
+    return new ClaudePromptRequest(conversationId, ClaudePromptRequest.nonEmpty(messageId), ClaudePromptRequest.nonEmpty(model), text, files);
+  }
+
+  /** The files in `2.4`, in their order. A file with no name is left out. */
+  private static filesOf(body: FieldPath): PromptFile[] | UnreadablePrompt {
+    const messages = body.messages(2, 4);
+    if (messages instanceof UnreadablePrompt) return messages;
+    const files: PromptFile[] = [];
+    for (const file of messages) {
+      const fileId = file.text(1);
+      if (fileId instanceof UnreadablePrompt) return fileId;
+      const name = file.text(2);
+      if (name instanceof UnreadablePrompt) return name;
+      const id = ClaudePromptRequest.nonEmpty(fileId);
+      if (name !== undefined && name !== "") files.push({ name, ...(id === undefined ? {} : { fileId: id }) });
+    }
+    return files;
+  }
+
+  private static nonEmpty(value: string | undefined): string | undefined {
+    return value === "" ? undefined : value;
+  }
+}
