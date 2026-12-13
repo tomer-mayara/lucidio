@@ -74,6 +74,8 @@ Then the action has one more field. Its number tells the action.
 | `9` | A setting of the conversation. In the recording, `9.1.17` was a word for the effort of the thinking. There is no sample. |
 | `15` | The settings of the draft. `15.1.4.1` is the file ID of an attached file, `15.1.7.2` is the model before the first prompt, `15.1.8` has the tools, `15.1.12` is the time zone and `15.1.13` is the locale. It is not a prompt. |
 
+The reader knows these four actions (ticket T19). A body with field 2 is a prompt. Else a field 3, 9 or 15 tells the action. Another field next to one of these four does not change the action. When no field after field 1 is one of these four, the reader does not know the action. Then it writes an `unknown-request` gap line, with the number of the first field after field 1. A body with only field 1 is a body that the reader cannot read.
+
 The prompt, field 2:
 
 | Field | What it is |
@@ -205,6 +207,18 @@ Thus the reader cannot find the end of an answer, or all of its text, in the fra
 ## Sign-in hosts
 
 The sign-in hosts are those of T07: `ClaudeProduct.signInHosts` has `accounts.google.com` and `accounts.youtube.com`. The samples do not show a sign-in.
+
+## Differences from the reader of ChatGPT
+
+The reader of Claude follows rules 1 to 14 of the [browser capture plan](../../../docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md), as the reader of ChatGPT does (rule 11 of the plan of more AI products). In two points, the reader of Claude is different. Ticket T24 also writes them in the log structure.
+
+- **The user (ticket T16).** An account response with an account that has no email gives the user "unknown". The reader of ChatGPT keeps the user that it had when the response of its account request has no email. Thus a line of Claude never names an earlier account.
+- **The error lines (tickets T18 and T19).** Rule 11 of the browser capture plan gives an error line for a failed request that the reader reads. The reader of Claude gives an error line only for a failed request of `PerformAction` that can be a prompt:
+  - a prompt request;
+  - a request with an `unreadable-request` gap line;
+  - a request whose body the tap could not get.
+
+  No error line comes for a failed account request, sign-out, change of the model, action of the fields 3, 9 and 15, or unknown action. Such a request has no prompt and no answer. The reader of ChatGPT writes an error line for its account request. The reader does not read the stream request (ticket T15) and the upload (ticket T22) yet. They follow rule 11: a failed request gives an error line. Ticket T17 decides the error line of a failed stop.
 
 ## What the samples leave out
 

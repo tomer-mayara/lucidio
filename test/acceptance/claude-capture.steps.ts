@@ -59,6 +59,13 @@ When("the employee sends a prompt with the model {string} in {product}", async f
   await this.sendPrompt("Summarize the expense report", false, { product });
 });
 
+// The page of Claude sends a prompt with no field 2.3 (ticket T19). If no step before started the AI products and the
+// app, the start page starts them. The step ends when the test Claude answered the request of the prompt.
+When("the page of {product} sends a prompt request with no text", async function (this: BrowserCaptureWorld, product: Product) {
+  assertClaude(product);
+  await ClaudeChatPage.sendPromptWithNoText(await this.startPage(product));
+});
+
 // The page of Claude sends each next prompt to the conversation of its first prompt.
 When("the employee sends the prompt {string} in the same conversation", async function (this: BrowserCaptureWorld, prompt: string) {
   await this.sendPrompt(prompt, false, { product: "claude-webapp" });

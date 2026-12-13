@@ -7,11 +7,12 @@ import type { MessageTree } from "../../src/lucidio-app/traffic-record/traffic-l
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
+import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07, T14, T16 and T18 of the plan of more AI products). It reads the prompts, the
-// changes of the model, the account and the sign-out, and writes an error line for a failed prompt request. It reads no
-// answer yet. It names each other POST to the origin of Claude with
+// The reader of Claude (tickets T07, T14, T16, T18 and T19 of the plan of more AI products). It reads the prompts, the
+// changes of the model, the account and the sign-out, and writes an error line for a failed prompt request. A request
+// that it cannot read, and a body that the tap could not get, give a gap line. It reads no answer yet. It names each other POST to the origin of Claude with
 // no body, to find an answer at an address that it does not know (rule 13 of the browser capture plan). The tests give
 // the reader a test address: no test opens Claude. The README of the fixtures of Claude gives the paths and the field
 // numbers.
@@ -491,16 +492,12 @@ test("after a stop of the capture, the reader keeps the user, and forgets an acc
 const performActionEndpoint = `POST ${product.origin}${performActionPath}`;
 /** The sample of the first prompt of a new conversation. */
 const firstPrompt = "prompt-new-conversation.request.message.json";
+/** The fields of each error line of a request of PerformAction, with this thread ID, or with no thread ID. */
+function errorFields(threadId: string | undefined): object {
+  return { formatVersion: 2, product: "claude-webapp", source: "browser", user: "unknown", type: "error", ...(threadId === undefined ? {} : { threadId }), endpoint: performActionEndpoint };
+}
 /** The fields of each error line of a request of `firstPrompt`: the thread ID is its conversation ID. */
-const errorBase = {
-  formatVersion: 2,
-  product: "claude-webapp",
-  source: "browser",
-  user: "unknown",
-  type: "error",
-  threadId: "00000000-0000-4000-8000-0000000c0001",
-  endpoint: performActionEndpoint,
-} as const;
+const errorBase = errorFields("00000000-0000-4000-8000-0000000c0001");
 
 /** The page sends a request to PerformAction with this body. Returns the time of the request. The test gives its end. */
 function sendBody(feed: NetworkEventFeed, requestId: string, body: Uint8Array): string {
@@ -744,4 +741,250 @@ test("after a stop of the capture, the reader forgets an open prompt request: a 
   feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
 
   assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`, `gap ${stopped}`]);
+});
+
+// Ticket T19, row 1: a request of PerformAction that the reader cannot read gives a gap line, and no prompt line. The
+// message of the gap line is a fixed text with field numbers only. Its thread ID is the conversation ID in 1.2, when the
+// reader can read it.
+
+/** The conversation ID of `firstPrompt` and of prompt-next.request.message.json. */
+const conversation1 = "00000000-0000-4000-8000-0000000c0001";
+/** The conversation ID of stop.request.message.json. */
+const conversation2 = "00000000-0000-4000-8000-0000000c0002";
+
+/** A gap line about a request of PerformAction, with the thread ID when the reader knows it. */
+function actionGap(time: string, seq: number, reason: string, message: string, threadId?: string): object {
+  return {
+    formatVersion: 2,
+    time,
+    seq,
+    product: "claude-webapp",
+    source: "browser",
+    user: "unknown",
+    type: "gap",
+    reason,
+    message,
+    ...(threadId === undefined ? {} : { threadId }),
+    endpoint: performActionEndpoint,
+  };
+}
+
+/** The body of a request of PerformAction whose action is in the field `number`, with the head of stop.request.message.json. */
+function actionBody(number: number, action: MessageTree, head: MessageTree | number = ClaudeFixtures.tree("stop.request.message.json")["1"] as MessageTree): Uint8Array {
+  return MessageTreeBytes.message({ 1: head, [number]: action } as MessageTree);
+}
+
+/** The cases of a request of PerformAction that the reader cannot read: the body, the cause, and the thread ID of the gap line. */
+const unreadable: readonly { readonly name: string; readonly body: Uint8Array; readonly cause: string; readonly threadId?: string }[] = [
+  {
+    name: "a prompt with no text",
+    body: changedBody("prompt-next.request.message.json", (tree) => {
+      delete tree["2"]?.["3"];
+    }),
+    cause: "The prompt has no text in field 2.3.",
+    threadId: conversation1,
+  },
+  {
+    name: "a text of the wrong type",
+    body: changedBody("prompt-next.request.message.json", (tree) => {
+      Object.assign(tree["2"] ?? {}, { 3: 7 });
+    }),
+    cause: "Field 2.3 is not a text.",
+    threadId: conversation1,
+  },
+  {
+    name: "a prompt of the wrong type",
+    body: changedBody("prompt-next.request.message.json", (tree) => {
+      tree["2"] = 7 as unknown as Record<string, unknown>;
+    }),
+    cause: "Field 2 is not a message.",
+    threadId: conversation1,
+  },
+  {
+    name: "a conversation ID of the wrong type",
+    body: changedBody("prompt-next.request.message.json", (tree) => {
+      Object.assign(tree["1"] ?? {}, { 2: 7 });
+    }),
+    cause: "Field 1.2 is not a text.",
+  },
+  {
+    name: "a body that is not a protobuf message",
+    // A frame of the Connect protocol starts with the flag 0: a tag with the field number 0.
+    body: ProtobufBytes.frame(0, ClaudeFixtures.body("prompt-next.request.message.json")),
+    cause: "The body is not a protobuf message: field number not from 1 to 536870911.",
+  },
+  {
+    name: "a body with no action",
+    body: MessageTreeBytes.message({ 1: ClaudeFixtures.tree("stop.request.message.json")["1"] } as MessageTree),
+    cause: "The body has no action: it has only field 1.",
+    threadId: conversation2,
+  },
+];
+
+test("a request of PerformAction that the reader cannot read gives one unreadable-request gap line at the time of the request, with the cause as its message, and no prompt line", () => {
+  for (const { name, body, cause, threadId } of unreadable) {
+    const { sink, feed } = claudeReader();
+
+    const sent = sendBody(feed, "p1", body);
+    feed.response("p1", 200, "application/proto");
+    feed.finished("p1");
+
+    assert.deepEqual(sink.records, [actionGap(sent, 1, "unreadable-request", cause, threadId)], name);
+  }
+});
+
+test("a request of PerformAction with no body, and no lost event right after it, gives the unreadable-request gap line at the time of the request, also when the next event is of another request or a stop", () => {
+  const nextRequest = claudeReader();
+  const sent = nextRequest.feed.requestBytes("p1", "POST", performActionPath);
+  const next = sendAction(nextRequest.feed, "p2", firstPrompt);
+  assert.deepEqual(typesAndTimes(nextRequest.sink), [`gap ${sent}`, `prompt ${next}`]);
+  assert.deepEqual(nextRequest.sink.records[0], actionGap(sent, 1, "unreadable-request", "The request has no body."));
+
+  for (const cause of ["quit", "detach"] as const) {
+    const stop = claudeReader();
+    const sentBeforeStop = stop.feed.requestBytes("p1", "POST", performActionPath);
+    stop.feed.captureStopped(cause);
+    assert.deepEqual(stop.sink.records[0], actionGap(sentBeforeStop, 1, "unreadable-request", "The request has no body."), cause);
+  }
+});
+
+test("a later failure of a request with an unreadable-request gap line still gives its error line, with the thread ID when the reader knows it", () => {
+  for (const { name, body, threadId } of unreadable) {
+    const { sink, feed } = claudeReader();
+    sendBody(feed, "p1", body);
+    const refused = feed.response("p1", 401, "application/json");
+    feed.finished("p1");
+    sendBody(feed, "p2", body);
+    const closed = feed.failed("p2", "net::ERR_INTERNET_DISCONNECTED");
+
+    const base = errorFields(threadId);
+    assert.deepEqual(
+      sink.records.map((record) => record.type),
+      ["gap", "error", "gap", "error"],
+      name,
+    );
+    assert.deepEqual(sink.records[1], { ...base, time: refused, seq: 2, category: "auth", httpStatus: 401 }, name);
+    assert.deepEqual(sink.records[3], { ...base, time: closed, seq: 4, category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" }, name);
+  }
+});
+
+test("an action whose field number the reader does not know gives one unknown-request gap line at the time of the request, with the number in its message, and its failure gives no error line", () => {
+  const { sink, feed } = claudeReader();
+
+  const sent = sendBody(feed, "u1", actionBody(22, { 1: "00000000-0000-4000-8000-0000000b0004" }));
+  feed.response("u1", 401, "application/json");
+  feed.finished("u1");
+  // A head whose conversation ID the reader cannot read gives no thread ID.
+  const noThread = sendBody(feed, "u2", actionBody(7, { 1: 1 }, { 2: 7 }));
+  feed.failed("u2", "net::ERR_INTERNET_DISCONNECTED");
+
+  assert.deepEqual(sink.records, [
+    actionGap(sent, 1, "unknown-request", "The app does not know the action in field 22.", conversation2),
+    actionGap(noThread, 2, "unknown-request", "The app does not know the action in field 7."),
+  ]);
+});
+
+test("the reader knows the actions of the fields 2, 3, 9 and 15: a known action next to a field that the reader does not know is still that action", () => {
+  const { sink, feed } = claudeReader();
+
+  // The README has no sample of the action of field 9: in the recording, 9.1.17 was a word for the effort of the thinking.
+  sendBody(feed, "s1", actionBody(9, { 1: { 17: "high" } }));
+  const stop = structuredClone(ClaudeFixtures.tree("stop.request.message.json"));
+  sendBody(feed, "s2", MessageTreeBytes.message({ ...stop, 22: 1 } as MessageTree));
+  const prompt = structuredClone(ClaudeFixtures.tree(firstPrompt));
+  const sent = sendBody(feed, "p1", MessageTreeBytes.message({ ...prompt, 22: 1 } as MessageTree));
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`]);
+});
+
+// Ticket T19, row 3: the tap could not get a body that the reader names (the lost event, rule 14 of the browser capture
+// plan). The CDP command of the body failed or did not end in 5 seconds, or the tap could not remove the gzip of the
+// request body. The tap gives the same lost event in each case. A lost request body comes right after its request
+// event, which then has no body.
+
+/** The messages of the not-available gap lines. */
+const lostMessages = {
+  request: "The browser did not give the request body in 5 seconds.",
+  response: "The browser did not give the response body in 5 seconds.",
+} as const;
+
+/** A not-available gap line about the request `endpoint`, with no thread ID. */
+function lostGap(time: string, seq: number, body: keyof typeof lostMessages, endpoint: string, user = "unknown"): object {
+  return { formatVersion: 2, time, seq, product: "claude-webapp", source: "browser", user, type: "gap", reason: "not-available", message: lostMessages[body], endpoint };
+}
+
+/** The endpoint of the change of the model. */
+const modelEndpoint = `PATCH ${product.origin}${modelPath}`;
+
+test("a lost request body of PerformAction or of a change of the model gives only one not-available gap line, at the time of the lost event, with the endpoint and no thread ID", () => {
+  const { sink, feed } = claudeReader();
+
+  feed.requestBytes("p1", "POST", performActionPath);
+  const lostAction = feed.lost("p1", "request");
+  feed.response("p1", 200, "application/proto");
+  feed.finished("p1");
+  feed.request("m1", "PATCH", modelPath);
+  const lostModel = feed.lost("m1", "request");
+  feed.response("m1", 200, "application/json");
+  feed.finished("m1");
+
+  assert.deepEqual(sink.records, [lostGap(lostAction, 1, "request", performActionEndpoint), lostGap(lostModel, 2, "request", modelEndpoint)]);
+});
+
+test("a later failure of a request of PerformAction whose body is lost still gives its error line, with no thread ID, and a failed change of the model whose body is lost gives none", () => {
+  const { sink, feed } = claudeReader();
+
+  feed.requestBytes("p1", "POST", performActionPath);
+  feed.lost("p1", "request");
+  const refused = feed.response("p1", 401, "application/json");
+  feed.finished("p1");
+  feed.requestBytes("p2", "POST", performActionPath);
+  feed.lost("p2", "request");
+  const closed = feed.failed("p2", "net::ERR_INTERNET_DISCONNECTED");
+  feed.request("m1", "PATCH", modelPath);
+  feed.lost("m1", "request");
+  feed.failed("m1", "net::ERR_INTERNET_DISCONNECTED");
+
+  assert.deepEqual(
+    sink.records.map((record) => (record.type === "gap" ? record.reason : record.type)),
+    ["not-available", "error", "not-available", "error", "not-available"],
+  );
+  assert.deepEqual(sink.records[1], { ...errorFields(undefined), time: refused, seq: 2, category: "auth", httpStatus: 401 });
+  assert.deepEqual(sink.records[3], { ...errorFields(undefined), time: closed, seq: 4, category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" });
+});
+
+test("a lost response body of the account request or of the sign-out gives one not-available gap line, at the time of the lost event, with the endpoint, and does not change the user", () => {
+  const { sink, feed } = claudeReader();
+  answerJson(feed, "a0", "GET", appStartPath, [appStart]);
+  const gaps: object[] = [];
+
+  for (const [index, [method, path]] of ([
+    ["GET", appStartPath],
+    ["GET", bootstrapPath],
+    ["POST", logoutPath],
+  ] as const).entries()) {
+    feed.request(`r${index}`, method, path);
+    feed.response(`r${index}`, 200, "application/json");
+    const lost = feed.lost(`r${index}`, "response");
+    feed.finished(`r${index}`);
+    gaps.push(lostGap(lost, index + 1, "response", `${method} ${product.origin}${path}`, email));
+  }
+  sendAction(feed, "p1", firstPrompt);
+
+  assert.deepEqual(sink.records.slice(0, 3), gaps);
+  assert.deepEqual(users(sink), [email, email, email, email]);
+});
+
+test("a lost event of a request that the reader does not have open, or of a request body that the request event had, gives no line", () => {
+  const { sink, feed } = claudeReader();
+  feed.lost("x1", "request");
+  feed.lost("x1", "response");
+  const sent = feed.requestBytes("p1", "POST", performActionPath, ClaudeFixtures.body(firstPrompt));
+  feed.lost("p1", "request");
+  changeModel(feed, "m1", ClaudeFixtures.text("model-selector-state.request.json"));
+  feed.lost("m1", "request");
+
+  feed.finished("p1");
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`]);
 });

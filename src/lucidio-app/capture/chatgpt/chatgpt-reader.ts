@@ -2,7 +2,9 @@ import type { CaptureRecord, Product, RecordBase, RecordSink, SeqCounter, Thinki
 import { EventStreamParser } from "../event-stream-parser.ts";
 import { type Exchange, LinkedRequest, ResponseHead, UnknownRequest } from "../exchange.ts";
 import { RequestGap, StopGap } from "../gap-line.ts";
+import { HeldRequest } from "../held-request.ts";
 import { JsonObject } from "../json-object.ts";
+import { JsonResponse } from "../json-response.ts";
 import { LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import type { ProductRequests } from "../product-request.ts";
@@ -19,37 +21,13 @@ import { ChatGptUploads } from "./chatgpt-uploads.ts";
  * `email` field does not change the user. An empty email means that the
  * employee signed out. The reader does not read the body of an HTTP error.
  * A body that the tap could not get gives a not-available gap line, and does
- * not change the user (plan, rule 14).
+ * not change the user (plan, rule 14, and `JsonResponse`).
  */
-class AccountExchange implements Exchange {
-  private body = "";
-
-  constructor(
-    /** The method, the origin and the path of the request. */
-    private readonly endpoint: string,
-    private readonly lines: LineWriter,
-  ) {}
-
-  data(_time: string, text: string): void {
-    this.body += text;
-  }
-
-  response(): void {}
-
-  finished(): void {
-    const email = JsonObject.parse(this.body)?.string("email");
+class AccountExchange extends JsonResponse {
+  protected read(body: JsonObject): void {
+    const email = body.string("email");
     if (email !== undefined) this.lines.setUser(email);
   }
-
-  failed(): void {}
-
-  redirected(): void {}
-
-  responseLost(time: string): void {
-    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time), this.endpoint));
-  }
-
-  captureStopped(): void {}
 }
 
 /**
@@ -713,13 +691,8 @@ export class ChatGptReader implements NetworkReader {
   private readonly lines: LineWriter;
   /** The requests that the reader reads and that have not ended, by the browser's request ID. */
   private readonly requests = new Map<string, OpenRequest>();
-  /**
-   * A request event with no body, of a request whose body the reader reads.
-   * When the tap could not get the body, the lost event comes right after
-   * the request event. Thus the request waits for the next event (see
-   * `release()`).
-   */
-  private held: RequestSent | undefined;
+  /** The request event with no body that waits for the next event: see `HeldRequest`. */
+  private readonly held = new HeldRequest((event) => this.start(event));
   private readonly topics = new AnswerTopics();
   private readonly answers = new LatestAnswers();
   private readonly uploads: ChatGptUploads;
@@ -764,7 +737,7 @@ export class ChatGptReader implements NetworkReader {
   }
 
   receive(event: NetworkEvent): void {
-    const lost = this.release(event);
+    const lost = this.held.release(event);
     // The reader checks the time limit of the hand-off topics at each event, so the capture needs no timer.
     this.topics.checkLimit(event.time);
     if (lost !== undefined) {
@@ -796,7 +769,7 @@ export class ChatGptReader implements NetworkReader {
         this.failed(event.requestId, request, event.time, RequestFailure.ofErrorText(event.errorText));
         return;
       case "lost":
-        // A lost request body comes only right after its request event (see `release()`), so the reader ignores it here.
+        // A lost request body comes only right after its request event (see `HeldRequest`), so the reader ignores it here.
         if (event.body === "response") request.exchange?.responseLost(event.time);
         return;
     }
@@ -817,7 +790,7 @@ export class ChatGptReader implements NetworkReader {
    * reader keeps the user, and reads new requests as usual.
    */
   captureStopped(time: string, cause: CaptureStop): void {
-    this.release();
+    this.held.release();
     this.topics.checkLimit(time);
     for (const { exchange } of this.requests.values()) exchange?.captureStopped(time);
     this.requests.clear();
@@ -830,27 +803,12 @@ export class ChatGptReader implements NetworkReader {
   /**
    * The browser sent a request. When the event has no body, but the reader
    * reads the request body, the request waits for the next event (see
-   * `held`). Another request starts at once.
+   * `HeldRequest`). Another request starts at once. A conversation request
+   * whose body is not lost, but missing, gives the gap line of a request
+   * with no body, at the time of the request.
    */
   private request(event: RequestSent): void {
-    if (event.body === undefined && this.reads(event.method, event.url)?.requestBody === true) this.held = event;
-    else this.start(event);
-  }
-
-  /**
-   * Gives the request that waits for the next event (see `held`), if `event`
-   * is the lost event of its request body. Otherwise the request starts as
-   * usual, before `event` or before the stop. Then a conversation request
-   * gives the gap line of a request with no body, at the time of the
-   * request.
-   */
-  private release(event?: NetworkEvent): RequestSent | undefined {
-    const { held } = this;
-    this.held = undefined;
-    if (held === undefined) return undefined;
-    if (event?.kind === "lost" && event.body === "request" && event.requestId === held.requestId) return held;
-    this.start(held);
-    return undefined;
+    this.held.request(event, this.reads(event.method, event.url)?.requestBody === true);
   }
 
   /**
