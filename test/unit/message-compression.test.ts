@@ -18,6 +18,15 @@ test("removes gzip, zstd and brotli from the bytes of a message, and names the c
   }
 });
 
+test("the bytes of a message have their own memory, so they hold no bytes of another message", () => {
+  // In Node.js and Electron, node:zlib can give a small message as a view of memory that it shares with other messages.
+  for (const { name, compress } of compressions) {
+    const removed = compression.remove(compress(message));
+    assert.ok("bytes" in removed, name);
+    assert.deepEqual({ offset: removed.bytes.byteOffset, memory: removed.bytes.buffer.byteLength }, { offset: 0, memory: message.length }, name);
+  }
+});
+
 test("a message of exactly 4 MiB after the removal is not too large", () => {
   const large = new Uint8Array(fourMebibytes).fill(0x61);
   for (const { name, compress } of compressions) {

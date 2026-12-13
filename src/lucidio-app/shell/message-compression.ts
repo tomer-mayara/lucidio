@@ -39,9 +39,12 @@ export class ZlibMessageCompression implements MessageCompression {
 
   /**
    * The message with no compression, and the name of the compression. The
-   * cause when no compression gives bytes with no error, and when the
-   * message has more than 4 MiB after the removal. Then the class does not
-   * try the next compression. A message of 0 bytes has no compression: the
+   * bytes have their own memory: `node:zlib` can give a small message as a
+   * view of memory that it shares with other messages, so the class copies
+   * the bytes, as `NetworkTap` does. The cause when no compression gives
+   * bytes with no error, and when the message has more than 4 MiB after the
+   * removal. Then the class does not try the next compression. A message of
+   * 0 bytes has no compression: the
    * zstd of Bun gives no error for it, and the zstd of Node.js gives an
    * error. Thus the class gives the same cause in Node.js and in Bun.
    */
@@ -50,7 +53,7 @@ export class ZlibMessageCompression implements MessageCompression {
     for (const { name, remove } of ZlibMessageCompression.removals) {
       try {
         const removed = remove(bytes, { maxOutputLength: ZlibMessageCompression.maxBytes });
-        return { compression: name, bytes: new Uint8Array(removed.buffer, removed.byteOffset, removed.byteLength) };
+        return { compression: name, bytes: new Uint8Array(removed) };
       } catch (error) {
         if (ZlibMessageCompression.isTooLarge(error)) return ZlibMessageCompression.tooLarge;
       }

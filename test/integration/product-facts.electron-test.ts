@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ProductPageHarness } from "../fixtures/product-page-harness.ts";
+import { ConnectCompressions } from "../fixtures/connect-compressions.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import { FakeSignIn } from "../fixtures/signed-in-requests-harness.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
@@ -17,6 +18,14 @@ import { type RecordedLine, TrafficRecordFile } from "../fixtures/traffic-record
 /** The test product, with the ID claude-webapp. */
 function testProduct(): TestWebProduct {
   return new TestWebProduct("claude-webapp", "Test product", "https://test-product.example/");
+}
+
+/** A test product with the ID claude-webapp, which lists this path with protobuf bodies. */
+function protobufProduct(path: string): TestWebProduct {
+  return new TestWebProduct("claude-webapp", "Test product", "https://test-product.example/", "released", {
+    pathsWithNoBody: [],
+    pathsWithBody: [{ path, requestBody: "protobuf", responseBody: "protobuf" }],
+  });
 }
 
 /** The result with no time. */
@@ -96,10 +105,7 @@ test("The traffic recorder uses the paths that a product declares: the traffic f
 test("The traffic recorder writes a protobuf body as a tree with the tap of the app: the traffic file has the tree of a binary request body and of a binary response, with no ID", async (t) => {
   // Given a test product that lists a path with protobuf bodies
   const rpcPath = `${TestWebProduct.apiPath}rpc`;
-  const product = new TestWebProduct("claude-webapp", "Test product", "https://test-product.example/", "released", {
-    pathsWithNoBody: [],
-    pathsWithBody: [{ path: rpcPath, requestBody: "protobuf", responseBody: "protobuf" }],
-  });
+  const product = protobufProduct(rpcPath);
   const folder = TemporaryFolder.create(t);
   const harness = await ProductPageHarness.record(t, product, folder);
   const rpc = harness.site.page(rpcPath);
@@ -127,5 +133,29 @@ test("The traffic recorder writes a protobuf body as a tree with the tap of the 
     },
   );
   assert.ok(!file.text.includes(id), "The traffic file has the ID");
+  assert.deepEqual(harness.errors, []);
+});
+
+test("The traffic recorder removes the compression of a frame in the runtime of the app: the traffic file has the tree of a compressed message of each of the three compressions (ticket T29)", async (t) => {
+  // Given a test product that lists a path with protobuf bodies
+  const streamPath = `${TestWebProduct.apiPath}stream`;
+  const folder = TemporaryFolder.create(t);
+  const harness = await ProductPageHarness.record(t, protobufProduct(streamPath), folder);
+  const stream = harness.site.page(streamPath);
+  const message = ProtobufBytes.message(ProtobufBytes.text(1, "Hi there"));
+  const events = ConnectCompressions.all.map(({ compress }) => `data: ${ProtobufBytes.base64(ProtobufBytes.frame(1, compress(message)))}\n\n`);
+  harness.site.answer(streamPath, (response) => response.writeHead(200, { "content-type": "text/event-stream" }).end(events.join("")));
+
+  // When the page gets an answer stream with a frame with the flag 1 for each compression, with the traffic recorder on
+  await harness.post(streamPath, { "content-type": "application/proto" }, ProtobufBytes.message(ProtobufBytes.varint(1, 1)));
+  await Poll.until("response line of the request", async () => linesOf(await TrafficRecordFile.read(folder), stream));
+  await harness.quit();
+
+  // Then the traffic file has the tree of each message, with the name of its compression
+  const lines = linesOf(await TrafficRecordFile.read(folder), stream);
+  assert.deepEqual(
+    lines?.response["protobuf"],
+    ConnectCompressions.all.map(({ name }) => ({ compressed: name, message: { "1": "Hi there" } })),
+  );
   assert.deepEqual(harness.errors, []);
 });
