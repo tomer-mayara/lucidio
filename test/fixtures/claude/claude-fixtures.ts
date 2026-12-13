@@ -7,6 +7,12 @@ import { ProtobufBytes } from "../protobuf-bytes.ts";
 import { RepositoryFolder } from "../repository-folder.ts";
 
 /**
+ * The tree of a compressed message of a stream event: the name of the compression, and the tree of the message (rule
+ * 15). `traffic-line.ts` has this type with no export, so this name takes it from `ProtobufTree`.
+ */
+export type CompressedEvent = Extract<ProtobufTree, { readonly compressed: unknown }>;
+
+/**
  * The Claude traffic fixtures in test/fixtures/claude/. The README there describes them. A protobuf sample is a tree
  * (rule 15 of the plan of more AI products). The loader gives the bytes that the page sends or receives: it makes
  * the message from the tree, and puts it in a frame or in an event stream when the sample has one. When the tree of
@@ -73,7 +79,7 @@ export class ClaudeFixtures {
     return "unread" in event;
   }
 
-  private static isCompressed(event: ProtobufTree): event is Extract<ProtobufTree, { readonly compressed: unknown }> {
+  private static isCompressed(event: ProtobufTree): event is CompressedEvent {
     return typeof event.compressed === "string";
   }
 }

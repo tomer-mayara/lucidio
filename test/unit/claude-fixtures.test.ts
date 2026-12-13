@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { type ProtobufField, ProtobufFrame, ProtobufMessage } from "../../src/lucidio-app/capture/protobuf-message.ts";
 import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 import type { MessageTree, ProtobufTree, UnreadEvent, ValueTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
-import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
+import { ClaudeFixtures, type CompressedEvent } from "../fixtures/claude/claude-fixtures.ts";
 import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 
@@ -247,7 +247,7 @@ function isUnread(event: ProtobufTree | UnreadEvent): event is UnreadEvent {
   return "unread" in event;
 }
 
-function isCompressed(event: ProtobufTree | UnreadEvent): event is Extract<ProtobufTree, { readonly compressed: unknown }> {
+function isCompressed(event: ProtobufTree | UnreadEvent): event is CompressedEvent {
   return "compressed" in event;
 }
 
@@ -291,7 +291,7 @@ function eventFrame(event: string | undefined, at: string): ProtobufFrame {
 }
 
 /** Checks that a frame has the flag 1, and that its message has the fields of the tree after the removal of the compression that the tree names. */
-function assertCompressedFrame(frame: ProtobufFrame, tree: Extract<ProtobufTree, { readonly compressed: unknown }>, at: string): void {
+function assertCompressedFrame(frame: ProtobufFrame, tree: CompressedEvent, at: string): void {
   assert.equal(frame.flag, 1, `${at}: the flag`);
   const removed = new ZlibMessageCompression().remove(frame.message);
   assert.ok("compression" in removed, `${at}: no compression gives bytes`);

@@ -128,7 +128,7 @@ Each message has field 1. A message with a conversation event also has field 4: 
 | Field | What it is |
 |---|---|
 | `1.10.1` | The position of the event. A secret. |
-| `1.11` | A small number: 1 at the start of the stream of a new conversation, then 2. It was 3 in the third recording. The reader does not need it. |
+| `1.11` | A small number: 1 at the start of the stream of a new conversation, then 2. It was 3 in the third recording of G1b. The reader does not need it. |
 | `1.6` | A heartbeat: a counter in `1.6.1`, a position in `1.6.2.1`, or no field. |
 | `1.14.1` | The action of the page came: `{1: the ID of the page, 2: the counter}`, as in `1.1` of the action. |
 | `1.5.1` | The server applied the action: the same two values, and `1.5.2` is 1. After the stop, a second `1.5` came, with `1.5.4` = 1. |
@@ -139,7 +139,7 @@ Each message has field 1. A message with a conversation event also has field 4: 
 | `1.1.5` | A block: `.1` the block ID, `.2` the group ID, `.3` the place of the block in its group (no field for the first block), `.4` 1 when the block is complete, `.5` a title, `.8` 1 while a thinking block or a tool block runs and 2 when it is done, `.10.1` the kind (1 the thinking, 2 text; a tool block has no `.10`), `.24` 1 or 3 on a text block (we do not know what it is). One block, or a list of blocks. |
 | `1.1.5.9` | All the text of a text block so far. |
 | `1.1.5.12` | The text of a thinking block: one `{1: the text}` for each part of the thinking (`1.2.6`), in their order. One item, or a list. `.21` has the times of its start and its end. |
-| `1.1.5.40` | The name of the tool of a tool block. `.41` is the ID of the tool call, `.15` is the name that the page shows, `.16` is the input, `.13` is the output, and `.8` is 1 while the tool runs and 2 when it is done. `.28` is the kind of the tool: 7 for a web search, 10 for a tool of a connector, and 1 for a tool with no input and no output. `.29` is 6 for a web search. The output of a web search is `.13.4`: each page in `.13.4.1` has `1` the title, `2` the host, `3` the address, `5` a summary and `6` the name of the site. The output of the weather tool of a connector is `.13.13`. |
+| `1.1.5.40` | The name of the tool of a tool block. `.41` is the ID of the tool call, `.15` is the name that the page shows, `.16` is the input, `.13` is the output, and `.8` is 1 while the tool runs and 2 when it is done. `.28` is the kind of the tool: 7 for a web search, 8 for the tool that reads a page (second sample), 10 for a tool of a connector, and 1 for a tool with no input and no output. `.29` is 6 for a web search. The output of a web search is `.13.4`: each page in `.13.4.1` has `1` the title, `2` the host, `3` the address, `5` a summary and `6` the name of the site. The tool that reads a page has the address in `.16`, the host in `.36` and a status word in `.34`, and its output is one page in `.13.4.1`. The output of the weather tool of a connector is `.13.13`. The two tools of a connector in the third sample name themselves in two forms: with `.28` = 1, `.40` has the `mcp__` name and `.15` a short word; with `.28` = 10, `.40` has a short name and `.15` the `mcp__` name. T20 takes the name of the tool from `.40`, and that name can have the two forms. |
 | `1.1.11`, `1.1.12` | The IDs of the next group and of the next block. |
 | `1.2` | A part of a block: `.1` the block ID, `.2` more text of a text block, `.6.1` more text of the thinking. |
 | `1.4` | The limits of use of the account. The reader does not need it. |
@@ -175,7 +175,7 @@ The reader finds the end of an answer by `1.1.3.7` = 1 on the answer message. On
 
 ## Files
 
-The column "Sample, step" tells the traffic sample and its step. A sample of G1c that has the place of a sample of G1b keeps its fake IDs, its fake page ID and the fake text of its prompt. Thus each answer stream links to its prompt sample: the IDs of the messages and the counter of the page are the same.
+The column "Sample, step" tells the traffic sample and its step. A sample of G1c that has the place of a sample of G1b keeps its fake IDs, its fake page ID and the fake text of its prompt. Thus each answer stream links to its prompt sample: the IDs of the messages and the counter of the page are the same. The fake times and positions are in order inside each sample, but not between two samples, also of one conversation. Thus a test must not play two samples in one stream and expect an order of their times or positions.
 
 | File | Sample, step | The fact that it shows |
 |---|---|---|
@@ -192,6 +192,7 @@ The column "Sample, step" tells the traffic sample and its step. A sample of G1c
 | `prompt-to-stop.request.message.json` | G1b, 5 | The prompt of the answer that the person stopped. The two stopped answers, of G1b and of G1c, are answers to it. |
 | `stop.request.message.json` | G1b, 5 | The stop: the action of field 3, with the ID of the answer message in `3.1`. |
 | `answer-stopped.response.events.json` | G1b, 5 | The stopped answer with no text: a tool block that runs, the stop in `1.14` and `1.5`, the second `1.5` with `1.5.4` = 1, and a compressed frame that the recorder did not read. G1c does not show a stop while a tool runs, so this sample stays as it was. |
+| `answer-page-read.response.events.json` | G1b, 7 | An answer with the thinking on: a web search, and the tool that reads a page (`.40` = `fetch_page`, `.28` = 8), with the address in `.16`, the host in `.36`, a status word in `.34`, and one page as its output in `.13.4.1`. The text of the answer was only in compressed frames that the recorder did not read. G1c does not show this tool, so this sample stays as it was. It was the sample of step 7 of G1b before T30, with another name. |
 | `upload.response.json` | G1b, 8 | The response of the upload of a CSV file, with `file_uuid`, `file_name`, `size_bytes` and `media_type`. |
 | `attach-file.request.message.json` | G1b, 8 | The action of field 15 that attaches the file to the draft, with the file ID in `15.1.4.1`. |
 | `prompt-with-file.request.message.json` | G1b, 8 | A prompt with a CSV file in `2.4`. |
@@ -207,14 +208,14 @@ The column "Sample, step" tells the traffic sample and its step. A sample of G1c
 | `answer-after-model-change.response.events.json` | G1c, 3 | The stream at the change of the model: `1.14`, a compressed conversation event with `1.1.2.3` = 1 and the new model in `1.1.2.6.2`, and `1.5`. Then the next prompt and its complete answer, with the event that ends the answer. |
 | `prompt-after-model-change.request.message.json` | G1c, 3 | The prompt after the change of the model. It has no model in `2.7.2`. |
 | `answer-stopped-with-text.response.events.json` | G1c, 4 | A stopped answer with text: the thinking, a text block, the stop in `1.14` and `1.5`, the second `1.5` with `1.5.4` = 1, more parts of the text after the stop, and the event that ends the answer. |
-| `answer-web-search.response.events.json` | G1c, 5 | An answer with the thinking on: two thinking blocks, a web search with its output in a compressed frame, and text. The complete text block is in a compressed frame, and then the event that ends the answer. It has the place of the sample of G1b, step 7. |
+| `answer-web-search.response.events.json` | G1c, 5 | An answer with the thinking on: two thinking blocks, a web search with its output in a compressed frame, and text. The complete text block is in a compressed frame, and then the event that ends the answer. Before T30, the sample of G1b, step 7, had this name: it now has a new name. |
 
 **Steps with no sample.**
 
 The second sample (G1b):
 
 - **Step 1.** The load of the page sent `GetNewConversationDefaults`, `ListRecents` and `GET /edge-api/bootstrap/<org>/app_start`. Only the account has a sample, from F7.
-- **The answers of steps 3 and 4, and the image of step 8.** They have the form of `answer-complete.response.events.json`. The samples of G1c replace the answers of steps 2, 6 and 7.
+- **The answers of steps 3 and 4, and the image of step 8.** They have the form of `answer-complete.response.events.json`. The samples of G1c replace the answers of steps 2 and 6. The answer of step 7 keeps its sample, with a new name.
 - **The answer to the CSV file of step 8.** Claude used a terminal tool. The text of the answer was only in compressed frames. G1c has no prompt with a file.
 - **Step 9, the network off.** No body. The prompt request and the stream request failed with `net::ERR_INTERNET_DISCONNECTED`, as failed lines. The page sent the prompt 8 times, with the same `1.1`, `2.1`, `2.2` and text. A test can send the same prompt sample again.
 - **Step 10, the request of the chat after the sign-out.** The page sent no request of the chat after the sign-out. It went to `/login`, and the stream of the conversation stayed open until the app quit. There was no status 401.
@@ -224,6 +225,7 @@ The third sample (G1c):
 - **The sign-in and the button "Continue with Google".** No sample comes from these requests (rule of T30).
 - **The `ReadConversation` at the load after the sign-in.** It was for another conversation of the account. See [The paths](#the-paths).
 - **The other answer of step 2.** It has the form of `answer-complete.response.events.json`.
+- **The tool that reads a page.** G1c did not show it: its tools had the kinds 1, 7 and 10. Only the sample of G1b, step 7, shows it.
 - **The settings of the draft before each prompt, and `PATCH /api/account/settings` at the change of the model.** They have the form of `draft-settings.request.message.json`, with no model after the first prompt. The recorder keeps no body of the `PATCH`.
 - **The sign-out.** It has the form of the samples of G1b, step 10.
 
@@ -261,7 +263,7 @@ The plan lists these facts. The third sample is the first that shows the compres
 
 ## Sign-in hosts
 
-The sign-in hosts are those of T07: `ClaudeProduct.signInHosts` has `accounts.google.com` and `accounts.youtube.com`. The samples do not show a sign-in. The third recording had the requests of a sign-in, but no sample comes from them.
+The sign-in hosts are those of T07: `ClaudeProduct.signInHosts` has `accounts.google.com` and `accounts.youtube.com`. The samples do not show a sign-in. The third sample (G1c) had the requests of a sign-in, but no sample comes from them.
 
 ## Differences from the reader of ChatGPT
 
