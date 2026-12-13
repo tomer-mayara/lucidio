@@ -17,7 +17,9 @@ import { ClaudeFixtures } from "../claude/claude-fixtures.ts";
  *   new conversation, and as in prompt-next.request.message.json for the
  *   next prompt. Only the first prompt and the settings before it have the
  *   model. When the response of the prompt comes, the page shows
- *   `promptSentText()`.
+ *   `promptSentText()`. When an action fails, with an HTTP error or with no
+ *   response, the page shows `promptFailedText()` (ticket T18). The page does
+ *   not send the prompt again.
  * - The page makes the conversation ID and the IDs of the two messages of
  *   each prompt with `crypto.randomUUID()`. The ID of the page and the 32
  *   bytes of `1.15` are the fake values of the fixtures.
@@ -47,6 +49,11 @@ export class ClaudeChatPage {
     return `Sent: ${text}`;
   }
 
+  /** The text that the page shows when the request of the prompt `text` failed. */
+  static promptFailedText(text: string): string {
+    return `Failed: ${text}`;
+  }
+
   /** The employee selects `model` on the page. Resolves when the test Claude saved it. */
   static async selectModel(page: Page, model: string): Promise<void> {
     await page.getByLabel(ClaudeChatPage.modelLabel).selectOption(model);
@@ -55,10 +62,14 @@ export class ClaudeChatPage {
 
   /** The employee sends the prompt `text` on the page. Resolves when the test Claude answered the request of the prompt. */
   static async sendPrompt(page: Page, text: string): Promise<void> {
-    await page.getByLabel(ClaudeChatPage.promptLabel).fill(text);
-    // The start page also has the button "Send a request" of ticket T07.
-    await page.getByRole("button", { name: ClaudeChatPage.sendButton, exact: true }).click();
+    await ClaudeChatPage.submit(page, text);
     await page.getByText(ClaudeChatPage.promptSentText(text), { exact: true }).waitFor();
+  }
+
+  /** The employee sends the prompt `text` on the page. Resolves when the page shows that the request of the prompt failed. */
+  static async sendFailedPrompt(page: Page, text: string): Promise<void> {
+    await ClaudeChatPage.submit(page, text);
+    await page.getByText(ClaudeChatPage.promptFailedText(text), { exact: true }).waitFor();
   }
 
   /** The HTML of the chat, with its script. The page sends the actions to `performActionPath`, and the model to `modelPath`. */
@@ -75,12 +86,20 @@ export class ClaudeChatPage {
     );
   }
 
+  /** Types the prompt `text` and presses the send button. */
+  private static async submit(page: Page, text: string): Promise<void> {
+    await page.getByLabel(ClaudeChatPage.promptLabel).fill(text);
+    // The start page also has the button "Send a request" of ticket T07.
+    await page.getByRole("button", { name: ClaudeChatPage.sendButton, exact: true }).click();
+  }
+
   private static script(performActionPath: string, modelPath: string): string {
     const settings = {
       performActionPath,
       modelPath,
       modelSaved: ClaudeChatPage.modelSavedText("MODEL"),
       promptSent: ClaudeChatPage.promptSentText("TEXT"),
+      promptFailed: ClaudeChatPage.promptFailedText("TEXT"),
       // The page changes the fields of the conversation, of the messages, of the text and of the model in these trees.
       draft: ClaudeFixtures.tree("draft-settings.request.message.json"),
       firstPrompt: ClaudeFixtures.tree("prompt-new-conversation.request.message.json"),
@@ -116,19 +135,25 @@ async function send(model, text) {
   draft[1][2] = chat.conversationId;
   if (first) draft[15][1][7][2] = model;
   else for (const field of [7, 8, 21]) delete draft[15][1][field];
-  await performAction(draft);
   const prompt = structuredClone(first ? settings.firstPrompt : settings.nextPrompt);
   prompt[1][1][2] = chat.counter;
   prompt[1][2] = chat.conversationId;
   Object.assign(prompt[2], { 1: crypto.randomUUID(), 2: crypto.randomUUID(), 3: text });
   if (first) prompt[2][7][2] = model;
-  await performAction(prompt);
-  state.textContent = settings.promptSent.replace("TEXT", text);
+  try {
+    await performAction(draft);
+    await performAction(prompt);
+    state.textContent = settings.promptSent.replace("TEXT", text);
+  } catch {
+    state.textContent = settings.promptFailed.replace("TEXT", text);
+  }
 }
 
-function performAction(tree) {
-  return fetch(settings.performActionPath, { method: "POST", headers: { "content-type": "application/proto" }, body: new Uint8Array(messageBytes(tree)) })
-    .then((response) => response.arrayBuffer());
+// Rejects when the request gets an HTTP error, or no response.
+async function performAction(tree) {
+  const response = await fetch(settings.performActionPath, { method: "POST", headers: { "content-type": "application/proto" }, body: new Uint8Array(messageBytes(tree)) });
+  if (!response.ok) throw new Error("The action failed.");
+  await response.arrayBuffer();
 }
 
 // The bytes of a protobuf message from its tree, as test/fixtures/message-tree-bytes.ts makes them: a number is a

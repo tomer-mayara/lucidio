@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { JsonObject } from "../../../src/lucidio-app/capture/json-object.ts";
+import { ProtobufMessage } from "../../../src/lucidio-app/capture/protobuf-message.ts";
 import { ClaudeFixtures } from "../claude/claude-fixtures.ts";
 import { Poll } from "../poll.ts";
 import { LocalServer } from "../test-site/local-server.ts";
@@ -10,8 +11,14 @@ import { SiteSignIn } from "../test-site/site-sign-in.ts";
 import { ClaudeChatPage } from "./claude-chat-page.ts";
 
 /**
+ * How the site fails each next prompt request (ticket T18): it answers with
+ * this HTTP status, or it closes the connection before the response.
+ */
+export type PromptFailure = { readonly status: number } | "close-connection";
+
+/**
  * A local web site that acts as the Claude web app (plan of more AI products,
- * tickets T07, T14 and T16). It listens on 127.0.0.1, on a free port. It uses
+ * tickets T07, T14, T16 and T18). It listens on 127.0.0.1, on a free port. It uses
  * the server code of the test site of ChatGPT: `LocalServer`, the sign-in of
  * `SiteSignIn` and the pages of `SitePage`.
  *
@@ -38,8 +45,9 @@ import { ClaudeChatPage } from "./claude-chat-page.ts";
  * form of the fixtures of Claude: the actions of `PerformAction`, and the
  * change of the model. The site answers each action with the response of
  * perform-action.response.message.json, and the change of the model with the
- * form of model-selector-state.response.json. The later tickets of the
- * reader of Claude (T15 to T23) add the other parts.
+ * form of model-selector-state.response.json. After `failPrompts()`, it fails
+ * each next prompt request (ticket T18). The later tickets of the reader of
+ * Claude (T15 to T23) add the other parts.
  *
  * The site keeps each request that it receives, with its headers and its
  * body: see `takeReceivedRequests()`.
@@ -78,6 +86,8 @@ export class ClaudeTestSite {
   private readonly receivedWithBodies = new ReceivedRequests(true);
   /** The email of the account. The default is the email of app-start.response.json. */
   private account = ClaudeTestSite.appStartAccount().email_address;
+  /** How the site fails each next prompt request, or undefined when it answers each prompt request. */
+  private promptFailure: PromptFailure | undefined;
 
   private constructor(
     private readonly server: Server,
@@ -108,6 +118,16 @@ export class ClaudeTestSite {
   /** The account request gives the email `email` from now on, when the employee is signed in. */
   useAccount(email: string): void {
     this.account = email;
+  }
+
+  /**
+   * Fails each next prompt request: an action of `PerformAction` with a
+   * prompt in field 2. The site answers it with the HTTP status of
+   * `failure`, with no body, or closes the connection before the response.
+   * The site answers each other action as usual.
+   */
+  failPrompts(failure: PromptFailure): void {
+    this.promptFailure = failure;
   }
 
   /** The method and the target of each request that the site received, in their order, for example `GET /`. */
@@ -155,7 +175,7 @@ export class ClaudeTestSite {
     }
     if (request.method === "POST" && pathname === ClaudeTestSite.performActionPath) {
       // A body that stops before its end gets no answer.
-      ClaudeTestSite.answerAction(request, response).catch(() => response.destroy());
+      this.answerAction(request, response).catch(() => response.destroy());
       return;
     }
     if (request.method === "PATCH" && pathname === ClaudeTestSite.modelPath) {
@@ -196,10 +216,22 @@ export class ClaudeTestSite {
       .end(ClaudeFixtures.text("logout.response.json"));
   }
 
-  /** Answers an action of `PerformAction`, after its body has come, with the response of each action: `{6: a time of the server}`. */
-  private static async answerAction(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    await RequestBody.of(request);
-    response.writeHead(200, { "content-type": "application/proto" }).end(ClaudeFixtures.body("perform-action.response.message.json"));
+  /**
+   * Answers an action of `PerformAction`, after its body has come, with the
+   * response of each action: `{6: a time of the server}`. After
+   * `failPrompts()`, a prompt request fails.
+   */
+  private async answerAction(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const failure = ClaudeTestSite.isPrompt(await RequestBody.of(request)) ? this.promptFailure : undefined;
+    if (failure === "close-connection") response.destroy();
+    else if (failure !== undefined) response.writeHead(failure.status).end();
+    else response.writeHead(200, { "content-type": "application/proto" }).end(ClaudeFixtures.body("perform-action.response.message.json"));
+  }
+
+  /** True when the body of an action is a prompt: a protobuf message with field 2 (README of the fixtures of Claude). */
+  private static isPrompt(body: Uint8Array): boolean {
+    const message = ProtobufMessage.read(body);
+    return message instanceof ProtobufMessage && message.field(2).length > 0;
   }
 
   /** Answers the change of the model with the model of the request, in the form of model-selector-state.response.json. */
