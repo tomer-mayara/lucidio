@@ -1,4 +1,5 @@
 import type { CaptureStop } from "../capture/network-event.ts";
+import type { CompressionName } from "../capture/protobuf-message.ts";
 
 /**
  * One line of a traffic recording (plan, item 12, decision 5). The recorder
@@ -55,6 +56,24 @@ export type ValueTree =
   | { readonly bytes: number };
 
 /**
+ * The message of a frame with the flag 1 (plan of more AI products, rule 15,
+ * ticket T29): the name of the compression that the recorder removed, and the
+ * tree of the message. For example
+ * `{ "compressed": "gzip", "message": { "1": "Hello" } }`. The name is
+ * `gzip`, `zstd` or `br`. Its keys are words, so it is not a message.
+ */
+interface CompressedTree {
+  readonly compressed: CompressionName;
+  readonly message: MessageTree;
+}
+
+/**
+ * The tree of a protobuf body of one message or one frame, or of one event
+ * of a stream: a message, or a compressed message of a frame with the flag 1.
+ */
+export type ProtobufTree = MessageTree | CompressedTree;
+
+/**
  * An event of a stream that the recorder cannot read, in the list of the
  * trees: the cause, and the count of the bytes that the recorder did not
  * read. For example `{ "unread": "frame flag 2", "bytes": 2 }`.
@@ -78,8 +97,8 @@ export interface RequestLine {
   readonly truncated?: true;
   /** The size of a protobuf body, in bytes. Only with `protobuf` or `unread`. */
   readonly bytes?: number;
-  /** The tree of a protobuf body (plan of more AI products, rule 15). */
-  readonly protobuf?: MessageTree;
+  /** The tree of a protobuf body (plan of more AI products, rule 15). A body of one frame with the flag 1 has the form of a compressed message. */
+  readonly protobuf?: ProtobufTree;
   /** Why the recorder cannot read a protobuf body. Then the line has the size of the body, and no part of it. */
   readonly unread?: string;
 }
@@ -109,9 +128,10 @@ export interface ResponseLine {
    * The tree of a protobuf body, or of the data so far (plan of more AI
    * products, rule 15). For an event stream, the list of the trees of its
    * events, in their order, with an `UnreadEvent` in the place of each event
-   * that the recorder cannot read.
+   * that the recorder cannot read. The message of a frame with the flag 1
+   * has the form of a compressed message (`CompressedTree`).
    */
-  readonly protobuf?: MessageTree | readonly (MessageTree | UnreadEvent)[];
+  readonly protobuf?: ProtobufTree | readonly (ProtobufTree | UnreadEvent)[];
   /** Why the recorder cannot read a protobuf body of one message or one frame. Then the line has the size of the body, and no part of it. */
   readonly unread?: string;
   /** The browser's error text when the request failed after its status, or `capture stopped`. */
