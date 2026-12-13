@@ -252,12 +252,13 @@ export class BrowserCaptureWorld extends World {
    * the product that the window shows. With no `window`, the page is in the
    * one window of the app. The chat of the test Claude has no web search,
    * and the step ends when the test Claude answered the request of the
-   * prompt (ticket T14).
+   * prompt (ticket T14). The page is a page of Claude when it is on the
+   * origin of the test Claude, also when the step names no product.
    */
   async sendPrompt(prompt: string, webSearch = false, { product, window }: Partial<ProductPage> = {}): Promise<void> {
     const page = await this.startPage(product, window);
     this.lastPrompt = prompt;
-    if (product === "claude-webapp") {
+    if (new URL(page.url()).origin === this.claudeSite?.url.origin) {
       assert.equal(webSearch, false, "The test Claude has no web search");
       await ClaudeChatPage.sendPrompt(page, prompt);
       return;
