@@ -453,8 +453,14 @@ test("each of two windows has the name of its own product as its title: a select
  * Opens a window that offers ChatGPT and Claude, with a fake capture, and
  * selects Claude. Thus the window has a page of each product, and each page
  * has a session. Each console error of the window goes to `errors`.
+ *
+ * When the test ends, the ends of the sessions are let go first, also when
+ * the test holds them and fails: the window closes after the test, and its
+ * close waits for these ends. `node:test` runs the `after` hooks in the order
+ * of their calls, so this hook comes before the hook of the window.
  */
 async function openCapturedWindow(t: TestContext, captures: FakePageCaptures<ProductView>, errors: string[]): Promise<SelectionWindow> {
+  t.after(() => captures.releaseEnds());
   const window = await SelectionWindow.open(t, captures, [chatGpt.product, claude.product], (message, error) => errors.push(`${message} ${String(error)}`));
   await window.select("claude-webapp");
   assert.equal(captures.sessions.length, 2);
@@ -485,11 +491,13 @@ test("when the employee closes a window, the window goes out of view, the sessio
   const electronWindow = window.electronWindow();
   const endedAtPageClose = endedAtPageCloses(window, captures);
   captures.holdEnds();
+  assert.equal(window.window.isClosing, false);
 
   const stopped = window.requestClose();
 
   // The window stops its close while the sessions of its pages end. The employee no longer sees it.
   assert.equal(stopped, true);
+  assert.equal(window.window.isClosing, true, "A window that closes must not be the window in front.");
   assert.deepEqual({ destroyed: electronWindow.isDestroyed(), visible: electronWindow.isVisible() }, { destroyed: false, visible: false });
   assert.deepEqual({ ends: captures.ends(), ended: captures.ended(), pagesClosed: window.pagesClosed() }, { ends: [1, 1], ended: [false, false], pagesClosed: false });
 
