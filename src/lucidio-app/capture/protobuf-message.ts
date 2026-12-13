@@ -13,6 +13,28 @@ export interface NotRead {
   readonly cause: string;
 }
 
+/** The name of a compression of a message in the Connect protocol: `gzip`, `zstd` or `br` (brotli). */
+export type CompressionName = "gzip" | "zstd" | "br";
+
+/** The bytes of a message after the removal of its compression, and the name of that compression. */
+export interface UncompressedMessage {
+  readonly compression: CompressionName;
+  readonly bytes: Uint8Array;
+}
+
+/**
+ * The port that removes the compression of the message of a frame with the
+ * flag 1 (plan of more AI products, rule 15). The Connect protocol names the
+ * compression of a stream in a header, and the code that reads a frame gets
+ * no header. Thus the port tries the compressions of the protocol, and names
+ * the compression that it removed. A class in `shell/` does the work, because
+ * `capture/` imports no module of Node.js.
+ */
+export interface MessageCompression {
+  /** The message with no compression, or the cause when the port cannot remove the compression. */
+  remove(bytes: Uint8Array): UncompressedMessage | NotRead;
+}
+
 /**
  * Reads the bytes of one value of a message, from the start to the end. Each
  * method gives undefined, or a cause, when the bytes are not a correct
@@ -156,19 +178,41 @@ export class ProtobufMessage {
  * One frame of the Connect protocol: 1 flag byte, the length of the message
  * in 4 bytes (big-endian), and the message (plan of more AI products, rule
  * 15). The class gives the flag and the bytes of the message, and does not
- * read the message. In the Connect protocol, the flag 0 is a message, the
- * flag 1 is a compressed message, and the flag 2 ends a response stream.
- * The class has no input or output, and imports nothing.
+ * read the message. In the Connect protocol, the flag is a set of bits. The
+ * first bit tells that the message is compressed, and the second bit tells
+ * that the frame ends a response stream. Thus the flag 0 is a message, the
+ * flag 1 is a compressed message, and the flags 2 and 3 end a stream. The
+ * class is the only code that reads the bits of the flag. It has no input or
+ * output, and imports nothing.
  */
 export class ProtobufFrame {
   /** The flag byte and the 4 bytes of the length. */
   private static readonly headerBytes = 5;
+  /** The first bit of the flag: the message is compressed. */
+  private static readonly compressedBit = 0b01;
+  /** The second bit of the flag: the frame ends a response stream. */
+  private static readonly endStreamBit = 0b10;
 
   private constructor(
     readonly flag: number,
-    /** The bytes of the message. */
+    /** The bytes of the message, with its compression when the message is compressed. */
     readonly message: Uint8Array,
   ) {}
+
+  /** True when the flag has the first bit: the message is compressed. A `MessageCompression` removes the compression. */
+  get compressed(): boolean {
+    return (this.flag & ProtobufFrame.compressedBit) !== 0;
+  }
+
+  /** True when the flag has the second bit: the frame ends a response stream. Its message can have the trailers of the response. */
+  get endsStream(): boolean {
+    return (this.flag & ProtobufFrame.endStreamBit) !== 0;
+  }
+
+  /** True when the flag has a bit other than these two. The Connect protocol names no other bit, so the reader does not know what the frame has. */
+  get unknownFlag(): boolean {
+    return (this.flag & ~(ProtobufFrame.compressedBit | ProtobufFrame.endStreamBit)) !== 0;
+  }
 
   /** The frame of the bytes, or the cause when the length of the frame is not the count of the bytes of its message. */
   static read(bytes: Uint8Array): ProtobufFrame | NotRead {

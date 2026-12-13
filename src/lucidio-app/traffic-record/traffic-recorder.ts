@@ -1,9 +1,10 @@
 import { EventStreamParser } from "../capture/event-stream-parser.ts";
 import type { CaptureStop, FrameReceived, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../capture/network-event.ts";
+import type { MessageCompression } from "../capture/protobuf-message.ts";
 import type { BodyForm, PathWithBody, RecordingRules } from "../capture/recording-rules.ts";
 import { ProtobufTrees } from "./protobuf-tree.ts";
 import { Redaction } from "./redaction.ts";
-import type { CaptureStoppedLine, FailedLine, FrameLine, LostLine, MessageTree, RequestLine, ResponseLine, TrafficSink, UnreadEvent } from "./traffic-line.ts";
+import type { CaptureStoppedLine, FailedLine, FrameLine, LostLine, ProtobufTree, RequestLine, ResponseLine, TrafficSink, UnreadEvent } from "./traffic-line.ts";
 
 /** The response event of a request: its status and the media type of its body. */
 type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
@@ -172,7 +173,7 @@ class ProtobufBody extends ResponseBody {
 class ProtobufStream extends ResponseBody {
   private readonly parser = new EventStreamParser();
   private readonly decoder = new TextDecoder();
-  private readonly trees: (MessageTree | UnreadEvent)[] = [];
+  private readonly trees: (ProtobufTree | UnreadEvent)[] = [];
   /** The size of the list of the trees in JSON, in UTF-8 bytes: `[]`, each tree, and a comma between two trees. */
   private listBytes = 2;
   /** True when a tree did not fit in 1 MiB. Then the line keeps no later tree. */
@@ -326,7 +327,11 @@ class OpenRequest {
  *   text. When the product lists its paths with a body, it reads only the
  *   bodies that a listed path names, each as text or as protobuf. It writes
  *   a protobuf body as a tree in `protobuf`, or, when it cannot read the
- *   body, its size and the cause in `unread`. A listed path names no
+ *   body, its size and the cause in `unread`. In a frame of the Connect
+ *   protocol, it reads the message of the flag 0, and the message of the
+ *   flag 1 after it removes the compression. The tree of a compressed
+ *   message names the compression. It does not read the message of a frame
+ *   that ends a stream (the flags 2 and 3). A listed path names no
  *   WebSocket, so the line of a frame then has only the size of the frame;
  * - another host, also the host name of the AI product on another port, for
  *   example the storage host of the uploads: each request and its response,
@@ -360,20 +365,22 @@ export class TrafficRecorder implements NetworkReader {
    * recording rules of the AI product: the paths on its host whose bodies
    * the recorder does not read, and the paths whose bodies it reads, if the
    * product lists them. The recorder writes the lines to `sink`.
-   * `redaction` replaces the tokens and the IDs.
+   * `compression` removes the compression of the message of a frame with the
+   * flag 1 (ticket T29). `redaction` replaces the tokens and the IDs.
    */
   constructor(
     private readonly product: URL,
     signInHosts: readonly string[],
     rules: RecordingRules,
     private readonly sink: TrafficSink,
+    compression: MessageCompression,
     private readonly redaction = new Redaction(),
   ) {
     this.signInHosts = new Set(signInHosts.map((host) => host.toLowerCase()));
     this.pathsWithNoBody = new Set(rules.pathsWithNoBody);
     this.pathsWithBody = rules.pathsWithBody?.map((listed) => new ListedPath(listed));
     this.texts = new LineTexts(redaction);
-    this.bodies = new LineBodies(this.texts, new ProtobufTrees(redaction));
+    this.bodies = new LineBodies(this.texts, new ProtobufTrees(redaction, compression));
   }
 
   /**

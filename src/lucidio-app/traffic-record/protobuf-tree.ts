@@ -1,6 +1,6 @@
-import { type ProtobufField, ProtobufFrame, ProtobufMessage } from "../capture/protobuf-message.ts";
+import { type MessageCompression, type ProtobufField, ProtobufFrame, ProtobufMessage } from "../capture/protobuf-message.ts";
 import { type PlaceholderNames, Redaction } from "./redaction.ts";
-import type { MessageTree, UnreadEvent, ValueTree } from "./traffic-line.ts";
+import type { MessageTree, ProtobufTree, UnreadEvent, ValueTree } from "./traffic-line.ts";
 
 /**
  * A text of a tree as the rules of the redaction see it: in a JSON string,
@@ -330,7 +330,9 @@ class TwoReadings extends TreeNode {
  * `TreeText`), so the same value gets the same placeholder in a tree and in
  * the other lines. A value with two readings keeps only the readings that
  * show no token and no ID that the rules find in one of the two readings
- * (see `TwoReadings`).
+ * (see `TwoReadings`). The message of a frame with the flag 1 is
+ * compressed: the `MessageCompression` removes the compression, and the tree
+ * names it (ticket T29).
  */
 export class ProtobufTrees {
   /**
@@ -343,7 +345,10 @@ export class ProtobufTrees {
 
   private readonly finder = new ValueFinder();
 
-  constructor(private readonly redaction: Redaction) {}
+  constructor(
+    private readonly redaction: Redaction,
+    private readonly compression: MessageCompression,
+  ) {}
 
   /**
    * The tree of a body of one message, or of one frame. The recorder reads
@@ -352,7 +357,7 @@ export class ProtobufTrees {
    * starts with a byte from 0 to 7, as a frame does. For a body that the
    * recorder cannot read: the cause.
    */
-  body(bytes: Uint8Array): { readonly protobuf: MessageTree } | { readonly unread: string } {
+  body(bytes: Uint8Array): { readonly protobuf: ProtobufTree } | { readonly unread: string } {
     const message = ProtobufMessage.read(bytes);
     if (message instanceof ProtobufMessage) return { protobuf: this.tree(message, bytes) };
     const frame = ProtobufFrame.read(bytes);
@@ -366,7 +371,7 @@ export class ProtobufTrees {
    * an event that the recorder cannot read: the cause, and the count of the
    * bytes that it did not read.
    */
-  event(data: string): MessageTree | UnreadEvent {
+  event(data: string): ProtobufTree | UnreadEvent {
     const bytes = ProtobufTrees.base64(data);
     if (bytes === undefined) return { unread: "not base64", bytes: ProtobufTrees.encoder.encode(data).length };
     const frame = ProtobufFrame.read(bytes);
@@ -374,20 +379,33 @@ export class ProtobufTrees {
   }
 
   /**
-   * The tree of the message of a frame with the flag 0. The recorder does
-   * not read the message of another frame: in the Connect protocol, the flag
-   * 1 is a compressed message, and the frame with the flag 2, at the end of a
-   * stream, can have the trailers of the response.
+   * The tree of the message of a frame with the flag 0 or 1. For the flag 1,
+   * the message is compressed: the recorder removes the compression, reads
+   * the message, and the tree names the compression. The recorder does not
+   * read the message of another frame: the frame with the flag 2 or 3 ends a
+   * stream, and can have the trailers of the response, and the Connect
+   * protocol names no other bit of the flag. For a frame whose message the
+   * recorder cannot read: the cause, and the count of the bytes of the
+   * message of the frame.
    */
-  private frameTree(frame: ProtobufFrame): MessageTree | UnreadEvent {
+  private frameTree(frame: ProtobufFrame): ProtobufTree | UnreadEvent {
     const bytes = frame.message.length;
-    if (frame.flag !== 0) return { unread: `frame flag ${frame.flag}`, bytes };
-    const message = ProtobufMessage.read(frame.message);
-    return message instanceof ProtobufMessage ? this.tree(message, frame.message) : { unread: `frame message: ${message.cause}`, bytes };
+    if (frame.endsStream || frame.unknownFlag) return { unread: `frame flag ${frame.flag}`, bytes };
+    if (!frame.compressed) return this.messageTree(frame.message, "frame message", bytes);
+    const removed = this.compression.remove(frame.message);
+    if ("cause" in removed) return { unread: `compression: ${removed.cause}`, bytes };
+    const message = this.messageTree(removed.bytes, `${removed.compression} message`, bytes);
+    return ProtobufTrees.isUnread(message) ? message : { compressed: removed.compression, message };
   }
 
-  /** True for an event that the recorder cannot read. A message never has the key `unread`: each key of a message is a field number. */
-  private static isUnread(tree: MessageTree | UnreadEvent): tree is UnreadEvent {
+  /** The tree of the message of a frame from these bytes, or the cause after `place`, and the count of the bytes of the message of the frame. */
+  private messageTree(bytes: Uint8Array, place: string, frameBytes: number): MessageTree | UnreadEvent {
+    const message = ProtobufMessage.read(bytes);
+    return message instanceof ProtobufMessage ? this.tree(message, bytes) : { unread: `${place}: ${message.cause}`, bytes: frameBytes };
+  }
+
+  /** True for an event that the recorder cannot read. A tree never has the key `unread`: each key of a message is a field number, and a compressed message has other keys. */
+  private static isUnread(tree: ProtobufTree | UnreadEvent): tree is UnreadEvent {
     return "unread" in tree;
   }
 

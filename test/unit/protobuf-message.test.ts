@@ -138,6 +138,22 @@ test("ProtobufFrame gives the flag and the message of a frame: 1 flag byte, 4 by
   }
 });
 
+test("ProtobufFrame tells if its message is compressed and if the frame ends a stream, from the first and the second bit of the flag, and if the flag has another bit (ticket T29)", () => {
+  const cases: readonly { readonly flag: number; readonly compressed: boolean; readonly endsStream: boolean; readonly unknownFlag: boolean }[] = [
+    { flag: 0, compressed: false, endsStream: false, unknownFlag: false },
+    { flag: 1, compressed: true, endsStream: false, unknownFlag: false },
+    { flag: 2, compressed: false, endsStream: true, unknownFlag: false },
+    { flag: 3, compressed: true, endsStream: true, unknownFlag: false },
+    { flag: 4, compressed: false, endsStream: false, unknownFlag: true },
+    { flag: 0x81, compressed: true, endsStream: false, unknownFlag: true },
+  ];
+  for (const { flag, ...expected } of cases) {
+    const frame = ProtobufFrame.read(Uint8Array.of(flag, 0x00, 0x00, 0x00, 0x00));
+    assert.ok(frame instanceof ProtobufFrame, String(flag));
+    assert.deepEqual({ compressed: frame.compressed, endsStream: frame.endsStream, unknownFlag: frame.unknownFlag }, expected, String(flag));
+  }
+});
+
 test("a frame whose length is not the count of its bytes, or with fewer than 5 bytes, gives a cause", () => {
   const cases: readonly { readonly bytes: string; readonly cause: string }[] = [
     { bytes: "00 00 00 00 03 08 01", cause: "frame length not the count of its bytes" },
