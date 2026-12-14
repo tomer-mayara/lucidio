@@ -9,12 +9,15 @@ import { TestFile } from "../fixtures/test-file.ts";
 import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
-// The capture of Claude (plan of more AI products, tickets T07 and T14 to T23). The test site of Claude acts as Claude.
+// The capture of Claude (plan of more AI products, tickets T07, T14 to T23 and T31). The test site of Claude acts as
+// Claude.
 
 /** The state of a scenario of Claude. */
 interface ClaudeWorld extends BrowserCaptureWorld {
   /** What the test Claude received in the run of the app with the capture on, and with the capture off. */
   claudeRuns?: Partial<Record<"on" | "off", readonly ReceivedRequest[]>>;
+  /** The title of the conversation that the test Claude had before the page opened (ticket T15). */
+  claudeConversation?: string;
 }
 
 /** Only the test site of Claude acts as Claude. */
@@ -44,15 +47,59 @@ When("the employee selects/selected the model {string} in {product}", async func
   await ClaudeChatPage.selectModel(await this.startPage(product), model);
 });
 
+/**
+ * The employee selects `model` in Claude, and sends a prompt. Before the
+ * first prompt of a new conversation, the page of Claude sends the `PATCH`
+ * of the model, and the prompt has the model. If no step before started the
+ * AI products and the app, the start page starts them.
+ */
+async function sendPromptWithModel(world: BrowserCaptureWorld, model: string): Promise<void> {
+  await ClaudeChatPage.selectModel(await world.startPage("claude-webapp"), model);
+  await world.sendPrompt("Say hello in one short sentence.", false, { product: "claude-webapp" });
+}
+
 // The page of Claude starts with no conversation, so its first prompt starts a new conversation.
 Given(
   "the employee sent a prompt with the model {string} in a new conversation of {product}",
   async function (this: BrowserCaptureWorld, model: string, product: Product) {
     assertClaude(product);
-    await ClaudeChatPage.selectModel(await this.startPage(product), model);
-    await this.sendPrompt("Say hello in one short sentence.", false, { product });
+    await sendPromptWithModel(this, model);
   },
 );
+
+// The page of Claude starts a new conversation with the next prompt (ticket T15).
+Given(
+  "the employee sent a prompt with the model {string} in a second new conversation of {product}",
+  async function (this: BrowserCaptureWorld, model: string, product: Product) {
+    assertClaude(product);
+    await ClaudeChatPage.startNewConversation(await this.startPage(product));
+    await sendPromptWithModel(this, model);
+  },
+);
+
+// The page lists the conversations in their order, so the first new conversation has the first title (ticket T15).
+// The page opens its stream again, with a position.
+When("the employee goes back to the first conversation in {product}", async function (this: BrowserCaptureWorld, product: Product) {
+  assertClaude(product);
+  await ClaudeChatPage.openConversation(await this.startPage(product), ClaudeChatPage.conversationTitle(1));
+});
+
+// The test Claude has the conversation before the page opens, so the page lists it (ticket T15). The test site starts
+// here if no step before started it.
+Given("{product} has a conversation with the model {string}", async function (this: ClaudeWorld, product: Product, model: string) {
+  assertClaude(product);
+  this.claudeSite ??= await ClaudeTestSite.start();
+  this.claudeConversation = this.claudeSite.addConversation(model);
+});
+
+// The page opens the stream of the conversation, which gives its title and its model, and ends. If no step before
+// started the AI products and the app, the start page starts them.
+When("the employee opens that conversation in {product}", async function (this: ClaudeWorld, product: Product) {
+  assertClaude(product);
+  const title = this.claudeConversation;
+  assert.ok(title !== undefined, "The test Claude has no conversation before the page opens");
+  await ClaudeChatPage.openConversation(await this.startPage(product), title);
+});
 
 When("the employee sends a prompt with the model {string} in {product}", async function (this: BrowserCaptureWorld, model: string, product: Product) {
   assertClaude(product);
@@ -69,6 +116,11 @@ When("the page of {product} sends a prompt request with no text", async function
 
 // The page of Claude sends each next prompt to the conversation of its first prompt.
 When("the employee sends the prompt {string} in the same conversation", async function (this: BrowserCaptureWorld, prompt: string) {
+  await this.sendPrompt(prompt, false, { product: "claude-webapp" });
+});
+
+// The page of Claude sends the prompt to the conversation that it shows (ticket T15).
+When("the employee sends the prompt {string} in that conversation", async function (this: BrowserCaptureWorld, prompt: string) {
   await this.sendPrompt(prompt, false, { product: "claude-webapp" });
 });
 

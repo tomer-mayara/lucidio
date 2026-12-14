@@ -1,6 +1,7 @@
 import { ChatGptProduct } from "../capture/chatgpt/chatgpt-product.ts";
 import { ClaudeProduct } from "../capture/claude/claude-product.ts";
 import type { WebProduct } from "../capture/web-product.ts";
+import { ZlibMessageCompression } from "./message-compression.ts";
 
 /**
  * The AI products of the app, in the order of the product bar (plan of more
@@ -17,9 +18,13 @@ export class ProductCatalog {
     }
   }
 
-  /** The catalog of the app: ChatGPT, and then Claude, which is a product of a development build. */
+  /**
+   * The catalog of the app: ChatGPT, and then Claude, which is a product of a
+   * development build. Claude gets the class that removes the compression of
+   * a frame of its answer stream (ticket T15).
+   */
   static ofTheApp(): ProductCatalog {
-    return new ProductCatalog([new ChatGptProduct(), new ClaudeProduct()]);
+    return new ProductCatalog([new ChatGptProduct(), new ClaudeProduct(new ZlibMessageCompression())]);
   }
 
   /**

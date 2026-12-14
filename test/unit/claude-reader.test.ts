@@ -8,13 +8,13 @@ import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import type { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07, T14, T16, T18, T19, T23 and T31 of the plan of more AI products). It reads the
-// prompts with their files, the changes of the model, the account and the sign-out, and writes an error line for a
-// failed prompt request and for a failed change of the model in field 27. A request that it cannot read, and a body
-// that the tap could not get, give a gap line. It
-// reads no answer yet. It names each other POST to the origin of Claude with no body, to find an answer at an address
-// that it does not know (rule 13 of the browser capture plan). The tests give the reader a test address: no test opens
-// Claude. The README of the fixtures of Claude gives the paths and the field numbers.
+// The reader of Claude (tickets T07, T14, T15, T16, T18, T19, T23 and T31 of the plan of more AI products). It reads
+// the prompts with their files, the changes of the model, the answers, the account and the sign-out, and writes an
+// error line for a failed prompt request, for a failed change of the model in field 27 and for a failed stream request.
+// A request that it cannot read, and a body that the tap could not get, give a gap line. It names each other POST to
+// the origin of Claude with no body, to find an answer at an address that it does not know (rule 13 of the browser
+// capture plan). The tests give the reader a test address: no test opens Claude. The README of the fixtures of Claude
+// gives the paths and the field numbers.
 
 /** The address of Claude that the reader gets. */
 const { product } = ClaudeReaderHarness;
@@ -22,7 +22,7 @@ const { product } = ClaudeReaderHarness;
 const path = "/api/stream";
 /** The path of each action on a conversation: a prompt, a stop, or the settings of the draft. */
 const performActionPath = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction";
-/** The path of the change of the model, with a fake organization ID. */
+/** The path of the PATCH of the model before a conversation, with a fake organization ID. The reader does not read it from ticket T15. */
 const modelPath = "/api/organizations/00000000-0000-4000-8000-0000000d0001/model_selector_state/chat";
 /** The path of the account request, with a fake organization ID. */
 const appStartPath = "/edge-api/bootstrap/00000000-0000-4000-8000-0000000d0001/app_start";
@@ -51,12 +51,10 @@ test("the reader of Claude names each other POST to the origin of Claude with no
   }
 });
 
-test("the reader of Claude names PerformAction with the bytes of its request body, and the change of the model with its request body as text", () => {
+test("the reader of Claude names PerformAction with the bytes of its request body", () => {
   const { reader } = claudeReader();
 
   assert.deepEqual(reader.reads("POST", `${product.origin}${performActionPath}`), { requestBody: true, responseBody: false, bytes: true });
-  assert.deepEqual(reader.reads("PATCH", `${product.origin}${modelPath}`), { requestBody: true, responseBody: false });
-  assert.deepEqual(reader.reads("PATCH", `${product.origin}/api/organizations/o1/model_selector_state/chat`), { requestBody: true, responseBody: false });
 });
 
 test("the reader of Claude names the account requests and the sign-out with their response bodies as text, and with no request body", () => {
@@ -206,10 +204,16 @@ function sendAction(feed: NetworkEventFeed, requestId: string, name: string): st
   return time;
 }
 
-/** The page sends the change of the model with this JSON body. */
-function changeModel(feed: NetworkEventFeed, requestId: string, body: string): void {
-  feed.request(requestId, "PATCH", modelPath, body);
-  feed.response(requestId, 200, "application/json");
+/** The page changes the model of `conversation1` to `model`, with the action of field 27 (ticket T31), and Claude answers it. */
+function changeModel(feed: NetworkEventFeed, requestId: string, model: string): void {
+  sendBody(
+    feed,
+    requestId,
+    changedBody(modelChangeSample, (tree) => {
+      tree["27"] = { 1: { 2: model } };
+    }),
+  );
+  feed.response(requestId, 200, "application/proto");
   feed.finished(requestId);
 }
 
@@ -274,34 +278,10 @@ test("a prompt with no model in its request gets the model of an earlier prompt"
   assert.deepEqual(promptModels(sink), ["claude-a", "claude-a", "claude-b", "claude-b"]);
 });
 
-test("a prompt with no model in its request gets the model of a later change of the model, and a model in the request comes first", () => {
+test("after a stop of the capture, the reader keeps the last model of each conversation", () => {
   const { sink, feed } = claudeReader();
 
-  sendAction(feed, "p1", "prompt-new-conversation.request.message.json");
-  changeModel(feed, "m1", ClaudeFixtures.text("model-selector-state.request.json"));
-  sendAction(feed, "p2", "prompt-next.request.message.json");
-  changeModel(feed, "m2", '{"model":"claude-c"}');
-  sendAction(feed, "p3", "prompt-new-conversation.request.message.json");
-  sendAction(feed, "p4", "prompt-next.request.message.json");
-
-  assert.deepEqual(promptModels(sink), ["claude-a", "claude-b", "claude-a", "claude-a"]);
-});
-
-test("a change of the model with no model in its body, or with a body that is not JSON, does not change the model, and gives no line", () => {
-  const { sink, feed } = claudeReader();
-
-  changeModel(feed, "m1", ClaudeFixtures.text("model-selector-state.request.json"));
-  for (const [index, body] of ['{"model":""}', '{"model":7}', "{}", "[]", "not JSON"].entries()) changeModel(feed, `m${index + 2}`, body);
-  feed.request("m9", "PATCH", modelPath);
-  sendAction(feed, "p1", "prompt-next.request.message.json");
-
-  assert.deepEqual(promptModels(sink), ["claude-b"]);
-});
-
-test("after a stop of the capture, the reader keeps the last model that the page named", () => {
-  const { sink, feed } = claudeReader();
-
-  changeModel(feed, "m1", ClaudeFixtures.text("model-selector-state.request.json"));
+  changeModel(feed, "m1", "claude-b");
   feed.captureStopped("detach");
   sendAction(feed, "p1", "prompt-next.request.message.json");
 
@@ -657,12 +637,11 @@ test("after a failed prompt, a prompt with the same IDs and another text or anot
 
 test("after a failed prompt with no model in its request, a change of the model gives a new prompt line with the new model, for the same prompt", () => {
   const { sink, feed } = claudeReader();
-  changeModel(feed, "m1", '{"model":"claude-a"}');
+  changeModel(feed, "m1", "claude-a");
   sendBody(feed, "p1", firstPromptWithNoModel);
   feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
 
-  // The body of model-selector-state.request.json names the model claude-b.
-  changeModel(feed, "m2", ClaudeFixtures.text("model-selector-state.request.json"));
+  changeModel(feed, "m2", "claude-b");
   sendBody(feed, "p2", firstPromptWithNoModel);
   feed.response("p2", 200, "application/proto");
   feed.finished("p2");
@@ -673,7 +652,7 @@ test("after a failed prompt with no model in its request, a change of the model 
 test("a failed prompt with no model in its request, sent again with no change of the model, gives one prompt line, also when the page named no model", () => {
   for (const pageModel of [undefined, "claude-a"]) {
     const { sink, feed } = claudeReader();
-    if (pageModel !== undefined) changeModel(feed, "m1", JSON.stringify({ model: pageModel }));
+    if (pageModel !== undefined) changeModel(feed, "m1", pageModel);
 
     sendBody(feed, "p1", firstPromptWithNoModel);
     feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
@@ -714,7 +693,7 @@ test("the reader keeps the values of the last prompt line only: the same prompt 
   assert.deepEqual(typesAndTimes(sink), [`prompt ${first}`, `prompt ${next}`, `prompt ${again}`]);
 });
 
-test("a failed action that is not a prompt and not a change of the model, and a failed PATCH of the model, give no line", () => {
+test("a failed action that is not a prompt and not a change of the model gives no line", () => {
   const { sink, feed } = claudeReader();
 
   // A failed change of the model inside a conversation, the action of field 27, gives an error line (ticket T31).
@@ -726,11 +705,6 @@ test("a failed action that is not a prompt and not a change of the model, and a 
     sendBody(feed, `a${index}-closed`, ClaudeFixtures.body(name));
     feed.failed(`a${index}-closed`, "net::ERR_INTERNET_DISCONNECTED");
   }
-  feed.request("m1", "PATCH", modelPath, ClaudeFixtures.text("model-selector-state.request.json"));
-  feed.response("m1", 500, "application/json");
-  feed.finished("m1");
-  feed.request("m2", "PATCH", modelPath, ClaudeFixtures.text("model-selector-state.request.json"));
-  feed.failed("m2", "net::ERR_INTERNET_DISCONNECTED");
 
   assert.deepEqual(sink.records, []);
 });
@@ -831,6 +805,21 @@ const unreadable: readonly { readonly name: string; readonly body: Uint8Array; r
     cause: "The change of the model has no model in field 27.1.2.",
     threadId: conversation1,
   },
+  {
+    // Ticket T15, row 5: the reader keeps the last model for each conversation, so a change of the model needs one.
+    name: "a change of the model with a conversation ID of the wrong type",
+    body: changedBody("model-change.request.message.json", (tree) => {
+      Object.assign(tree["1"] ?? {}, { 2: 7 });
+    }),
+    cause: "Field 1.2 is not a text.",
+  },
+  {
+    name: "a change of the model with no conversation ID",
+    body: changedBody("model-change.request.message.json", (tree) => {
+      delete tree["1"]?.["2"];
+    }),
+    cause: "The change of the model has no conversation ID in field 1.2.",
+  },
 ];
 
 test("a request of PerformAction that the reader cannot read gives one unreadable-request gap line at the time of the request, with the cause as its message, and no prompt line", () => {
@@ -930,25 +919,18 @@ function lostGap(time: string, seq: number, body: keyof typeof lostMessages, end
   return { formatVersion: 2, time, seq, product: "claude-webapp", source: "browser", user, type: "gap", reason: "not-available", message: lostMessages[body], endpoint };
 }
 
-/** The endpoint of the change of the model. */
-const modelEndpoint = `PATCH ${product.origin}${modelPath}`;
-
-test("a lost request body of PerformAction or of a change of the model gives only one not-available gap line, at the time of the lost event, with the endpoint and no thread ID", () => {
+test("a lost request body of PerformAction gives only one not-available gap line, at the time of the lost event, with the endpoint and no thread ID", () => {
   const { sink, feed } = claudeReader();
 
   feed.requestBytes("p1", "POST", performActionPath);
   const lostAction = feed.lost("p1", "request");
   feed.response("p1", 200, "application/proto");
   feed.finished("p1");
-  feed.request("m1", "PATCH", modelPath);
-  const lostModel = feed.lost("m1", "request");
-  feed.response("m1", 200, "application/json");
-  feed.finished("m1");
 
-  assert.deepEqual(sink.records, [lostGap(lostAction, 1, "request", performActionEndpoint), lostGap(lostModel, 2, "request", modelEndpoint)]);
+  assert.deepEqual(sink.records, [lostGap(lostAction, 1, "request", performActionEndpoint)]);
 });
 
-test("a later failure of a request of PerformAction whose body is lost still gives its error line, with no thread ID, and a failed change of the model whose body is lost gives none", () => {
+test("a later failure of a request of PerformAction whose body is lost still gives its error line, with no thread ID", () => {
   const { sink, feed } = claudeReader();
 
   feed.requestBytes("p1", "POST", performActionPath);
@@ -958,13 +940,10 @@ test("a later failure of a request of PerformAction whose body is lost still giv
   feed.requestBytes("p2", "POST", performActionPath);
   feed.lost("p2", "request");
   const closed = feed.failed("p2", "net::ERR_INTERNET_DISCONNECTED");
-  feed.request("m1", "PATCH", modelPath);
-  feed.lost("m1", "request");
-  feed.failed("m1", "net::ERR_INTERNET_DISCONNECTED");
 
   assert.deepEqual(
     sink.records.map((record) => (record.type === "gap" ? record.reason : record.type)),
-    ["not-available", "error", "not-available", "error", "not-available"],
+    ["not-available", "error", "not-available", "error"],
   );
   assert.deepEqual(sink.records[1], { ...errorFields(undefined), time: refused, seq: 2, category: "auth", httpStatus: 401 });
   assert.deepEqual(sink.records[3], { ...errorFields(undefined), time: closed, seq: 4, category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" });
@@ -998,7 +977,7 @@ test("a lost event of a request that the reader does not have open, or of a requ
   feed.lost("x1", "response");
   const sent = feed.requestBytes("p1", "POST", performActionPath, ClaudeFixtures.body(firstPrompt));
   feed.lost("p1", "request");
-  changeModel(feed, "m1", ClaudeFixtures.text("model-selector-state.request.json"));
+  changeModel(feed, "m1", "claude-b");
   feed.lost("m1", "request");
 
   feed.finished("p1");
@@ -1183,8 +1162,8 @@ test("a request with a gap line gives no attachment line: a prompt with files th
 });
 
 // Ticket T31, row 3: inside a conversation, the page changes the model with the action of field 27 of PerformAction.
-// The model in 27.1.2 is the last model of the page from the time of the request, as for the PATCH of the model. The
-// reader keeps one last model for the page. The action gives no line. Its failure gives an error line, as rule 11 of
+// The model in 27.1.2 is the last model of the conversation in 1.2 from the time of the request: from ticket T15, the
+// reader keeps the last model for each conversation. The action gives no line. Its failure gives an error line, as rule 11 of
 // the browser capture plan says, because the next prompt has no model in its request (the third sample of G1c): the log
 // must show the failure before the prompt lines that it can make wrong. The reader keeps the model of a change that
 // failed: after a closed connection, the server can have made the change.
@@ -1208,7 +1187,7 @@ test("the action of field 27 gives no line, and the next prompt gives a prompt l
   });
 });
 
-test("the model of the action of field 27 is the last model of the page from the time of its request, as for the PATCH of the model", () => {
+test("the model of the action of field 27 is the last model of its conversation from the time of its request", () => {
   const { sink, feed } = claudeReader();
 
   sendAction(feed, "p1", firstPrompt);
@@ -1217,7 +1196,7 @@ test("the model of the action of field 27 is the last model of the page from the
   sendAction(feed, "p2", promptAfterModelChange);
   feed.response("m1", 200, "application/proto");
   feed.finished("m1");
-  changeModel(feed, "m2", '{"model":"claude-c"}');
+  changeModel(feed, "m2", "claude-c");
   sendAction(feed, "p3", "prompt-next.request.message.json");
   sendAction(feed, "m3", modelChangeSample);
   sendAction(feed, "p4", "prompt-reopened-conversation.request.message.json");
@@ -1246,45 +1225,30 @@ test("a change of the model in field 27 that the reader cannot read gives one un
   }
 });
 
-/** The cases of a body of the action of field 27: the body, and the thread ID of its error line. */
-const modelChangeBodies: readonly { readonly name: string; readonly body: Uint8Array; readonly threadId?: string }[] = [
-  { name: "the sample", body: ClaudeFixtures.body(modelChangeSample), threadId: conversation1 },
-  {
-    name: "a conversation ID that the reader cannot read",
-    body: changedBody(modelChangeSample, (tree) => {
-      tree["1"] = { ...tree["1"], 2: 7 };
-    }),
-  },
-];
+test("a failed action of field 27 with an HTTP error, or whose connection closes, gives one error line at the time of the failure, with the endpoint, and with the conversation ID as the thread ID", () => {
+  // From ticket T15, a change of the model with no conversation ID that the reader can read gives an unreadable-request
+  // gap line: see the T19 tests of the unreadable requests.
+  const { sink, feed } = claudeReader();
+  const body = ClaudeFixtures.body(modelChangeSample);
 
-test("a failed action of field 27 with an HTTP error, or whose connection closes, gives one error line at the time of the failure, with the endpoint, and with the conversation ID as the thread ID when the reader can read it", () => {
-  for (const { name, body, threadId } of modelChangeBodies) {
-    const { sink, feed } = claudeReader();
+  sendBody(feed, "m1", body);
+  const unauthorized = feed.response("m1", 401, "application/json");
+  feed.finished("m1");
+  sendBody(feed, "m2", body);
+  const serverError = feed.response("m2", 500, "application/json");
+  feed.finished("m2");
+  sendBody(feed, "m3", body);
+  const disconnected = feed.failed("m3", "net::ERR_INTERNET_DISCONNECTED");
+  sendBody(feed, "m4", body);
+  feed.response("m4", 200, "application/proto");
+  const reset = feed.failed("m4", "net::ERR_CONNECTION_RESET");
 
-    sendBody(feed, "m1", body);
-    const unauthorized = feed.response("m1", 401, "application/json");
-    feed.finished("m1");
-    sendBody(feed, "m2", body);
-    const serverError = feed.response("m2", 500, "application/json");
-    feed.finished("m2");
-    sendBody(feed, "m3", body);
-    const disconnected = feed.failed("m3", "net::ERR_INTERNET_DISCONNECTED");
-    sendBody(feed, "m4", body);
-    feed.response("m4", 200, "application/proto");
-    const reset = feed.failed("m4", "net::ERR_CONNECTION_RESET");
-
-    const base = errorFields(threadId);
-    assert.deepEqual(
-      sink.records,
-      [
-        { ...base, time: unauthorized, seq: 1, category: "auth", httpStatus: 401 },
-        { ...base, time: serverError, seq: 2, category: "server", httpStatus: 500 },
-        { ...base, time: disconnected, seq: 3, category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" },
-        { ...base, time: reset, seq: 4, category: "network", detail: "net::ERR_CONNECTION_RESET" },
-      ],
-      name,
-    );
-  }
+  assert.deepEqual(sink.records, [
+    { ...errorBase, time: unauthorized, seq: 1, category: "auth", httpStatus: 401 },
+    { ...errorBase, time: serverError, seq: 2, category: "server", httpStatus: 500 },
+    { ...errorBase, time: disconnected, seq: 3, category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" },
+    { ...errorBase, time: reset, seq: 4, category: "network", detail: "net::ERR_CONNECTION_RESET" },
+  ]);
 });
 
 test("an abort of an action of field 27 by the page, a redirect and a complete response give no line, and the reader forgets the request at its end", () => {
@@ -1330,4 +1294,571 @@ test("after a failed action of field 27, the next prompt line has the model of t
 
     assert.deepEqual(promptModels(sink), ["claude-a", "error line", "claude-b"], name);
   }
+});
+
+// Ticket T15, rows 3 to 5: the answer of Claude. The page opens the stream of a conversation with
+// `POST …/ConversationService/StreamTimeline`. The frame of the request has the conversation ID in field 1. The
+// response is an event stream (see `ClaudeAnswerStream`). A prompt names its answer message in 2.2, and the answer is
+// open from the prompt request. The reader writes the response line at the event that ends the answer (1.1.3.7 = 1),
+// with all the text of the text blocks of the answer message, and the thread ID of the prompt. The line has the time
+// of the first text. An answer ends with no completion when its conversation has no open stream any more, at the next
+// prompt of its conversation, and when the capture stops. The reader keeps the last model for each conversation (the
+// owner's decision 1 after T30).
+
+/** The path of the answer stream of a conversation. */
+const streamPath = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline";
+const streamEndpoint = `POST ${product.origin}${streamPath}`;
+/** The frame that opens the stream of `conversation1`, and the frame that opens it again after a position. */
+const streamOpen = ClaudeFixtures.body("stream-open.request.frame.json");
+const streamResume = ClaudeFixtures.body("stream-resume.request.frame.json");
+/** The frame that opens the stream of `conversation2`. */
+const streamOpen2 = ProtobufBytes.frame(0, MessageTreeBytes.message({ ...ClaudeFixtures.tree("stream-open.request.frame.json"), 1: conversation2 }));
+const answerComplete = "answer-complete.response.events.json";
+const answerAfterModelChange = "answer-after-model-change.response.events.json";
+/** The text of the answer of answer-complete.response.events.json. */
+const helloText = "Hello! How can I help you today?";
+/** An answer whose end event has no text block, in conversation2, and its text. */
+const answerWebSearch = "answer-web-search.response.events.json";
+const webSearchText =
+  "The first lighthouses were fires on hills. Later, towers held oil lamps. Then came lenses that made the light strong. Today, most lights work with no keeper. Many old towers are now museums. You can visit some of them in the summer.";
+const encoder = new TextEncoder();
+
+/** The page opens a stream with this frame, and Claude starts the event stream. Returns the time of the request. */
+function openStream(feed: NetworkEventFeed, requestId: string, frame: Uint8Array = streamOpen): string {
+  const sent = feed.requestBytes(requestId, "POST", streamPath, frame);
+  feed.response(requestId, 200, "text/event-stream");
+  return sent;
+}
+
+/** Claude sends the events of the stream sample with this name, from `start` to before `end`, one piece for each event. Returns the time of each event. */
+function sendEvents(feed: NetworkEventFeed, requestId: string, name: string, start = 0, end?: number): string[] {
+  return sendEventsOf(feed, requestId, ClaudeFixtures.events(name).slice(start, end));
+}
+
+/** Claude sends these events, one piece for each event. Returns the time of each event. */
+function sendEventsOf(feed: NetworkEventFeed, requestId: string, events: readonly string[]): string[] {
+  return events.map((event) => feed.bytes(requestId, encoder.encode(event)));
+}
+
+/** The events of answer-complete.response.events.json, for the answer message `b<number>` in place of b0001. */
+function answerCompleteFor(number: string): string[] {
+  const trees = JSON.stringify(ClaudeFixtures.eventTrees(answerComplete)).replaceAll("0000000b0001", `0000000b${number}`);
+  return ClaudeFixtures.eventsOf(JSON.parse(trees) as ReturnType<typeof ClaudeFixtures.eventTrees>);
+}
+
+/** A response line of the reader of Claude. */
+function responseLine(time: string, seq: number, threadId: string, text: string, complete: boolean): object {
+  return { formatVersion: 2, time, seq, product: "claude-webapp", source: "browser", user: "unknown", type: "response", threadId, text, complete };
+}
+
+/** An error line of a failed stream request, with the thread ID when the reader knows it. */
+function streamError(time: string, seq: number, threadId: string | undefined, failure: object): object {
+  return { ...errorFields(threadId), endpoint: streamEndpoint, time, seq, ...failure };
+}
+
+/** The type of each line of the sink, with the text and the completion of a response line. */
+function typesAndAnswers(sink: RecordingRecordSink): string[] {
+  return sink.records.map((record) => (record.type === "response" ? `response ${record.complete ? "complete" : "not complete"}: ${record.text ?? ""}` : record.type));
+}
+
+/**
+ * The body of a prompt in `conversation2`, with the prompt message `a<number>`, the answer message `b<number>` and this
+ * text. The answers of answer-thinking-and-tool and answer-web-search have no prompt sample.
+ */
+function promptOfConversation2(number: string, text: string): Uint8Array {
+  return changedBody("prompt-to-stop.request.message.json", (tree) => {
+    Object.assign(tree["2"] ?? {}, { 1: `00000000-0000-4000-8000-0000000a${number}`, 2: `00000000-0000-4000-8000-0000000b${number}`, 3: text });
+  });
+}
+
+test("the reader names the stream request by its path, with the bytes of its request body and of its response", () => {
+  const { reader } = claudeReader();
+
+  assert.deepEqual(reader.reads("POST", `${product.origin}${streamPath}`), { requestBody: true, responseBody: true, bytes: true });
+  assert.equal(reader.reads("GET", `${product.origin}${streamPath}`), undefined);
+  assert.equal(reader.reads("POST", `https://other.example${streamPath}`), undefined);
+});
+
+test("the stream request no longer gives an unknown-request gap line, and a stream with no answer gives no line", () => {
+  const { sink, feed } = claudeReader();
+
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", "conversation-opened.response.events.json");
+  feed.finished("s1");
+
+  assert.deepEqual(sink.records, []);
+});
+
+test("each complete answer of the third sample gives one response line at its end, with all its text, the thread ID of the prompt, complete, and the time of its first text", () => {
+  const answers = [
+    { stream: answerComplete, prompt: ClaudeFixtures.body(firstPrompt), frame: streamOpen, threadId: conversation1, end: 20, firstText: 15, text: helloText },
+    {
+      stream: answerAfterModelChange,
+      prompt: ClaudeFixtures.body(promptAfterModelChange),
+      frame: streamOpen,
+      threadId: conversation1,
+      end: 13,
+      firstText: 10,
+      text: "Guten Tag! Wie kann ich Ihnen heute helfen?",
+    },
+    {
+      stream: "answer-thinking-and-tool.response.events.json",
+      prompt: promptOfConversation2("0005", "Weather today?"),
+      frame: streamOpen2,
+      threadId: conversation2,
+      end: 30,
+      firstText: 21,
+      text: "Today in Example Town, the sky is grey with some rain. The wind is light. It is 10 degrees now. In the afternoon, it stays near 10 degrees. Rain stops in the evening. Tomorrow is dry. Take a coat if you go out. The web agrees with the forecast.",
+    },
+    {
+      stream: answerWebSearch,
+      prompt: promptOfConversation2("0006", "Search the web for the history of the lighthouses."),
+      frame: streamOpen2,
+      threadId: conversation2,
+      end: 22,
+      firstText: 14,
+      text: webSearchText,
+    },
+  ];
+
+  for (const { stream, prompt, frame, threadId, end, firstText, text } of answers) {
+    const { sink, feed } = claudeReader();
+    sendBody(feed, "p1", prompt);
+    feed.response("p1", 200, "application/proto");
+    feed.finished("p1");
+    openStream(feed, "s1", frame);
+
+    const times = sendEvents(feed, "s1", stream, 0, end);
+    assert.deepEqual(typesAndAnswers(sink), ["prompt"], `${stream}: no response line before the end`);
+    sendEvents(feed, "s1", stream, end);
+
+    assert.deepEqual(sink.records[1], responseLine(times[firstText] ?? "", 2, threadId, text, true), stream);
+    assert.equal(sink.records.length, 2, stream);
+  }
+});
+
+test("the stream stays open after the answer, and one stream gives the answer of each prompt of its conversation", () => {
+  const { sink, feed } = claudeReader();
+
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  // Each event of answer-complete but the frame that ends the stream.
+  sendEvents(feed, "s1", answerComplete, 0, 22);
+  sendAction(feed, "p2", promptAfterModelChange);
+  sendEvents(feed, "s1", answerAfterModelChange);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`, "prompt", "response complete: Guten Tag! Wie kann ich Ihnen heute helfen?"]);
+});
+
+test("a second stream of the conversation, with a position, gives the next answer", () => {
+  const { sink, feed } = claudeReader();
+
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete);
+  feed.finished("s1");
+  sendAction(feed, "p2", promptAfterModelChange);
+  openStream(feed, "s2", streamResume);
+  sendEvents(feed, "s2", answerAfterModelChange);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`, "prompt", "response complete: Guten Tag! Wie kann ich Ihnen heute helfen?"]);
+});
+
+test("an answer with no text gives a response line with an empty text, at the time of the first event of its answer message", () => {
+  const { sink, feed } = claudeReader();
+  const trees = ClaudeFixtures.eventTrees(answerComplete);
+  const end = structuredClone(trees[20]) as { message: { 1: { 1: Record<string, unknown> } } };
+  delete end.message[1][1]["5"];
+
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  const [answerMessage] = ClaudeFixtures.eventsOf([trees[14] ?? {}, end as unknown as MessageTree]).map((event) => feed.bytes("s1", encoder.encode(event)));
+
+  assert.deepEqual(sink.records[1], responseLine(answerMessage ?? "", 2, conversation1, "", true));
+});
+
+test("the reader ignores a later event of an answer that ended", () => {
+  const { sink, feed } = claudeReader();
+
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 21);
+  sendEvents(feed, "s1", answerComplete, 14, 21);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`]);
+});
+
+/** The page sends the first prompt, and Claude starts its answer: the stream `s1` gives answer-complete up to the second part of the text. Returns the time of the first text. */
+function startAnswer(feed: NetworkEventFeed): string {
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  return sendEvents(feed, "s1", answerComplete, 0, 18)[15] ?? "";
+}
+
+test("an answer ends with no completion when its conversation has no open stream any more: the stream ended, failed or was aborted", () => {
+  const ends: readonly (readonly [string, (feed: NetworkEventFeed) => void, readonly string[]])[] = [
+    ["the end of the stream", (feed) => feed.finished("s1"), ["prompt", `response not complete: ${helloText}`]],
+    ["an abort by the page", (feed) => feed.failed("s1", "net::ERR_ABORTED"), ["prompt", `response not complete: ${helloText}`]],
+    ["a redirect", (feed) => feed.redirect("s1"), ["prompt", `response not complete: ${helloText}`]],
+    ["a closed connection", (feed) => feed.failed("s1", "net::ERR_INTERNET_DISCONNECTED"), ["prompt", `response not complete: ${helloText}`, "error"]],
+  ];
+
+  for (const [name, end, lines] of ends) {
+    const { sink, feed } = claudeReader();
+    const firstText = startAnswer(feed);
+
+    end(feed);
+
+    assert.deepEqual(typesAndAnswers(sink), lines, name);
+    assert.deepEqual(sink.records[1], responseLine(firstText, 2, conversation1, helloText, false), name);
+  }
+});
+
+test("an answer ends with no completion at the next prompt of its conversation, and when the capture stops", () => {
+  const nextPrompt = claudeReader();
+  startAnswer(nextPrompt.feed);
+  sendAction(nextPrompt.feed, "p2", "prompt-next.request.message.json");
+  assert.deepEqual(typesAndAnswers(nextPrompt.sink), ["prompt", `response not complete: ${helloText}`, "prompt"]);
+
+  for (const cause of ["detach", "quit"] as const) {
+    const stop = claudeReader();
+    startAnswer(stop.feed);
+    stop.feed.captureStopped(cause);
+    // After the stop, no more events come for the stream that was open. These events show that the reader forgot it.
+    sendEvents(stop.feed, "s1", answerComplete, 18);
+    stop.feed.failed("s1", "net::ERR_INTERNET_DISCONNECTED");
+    assert.deepEqual(typesAndAnswers(stop.sink), ["prompt", `response not complete: ${helloText}`, ...(cause === "quit" ? [] : ["gap"])], cause);
+  }
+});
+
+test("a prompt of another conversation, and the end of a stream of another conversation, do not end an answer", () => {
+  const { sink, feed } = claudeReader();
+  startAnswer(feed);
+
+  sendAction(feed, "p2", "prompt-other-model.request.message.json");
+  openStream(feed, "s2", streamOpen2);
+  feed.finished("s2");
+  sendEvents(feed, "s1", answerComplete, 18);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "prompt", `response complete: ${helloText}`]);
+});
+
+test("an answer ends with no completion only when the last stream of its conversation ends", () => {
+  const { sink, feed } = claudeReader();
+  startAnswer(feed);
+  openStream(feed, "s2", streamResume);
+
+  feed.finished("s1");
+  const linesAfterFirstEnd = typesAndAnswers(sink);
+  feed.finished("s2");
+
+  assert.deepEqual(linesAfterFirstEnd, ["prompt"]);
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`]);
+});
+
+test("an answer with no event of its answer message gives no response line, and stays open when a stream ends", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  // The events before the answer message: the conversation, and the prompt in the stream.
+  sendEvents(feed, "s1", answerComplete, 0, 14);
+  feed.finished("s1");
+  const linesAfterEnd = typesAndAnswers(sink);
+
+  openStream(feed, "s2", streamResume);
+  sendEvents(feed, "s2", answerComplete, 14);
+  assert.deepEqual(linesAfterEnd, ["prompt"]);
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`]);
+
+  for (const end of [(other: NetworkEventFeed) => sendAction(other, "p2", "prompt-next.request.message.json"), (other: NetworkEventFeed) => other.captureStopped("detach")]) {
+    const other = claudeReader();
+    sendAction(other.feed, "p1", firstPrompt);
+    openStream(other.feed, "s1");
+    sendEvents(other.feed, "s1", answerComplete, 0, 14);
+    end(other.feed);
+    assert.ok(!other.sink.records.some((record) => record.type === "response"));
+  }
+});
+
+test("a failed prompt request ends its open answer when no event of the answer message came: it gives its error line and no response line", () => {
+  const { sink, feed } = claudeReader();
+  sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+  openStream(feed, "s1");
+  // The events before the answer message: the conversation, and the prompt in the stream.
+  sendEvents(feed, "s1", answerComplete, 0, 14);
+
+  feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
+  sendEvents(feed, "s1", answerComplete, 14);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "error"]);
+});
+
+test("a failed prompt request keeps an answer that started: the answer ends as each other answer, and its response line has all its text and the seq of its first text", () => {
+  const { sink, feed } = claudeReader();
+  sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+  openStream(feed, "s1");
+  const firstText = sendEvents(feed, "s1", answerComplete, 0, 18)[15] ?? "";
+
+  feed.failed("p1", "net::ERR_CONNECTION_RESET");
+  sendEvents(feed, "s1", answerComplete, 18);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "error", `response complete: ${helloText}`]);
+  // The response line took its seq at the first text, before the error line: no seq is without a line.
+  assert.deepEqual(
+    sink.records.map((record) => record.seq),
+    [1, 3, 2],
+  );
+  assert.deepEqual(sink.records[2], responseLine(firstText, 2, conversation1, helloText, true));
+});
+
+test("a prompt that the page sends again with the same ID of the answer message keeps the open answer, after a failed try and with no failure", () => {
+  const prompt = promptOfConversation2("0006", "Search the web for the history of the lighthouses.");
+  for (const failedTry of [true, false]) {
+    const { sink, feed } = claudeReader();
+    sendBody(feed, "p1", prompt);
+    openStream(feed, "s1", streamOpen2);
+    // Each event before the end: the end event has no text block, so only the open answer knows the text.
+    sendEvents(feed, "s1", answerWebSearch, 0, 22);
+    if (failedTry) feed.failed("p1", "net::ERR_CONNECTION_RESET");
+
+    // The second try has the same IDs (fact F9). The stream named the model of conversation2 after the first try, so
+    // the second try gives a new prompt line with that model.
+    sendBody(feed, "p2", prompt);
+    feed.response("p2", 200, "application/proto");
+    feed.finished("p2");
+    sendEvents(feed, "s1", answerWebSearch, 22);
+
+    const lines = failedTry ? ["prompt", "error", "prompt", `response complete: ${webSearchText}`] : ["prompt", "prompt", `response complete: ${webSearchText}`];
+    assert.deepEqual(typesAndAnswers(sink), lines, `failed try: ${failedTry}`);
+  }
+});
+
+test("an abort of a prompt request by the page is not a failure: it gives no error line and does not end the answer", () => {
+  const { sink, feed } = claudeReader();
+  sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+  openStream(feed, "s1");
+
+  // The abort comes before each event of the answer message: an answer with no event is open.
+  feed.failed("p1", "net::ERR_ABORTED");
+  sendEvents(feed, "s1", answerComplete);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`]);
+});
+
+test("a prompt with no ID of its answer message, or with an empty one, gives its prompt line and ends the open answer of its conversation, and the reader opens no answer for it", () => {
+  const changes: readonly (readonly [string, (prompt: Record<string, unknown>) => void])[] = [
+    ["no 2.2", (prompt) => delete prompt["2"]],
+    ["an empty 2.2", (prompt) => (prompt["2"] = "")],
+  ];
+  for (const [name, change] of changes) {
+    const { sink, feed } = claudeReader();
+    const firstText = startAnswer(feed);
+
+    sendBody(feed, "p2", changedBody("prompt-next.request.message.json", (tree) => change(tree["2"] ?? {})));
+    // The events of the answer of the second prompt (b0002): the reader opens no answer for them, so they give no line.
+    sendEventsOf(feed, "s1", answerCompleteFor("0002"));
+
+    assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`, "prompt"], name);
+    assert.deepEqual(sink.records[1], responseLine(firstText, 2, conversation1, helloText, false), name);
+  }
+});
+
+/** One event of the stream with this message, as Claude sends it with no compression. */
+function eventOf(message: MessageTree): string[] {
+  return ClaudeFixtures.eventsOf([message]);
+}
+
+test("the text of an answer with two text blocks is the text of each block, in the order of their first text, with an empty line between them", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 19);
+
+  // A second text block in the group of the answer, after the first block is complete.
+  sendEventsOf(feed, "s1", eventOf({ 1: { 1: { 5: { 1: "blk_0003", 2: "grp_0002", 9: "Anything else?" } } } }));
+  sendEvents(feed, "s1", answerComplete, 19);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}\n\nAnything else?`]);
+});
+
+test("a stop of the capture forgets the open streams: after the stop, the end of the only stream that the reader reads ends an answer that started", () => {
+  const { sink, feed } = claudeReader();
+  startAnswer(feed);
+  feed.captureStopped("detach");
+
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+  openStream(feed, "s2", streamResume);
+  // The events of the answer of the second prompt (b0002), to its first text.
+  sendEventsOf(feed, "s2", answerCompleteFor("0002").slice(0, 18));
+  feed.finished("s2");
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`, "gap", "prompt", `response not complete: ${helloText}`]);
+});
+
+test("only a text that is not empty gives the time and the seq of the response line", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 15);
+
+  // The group and the text block of the answer, with an empty text, before the first text. Then a line of another
+  // conversation takes the next seq.
+  const answerGroup = { 1: "grp_0002", 2: "00000000-0000-4000-8000-0000000b0001" };
+  sendEventsOf(feed, "s1", eventOf({ 1: { 1: { 4: answerGroup, 5: { 1: "blk_0002", 2: "grp_0002", 9: "" } } } }));
+  sendAction(feed, "p2", "prompt-other-model.request.message.json");
+  const [firstText = ""] = sendEvents(feed, "s1", answerComplete, 15);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "prompt", `response complete: ${helloText}`]);
+  assert.deepEqual(sink.records[2], responseLine(firstText, 3, conversation1, helloText, true));
+});
+
+test("the model of a conversation event goes to the conversation in 1.1.2.1, and not to the conversation of the stream", () => {
+  const { sink, feed } = claudeReader();
+  openStream(feed, "s1");
+
+  // The stream of conversation1 gives a conversation event of conversation2.
+  sendEventsOf(feed, "s1", eventOf({ 1: { 1: { 2: { 1: conversation2, 6: { 2: "claude-c" } } } } }));
+  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+
+  // prompt-to-stop is in conversation2, and prompt-next in conversation1. Neither request has a model.
+  assert.deepEqual(promptModels(sink), ["claude-c", undefined]);
+});
+
+test("a failed stream request gives an error line with the conversation ID as its thread ID, and an abort by the page gives none", () => {
+  const { sink, feed } = claudeReader();
+
+  feed.requestBytes("s1", "POST", streamPath, streamOpen);
+  const unauthorized = feed.response("s1", 401, "application/json");
+  feed.finished("s1");
+  feed.requestBytes("s2", "POST", streamPath, streamOpen2);
+  const serverError = feed.response("s2", 503, "application/json");
+  feed.finished("s2");
+  feed.requestBytes("s3", "POST", streamPath, streamOpen);
+  const disconnected = feed.failed("s3", "net::ERR_INTERNET_DISCONNECTED");
+  openStream(feed, "s4");
+  const reset = feed.failed("s4", "net::ERR_CONNECTION_RESET");
+  openStream(feed, "s5");
+  feed.failed("s5", "net::ERR_ABORTED");
+
+  assert.deepEqual(sink.records, [
+    streamError(unauthorized, 1, conversation1, { category: "auth", httpStatus: 401 }),
+    streamError(serverError, 2, conversation2, { category: "server", httpStatus: 503 }),
+    streamError(disconnected, 3, conversation1, { category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" }),
+    streamError(reset, 4, conversation1, { category: "network", detail: "net::ERR_CONNECTION_RESET" }),
+  ]);
+});
+
+test("a failure after the stream gave an event, while no answer of its conversation is open, loses no data: it gives no error line", () => {
+  // An idle stream: only a heartbeat came.
+  const idle = claudeReader();
+  openStream(idle.feed, "s1");
+  sendEvents(idle.feed, "s1", answerComplete, 0, 1);
+  idle.feed.failed("s1", "net::ERR_INTERNET_DISCONNECTED");
+  assert.deepEqual(idle.sink.records, []);
+
+  // The answer ended before the failure.
+  const ended = claudeReader();
+  sendAction(ended.feed, "p1", firstPrompt);
+  openStream(ended.feed, "s1");
+  sendEvents(ended.feed, "s1", answerComplete, 0, 22);
+  ended.feed.failed("s1", "net::ERR_INTERNET_DISCONNECTED");
+  assert.deepEqual(typesAndAnswers(ended.sink), ["prompt", `response complete: ${helloText}`]);
+
+  // An open answer with no event of its answer message yet: the failure can lose the answer.
+  const open = claudeReader();
+  sendAction(open.feed, "p1", firstPrompt);
+  openStream(open.feed, "s1");
+  sendEvents(open.feed, "s1", answerComplete, 0, 14);
+  const failed = open.feed.failed("s1", "net::ERR_INTERNET_DISCONNECTED");
+  assert.deepEqual(open.sink.records[1], streamError(failed, 2, conversation1, { category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" }));
+});
+
+/** A gap line about a stream request, with the thread ID when the reader knows it. */
+function streamGap(time: string, seq: number, reason: string, message: string, threadId?: string): object {
+  return { ...actionGap(time, seq, reason, message, threadId), endpoint: streamEndpoint };
+}
+
+test("a stream request whose frame the reader cannot read gives one unreadable-request gap line at the time of the request, and the reader reads no event of that stream", () => {
+  const notAMessage = new Uint8Array([0x00, 0x01, 0x02]);
+  const cases: readonly (readonly [string, Uint8Array | undefined, string])[] = [
+    ["no body", undefined, "The request has no body."],
+    ["a body that is not a frame", new Uint8Array([0, 0, 0]), "The body is not a frame: frame shorter than 5 bytes."],
+    ["a frame that ends a stream", ProtobufBytes.frame(2, MessageTreeBytes.message({ 1: conversation1 })), "The frame of the request ends a stream."],
+    ["a flag that the protocol does not name", ProtobufBytes.frame(4, MessageTreeBytes.message({ 1: conversation1 })), "The frame has a flag that the Connect protocol does not name."],
+    ["a compressed frame that no compression reads", ProtobufBytes.frame(1, new Uint8Array([1, 2, 3])), "No compression gives the message of the frame: bytes not gzip, zstd or br."],
+    ["a message that is not a protobuf message", ProtobufBytes.frame(0, notAMessage), "The message of the frame is not a protobuf message: field number not from 1 to 536870911."],
+    ["a conversation ID of the wrong type", ProtobufBytes.frame(0, MessageTreeBytes.message({ 1: 7, 3: 1 })), "Field 1 is not a text."],
+    ["no conversation ID", ProtobufBytes.frame(0, MessageTreeBytes.message({ 3: 1 })), "The frame has no conversation ID in field 1."],
+    ["an empty conversation ID", ProtobufBytes.frame(0, MessageTreeBytes.message({ 1: "", 3: 1 })), "The frame has no conversation ID in field 1."],
+  ];
+
+  for (const [name, frame, cause] of cases) {
+    const { sink, feed } = claudeReader();
+    sendAction(feed, "p1", firstPrompt);
+    const sent = feed.requestBytes("s1", "POST", streamPath, frame);
+    feed.response("s1", 200, "text/event-stream");
+    sendEvents(feed, "s1", answerComplete);
+    const closed = feed.failed("s1", "net::ERR_INTERNET_DISCONNECTED");
+
+    assert.deepEqual(typesAndAnswers(sink), ["prompt", "gap", "error"], name);
+    assert.deepEqual(sink.records[1], streamGap(sent, 2, "unreadable-request", cause), name);
+    assert.deepEqual(sink.records[2], streamError(closed, 3, undefined, { category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" }), name);
+  }
+});
+
+test("a lost request body of the stream gives a not-available gap line with no thread ID, and a lost response body gives one with the conversation ID", () => {
+  const { sink, feed } = claudeReader();
+
+  feed.requestBytes("s1", "POST", streamPath);
+  const lostRequest = feed.lost("s1", "request");
+  feed.response("s1", 200, "text/event-stream");
+  feed.finished("s1");
+  openStream(feed, "s2");
+  const lostResponse = feed.lost("s2", "response");
+  feed.finished("s2");
+
+  assert.deepEqual(sink.records, [lostGap(lostRequest, 1, "request", streamEndpoint), { ...lostGap(lostResponse, 2, "response", streamEndpoint), threadId: conversation1 }]);
+});
+
+test("the reader keeps the last model for each conversation: a prompt with no model gets the last model of its own conversation, or none", () => {
+  const { sink, feed } = claudeReader();
+
+  sendAction(feed, "p1", firstPrompt);
+  sendAction(feed, "p2", "prompt-to-stop.request.message.json");
+  sendAction(feed, "p3", "prompt-other-model.request.message.json");
+  sendAction(feed, "p4", "prompt-next.request.message.json");
+  sendBody(feed, "m1", changedBody(modelChangeSample, (tree) => (tree["27"] = { 1: { 2: "claude-c" } })));
+  sendAction(feed, "p5", "prompt-with-file.request.message.json");
+  sendAction(feed, "p6", promptAfterModelChange);
+
+  // p2 and p5 are in conversation2, and the others in conversation1. The page named no model for conversation2 before p3.
+  assert.deepEqual(promptModels(sink), ["claude-a", undefined, "claude-b", "claude-a", "claude-b", "attachment line", "claude-c"]);
+});
+
+test("the model of a conversation event is the model of its conversation: a prompt in a conversation that the page opened again has it", () => {
+  const { sink, feed } = claudeReader();
+
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", "conversation-opened.response.events.json");
+  feed.finished("s1");
+  sendAction(feed, "p1", "prompt-reopened-conversation.request.message.json");
+  // The conversation event after the change of the model names the new model (answer-after-model-change, event 1).
+  openStream(feed, "s2", streamResume);
+  sendEvents(feed, "s2", answerAfterModelChange, 0, 2);
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+
+  assert.deepEqual(promptModels(sink), ["claude-a", "claude-b"]);
+});
+
+test("the reader no longer names the PATCH of model_selector_state: it gives no model and no line", () => {
+  const { sink, feed, reader } = claudeReader();
+
+  assert.equal(reader.reads("PATCH", `${product.origin}${modelPath}`), undefined);
+  sendAction(feed, "p1", firstPrompt);
+  feed.request("m1", "PATCH", modelPath, ClaudeFixtures.text("model-selector-state.request.json"));
+  feed.failed("m1", "net::ERR_INTERNET_DISCONNECTED");
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+
+  assert.deepEqual(promptModels(sink), ["claude-a", "claude-a"]);
 });

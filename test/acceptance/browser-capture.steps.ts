@@ -434,8 +434,14 @@ When("the employee sends/sent the prompt {string} in {product}", async function 
   await this.sendPrompt(prompt, false, { product });
 });
 
+// The test Claude writes the answer to the stream of the conversation of the last prompt (ticket T15). The step ends
+// when it has written the answer: its page does not show the answer.
 When("{product} answers {string}", async function (this: BrowserCaptureWorld, product: Product, answer: string) {
-  assert.equal(product, BrowserCaptureWorld.chatProduct, "Only the test site of ChatGPT answers a prompt");
+  if (product === "claude-webapp") {
+    await this.runningClaudeSite.answer(answer);
+    return;
+  }
+  assert.equal(product, BrowserCaptureWorld.chatProduct, "Only the test sites of ChatGPT and of Claude answer a prompt");
   await this.answer(answer);
 });
 

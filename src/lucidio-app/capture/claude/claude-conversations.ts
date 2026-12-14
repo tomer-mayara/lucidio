@@ -1,0 +1,213 @@
+import type { RecordBase } from "../../audit-log/capture-record.ts";
+import type { LineWriter } from "../line-writer.ts";
+import type { AnswerEvent } from "./claude-answer-stream.ts";
+
+/**
+ * One answer of Claude, from its prompt request to its end (ticket T15, and
+ * "The answer of a prompt" in the plan of more AI products). The prompt
+ * names its answer message in `2.2`. The events of the answer are in a
+ * stream of its conversation: its message, its groups and its blocks have
+ * the ID of the answer message (F22). The answer takes its text only from
+ * the text blocks of the groups of the answer message, so the text of the
+ * prompt in the stream is not text of the answer.
+ *
+ * The text of a block is its last `1.1.5.9`, and each part `1.2.2` of the
+ * block that comes after it, in order (F21). The text of the answer is the
+ * text of each block that has text, in the order of their first text, with
+ * an empty line between two blocks. The response line has the time of the
+ * first text, and takes its seq then (rule 12). A response line with no text
+ * has the time of the first event of the answer message.
+ */
+export class ClaudeAnswer {
+  /** The IDs of the groups of the answer message. */
+  private readonly groups = new Set<string>();
+  /** The IDs of the blocks of these groups. */
+  private readonly blocks = new Set<string>();
+  /** The text of each block that has text, by its block ID, in the order of their first text. */
+  private readonly texts = new Map<string, string>();
+  /** The time of the first event of the answer message, or undefined before it. */
+  private firstEvent: string | undefined;
+  /** The fields of the response line, from the time of the first text. */
+  private textStamp: RecordBase | undefined;
+
+  constructor(
+    /** The ID of the answer message, in `2.2` of the prompt. */
+    readonly answerId: string,
+    /** The conversation ID. It is the thread ID of the response line. */
+    readonly conversationId: string,
+    private readonly lines: LineWriter,
+  ) {}
+
+  /** True when an event of the answer message came. */
+  get started(): boolean {
+    return this.firstEvent !== undefined;
+  }
+
+  /** Takes an event of a stream of the conversation, at `time`. Gives true when the event ends the answer (`1.1.3.7` = 1). */
+  take(time: string, event: AnswerEvent): boolean {
+    const message = event.message?.id === this.answerId ? event.message : undefined;
+    let ofAnswer = message !== undefined;
+    for (const group of event.groups) {
+      if (group.messageId !== this.answerId) continue;
+      this.groups.add(group.id);
+      ofAnswer = true;
+    }
+    for (const block of event.blocks) {
+      if (!this.groups.has(block.groupId)) continue;
+      this.blocks.add(block.id);
+      ofAnswer = true;
+      if (block.text !== undefined) this.setText(time, block.id, block.text);
+    }
+    const { part } = event;
+    if (part !== undefined && this.blocks.has(part.blockId)) {
+      ofAnswer = true;
+      this.setText(time, part.blockId, (this.texts.get(part.blockId) ?? "") + part.text);
+    }
+    if (ofAnswer) this.firstEvent ??= time;
+    return message?.end === true;
+  }
+
+  /**
+   * Writes the response line, with all the text so far. `complete` is true
+   * at the event that ends the answer. An answer with no event of its answer
+   * message writes no line.
+   */
+  writeResponse(complete: boolean): void {
+    if (this.firstEvent === undefined) return;
+    const stamp = this.textStamp ?? this.lines.stamp(this.firstEvent);
+    const text = [...this.texts.values()].filter((blockText) => blockText !== "").join("\n\n");
+    this.lines.write({ ...stamp, type: "response", threadId: this.conversationId, text, complete });
+  }
+
+  /** The block has this text now. The first text that is not empty gives the time and the seq of the response line. */
+  private setText(time: string, blockId: string, text: string): void {
+    this.texts.set(blockId, text);
+    if (text !== "") this.textStamp ??= this.lines.stamp(time);
+  }
+}
+
+/** What the reader knows of one conversation. */
+interface Conversation {
+  /** The last model that the page named for the conversation. */
+  model: string | undefined;
+  /** The open answer of the conversation. */
+  answer: ClaudeAnswer | undefined;
+  /** The count of the open streams of the conversation. */
+  streams: number;
+}
+
+/**
+ * What the reader of Claude knows of each conversation, by its conversation
+ * ID (ticket T15): the last model, the open answer, and the count of its open
+ * streams. The reader keeps the last model for each conversation (the owner's
+ * decision 1 after T30). An open answer ends with no completion in three
+ * cases: an event of its answer message came, and then its conversation has
+ * no open stream any more; the next prompt of its conversation comes; or the
+ * capture stops. Then its response line has the text so far and is not
+ * complete. An answer with no event of its answer message gives no response
+ * line, and stays open when a stream ends: the page can open a new stream
+ * before the answer starts.
+ */
+export class ClaudeConversations {
+  private readonly conversations = new Map<string, Conversation>();
+
+  constructor(private readonly lines: LineWriter) {}
+
+  /** The last model that the page named for the conversation, or undefined when it named none. */
+  model(conversationId: string): string | undefined {
+    return this.conversations.get(conversationId)?.model;
+  }
+
+  /** The page named this model for the conversation: in a prompt, in a change of the model, or in a conversation event. */
+  setModel(conversationId: string, model: string): void {
+    this.of(conversationId).model = model;
+  }
+
+  /**
+   * A prompt of the conversation, with the ID of its answer message. The
+   * open answer of the conversation ends with no completion, unless it has
+   * the same ID: the page sends a prompt again with the same IDs. Gives the
+   * open answer of the prompt, or undefined when the prompt has no ID of its
+   * answer message.
+   */
+  prompt(conversationId: string, answerId: string | undefined): ClaudeAnswer | undefined {
+    const conversation = this.of(conversationId);
+    if (conversation.answer !== undefined && conversation.answer.answerId === answerId) return conversation.answer;
+    conversation.answer?.writeResponse(false);
+    conversation.answer = answerId === undefined ? undefined : new ClaudeAnswer(answerId, conversationId, this.lines);
+    return conversation.answer;
+  }
+
+  /**
+   * The prompt request of the answer failed. When no event of its answer
+   * message came, the answer ends and gives no response line. An answer that
+   * started stays open: its events come in the stream, and it ends as each
+   * other answer does, with its response line (ticket T15, version 18 of
+   * the plan). An abort of the request by the page is not a failure.
+   */
+  promptFailed(answer: ClaudeAnswer): void {
+    const conversation = this.conversations.get(answer.conversationId);
+    if (conversation?.answer === answer && !answer.started) conversation.answer = undefined;
+  }
+
+  /** True when the conversation has an open answer. */
+  hasOpenAnswer(conversationId: string): boolean {
+    return this.conversations.get(conversationId)?.answer !== undefined;
+  }
+
+  /** A stream of the conversation opened. */
+  streamOpened(conversationId: string): void {
+    this.of(conversationId).streams += 1;
+  }
+
+  /**
+   * An event of a stream of the conversation `conversationId`, at `time`. The
+   * model of a conversation event is the model of the conversation in the
+   * event. The open answer of the stream's conversation takes the event, and
+   * writes its response line at its end.
+   */
+  streamEvent(conversationId: string, time: string, event: AnswerEvent): void {
+    const { conversation: named } = event;
+    if (named?.model !== undefined) this.setModel(named.id, named.model);
+    const conversation = this.of(conversationId);
+    if (conversation.answer?.take(time, event) !== true) return;
+    conversation.answer.writeResponse(true);
+    conversation.answer = undefined;
+  }
+
+  /** A stream of the conversation ended, failed or was aborted. When it was the last open stream, an answer that started ends with no completion. */
+  streamEnded(conversationId: string): void {
+    const conversation = this.of(conversationId);
+    conversation.streams = Math.max(0, conversation.streams - 1);
+    if (conversation.streams > 0 || conversation.answer?.started !== true) return;
+    conversation.answer.writeResponse(false);
+    conversation.answer = undefined;
+  }
+
+  /**
+   * The capture stopped. Each open answer ends with no completion: an answer
+   * that started writes its response line. The reader forgets the open
+   * streams, so the count of the open streams of each conversation is 0. At
+   * a crash or a quit, the page loses its stream. After a detach or a failed
+   * `Network.enable`, the page can keep its stream, but the tap and the
+   * reader forget its request, and the reader reads none of its events.
+   * Ticket T19 has the rule for that case. The reader keeps the last model
+   * of each conversation.
+   */
+  captureStopped(): void {
+    for (const conversation of this.conversations.values()) {
+      conversation.answer?.writeResponse(false);
+      conversation.answer = undefined;
+      conversation.streams = 0;
+    }
+  }
+
+  private of(conversationId: string): Conversation {
+    let conversation = this.conversations.get(conversationId);
+    if (conversation === undefined) {
+      conversation = { model: undefined, answer: undefined, streams: 0 };
+      this.conversations.set(conversationId, conversation);
+    }
+    return conversation;
+  }
+}

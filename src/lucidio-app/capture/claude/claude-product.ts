@@ -1,5 +1,6 @@
 import type { RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
 import type { NetworkReader } from "../network-event.ts";
+import type { MessageCompression } from "../protobuf-message.ts";
 import type { RecordingRules } from "../recording-rules.ts";
 import type { WebProduct } from "../web-product.ts";
 import { ClaudeReader } from "./claude-reader.ts";
@@ -52,7 +53,16 @@ export class ClaudeProduct implements WebProduct {
   /** A packaged app does not offer Claude (rule 3). Ticket T25 releases it. */
   readonly availability = "development";
 
+  constructor(
+    /**
+     * Removes the compression of a compressed frame of the answer stream
+     * (ticket T15). The catalog gives the class of `shell/`, because
+     * `capture/` imports no module of Node.js.
+     */
+    private readonly compression: MessageCompression,
+  ) {}
+
   reader(address: URL, sink: RecordSink, sequence: SeqCounter): NetworkReader {
-    return new ClaudeReader(this.id, address, sink, sequence);
+    return new ClaudeReader(this.id, address, sink, sequence, this.compression);
   }
 }
