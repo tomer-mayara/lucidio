@@ -26,7 +26,7 @@ import type { AnswerEvent } from "./claude-answer-stream.ts";
  * A prompt with no ID of its answer message opens an answer with no ID
  * (ticket T19). No event can name such an answer. An answer that no event
  * names gives an unreadable-response gap line at the next prompt of its
- * conversation: see `endAtNextPrompt()`.
+ * conversation, unless it is a stopped answer: see `endAtNextPrompt()`.
  */
 export class ClaudeAnswer {
   /** The gap lines of an answer that the stream does not name, and of an answer with no ID (ticket T19). */
@@ -149,14 +149,16 @@ export class ClaudeAnswer {
    * writes it on two conditions: a stream of the conversation gave an event
    * after the prompt request, and no stream of the conversation failed after
    * it. The message of the gap line of an answer with no ID names field
-   * `2.2`.
+   * `2.2`. A stopped answer writes no gap line: its user-stopped error line
+   * shows why it has no response line (version 21 of the plan). When each
+   * stop request of the answer failed, the answer is not a stopped answer.
    */
   endAtNextPrompt(time: string): void {
     if (this.started) {
       this.writeResponse(false);
       return;
     }
-    if (this.streamEndpoint === undefined || this.streamFailed) return;
+    if (this.streamEndpoint === undefined || this.streamFailed || this.stops > 0) return;
     const gap = this.answerId === undefined ? ClaudeAnswer.noId : ClaudeAnswer.unnamed;
     this.lines.write(gap.line(this.lines.stamp(time), this.streamEndpoint, { threadId: this.conversationId }));
   }
@@ -242,7 +244,10 @@ export class ClaudeConversations {
    * A prompt of the conversation at `time`, with the ID of its answer
    * message, sent to `endpoint`. The open answer of the conversation ends
    * with no completion, unless it has the same ID: the page sends a prompt
-   * again with the same IDs (see `ClaudeAnswer.endAtNextPrompt()`). A prompt
+   * again with the same IDs (see `ClaudeAnswer.endAtNextPrompt()`). Such a
+   * prompt after the end of its answer opens a new answer with the same ID,
+   * so that the reader records an answer that Claude sends again (version 21
+   * of the plan). A prompt
    * with no ID of its answer message opens an answer with no ID, and never
    * keeps an open answer (ticket T19). Gives the open answer of the prompt.
    * In a conversation with a lost stream, the prompt opens no answer, and

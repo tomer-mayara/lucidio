@@ -183,8 +183,9 @@ export class ClaudeTestSite {
   /**
    * Claude changed the form of its answer stream (ticket T19): from now on,
    * after the events of each prompt, the site writes a compressed frame
-   * whose bytes no compression knows to the open stream of the conversation.
-   * The page reads the stream as usual.
+   * whose bytes no compression knows to the open stream of the conversation,
+   * and then the events of a complete answer of the prompt. The page reads
+   * the stream as usual.
    */
   changeAnswerStream(): void {
     this.streams.changeForm();

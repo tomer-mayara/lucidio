@@ -2040,20 +2040,21 @@ test("a failed stop request gives an error line at the time of the failure, with
   ]);
 });
 
-test("when the only stop request of the answer failed, the answer is not a stopped answer: its response line is complete at its end", () => {
-  const failures: readonly (readonly [string, (feed: NetworkEventFeed) => void, string])[] = [
-    [
-      "an HTTP error",
-      (feed) => {
-        feed.response("x1", 503, "application/json");
-        feed.finished("x1");
-      },
-      "error server",
-    ],
-    ["a closed connection", (feed) => feed.failed("x1", "net::ERR_CONNECTION_RESET"), "error network"],
-  ];
+/** Two failures of the stop request `x1`: the name of the case, the failure, and the type and the category of its error line. */
+const stopFailures: readonly (readonly [string, (feed: NetworkEventFeed) => void, string])[] = [
+  [
+    "an HTTP error",
+    (feed) => {
+      feed.response("x1", 503, "application/json");
+      feed.finished("x1");
+    },
+    "error server",
+  ],
+  ["a closed connection", (feed) => feed.failed("x1", "net::ERR_CONNECTION_RESET"), "error network"],
+];
 
-  for (const [name, fail, failureLine] of failures) {
+test("when the only stop request of the answer failed, the answer is not a stopped answer: its response line is complete at its end", () => {
+  for (const [name, fail, failureLine] of stopFailures) {
     const { sink, feed } = claudeReader();
     startStoppedAnswer(feed);
     sendBody(feed, "x1", ClaudeFixtures.body(stopSample));
@@ -2458,6 +2459,60 @@ test("an answer that the stream does not name gives no gap line when the capture
   }
 });
 
+test("a prompt that the page sends again with the same IDs after its answer ended opens a new answer: when Claude sends the answer again, with the same ID of the answer message, it gives its response line", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete);
+
+  // The page sends the prompt again with the same IDs (F9): no new prompt line. Claude sends the answer b0001 again.
+  sendAction(feed, "p2", firstPrompt);
+  sendEvents(feed, "s1", answerComplete, 14);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`, `response complete: ${helloText}`]);
+});
+
+/**
+ * The page sends prompt-to-stop, opens the stream of conversation2, and Claude sends the first `before` events of the
+ * stopped answer with text. Then the employee stops the answer with the request `x1`. No event of the answer message
+ * came.
+ */
+function stopBeforeTheFirstEvent(feed: NetworkEventFeed, before: number): void {
+  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
+  openStream(feed, "s1", streamOpen2);
+  sendEvents(feed, "s1", stoppedWithText, 0, before);
+  sendBody(feed, "x1", ClaudeFixtures.body(stopSample));
+}
+
+test("a stopped answer that the stream does not name gives no gap line at the next prompt of its conversation: its user-stopped error line shows why it has no response line", () => {
+  for (const before of [0, 1, 2, 3]) {
+    const { sink, feed } = claudeReader();
+    stopBeforeTheFirstEvent(feed, before);
+    feed.response("x1", 200, "application/proto");
+    feed.finished("x1");
+    // The events of the stop: 1.14, 1.5 and the second 1.5. They are events of a stream, but no event names the answer.
+    sendEvents(feed, "s1", stoppedWithText, afterStop, afterStop + 3);
+
+    sendBody(feed, "p2", promptOfConversation2("0005", "And next week?"));
+
+    assert.deepEqual(linesWithCategories(sink), ["prompt", "error user-stopped", "prompt"], `${before} events before the stop`);
+  }
+});
+
+test("when each stop request of an answer that the stream does not name failed, the answer is not a stopped answer: it gives the gap line at the next prompt on the two conditions", () => {
+  for (const [name, fail, failureLine] of stopFailures) {
+    const { sink, feed } = claudeReader();
+    stopBeforeTheFirstEvent(feed, 3);
+    fail(feed);
+    sendEvents(feed, "s1", stoppedWithText, afterStop, afterStop + 3);
+
+    const next = sendBody(feed, "p2", promptOfConversation2("0005", "And next week?"));
+
+    assert.deepEqual(linesWithCategories(sink), ["prompt", "error user-stopped", failureLine, "gap", "prompt"], name);
+    assert.deepEqual(sink.records[3], unreadableResponse(next, 4, unnamedMessage, conversation2), name);
+  }
+});
+
 test("a prompt with no ID of its answer message, or with an empty one, opens an answer with no ID: at the next prompt of its conversation, it gives the gap line, and the message names field 2.2", () => {
   for (const [name, change] of noAnswerIds) {
     const { sink, feed } = claudeReader();
@@ -2527,6 +2582,22 @@ test("after a stop of the capture, each prompt of a conversation whose stream wa
     assert.deepEqual(typesAndReasons(sink), ["prompt", "gap capture-stopped", "prompt", "gap not-available", "prompt", "gap not-available"], cause);
     assert.deepEqual(sink.records[3], lostStreamGap(second, 4), cause);
     assert.deepEqual(sink.records[5], lostStreamGap(third, 6), cause);
+  }
+});
+
+test("a prompt of a conversation with a lost stream opens no answer: after the next stream request of the conversation, the events of its answer give no line, and the next prompt gives no gap line for it", () => {
+  for (const withAnswer of [false, true]) {
+    const { sink, feed } = stopBeforeTheAnswer("detach");
+    sendAction(feed, "p2", "prompt-next.request.message.json");
+
+    // The page opens a new stream of the conversation, and it gives events: the events before the first event of an
+    // answer message, and then, in one case, the answer of the second prompt (b0002).
+    openStream(feed, "s2", streamResume);
+    sendEvents(feed, "s2", answerComplete, 0, 14);
+    if (withAnswer) sendEventsOf(feed, "s2", answerCompleteFor("0002").slice(14));
+    sendBody(feed, "p3", promptOfConversation1("0003", "Third"));
+
+    assert.deepEqual(typesAndReasons(sink), ["prompt", "gap capture-stopped", "prompt", "gap not-available", "prompt"], `with the answer: ${withAnswer}`);
   }
 });
 
