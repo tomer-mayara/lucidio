@@ -27,9 +27,10 @@ interface OpenRequest {
   /**
    * The method, the origin and the path of a request whose failure gives an
    * error line: a prompt request (ticket T18), a request of `PerformAction`
-   * with an unreadable-request gap line or with a lost body (ticket T19), and
-   * the upload of a file (ticket T22). Absent for each other request: its
-   * failure gives no error line.
+   * with an unreadable-request gap line or with a lost body (ticket T19), the
+   * upload of a file (ticket T22), and a change of the model in field 27
+   * (ticket T31). Absent for each other request: its failure gives no error
+   * line.
    */
   readonly errorEndpoint?: string;
 }
@@ -63,10 +64,11 @@ interface PromptLine {
  *   right after its prompt line (see `writePrompt()`). A failed prompt
  *   request gives an error line (see
  *   `failed()`). The action of field 27 is a change of the model inside a
- *   conversation: the reader reads its model, and writes no line. A body
- *   that the reader cannot read gives an unreadable-request gap line, and an
- *   action that it does not know gives an unknown-request gap line (see
- *   `action()`). Another action gives no line.
+ *   conversation: the reader reads its model, and writes no line. Its
+ *   failure gives an error line. A body that the reader cannot read gives
+ *   an unreadable-request gap line, and an action that it does not know
+ *   gives an unknown-request gap line (see `action()`). Another action
+ *   gives no line.
  * - `PATCH /api/organizations/<organization ID>/model_selector_state/chat`:
  *   the person selected a model before a conversation. The reader reads the
  *   model of the JSON request body.
@@ -241,9 +243,10 @@ export class ClaudeReader implements NetworkReader {
    * The request ended at `time` with no complete response. The exchange ends
    * first. Then a request with an error endpoint gives the error line of
    * `failure`, with the endpoint, and with the conversation ID as the thread
-   * ID when the reader knows it (tickets T18, T19 and T22): a prompt request,
-   * a request of `PerformAction` with an unreadable-request gap line, a
-   * request of `PerformAction` whose body is lost, and the upload of a file.
+   * ID when the reader knows it (tickets T18, T19, T22 and T31): a prompt
+   * request, a request of `PerformAction` with an unreadable-request gap line,
+   * a request of `PerformAction` whose body is lost, the upload of a file,
+   * and a change of the model in field 27.
    * The error line of an upload has no thread ID and no file ID. The reader
    * writes nothing more when the page aborted the request (`failure` is
    * undefined), and for each other request.
@@ -306,8 +309,15 @@ export class ClaudeReader implements NetworkReader {
    * An action of `PerformAction` (tickets T19 and T31). A change of the model
    * inside a conversation, the action of field 27, gives no line. Its model
    * is the last model of the page from the time of the request, as for the
-   * `PATCH` of the model (see `modelChange()`). Its failure gives no error
-   * line. A body that the reader cannot read gives an unreadable-request gap
+   * `PATCH` of the model (see `modelChange()`). Its failure gives an error
+   * line, with the conversation ID as the thread ID when the reader can read
+   * it. The next prompt has no model in its request (the third sample of G1c
+   * in the README of the fixtures), so the log must show the failure before
+   * the prompt lines that it can make wrong. The reader keeps the model of a
+   * change that failed: after a closed connection, the server can have made
+   * the change. A failed `PATCH` of the model gives no error line.
+   *
+   * A body that the reader cannot read gives an unreadable-request gap
    * line, with the cause as its message, and does not change the last model.
    * A change of the model with no model that the reader can read is such a
    * body. Its failure gives an error line. An action that the reader does
@@ -321,7 +331,7 @@ export class ClaudeReader implements NetworkReader {
     if (action instanceof ClaudePromptRequest) return this.prompt(event, action, endpoint);
     if (action instanceof ModelChange) {
       this.model = action.model;
-      return undefined;
+      return { exchange: new LinkedRequest({ threadId: action.conversationId }), errorEndpoint: endpoint };
     }
     if (action instanceof UnreadablePrompt) {
       const threadId = action.conversationId;

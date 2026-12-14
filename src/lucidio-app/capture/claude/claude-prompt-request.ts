@@ -45,6 +45,12 @@ export class ModelChange {
   constructor(
     /** The model in `27.1.2`. It is not empty. */
     readonly model: string,
+    /**
+     * The conversation ID in field 1.2, when the class can read it. It is the
+     * thread ID of the error line of a failed change. A change of the model
+     * needs no conversation ID.
+     */
+    readonly conversationId: string | undefined,
   ) {}
 }
 
@@ -154,7 +160,8 @@ class FieldPath {
  * - `2.7.2` is the model, only in the first prompt of a new conversation;
  * - `2.4` is each file: `2.4.1` its file ID, and `2.4.2` its name.
  *
- * In a change of the model, `27.1.2` is the model (see `ModelChange`).
+ * In a change of the model, `1.2` is the conversation ID, when the class can
+ * read it, and `27.1.2` is the model (see `ModelChange`).
  *
  * The class reads only these fields. It never reads the ID of the page in
  * `1.1` or the bytes of `1.15`: they are secret values of the page. It has
@@ -224,15 +231,16 @@ export class ClaudePromptRequest {
 
   /**
    * The change of the model in `27.1.2`, or the cause when the class cannot
-   * read a model that is not empty. The cause has the conversation ID when
-   * the class can read it. The change of the model does not need the
-   * conversation ID.
+   * read a model that is not empty. The change and the cause have the
+   * conversation ID when the class can read it. The change of the model does
+   * not need the conversation ID.
    */
   private static modelChange(body: FieldPath): ModelChange | UnreadablePrompt {
     const model = body.text(ClaudePromptRequest.modelChangeField, 1, 2);
-    if (typeof model === "string" && model !== "") return new ModelChange(model);
+    const conversationId = ClaudePromptRequest.conversationOf(body);
+    if (typeof model === "string" && model !== "") return new ModelChange(model, conversationId);
     const cause = model instanceof UnreadablePrompt ? model.cause : ClaudePromptRequest.noModel;
-    return new UnreadablePrompt(cause, ClaudePromptRequest.conversationOf(body));
+    return new UnreadablePrompt(cause, conversationId);
   }
 
   /** The conversation ID in field 1.2, or undefined when the class cannot read it. */
