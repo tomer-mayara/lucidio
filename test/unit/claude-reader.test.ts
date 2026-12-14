@@ -2513,6 +2513,19 @@ test("when each stop request of an answer that the stream does not name failed, 
   }
 });
 
+test("a stopped answer that started gives its response line at the next prompt of its conversation, and the line is not complete", () => {
+  const { sink, feed } = claudeReader();
+  const firstText = startStoppedAnswer(feed);
+  sendBody(feed, "x1", ClaudeFixtures.body(stopSample));
+  feed.response("x1", 200, "application/proto");
+  feed.finished("x1");
+
+  sendBody(feed, "p2", promptOfConversation2("0005", "And next week?"));
+
+  assert.deepEqual(linesWithCategories(sink), ["prompt", "error user-stopped", `response not complete: ${textBeforeStop}`, "prompt"]);
+  assert.deepEqual(sink.records[2], responseLine(firstText, 2, conversation2, textBeforeStop, false));
+});
+
 test("a prompt with no ID of its answer message, or with an empty one, opens an answer with no ID: at the next prompt of its conversation, it gives the gap line, and the message names field 2.2", () => {
   for (const [name, change] of noAnswerIds) {
     const { sink, feed } = claudeReader();
@@ -2643,4 +2656,19 @@ test("a prompt of a conversation with a lost stream that the page sends again wi
 
   assert.deepEqual(typesAndReasons(sink), ["prompt", "gap capture-stopped", "prompt", "gap not-available", "error"]);
   assert.deepEqual(sink.records[3], lostStreamGap(sent, 4));
+});
+
+test("a prompt with a file in a conversation with a lost stream gives its prompt line, its attachment line and then the not-available gap line, in this order", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
+  openStream(feed, "s1", streamOpen2);
+  feed.captureStopped("detach");
+
+  // A prompt with the file expenses.csv in conversation2.
+  const sent = sendAction(feed, "p2", fileSample);
+
+  assert.deepEqual(typesAndReasons(sink), ["prompt", "gap capture-stopped", "prompt", "attachment", "gap not-available"]);
+  const attachment = { formatVersion: 2, time: sent, seq: 4, product: "claude-webapp", source: "browser", user: "unknown", type: "attachment" };
+  assert.deepEqual(sink.records[3], { ...attachment, threadId: conversation2, messageId: fileMessageId, files: [csvFile] });
+  assert.deepEqual(sink.records[4], streamGap(sent, 5, "not-available", lostStreamMessage, conversation2));
 });

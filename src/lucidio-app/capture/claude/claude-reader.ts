@@ -284,8 +284,11 @@ export class ClaudeReader implements NetworkReader {
    * `ClaudeAnswer.stopFailed()`). After a failed stream request, an answer
    * of its conversation that no event named gives no gap line at the next
    * prompt: the error line covers it (ticket T19, see
-   * `ClaudeConversations.streamFailed()`). An abort by the page does not end
-   * the answer, the stop or the stream. Then a request
+   * `ClaudeConversations.streamFailed()`). An abort by the page is not a
+   * failure. An abort of a prompt request or of a stop request does not end
+   * the answer or the stop. An abort of a stream request ends the stream
+   * request, but it is not a failure of the stream: the answer still gets
+   * its gap line on the two conditions. Then a request
    * with an error endpoint gives the error line of `failure`, with the
    * endpoint, and with the conversation ID as the thread ID when the reader
    * knows it (tickets T15, T17, T18, T19, T22 and T31): a prompt request, a
