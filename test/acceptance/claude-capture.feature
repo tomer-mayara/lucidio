@@ -87,6 +87,94 @@ Feature: Capture of the Claude web app in the Lucidio app
     When the employee sends the prompt "Compare these files" in Claude
     Then the event log has a prompt line and an attachment line with the file "expenses.csv"
 
+  @wip
+  Scenario: The answer of Claude is recorded and linked to its prompt
+    Given the Lucidio app offers only Claude
+    When the employee sends the prompt "Summarize the expense report" in Claude
+    And Claude answers "Expenses rose by 4 percent."
+    Then the event log has a prompt line and a response line, in this order
+    And both lines have the same thread ID
+    And the response line has the complete text "Expenses rose by 4 percent."
+
+  @wip
+  Scenario: A prompt in a conversation of Claude that the employee opens again has the model of the conversation
+    Given the Lucidio app offers only Claude
+    And Claude has a conversation with the model "claude-b"
+    When the employee opens that conversation in Claude
+    And the employee sends the prompt "Go on" in that conversation
+    Then the last prompt line has the model "claude-b"
+
+  @wip
+  Scenario: A prompt in Claude has the model of its own conversation
+    Given the Lucidio app offers only Claude
+    And the employee sent a prompt with the model "claude-a" in a new conversation of Claude
+    And the employee sent a prompt with the model "claude-b" in a second new conversation of Claude
+    When the employee goes back to the first conversation in Claude
+    And the employee sends the prompt "Go on" in that conversation
+    Then the last prompt line has the model "claude-a"
+
+  @wip
+  Scenario: A stopped answer in Claude is recorded as not complete
+    Given the Lucidio app offers only Claude
+    And Claude started to answer the prompt "Write a long story"
+    And Claude sent the first part "Once upon a time"
+    When the employee stops the answer in Claude
+    And Claude sends the last part ", there was a keeper." and ends the answer
+    Then the event log has a prompt line, a response line and an error line, in this order
+    And the three lines have the same thread ID
+    And the response line has the text "Once upon a time, there was a keeper." and is not complete
+    And the error line has the category "user-stopped"
+
+  @wip
+  Scenario: A stop after the end of an answer of Claude is not an error
+    Given the Lucidio app offers only Claude
+    And Claude answered the prompt "Hello" with "Hi" and ended the answer
+    When the page of Claude sends the stop request for that answer
+    Then the event log has a prompt line and a complete response line, in this order
+    And the event log has no error line
+
+  @wip
+  Scenario: An answer of Claude that has not ended is recorded when the employee quits
+    Given the Lucidio app offers only Claude
+    And Claude started to answer the prompt "Write a long story"
+    And Claude sent the first part "Once upon a time"
+    When the employee quits the Lucidio app
+    Then the event log has a prompt line and a response line, in this order
+    And the response line has the text "Once upon a time" and is not complete
+    And the event log has no gap line
+
+  @wip
+  Scenario: An answer of Claude that the app cannot read is recorded as a gap
+    Given the Lucidio app offers only Claude
+    And Claude changed the form of its answer stream
+    When the employee sends the prompt "Hello" in Claude
+    Then the event log has a prompt line and a gap line with the reason "unreadable-response", in this order
+    And both lines have the same thread ID
+    And the event log has no response line
+
+  @wip
+  Scenario: A tool call and the tool response in Claude are recorded as separate lines
+    Given the Lucidio app offers only Claude
+    When the employee sends a prompt in Claude that makes Claude search the web for "weather in Paris"
+    And the search finds the page "Weather in Paris" at "https://example.com/paris"
+    And Claude answers "It is cloudy in Paris."
+    Then the event log has a prompt line, a tool-call line, a tool-response line and a response line, in this order
+    And the four lines have the same thread ID
+    And the tool-call line names the tool "search_web"
+    And the tool-call line has the input "weather in Paris"
+    And the tool-response line names the tool "search_web"
+    And the tool-response line has the output "Weather in Paris — https://example.com/paris"
+    And the response line has the complete text "It is cloudy in Paris."
+
+  @wip
+  Scenario: The thinking that the page of Claude shows is recorded
+    Given the Lucidio app offers only Claude
+    When the employee sends the prompt "Compare the two files" in Claude
+    And Claude shows its thinking "I compare the two files." and then answers "They are the same."
+    Then the event log has a prompt line, a thinking line and a response line, in this order
+    And the three lines have the same thread ID
+    And the thinking line has the kind "thought" and the text "I compare the two files."
+
   @manual @wip
   Scenario: The owner signs in to Claude in the Lucidio app with Google
     Given the owner started a development build with the address of Claude, with the capture off
