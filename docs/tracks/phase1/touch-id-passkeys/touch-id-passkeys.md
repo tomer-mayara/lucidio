@@ -1,9 +1,10 @@
 # Touch ID passkeys in the Lucidio app
 
-Draft plan · Version 2 · 13 December 2026 · The owner asked for this plan on 13 December 2026. The worker of T26 wrote the first draft, and the manager checked it against its sources. On the same day, the owner accepted the recommendations of the decisions TP1 to TP5. TP6 is open: it waits for the check TV1. No code changes before stage B of the [macOS installer plan](../macos-installer/macos-installer-and-signed-versions.md), and before the checks TV1 to TV4.
+Stopped plan · Version 3 · 13 December 2026 · The owner asked for this plan on 13 December 2026. The worker of T26 wrote the first draft, and the manager checked it against its sources. On the same day, the owner accepted the recommendations of the decisions TP1 to TP5 (version 2). Then the owner did the first step of the check TV1, and gave a rule: the employee must use a passkey that exists. The route of this plan does not meet the rule, and no other way meets it with Electron 45.5.0. Thus the owner stopped this plan on the same day (decision TP7). No work of this plan starts, and the limit of today stays. This document stays as a record.
 
 ## Contents
 
+- [The owner's rule, and the result of TV1](#the-owners-rule-and-the-result-of-tv1)
 - [Outcome](#outcome)
 - [Why it does not work today](#why-it-does-not-work-today)
 - [Facts](#facts)
@@ -14,6 +15,33 @@ Draft plan · Version 2 · 13 December 2026 · The owner asked for this plan on 
 - [Work](#work)
 - [Risks](#risks)
 - [Sources](#sources)
+
+## The owner's rule, and the result of TV1
+
+**The rule.** On 13 December 2026, after the first step of the check TV1, the owner said: "if the user needs to create a new passkey it is a show stopper for this feature. We need to use existing (already enrolled) passkey".
+
+**What it means.** The route of this plan gives the employee a new passkey of Lucidio for each AI product (see [Outcome](#outcome)). Thus the route does not meet the rule. The rule replaces the decision TP1.
+
+**A passkey that exists.** Such a passkey is in the store of another program, for example iCloud Keychain. The app can use it only if macOS lets the app use that store. macOS has two ways:
+
+| Way | What it needs | With Electron 45.5.0 |
+|---|---|---|
+| The site lists the app | Google names the Lucidio app in a file on its domain (TF3). | Electron has this way: the option `platformPasskeys`. But Google does not list Lucidio, and Lucidio cannot change that. |
+| Apple's permission for web browsers | Apple accepts the app as a web browser (TF13). Lucidio is not one: it shows only the AI products, and it sends each other address to the default browser. | Electron does not use this permission (TF14). This way needs a changed build of Electron. |
+
+Thus no way meets the rule today. The request of Google is not the gap: the notes of the worker of T26 say that a virtual USB key works in a sign-in window. The gap is the store of the passkey.
+
+The Claude app for macOS also uses Electron, and it has only these two ways (TF15). Its first way is for `claude.ai`, the site of its own company.
+
+**The result of TV1.** The owner did the first step on 13 December 2026, in Chrome, with a personal Google account. Then the owner stopped the check.
+
+- The page where Google makes a passkey is on `myaccount.google.com`. This host is not a sign-in host of the app. Thus a sign-in window and a page of a product do not go to it.
+- Before that page, Google asked for an identity check on `accounts.google.com`, which is a sign-in host.
+- Not checked: the pages after the button "Create a passkey", an offer of Google to make a passkey during a sign-in, and a Google Workspace account.
+
+With the rule, the employee makes no passkey. Thus these hosts and the decision TP6 do not matter now.
+
+**The decision.** On 13 December 2026, the owner accepted the recommendation of TP7: this plan is stopped. The limit of today stays. The employee uses another second step of the Google sign-in, or signs in with the link in an email. The question opens again if Electron gets a way to use a passkey that exists for a site that does not list the app. The parts below tell the route with a new passkey. They stay as a record.
 
 ## Outcome
 
@@ -56,6 +84,9 @@ The manager compared each fact with its source on 13 December 2026, if the table
 | TF10 | Electron 45.5.0 cannot ask for the PIN of a security key, and cannot use a phone as a security key. | The notes of the worker of T26. The manager did not check this. |
 | TF11 | `@electron/osx-sign` 2.7.2 has the option `provisioningProfile`, which puts a profile into the app. | `node_modules/@electron/osx-sign/dist/types.d.ts` |
 | TF12 | A development build (`bun run app`) runs the Electron program of `node_modules`. That program does not have Lucidio's signature. Thus only a packaged app of stage B can have Touch ID passkeys of Lucidio. | `package.json`. A conclusion from TF2 and TF6, with no test |
+| TF13 | Apple has the entitlement `com.apple.developer.web-browser.public-key-credential`. It lets an app make passkey requests "for any relying party identifier". Apple gives it only to an app that can act as the web browser of the user. Such an app names the HTTP and HTTPS schemes in its `Info.plist`. At its start, it shows a field for an address, search tools or a list of bookmarks. It goes directly to each address that it opens. The Account Holder of an organization's Apple Developer account sends the request, and Apple reviews it. | Apple's page for the entitlement |
+| TF14 | Electron 45.5.0 does not use the code of Chromium for iCloud Keychain, because that code needs the entitlement of TF13: "Electron apps don't (and can't) carry that entitlement". Its own code is for an app that names an associated domain (TF3). The function `CreatePlatformDiscoveries` adds only this code for the passkeys of the system. | The Electron source at the tag `v45.5.0`: the comment at the start of `shell/browser/webauthn/electron_platform_passkeys_authenticator_mac.mm`, and `electron_authenticator_request_client_delegate.cc` in the same folder |
+| TF15 | The Claude app for macOS, version 19.9903.1, has Electron 45.7.0. Its entitlements name the associated domain `webcredentials:claude.ai` and a keychain access group that ends in `.webauthn`. It has a provisioning profile. It does not have the entitlement of TF13. | `codesign -d --entitlements` and the `Info.plist` files of the app on the owner's Mac |
 
 ## Design
 
@@ -136,7 +167,7 @@ The two specifications of the selection, as tests in Electron:
 
 ## Decisions for the owner
 
-On 13 December 2026, the owner accepted the recommendations of TP1 to TP5. Thus the app gets Touch ID passkeys only when the checks TV1, TV2 and TV4 pass, and only TV1 starts before the Apple account. TP6 is open: it waits for TV1. The alternatives stay here as a record.
+On 13 December 2026, the owner accepted the recommendations of TP1 to TP5. Later on the same day, the owner gave the rule that the employee must use a passkey that exists (see [The owner's rule](#the-owners-rule-and-the-result-of-tv1)). The rule replaces TP1. With the rule, TP6 is not necessary. TP2 to TP5 are for the route with a new passkey. TP7 is new. The owner accepted its recommendation on the same day: the plan is stopped. The other rows stay here as a record.
 
 | ID | Question | Recommendation | Alternative |
 |---|---|---|---|
@@ -146,6 +177,7 @@ On 13 December 2026, the owner accepted the recommendations of TP1 to TP5. Thus 
 | TP4 | Where does the access group come from? | One value, in the file of the public release values, next to the Team ID. The build gives it to the packaged app. A build with no value does not turn on Touch ID. The ticket names how the app reads it. | A constant in the code of the app. Then the Team ID is in two places. |
 | TP5 | Does IT get a switch in the policy file? | No. A switch changes the contract of the policy file. Decide again if a customer asks. | A value in the policy file that turns Touch ID off. |
 | TP6 | Where does the employee make the passkey? | It waits for TV1. If Google offers it during the sign-in, on a sign-in host, nothing more is necessary. If Google offers it only on another host, the app needs a second ticket: a way to open that page in the storage of the product. Then the owner decides again if the feature is worth it. | Add the other host to the sign-in hosts now, with no check. |
+| TP7 | No way meets the owner's rule today. What does Lucidio do? | Stop this plan. The limit of today stays: the employee uses another second step, or signs in with the link in an email. Open the question again if Electron gets a way to use a passkey that exists for a site that does not list the app. | Change the product so that Apple accepts Lucidio as a web browser, and use a changed build of Electron (TF13, TF14). Or accept a new passkey for each AI product: the route of version 2. |
 
 ## Checks before the build
 
@@ -158,14 +190,16 @@ Each check answers a question that no source answers. The owner does the checks 
 | TV3 | Does the signed app start with the entitlement and the profile? Does a page then see a platform authenticator? Which other entitlements does the profile need? Does Apple notarize the app? | Worker, with a test build that the owner signs | Stage B |
 | TV4 | Does Google offer Touch ID to the app, to make a passkey and to use it? | Owner, by hand | Stage B, with the test build of TV3 |
 
+The owner stopped TV1 after its first step on 13 December 2026: see [The owner's rule](#the-owners-rule-and-the-result-of-tv1). TV2 to TV4 do not start.
+
 ## Work
 
-No step other than TV1 starts before the Apple account.
+After the owner's rule of 13 December 2026, no step of this table starts. The table stays as a record of the route with a new passkey.
 
 | Step | Outcome | Who | Needs |
 |---|---|---|---|
-| TV1 | We know where Google makes a passkey | Owner | — |
-| Decisions | The owner decided TP1 to TP5 on 13 December 2026. The owner decides TP6. | Owner | TV1 for TP6 |
+| TV1 | We know where Google makes a passkey. The first step is done, and the owner stopped the check. | Owner | — |
+| Decisions | The owner decided TP1 to TP5 on 13 December 2026. The owner's rule of the same day replaces TP1. With TP7, the owner stopped the plan. | Owner | — |
 | TV2 to TV4 | A test build shows that Touch ID works with Google in the app | Owner and worker | The Apple account (I8). Work item 7 of the macOS installer plan |
 | K1 | The macOS installer plan has the entitlement, the profile and their release checks | Manager | TV2 to TV4 |
 | K2 | The release puts the entitlement and the profile into the app | Worker | K1 |
@@ -195,3 +229,7 @@ Read on 13 December 2026.
 - The [plan for more AI products](../multi-product/multi-product-and-claude-web-app.md), version 15: rule 13, and the risk "A passkey with Touch ID in the sign-in window".
 - The code at commit `c52536c`: `src/macos-release/code-signer.ts`, `src/lucidio-app/shell/product-storage.ts` and `package.json`. The code of the app has no call of `configureWebAuthn`.
 - The owner's report of 13 December 2026 about the second steps of the Google sign-in, and the first draft of this plan, in the notes of the worker of T26.
+- The owner's first step of TV1 and the owner's rule, of 13 December 2026, in the notes of the guide of TV1. The notes have hosts only.
+- Apple's page for the entitlement [com.apple.developer.web-browser.public-key-credential](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.web-browser.public-key-credential).
+- The Electron source at the tag `v45.5.0`: [electron_platform_passkeys_authenticator_mac.mm](https://github.com/electron/electron/blob/v45.5.0/shell/browser/webauthn/electron_platform_passkeys_authenticator_mac.mm), and `electron_authenticator_request_client_delegate.cc` in the same folder.
+- The Claude app for macOS on the owner's Mac, version 19.9903.1: its entitlements and its `Info.plist` files. The manager read them, and did not sign in or sign out.

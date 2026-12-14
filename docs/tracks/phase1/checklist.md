@@ -95,7 +95,7 @@ An extra step that is not in the brief: the [internal pre-MVP release](internal-
 
 Another extra step that is not in the brief: the [Claude web app and more than one window](multi-product/multi-product-and-claude-web-app.md) in the Lucidio app, for the owner's team with personal Claude accounts. Planned on 10 December 2026. The owner decided M1 to M11 on the same day. It closes no item of this list.
 
-A draft plan that is not in the brief: [Touch ID passkeys in the Lucidio app](touch-id-passkeys/touch-id-passkeys.md), for an employee who uses a passkey with Touch ID in the Google sign-in. The owner asked for it on 13 December 2026. The owner decided TP1 to TP5 on the same day. TP6 waits for a check of the owner (TV1), and the other work waits for the Apple account (I8). It closes no item of this list.
+A stopped plan that is not in the brief: [Touch ID passkeys in the Lucidio app](touch-id-passkeys/touch-id-passkeys.md), for an employee who uses a passkey with Touch ID in the Google sign-in. The owner asked for it on 13 December 2026. On the same day, the owner gave a rule: the employee must use a passkey that exists. No way meets the rule today, so the owner stopped the plan. It closes no item of this list.
 
 ## 6. Build item 3: the policy file, the checks and the records
 
