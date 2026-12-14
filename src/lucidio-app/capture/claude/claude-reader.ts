@@ -85,7 +85,10 @@ interface PromptLine {
  *   the conversation (see `ClaudeStreamRequest`). The answer of a prompt
  *   gives a response line (see `ClaudeConversations`). A failed stream
  *   request gives an error line, and a frame that the reader cannot read
- *   gives an unreadable-request gap line (see `stream()`).
+ *   gives an unreadable-request gap line (see `stream()`). An event of the
+ *   answer stream that the reader cannot read, and an answer that no event
+ *   names, give an unreadable-response gap line (ticket T19, see
+ *   `ClaudeConversations`).
  * - `GET /edge-api/bootstrap/<organization ID>/app_start` and
  *   `GET /edge-api/bootstrap`: the account. The reader reads the email of the
  *   account from the JSON response body (see `ClaudeUserResponse`).
@@ -129,7 +132,9 @@ interface PromptLine {
  * The reader reads no WebSocket. When the capture stops, it forgets the open
  * requests, ends the open answers, and keeps the user, the last model of
  * each conversation and the values of the last prompt line (see
- * `captureStopped()`).
+ * `captureStopped()`). A conversation with an open stream at the stop has a
+ * lost stream until its next stream request: each prompt of it gives a
+ * not-available gap line in the place of its answer (ticket T19).
  */
 export class ClaudeReader implements NetworkReader {
   /** The start of the paths of the RPC service of the chat (fact F2). */
@@ -238,7 +243,9 @@ export class ClaudeReader implements NetworkReader {
    * response that is not complete does not change the user, and a prompt
    * request that fails later gives no error line. Each open answer ends with
    * no completion: an answer that started writes its response line (ticket
-   * T15). The reader keeps the user, the last model of each conversation and
+   * T15). A conversation with an open stream gets a lost stream (ticket T19,
+   * see `ClaudeConversations.captureStopped()`). The reader keeps the user,
+   * the last model of each conversation and
    * the values of the last prompt line, as the page keeps them after a
    * detach. Then, for each cause other than a quit, it writes a
    * capture-stopped gap line with this time. It reads new requests as usual.
@@ -274,8 +281,14 @@ export class ClaudeReader implements NetworkReader {
    * stays open, and ends as each other answer does (ticket T15, see
    * `ClaudeConversations.promptFailed()`). A failed stop request no longer
    * counts as a stop of its answer (ticket T17, see
-   * `ClaudeAnswer.stopFailed()`). An abort by the page does not end the
-   * answer or the stop. Then a request
+   * `ClaudeAnswer.stopFailed()`). After a failed stream request, an answer
+   * of its conversation that no event named gives no gap line at the next
+   * prompt: the error line covers it (ticket T19, see
+   * `ClaudeConversations.streamFailed()`). An abort by the page is not a
+   * failure. An abort of a prompt request or of a stop request does not end
+   * the answer or the stop. An abort of a stream request ends the stream
+   * request, but it is not a failure of the stream: the answer still gets
+   * its gap line on the two conditions. Then a request
    * with an error endpoint gives the error line of `failure`, with the
    * endpoint, and with the conversation ID as the thread ID when the reader
    * knows it (tickets T15, T17, T18, T19, T22 and T31): a prompt request, a
@@ -293,6 +306,7 @@ export class ClaudeReader implements NetworkReader {
     request?.exchange.failed(time);
     if (failure === undefined || request === undefined) return;
     if (request.answer !== undefined) this.conversations.promptFailed(request.answer);
+    if (request.stream !== undefined) this.conversations.streamFailed(request.stream.threadId);
     request.stopped?.stopFailed();
     if (request.errorEndpoint === undefined || losesNoData) return;
     this.lines.write(failure.line(this.lines.stamp(time), request.errorEndpoint, request.exchange));
@@ -393,7 +407,10 @@ export class ClaudeReader implements NetworkReader {
    * has one (see `writePrompt()`). A model in the request is from then on
    * the last model of the conversation. The prompt opens its answer, and the
    * open answer of the conversation ends before the prompt line (see
-   * `ClaudeConversations.prompt()`).
+   * `ClaudeConversations.prompt()`). In a conversation with a lost stream,
+   * the prompt opens no answer, and a new prompt line comes with a
+   * not-available gap line right after it and its attachment line (ticket
+   * T19, see `ClaudeConversations.lostStreamGap()`).
    *
    * The page sends a prompt again after a try that failed, with the same IDs
    * (fact F9). Such a try gives no new prompt line only when the line would
@@ -413,9 +430,12 @@ export class ClaudeReader implements NetworkReader {
   private prompt(event: RequestSent, prompt: ClaudePromptRequest, endpoint: string): OpenRequest {
     const { conversationId, messageId, text, files } = prompt;
     if (prompt.model !== undefined) this.conversations.setModel(conversationId, prompt.model);
-    const answer = this.conversations.prompt(conversationId, prompt.answerId, endpoint);
+    const answer = this.conversations.prompt(conversationId, prompt.answerId, endpoint, event.time);
     const line: PromptLine = { conversationId, messageId, text, model: this.conversations.model(conversationId), files };
-    if (!this.isLastPrompt(line)) this.writePrompt(event.time, line);
+    if (!this.isLastPrompt(line)) {
+      this.writePrompt(event.time, line);
+      this.conversations.lostStreamGap(conversationId, event.time);
+    }
     return { exchange: new LinkedRequest({ threadId: conversationId }), errorEndpoint: endpoint, ...(answer === undefined ? {} : { answer }) };
   }
 

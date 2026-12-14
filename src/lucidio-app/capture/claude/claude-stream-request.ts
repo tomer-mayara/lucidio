@@ -3,7 +3,7 @@ import { RequestGap } from "../gap-line.ts";
 import type { LineWriter } from "../line-writer.ts";
 import type { RequestSent } from "../network-event.ts";
 import type { MessageCompression, NotRead } from "../protobuf-message.ts";
-import { AnswerEvent, ClaudeAnswerStream, StreamEnd } from "./claude-answer-stream.ts";
+import { AnswerEvent, ClaudeAnswerStream, StreamEnd, UnreadableEvent } from "./claude-answer-stream.ts";
 import type { ClaudeConversations } from "./claude-conversations.ts";
 import { UnreadField } from "./protobuf-fields.ts";
 
@@ -13,8 +13,8 @@ import { UnreadField } from "./protobuf-fields.ts";
  * protocol, and field 1 of its message is the conversation ID. The response
  * is the answer stream (see `ClaudeAnswerStream`). The reader reads the
  * bytes of the two bodies. Each event of the stream goes to the conversation
- * (see `ClaudeConversations`). The class ignores an event that it cannot
- * read: ticket T19 gives its gap line.
+ * (see `ClaudeConversations`), also an event that the class cannot read:
+ * the conversation writes its gap line (ticket T19).
  *
  * The conversation ID is the thread ID of the error line of a failed stream
  * request (rule 11). A failure after the stream gave an event, while no
@@ -42,7 +42,7 @@ export class ClaudeStreamRequest implements Exchange {
     compression: MessageCompression,
   ) {
     this.stream = new ClaudeAnswerStream(compression);
-    conversations.streamOpened(threadId);
+    conversations.streamOpened(threadId, endpoint);
   }
 
   /**
@@ -71,11 +71,17 @@ export class ClaudeStreamRequest implements Exchange {
   /** The reader reads the response as bytes, so no text comes. */
   data(): void {}
 
-  /** Takes the next piece of the response body, as bytes. Each event that the piece completes goes to the conversation. */
+  /**
+   * Takes the next piece of the response body, as bytes. Each event that the
+   * piece completes goes to the conversation, with the cause of an event
+   * that the class cannot read. The class does not read the bytes of the
+   * frame that ends the stream.
+   */
   bytes(time: string, piece: Uint8Array): void {
     for (const event of this.stream.push(piece)) {
       this.gaveEvent = true;
-      if (event instanceof AnswerEvent) this.conversations.streamEvent(this.threadId, time, event);
+      if (event instanceof AnswerEvent) this.conversations.streamEvent(this.threadId, this.endpoint, time, event);
+      if (event instanceof UnreadableEvent) this.conversations.unreadableEvent(this.threadId, this.endpoint, time, event.cause);
     }
   }
 

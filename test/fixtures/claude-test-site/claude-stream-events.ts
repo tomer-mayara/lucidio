@@ -51,6 +51,9 @@ export interface StreamPrompt {
  * - The events after a stop (ticket T17): `1.14` and `1.5` with the ID of the
  *   page and the counter of the stop, and the second `1.5` with `1.5.4` = 1,
  *   as in answer-stopped-with-text.response.events.json.
+ * - A compressed frame whose bytes no compression knows (ticket T19): the
+ *   compressed frame of conversation-opened.response.events.json that the
+ *   recorder did not read.
  */
 export class ClaudeStreamEvents {
   /** The fake values of the samples that the test replaces. */
@@ -96,6 +99,16 @@ export class ClaudeStreamEvents {
   static opened(conversation: StreamConversation): string[] {
     const events = ClaudeFixtures.eventTrees("conversation-opened.response.events.json").filter((event) => !ClaudeStreamEvents.isCompressedUnread(event));
     return ClaudeFixtures.eventsOf(events.map((event) => ClaudeStreamEvents.replaced(event, ClaudeStreamEvents.values(conversation))));
+  }
+
+  /**
+   * A compressed frame whose bytes no compression knows (ticket T19): the
+   * compressed frame of conversation-opened.response.events.json that the
+   * recorder did not read. The loader of the fixtures gives it with as many
+   * zero bytes as the sample tells, and these bytes are not gzip, zstd or br.
+   */
+  static unknownCompression(): string[] {
+    return ClaudeFixtures.eventsOf(ClaudeFixtures.eventTrees("conversation-opened.response.events.json").filter((event) => ClaudeStreamEvents.isCompressedUnread(event)));
   }
 
   /** The events at a prompt: the action came, the conversation, and the prompt in the stream. */

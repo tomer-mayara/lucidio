@@ -64,8 +64,10 @@ export type PromptFailure = { readonly status: number } | "close-connection";
  * so that the employee can stop it between the two (ticket T17): see
  * `startAnswer()` and `endAnswer()`. At the stop, the site writes the events
  * after a stop to the stream, in the form of
- * answer-stopped-with-text.response.events.json. The later tickets of the
- * reader of Claude add the other parts.
+ * answer-stopped-with-text.response.events.json. Claude can change the form
+ * of its answer stream, so that the app cannot read it (ticket T19): see
+ * `changeAnswerStream()`. The later tickets of the reader of Claude add the
+ * other parts.
  *
  * The site keeps each request that it receives, with its headers and its
  * body: see `takeReceivedRequests()`.
@@ -176,6 +178,17 @@ export class ClaudeTestSite {
    */
   endAnswer(part: string): Promise<void> {
     return this.streams.endAnswer(part);
+  }
+
+  /**
+   * Claude changed the form of its answer stream (ticket T19): from now on,
+   * after the events of each prompt, the site writes a compressed frame
+   * whose bytes no compression knows to the open stream of the conversation,
+   * and then the events of a complete answer of the prompt. The page reads
+   * the stream as usual.
+   */
+  changeAnswerStream(): void {
+    this.streams.changeForm();
   }
 
   /** The account request gives the email `email` from now on, when the employee is signed in. */

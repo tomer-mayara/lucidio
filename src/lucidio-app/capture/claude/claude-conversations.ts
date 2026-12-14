@@ -1,4 +1,5 @@
 import type { RecordBase } from "../../audit-log/capture-record.ts";
+import { RequestGap } from "../gap-line.ts";
 import type { LineWriter } from "../line-writer.ts";
 import type { AnswerEvent } from "./claude-answer-stream.ts";
 
@@ -21,8 +22,20 @@ import type { AnswerEvent } from "./claude-answer-stream.ts";
  * The employee can stop the answer (ticket T17). No field of the stream
  * marks a stopped answer (F23), so the answer knows a stop only from the
  * stop request: see `stop()`.
+ *
+ * A prompt with no ID of its answer message opens an answer with no ID
+ * (ticket T19). No event can name such an answer. An answer that no event
+ * names gives an unreadable-response gap line at the next prompt of its
+ * conversation, unless it is a stopped answer: see `endAtNextPrompt()`.
  */
 export class ClaudeAnswer {
+  /** The gap lines of an answer that the stream does not name, and of an answer with no ID (ticket T19). */
+  private static readonly unnamed = new RequestGap("unreadable-response", "No event of the answer stream names the answer message of the prompt.");
+  private static readonly noId = new RequestGap(
+    "unreadable-response",
+    "The prompt has no ID of the answer message in field 2.2, so no event of the answer stream can name the answer.",
+  );
+
   /** The IDs of the groups of the answer message. */
   private readonly groups = new Set<string>();
   /** The IDs of the blocks of these groups. */
@@ -35,10 +48,14 @@ export class ClaudeAnswer {
   private textStamp: RecordBase | undefined;
   /** The count of the stop requests of the answer that did not fail. The answer is a stopped answer when the count is not 0. */
   private stops = 0;
+  /** The endpoint of the last stream of the conversation that gave an event after the prompt request, or undefined when no stream gave one. */
+  private streamEndpoint: string | undefined;
+  /** True when a stream of the conversation failed after the prompt request. */
+  private streamFailed = false;
 
   constructor(
-    /** The ID of the answer message, in `2.2` of the prompt. */
-    readonly answerId: string,
+    /** The ID of the answer message, in `2.2` of the prompt, or undefined when the prompt has no `2.2` or an empty one (ticket T19). */
+    readonly answerId: string | undefined,
     /** The conversation ID. It is the thread ID of the response line and of the user-stopped error line. */
     readonly conversationId: string,
     /** The method, the origin and the path of the prompt request: the endpoint of the user-stopped error line. */
@@ -51,8 +68,14 @@ export class ClaudeAnswer {
     return this.firstEvent !== undefined;
   }
 
-  /** Takes an event of a stream of the conversation, at `time`. Gives true when the event ends the answer (`1.1.3.7` = 1). */
-  take(time: string, event: AnswerEvent): boolean {
+  /**
+   * Takes an event of the stream `streamEndpoint` of the conversation, at
+   * `time`. Gives true when the event ends the answer (`1.1.3.7` = 1). An
+   * event never names an answer with no ID.
+   */
+  take(time: string, event: AnswerEvent, streamEndpoint: string): boolean {
+    this.streamEndpoint = streamEndpoint;
+    if (this.answerId === undefined) return false;
     const message = event.message?.id === this.answerId ? event.message : undefined;
     let ofAnswer = message !== undefined;
     for (const group of event.groups) {
@@ -112,6 +135,43 @@ export class ClaudeAnswer {
     this.stops = Math.max(0, this.stops - 1);
   }
 
+  /** A stream of the conversation failed after the prompt request: its error line covers the answer (ticket T19). */
+  failedStream(): void {
+    this.streamFailed = true;
+  }
+
+  /**
+   * The next prompt of the conversation came, at `time`, and the answer
+   * ends with no completion. An answer that started writes its response
+   * line, which is not complete. When no event named the answer, the answer
+   * writes one unreadable-response gap line, with this time, the endpoint of
+   * the stream and the conversation ID as the thread ID (ticket T19). It
+   * writes it on two conditions: a stream of the conversation gave an event
+   * after the prompt request, and no stream of the conversation failed after
+   * it. The message of the gap line of an answer with no ID names field
+   * `2.2`. A stopped answer writes no gap line: its user-stopped error line
+   * shows why it has no response line (version 21 of the plan). When each
+   * stop request of the answer failed, the answer is not a stopped answer.
+   */
+  endAtNextPrompt(time: string): void {
+    if (this.started) {
+      this.writeResponse(false);
+      return;
+    }
+    if (this.streamEndpoint === undefined || this.streamFailed || this.stops > 0) return;
+    const gap = this.answerId === undefined ? ClaudeAnswer.noId : ClaudeAnswer.unnamed;
+    this.lines.write(gap.line(this.lines.stamp(time), this.streamEndpoint, { threadId: this.conversationId }));
+  }
+
+  /**
+   * The fields of a gap line at `time` that takes the place of the response
+   * line. When the text of the answer took a seq, the gap line takes that
+   * seq, so that no seq is lost (rule 13 of the browser capture plan).
+   */
+  gapStamp(time: string): RecordBase {
+    return this.textStamp === undefined ? this.lines.stamp(time) : { ...this.textStamp, time };
+  }
+
   /** The block has this text now. The first text that is not empty gives the time and the seq of the response line. */
   private setText(time: string, blockId: string, text: string): void {
     this.texts.set(blockId, text);
@@ -127,6 +187,16 @@ interface Conversation {
   answer: ClaudeAnswer | undefined;
   /** The count of the open streams of the conversation. */
   streams: number;
+  /** The endpoint of the last stream request of the conversation, or undefined before its first stream request. */
+  streamEndpoint: string | undefined;
+  /**
+   * The endpoint of the stream of the conversation that was open at the last
+   * stop of the capture, until the next stream request of the conversation:
+   * a lost stream (ticket T19). Else undefined.
+   */
+  lostStream: string | undefined;
+  /** True when the reader wrote the gap line of an event that it cannot read after the last prompt of the conversation (ticket T19). */
+  unreadable: boolean;
 }
 
 /**
@@ -140,9 +210,22 @@ interface Conversation {
  * capture stops. Then its response line has the text so far and is not
  * complete. An answer with no event of its answer message gives no response
  * line, and stays open when a stream ends: the page can open a new stream
- * before the answer starts.
+ * before the answer starts. At the next prompt, such an answer can give a
+ * gap line (see `ClaudeAnswer.endAtNextPrompt()`).
+ *
+ * The answers that the reader cannot read (ticket T19): an event that the
+ * reader cannot read gives a gap line, and ends the open answer of its
+ * conversation (see `unreadableEvent()`). A stream that was open when the
+ * capture stopped is a lost stream: the reader cannot read the answers in
+ * it (see `lostStreamGap()`).
  */
 export class ClaudeConversations {
+  /** The gap line of a prompt in a conversation with a lost stream (ticket T19). */
+  private static readonly lostStream = new RequestGap(
+    "not-available",
+    "The answer stream of the conversation was open when the app stopped reading. The app cannot read this answer.",
+  );
+
   private readonly conversations = new Map<string, Conversation>();
 
   constructor(private readonly lines: LineWriter) {}
@@ -158,18 +241,41 @@ export class ClaudeConversations {
   }
 
   /**
-   * A prompt of the conversation, with the ID of its answer message, sent
-   * to `endpoint`. The open answer of the conversation ends with no
-   * completion, unless it has the same ID: the page sends a prompt again with
-   * the same IDs. Gives the open answer of the prompt, or undefined when the
-   * prompt has no ID of its answer message.
+   * A prompt of the conversation at `time`, with the ID of its answer
+   * message, sent to `endpoint`. The open answer of the conversation ends
+   * with no completion, unless it has the same ID: the page sends a prompt
+   * again with the same IDs (see `ClaudeAnswer.endAtNextPrompt()`). Such a
+   * prompt after the end of its answer opens a new answer with the same ID,
+   * so that the reader records an answer that Claude sends again (version 21
+   * of the plan). A prompt
+   * with no ID of its answer message opens an answer with no ID, and never
+   * keeps an open answer (ticket T19). Gives the open answer of the prompt.
+   * In a conversation with a lost stream, the prompt opens no answer, and
+   * the method gives undefined (see `lostStreamGap()`).
    */
-  prompt(conversationId: string, answerId: string | undefined, endpoint: string): ClaudeAnswer | undefined {
+  prompt(conversationId: string, answerId: string | undefined, endpoint: string, time: string): ClaudeAnswer | undefined {
     const conversation = this.of(conversationId);
-    if (conversation.answer !== undefined && conversation.answer.answerId === answerId) return conversation.answer;
-    conversation.answer?.writeResponse(false);
-    conversation.answer = answerId === undefined ? undefined : new ClaudeAnswer(answerId, conversationId, endpoint, this.lines);
+    conversation.unreadable = false;
+    const { answer } = conversation;
+    if (answer !== undefined && answerId !== undefined && answer.answerId === answerId) return answer;
+    answer?.endAtNextPrompt(time);
+    conversation.answer = conversation.lostStream === undefined ? new ClaudeAnswer(answerId, conversationId, endpoint, this.lines) : undefined;
     return conversation.answer;
+  }
+
+  /**
+   * The not-available gap line of a prompt of the conversation at `time`,
+   * when the conversation has a lost stream (ticket T19). The page keeps a
+   * stream after a detach of the debugger or a failed `Network.enable`, and
+   * the answers of the conversation come in it, but the reader reads no
+   * event of a stream that was open at a stop of the capture. The line has
+   * the time of the prompt request, the endpoint of the lost stream request
+   * and the conversation ID as its thread ID. The reader writes it right
+   * after the prompt line. A conversation with no lost stream gives no line.
+   */
+  lostStreamGap(conversationId: string, time: string): void {
+    const lost = this.conversations.get(conversationId)?.lostStream;
+    if (lost !== undefined) this.lines.write(ClaudeConversations.lostStream.line(this.lines.stamp(time), lost, { threadId: conversationId }));
   }
 
   /**
@@ -206,24 +312,51 @@ export class ClaudeConversations {
     return this.conversations.get(conversationId)?.answer !== undefined;
   }
 
-  /** A stream of the conversation opened. */
-  streamOpened(conversationId: string): void {
-    this.of(conversationId).streams += 1;
+  /** A stream request of the conversation to `endpoint` came. The conversation no longer has a lost stream. */
+  streamOpened(conversationId: string, endpoint: string): void {
+    const conversation = this.of(conversationId);
+    conversation.streams += 1;
+    conversation.streamEndpoint = endpoint;
+    conversation.lostStream = undefined;
   }
 
   /**
-   * An event of a stream of the conversation `conversationId`, at `time`. The
-   * model of a conversation event is the model of the conversation in the
-   * event. The open answer of the stream's conversation takes the event, and
-   * writes its response line at its end.
+   * An event of the stream `endpoint` of the conversation `conversationId`,
+   * at `time`. The model of a conversation event is the model of the
+   * conversation in the event. The open answer of the stream's conversation
+   * takes the event, and writes its response line at its end.
    */
-  streamEvent(conversationId: string, time: string, event: AnswerEvent): void {
+  streamEvent(conversationId: string, endpoint: string, time: string, event: AnswerEvent): void {
     const { conversation: named } = event;
     if (named?.model !== undefined) this.setModel(named.id, named.model);
     const conversation = this.of(conversationId);
-    if (conversation.answer?.take(time, event) !== true) return;
+    if (conversation.answer?.take(time, event, endpoint) !== true) return;
     conversation.answer.writeResponse(true);
     conversation.answer = undefined;
+  }
+
+  /**
+   * An event of the stream `endpoint` of the conversation that the reader
+   * cannot read, at `time`, for `cause` (ticket T19). The reader writes one
+   * unreadable-response gap line, with this time, the endpoint, the
+   * conversation ID as the thread ID, and the cause as its message. It takes
+   * the seq of the first text of the open answer, when the text took one
+   * (see `ClaudeAnswer.gapStamp()`). The open answer of the conversation
+   * ends, and gives no response line. The reader writes no second such gap
+   * line for the conversation before its next prompt.
+   */
+  unreadableEvent(conversationId: string, endpoint: string, time: string, cause: string): void {
+    const conversation = this.of(conversationId);
+    if (conversation.unreadable) return;
+    conversation.unreadable = true;
+    const stamp = conversation.answer?.gapStamp(time) ?? this.lines.stamp(time);
+    this.lines.write(new RequestGap("unreadable-response", cause).line(stamp, endpoint, { threadId: conversationId }));
+    conversation.answer = undefined;
+  }
+
+  /** A stream request of the conversation failed. Its error line covers the open answer of the conversation (ticket T19). */
+  streamFailed(conversationId: string): void {
+    this.conversations.get(conversationId)?.answer?.failedStream();
   }
 
   /** A stream of the conversation ended, failed or was aborted. When it was the last open stream, an answer that started ends with no completion. */
@@ -237,18 +370,22 @@ export class ClaudeConversations {
 
   /**
    * The capture stopped. Each open answer ends with no completion: an answer
-   * that started writes its response line. The reader forgets the open
-   * streams, so the count of the open streams of each conversation is 0. At
-   * a crash or a quit, the page loses its stream. After a detach or a failed
+   * that started writes its response line. An answer that no event named
+   * gives no gap line: the app can stop before the first event of an
+   * answer. The reader forgets the open streams, so the count of the open
+   * streams of each conversation is 0. After a detach or a failed
    * `Network.enable`, the page can keep its stream, but the tap and the
    * reader forget its request, and the reader reads none of its events.
-   * Ticket T19 has the rule for that case. The reader keeps the last model
+   * Thus a conversation with an open stream has a lost stream from now on
+   * (ticket T19, see `lostStreamGap()`). After a crash, the page loads again
+   * and opens a new stream before a prompt. The reader keeps the last model
    * of each conversation.
    */
   captureStopped(): void {
     for (const conversation of this.conversations.values()) {
       conversation.answer?.writeResponse(false);
       conversation.answer = undefined;
+      if (conversation.streams > 0) conversation.lostStream = conversation.streamEndpoint;
       conversation.streams = 0;
     }
   }
@@ -256,7 +393,7 @@ export class ClaudeConversations {
   private of(conversationId: string): Conversation {
     let conversation = this.conversations.get(conversationId);
     if (conversation === undefined) {
-      conversation = { model: undefined, answer: undefined, streams: 0 };
+      conversation = { model: undefined, answer: undefined, streams: 0, streamEndpoint: undefined, lostStream: undefined, unreadable: false };
       this.conversations.set(conversationId, conversation);
     }
     return conversation;
