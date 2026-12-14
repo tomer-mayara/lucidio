@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { Given, Then } from "@cucumber/cucumber";
+import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import type { EventLogFile, LogLine } from "../fixtures/event-log-file.ts";
 import { Poll } from "../fixtures/poll.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
@@ -70,7 +72,14 @@ Given("the AI product moved its conversation request to a new address", function
   this.changeChat("request-address");
 });
 
-Given("the AI product changed the form of its answer stream", function (this: BrowserCaptureWorld) {
+// The test Claude changes the stream of each next prompt, so the step of Claude can also come after the start (ticket T19).
+// The test site of Claude starts here if no step before started it.
+Given("{product} changed the form of its answer stream", async function (this: BrowserCaptureWorld, product: Product) {
+  if (product === "claude-webapp") {
+    this.claudeSite ??= await ClaudeTestSite.start();
+    this.claudeSite.changeAnswerStream();
+    return;
+  }
   this.changeChat("answer-form");
 });
 

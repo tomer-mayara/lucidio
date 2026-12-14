@@ -1334,6 +1334,14 @@ const webSearchText =
   "The first lighthouses were fires on hills. Later, towers held oil lamps. Then came lenses that made the light strong. Today, most lights work with no keeper. Many old towers are now museums. You can visit some of them in the summer.";
 const encoder = new TextEncoder();
 
+/**
+ * The events of a stream sample of the second sample, with no compressed frame that the recorder did not read. Such a
+ * frame is an event that the reader cannot read, and it gives a gap line (ticket T19).
+ */
+function readableEvents(name: string): string[] {
+  return ClaudeFixtures.eventsOf(ClaudeFixtures.eventTrees(name).filter((event) => !("unread" in event && event.unread === "frame flag 1")));
+}
+
 /** The page opens a stream with this frame, and Claude starts the event stream. Returns the time of the request. */
 function openStream(feed: NetworkEventFeed, requestId: string, frame: Uint8Array = streamOpen): string {
   const sent = feed.requestBytes(requestId, "POST", streamPath, frame);
@@ -1394,7 +1402,7 @@ test("the stream request no longer gives an unknown-request gap line, and a stre
   const { sink, feed } = claudeReader();
 
   openStream(feed, "s1");
-  sendEvents(feed, "s1", "conversation-opened.response.events.json");
+  sendEventsOf(feed, "s1", readableEvents("conversation-opened.response.events.json"));
   feed.finished("s1");
 
   assert.deepEqual(sink.records, []);
@@ -1656,7 +1664,7 @@ test("an abort of a prompt request by the page is not a failure: it gives no err
   assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`]);
 });
 
-test("a prompt with no ID of its answer message, or with an empty one, gives its prompt line and ends the open answer of its conversation, and the reader opens no answer for it", () => {
+test("a prompt with no ID of its answer message, or with an empty one, gives its prompt line and ends the open answer of its conversation, and no event of the stream names its answer", () => {
   const changes: readonly (readonly [string, (prompt: Record<string, unknown>) => void])[] = [
     ["no 2.2", (prompt) => delete prompt["2"]],
     ["an empty 2.2", (prompt) => (prompt["2"] = "")],
@@ -1666,7 +1674,7 @@ test("a prompt with no ID of its answer message, or with an empty one, gives its
     const firstText = startAnswer(feed);
 
     sendBody(feed, "p2", changedBody("prompt-next.request.message.json", (tree) => change(tree["2"] ?? {})));
-    // The events of the answer of the second prompt (b0002): the reader opens no answer for them, so they give no line.
+    // The events of the answer of the second prompt (b0002): no event names the answer of a prompt with no ID, so they give no line.
     sendEventsOf(feed, "s1", answerCompleteFor("0002"));
 
     assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`, "prompt"], name);
@@ -1697,8 +1705,9 @@ test("a stop of the capture forgets the open streams: after the stop, the end of
   startAnswer(feed);
   feed.captureStopped("detach");
 
-  sendAction(feed, "p2", "prompt-next.request.message.json");
+  // The stream request comes before the prompt: a prompt before it has a lost stream (ticket T19).
   openStream(feed, "s2", streamResume);
+  sendAction(feed, "p2", "prompt-next.request.message.json");
   // The events of the answer of the second prompt (b0002), to its first text.
   sendEventsOf(feed, "s2", answerCompleteFor("0002").slice(0, 18));
   feed.finished("s2");
@@ -1851,7 +1860,7 @@ test("the model of a conversation event is the model of its conversation: a prom
   const { sink, feed } = claudeReader();
 
   openStream(feed, "s1");
-  sendEvents(feed, "s1", "conversation-opened.response.events.json");
+  sendEventsOf(feed, "s1", readableEvents("conversation-opened.response.events.json"));
   feed.finished("s1");
   sendAction(feed, "p1", "prompt-reopened-conversation.request.message.json");
   // The conversation event after the change of the model names the new model (answer-after-model-change, event 1).
@@ -1859,7 +1868,9 @@ test("the model of a conversation event is the model of its conversation: a prom
   sendEvents(feed, "s2", answerAfterModelChange, 0, 2);
   sendAction(feed, "p2", "prompt-next.request.message.json");
 
-  assert.deepEqual(promptModels(sink), ["claude-a", "claude-b"]);
+  // The stream gave events after the first prompt, but no answer of it came. Thus the second prompt gives the gap line
+  // of an answer that the stream does not name (ticket T19).
+  assert.deepEqual(promptModels(sink), ["claude-a", "gap line", "claude-b"]);
 });
 
 test("the reader no longer names the PATCH of model_selector_state: it gives no model and no line", () => {
@@ -2206,4 +2217,359 @@ test("the reader ignores a later event of an answer that ended with no completio
   sendAction(nextPrompt.feed, "p2", "prompt-next.request.message.json");
   sendEvents(nextPrompt.feed, "s1", answerComplete, 15);
   assert.deepEqual(typesAndAnswers(nextPrompt.sink), ["prompt", `response not complete: ${helloText}`, "prompt"], "after the next prompt");
+});
+
+// Ticket T19, row 2: an answer that the reader cannot read. An event of the stream that the reader cannot read gives one
+// unreadable-response gap line, and the open answer of its conversation ends with no response line. The reader writes
+// no second such gap line for the conversation before its next prompt. An answer that the stream does not name, and an
+// answer with no ID, give the gap line at the next prompt of their conversation, when a stream of the conversation gave
+// an event after the prompt request, and no stream of the conversation failed after it. At a stop of the capture, a
+// conversation with an open stream has a lost stream: each of its prompts gives a not-available gap line, until the
+// next stream request of the conversation.
+
+/** The message of the gap line of an answer that the stream does not name, and of an answer with no ID. */
+const unnamedMessage = "No event of the answer stream names the answer message of the prompt.";
+const noAnswerIdMessage = "The prompt has no ID of the answer message in field 2.2, so no event of the answer stream can name the answer.";
+/** The message of the gap line of a prompt in a conversation with a lost stream. */
+const lostStreamMessage = "The answer stream of the conversation was open when the app stopped reading. The app cannot read this answer.";
+/** The cause of a compressed frame that no compression reads. */
+const noCompression = "No compression gives the message of the frame: bytes not gzip, zstd or br.";
+
+/** The event of a stream with base64 of these bytes. */
+function eventWithBytes(bytes: Uint8Array): string {
+  return `data: ${ProtobufBytes.base64(bytes)}\n\n`;
+}
+
+/** An event that the reader cannot read: a compressed frame whose bytes no compression knows. */
+const unknownCompression = eventWithBytes(ProtobufBytes.frame(1, new Uint8Array([1, 2, 3])));
+
+/** The events that the reader cannot read, for each of the four causes, and the cause. */
+const unreadableEvents: readonly (readonly [string, string, string])[] = [
+  ["data that is not base64", "data: not*base64!\n\n", "The data of the event is not base64."],
+  ["data that is not a frame", eventWithBytes(new Uint8Array([0, 0, 0])), "The data of the event is not a frame: frame shorter than 5 bytes."],
+  ["a compressed frame that no compression reads", unknownCompression, noCompression],
+  [
+    "a message that is not a protobuf message",
+    eventWithBytes(ProtobufBytes.frame(0, new Uint8Array([0x00, 0x01, 0x02]))),
+    "The message of the frame is not a protobuf message: field number not from 1 to 536870911.",
+  ],
+  ["a field of the wrong type", eventOf({ 1: { 1: { 3: { 1: "00000000-0000-4000-8000-0000000b0001", 3: "answer" } } } })[0] ?? "", "Field 1.1.3.3 is not a number."],
+  ["a field with more than one value", eventOf({ 1: { 1: { 2: [{ 1: conversation1 }, { 1: conversation2 }] } } })[0] ?? "", "Field 1.1.2 has more than one value."],
+];
+
+/** An unreadable-response gap line about the stream of the conversation `threadId`. */
+function unreadableResponse(time: string, seq: number, message: string, threadId = conversation1): object {
+  return streamGap(time, seq, "unreadable-response", message, threadId);
+}
+
+/** The not-available gap line of a prompt of `conversation1` with a lost stream. */
+function lostStreamGap(time: string, seq: number): object {
+  return streamGap(time, seq, "not-available", lostStreamMessage, conversation1);
+}
+
+/** The type of each line of the sink, with the reason of a gap line. */
+function typesAndReasons(sink: RecordingRecordSink): string[] {
+  return sink.records.map((record) => (record.type === "gap" ? `gap ${record.reason}` : record.type));
+}
+
+/**
+ * The body of a prompt in `conversation1`, as prompt-next.request.message.json, with the prompt message `a<number>`,
+ * the answer message `b<number>` and this text. `change` can then change its field 2.
+ */
+function promptOfConversation1(number: string, text: string, change: (prompt: Record<string, unknown>) => void = () => {}): Uint8Array {
+  return changedBody("prompt-next.request.message.json", (tree) => {
+    const prompt = tree["2"] ?? {};
+    Object.assign(prompt, { 1: `00000000-0000-4000-8000-0000000a${number}`, 2: `00000000-0000-4000-8000-0000000b${number}`, 3: text });
+    change(prompt);
+  });
+}
+
+/** The two forms of a prompt with no ID of its answer message: no 2.2, or an empty 2.2. */
+const noAnswerIds: readonly (readonly [string, (prompt: Record<string, unknown>) => void])[] = [
+  ["no 2.2", (prompt) => delete prompt["2"]],
+  ["an empty 2.2", (prompt) => (prompt["2"] = "")],
+];
+
+test("each of the four causes of an event that the reader cannot read gives one unreadable-response gap line at the time of the event, with the endpoint of the stream request, the conversation ID and the cause, and the open answer gets no response line", () => {
+  for (const [name, event, cause] of unreadableEvents) {
+    const { sink, feed } = claudeReader();
+    sendAction(feed, "p1", firstPrompt);
+    openStream(feed, "s1");
+    // The events before the answer message: the conversation, and the prompt in the stream.
+    sendEvents(feed, "s1", answerComplete, 0, 14);
+    const [unread = ""] = sendEventsOf(feed, "s1", [event]);
+    // The answer ended at that event, so the reader ignores the events of the answer.
+    sendEvents(feed, "s1", answerComplete, 14);
+    feed.finished("s1");
+
+    assert.deepEqual(sink.records.slice(1), [unreadableResponse(unread, 2, cause)], name);
+  }
+});
+
+test("the gap line of an event that the reader cannot read takes the seq of the first text of the open answer, so that no seq is lost", () => {
+  const { sink, feed } = claudeReader();
+  startAnswer(feed);
+  // A line of another conversation takes the next seq after the first text.
+  sendAction(feed, "p2", "prompt-other-model.request.message.json");
+
+  const [unread = ""] = sendEventsOf(feed, "s1", [unknownCompression]);
+  sendEvents(feed, "s1", answerComplete, 18);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "prompt", "gap"]);
+  assert.deepEqual(sink.records[2], unreadableResponse(unread, 2, noCompression));
+});
+
+test("a second event that the reader cannot read gives no second gap line before the next prompt of the conversation, and the next answer of the conversation gets its lines as usual", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  const [first = ""] = sendEventsOf(feed, "s1", [unknownCompression, unknownCompression]);
+  // A second stream of the same conversation gives no second gap line either. A stream of another conversation gives its own.
+  openStream(feed, "s2", streamResume);
+  sendEventsOf(feed, "s2", [unknownCompression]);
+  openStream(feed, "s3", streamOpen2);
+  const [other = ""] = sendEventsOf(feed, "s3", [unknownCompression]);
+
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+  sendEventsOf(feed, "s1", answerCompleteFor("0002"));
+  const [afterNext = ""] = sendEventsOf(feed, "s1", [unknownCompression]);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "gap", "gap", "prompt", `response complete: ${helloText}`, "gap"]);
+  assert.deepEqual(sink.records[1], unreadableResponse(first, 2, noCompression));
+  assert.deepEqual(sink.records[2], unreadableResponse(other, 3, noCompression, conversation2));
+  assert.deepEqual(sink.records[5], unreadableResponse(afterNext, 6, noCompression));
+});
+
+test("an event with only fields that the reader does not read, and the frame that ends the stream, give no gap line", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+
+  sendEventsOf(feed, "s1", [
+    ...eventOf({ 1: { 6: { 1: 3 } } }),
+    ...eventOf({ 4: { 1: 1, 2: "a" } }),
+    // The reader never reads the fields 1.1.2.42 and 1.1.2.43, so their type does not matter.
+    ...eventOf({ 1: { 1: { 2: { 1: conversation1, 42: 7, 43: "text" } } } }),
+  ]);
+  sendEvents(feed, "s1", answerComplete);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`]);
+});
+
+test("each of the four samples of the second sample with a compressed frame that the recorder did not read gives one unreadable-response gap line, at the first such frame", () => {
+  const samples: readonly (readonly [string, number])[] = [
+    ["answer-stopped.response.events.json", 3],
+    ["answer-page-read.response.events.json", 2],
+    ["conversation-opened.response.events.json", 1],
+    ["answer-reopened-conversation.response.events.json", 4],
+  ];
+  for (const [name, first] of samples) {
+    const { sink, feed } = claudeReader();
+    openStream(feed, "s1");
+    const times = sendEvents(feed, "s1", name);
+    feed.finished("s1");
+
+    assert.deepEqual(sink.records, [unreadableResponse(times[first] ?? "", 1, noCompression)], name);
+  }
+});
+
+test("an event that the reader cannot read ends a stopped answer with no response line: the user-stopped error line stays, and the log gets the gap line", () => {
+  const { sink, feed } = claudeReader();
+  startStoppedAnswer(feed);
+  const stopped = sendAction(feed, "x1", stopSample);
+
+  const [unread = ""] = sendEventsOf(feed, "s1", [unknownCompression]);
+  sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+  // The response line took the seq 2 at the first text, before the stop. The gap line takes it.
+  assert.deepEqual(sink.records.slice(1), [userStopped(stopped, 3), unreadableResponse(unread, 2, noCompression, conversation2)]);
+});
+
+test("an answer that the stream does not name gives one unreadable-response gap line at the time of the next prompt of its conversation, with the endpoint of the stream and the conversation ID", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  // Claude changed its field numbers: the events after the prompt request name no answer message.
+  sendEvents(feed, "s1", answerComplete, 0, 14);
+
+  const next = sendAction(feed, "p2", "prompt-next.request.message.json");
+  sendEventsOf(feed, "s1", answerCompleteFor("0002"));
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "gap", "prompt", `response complete: ${helloText}`]);
+  assert.deepEqual(sink.records[1], unreadableResponse(next, 2, unnamedMessage));
+});
+
+test("an answer that the stream does not name gives no gap line when no stream of its conversation gave an event after its prompt request", () => {
+  const { sink, feed } = claudeReader();
+  openStream(feed, "s1");
+  // Events of the stream of conversation1 before the prompt, and events of a stream of conversation2 after it.
+  sendEvents(feed, "s1", answerComplete, 0, 4);
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s2", streamOpen2);
+  sendEvents(feed, "s2", answerComplete, 0, 14);
+
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "prompt"]);
+});
+
+test("an answer that the stream does not name gives no gap line after a failed stream of its conversation, and an abort of the stream is not a failure", () => {
+  const fails: readonly (readonly [string, (feed: NetworkEventFeed) => void, readonly string[]])[] = [
+    ["a closed connection", (feed) => feed.failed("s1", "net::ERR_INTERNET_DISCONNECTED"), ["prompt", "error", "prompt"]],
+    [
+      "an HTTP error",
+      (feed) => {
+        feed.response("s1", 503, "application/json");
+        feed.finished("s1");
+      },
+      ["prompt", "error", "prompt"],
+    ],
+    ["an abort by the page", (feed) => feed.failed("s1", "net::ERR_ABORTED"), ["prompt", "gap unreadable-response", "prompt"]],
+  ];
+  for (const [name, fail, lines] of fails) {
+    const { sink, feed } = claudeReader();
+    sendAction(feed, "p1", firstPrompt);
+    openStream(feed, "s2", streamResume);
+    sendEvents(feed, "s2", answerComplete, 0, 14);
+    feed.requestBytes("s1", "POST", streamPath, streamOpen);
+    fail(feed);
+
+    sendAction(feed, "p2", "prompt-next.request.message.json");
+
+    assert.deepEqual(typesAndReasons(sink), lines, name);
+  }
+});
+
+/** The page sends the first prompt, and the stream `s1` gives the events before the first event of its answer message. Then the capture stops for `cause`. */
+function stopBeforeTheAnswer(cause: Parameters<NetworkEventFeed["captureStopped"]>[0]): ClaudeReaderHarness {
+  const reader = claudeReader();
+  sendAction(reader.feed, "p1", firstPrompt);
+  openStream(reader.feed, "s1");
+  sendEvents(reader.feed, "s1", answerComplete, 0, 14);
+  reader.feed.captureStopped(cause);
+  return reader;
+}
+
+test("an answer that the stream does not name gives no gap line when the capture stops", () => {
+  for (const cause of ["detach", "quit"] as const) {
+    const { sink } = stopBeforeTheAnswer(cause);
+
+    assert.deepEqual(typesAndReasons(sink), ["prompt", ...(cause === "quit" ? [] : ["gap capture-stopped"])], cause);
+  }
+});
+
+test("a prompt with no ID of its answer message, or with an empty one, opens an answer with no ID: at the next prompt of its conversation, it gives the gap line, and the message names field 2.2", () => {
+  for (const [name, change] of noAnswerIds) {
+    const { sink, feed } = claudeReader();
+    sendBody(feed, "p1", promptOfConversation1("0011", "First", change));
+    openStream(feed, "s1");
+    // The stream gives an answer, but no event can name the answer of the prompt.
+    sendEvents(feed, "s1", answerComplete);
+
+    const next = sendAction(feed, "p2", "prompt-next.request.message.json");
+
+    assert.deepEqual(typesAndAnswers(sink), ["prompt", "gap", "prompt"], name);
+    assert.deepEqual(sink.records[1], unreadableResponse(next, 2, noAnswerIdMessage), name);
+  }
+});
+
+test("an answer with no ID gives the gap line on the same conditions: none with no event of a stream after its prompt request, none after a failed stream, and none when the capture stops", () => {
+  const [, noAnswerId = () => {}] = noAnswerIds[0] ?? [];
+
+  const noEvent = claudeReader();
+  openStream(noEvent.feed, "s1");
+  sendBody(noEvent.feed, "p1", promptOfConversation1("0011", "First", noAnswerId));
+  sendAction(noEvent.feed, "p2", "prompt-next.request.message.json");
+  assert.deepEqual(typesAndReasons(noEvent.sink), ["prompt", "prompt"], "no event");
+
+  const failed = claudeReader();
+  sendBody(failed.feed, "p1", promptOfConversation1("0011", "First", noAnswerId));
+  openStream(failed.feed, "s1");
+  sendEvents(failed.feed, "s1", answerComplete, 0, 14);
+  failed.feed.failed("s1", "net::ERR_INTERNET_DISCONNECTED");
+  sendAction(failed.feed, "p2", "prompt-next.request.message.json");
+  assert.deepEqual(typesAndReasons(failed.sink), ["prompt", "error", "prompt"], "a failed stream");
+
+  const stopped = claudeReader();
+  sendBody(stopped.feed, "p1", promptOfConversation1("0011", "First", noAnswerId));
+  openStream(stopped.feed, "s1");
+  sendEvents(stopped.feed, "s1", answerComplete, 0, 14);
+  stopped.feed.captureStopped("quit");
+  assert.deepEqual(typesAndReasons(stopped.sink), ["prompt"], "a stop of the capture");
+});
+
+test("two answers with no ID are never the same answer: a second prompt with no 2.2 ends the first one, and each gives its own gap line", () => {
+  const [, noAnswerId = () => {}] = noAnswerIds[0] ?? [];
+  const { sink, feed } = claudeReader();
+  sendBody(feed, "p1", promptOfConversation1("0011", "First", noAnswerId));
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 14);
+
+  const second = sendBody(feed, "p2", promptOfConversation1("0012", "Second", noAnswerId));
+  sendEvents(feed, "s1", answerComplete, 0, 14);
+  const third = sendAction(feed, "p3", "prompt-next.request.message.json");
+  sendEventsOf(feed, "s1", answerCompleteFor("0002"));
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "gap", "prompt", "gap", "prompt", `response complete: ${helloText}`]);
+  assert.deepEqual(sink.records[1], unreadableResponse(second, 2, noAnswerIdMessage));
+  assert.deepEqual(sink.records[3], unreadableResponse(third, 4, noAnswerIdMessage));
+});
+
+test("after a stop of the capture, each prompt of a conversation whose stream was open gives its prompt line and one not-available gap line, with the time of the prompt request, the endpoint of the lost stream and the conversation ID, and no response line", () => {
+  for (const cause of ["detach", "enable", "crash"] as const) {
+    const { sink, feed } = stopBeforeTheAnswer(cause);
+
+    const second = sendAction(feed, "p2", "prompt-next.request.message.json");
+    // The page keeps its stream, and the answer comes in it, but the tap gives no more events of that request.
+    sendEventsOf(feed, "s1", answerCompleteFor("0002"));
+    const third = sendBody(feed, "p3", promptOfConversation1("0003", "Third"));
+
+    assert.deepEqual(typesAndReasons(sink), ["prompt", "gap capture-stopped", "prompt", "gap not-available", "prompt", "gap not-available"], cause);
+    assert.deepEqual(sink.records[3], lostStreamGap(second, 4), cause);
+    assert.deepEqual(sink.records[5], lostStreamGap(third, 6), cause);
+  }
+});
+
+test("a conversation has a lost stream until the next stream request of the conversation: the answer after it gets its lines as usual, as after a crash, when the page loads again", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  feed.captureStopped("crash");
+
+  // The page loads again, and opens the stream of the conversation that it shows.
+  openStream(feed, "s2", streamResume);
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+  sendEventsOf(feed, "s2", answerCompleteFor("0002"));
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "gap", "prompt", `response complete: ${helloText}`]);
+});
+
+test("a conversation with no open stream at the stop of the capture gets no not-available gap line", () => {
+  const { sink, feed } = claudeReader();
+  // The stream of conversation1 ended before the stop. Conversation2 had no stream.
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete);
+  sendAction(feed, "p2", "prompt-to-stop.request.message.json");
+  feed.finished("s1");
+  feed.captureStopped("detach");
+
+  sendAction(feed, "p3", "prompt-next.request.message.json");
+  sendBody(feed, "p4", promptOfConversation2("0011", "Go on"));
+
+  assert.deepEqual(typesAndReasons(sink), ["prompt", "response", "prompt", "gap capture-stopped", "prompt", "prompt"]);
+});
+
+test("a prompt of a conversation with a lost stream that the page sends again with the same values gives no new prompt line and no second not-available gap line", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  feed.captureStopped("detach");
+
+  const sent = sendBody(feed, "p2", ClaudeFixtures.body("prompt-next.request.message.json"));
+  feed.failed("p2", "net::ERR_INTERNET_DISCONNECTED");
+  sendBody(feed, "p3", ClaudeFixtures.body("prompt-next.request.message.json"));
+
+  assert.deepEqual(typesAndReasons(sink), ["prompt", "gap capture-stopped", "prompt", "gap not-available", "error"]);
+  assert.deepEqual(sink.records[3], lostStreamGap(sent, 4));
 });

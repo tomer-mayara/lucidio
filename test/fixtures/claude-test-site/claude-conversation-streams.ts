@@ -94,6 +94,8 @@ class SiteFields {
  * after a stop to the open stream of the conversation of the stop. A
  * conversation has one open stream at most: a new stream of the conversation
  * takes its place. The site counts the events that it writes to each stream.
+ * After `changeForm()`, each prompt also writes a compressed frame whose bytes
+ * no compression knows (ticket T19).
  */
 export class ClaudeConversationStreams {
   private readonly conversations = new Map<string, SiteConversation>();
@@ -103,6 +105,8 @@ export class ClaudeConversationStreams {
   private lastPrompt: LastPrompt | undefined;
   /** The count of the events that the site wrote to each stream. */
   private readonly written = new WeakMap<ServerResponse, number>();
+  /** True when Claude changed the form of its answer stream: see `changeForm()`. */
+  private changedForm = false;
 
   constructor(
     /** The model of a new conversation before the first `PATCH` of the model. */
@@ -122,6 +126,17 @@ export class ClaudeConversationStreams {
     const title = `Stored conversation ${this.stored.length + 1}`;
     this.conversations.set(id, { id, model, title, stored: true, stream: undefined });
     return title;
+  }
+
+  /**
+   * Claude changed the form of its answer stream (ticket T19). From now on,
+   * after the events of each prompt, the site writes a compressed frame
+   * whose bytes no compression knows (see
+   * `ClaudeStreamEvents.unknownCompression()`). The page reads the stream as
+   * usual.
+   */
+  changeForm(): void {
+    this.changedForm = true;
   }
 
   /** The page selected `model` in the `PATCH` of the model. It is the model of each next new conversation. */
@@ -161,7 +176,8 @@ export class ClaudeConversationStreams {
    * Takes the body of an action of `PerformAction`. A prompt (field 2) with
    * its model in `2.7.2` and a change of the model (field 27) change the
    * model of the conversation in `1.2`. A prompt writes its events to the
-   * open stream of its conversation, when it has one. A stop (field 3)
+   * open stream of its conversation, when it has one, and then the frame of
+   * `changeForm()` when Claude changed the form of its stream. A stop (field 3)
    * writes the events after a stop, with the ID of the page in `1.1.1` and
    * the counter in `1.1.2` of the stop, to that stream (ticket T17).
    */
@@ -183,7 +199,8 @@ export class ClaudeConversationStreams {
       counter: fields.number(1, 1, 2) ?? 0,
     };
     this.lastPrompt = { conversation, prompt };
-    if (conversation.stream !== undefined) this.write(conversation.stream, ClaudeStreamEvents.prompt(conversation, prompt));
+    const changed = this.changedForm ? ClaudeStreamEvents.unknownCompression() : [];
+    if (conversation.stream !== undefined) this.write(conversation.stream, [...ClaudeStreamEvents.prompt(conversation, prompt), ...changed]);
   }
 
   /**

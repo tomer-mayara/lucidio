@@ -137,7 +137,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the response line has the text "Once upon a time" and is not complete
     And the event log has no gap line
 
-  @wip
   Scenario: An answer of Claude that the app cannot read is recorded as a gap
     Given the Lucidio app offers only Claude
     And Claude changed the form of its answer stream
