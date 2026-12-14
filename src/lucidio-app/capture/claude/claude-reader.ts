@@ -265,8 +265,11 @@ export class ClaudeReader implements NetworkReader {
   /**
    * The request ended at `time` with no complete response. The exchange ends
    * first: the end of a stream can end an answer, with its response line. A
-   * failed prompt request ends its open answer, with no response line (ticket
-   * T15). Then a request with an error endpoint gives the error line of
+   * failed prompt request ends its open answer when no event of the answer
+   * message came: that answer gives no response line. An answer that started
+   * stays open, and ends as each other answer does (ticket T15, see
+   * `ClaudeConversations.promptFailed()`). An abort by the page does not end
+   * the answer. Then a request with an error endpoint gives the error line of
    * `failure`, with the endpoint, and with the conversation ID as the thread
    * ID when the reader knows it (tickets T15, T18, T19, T22 and T31): a
    * prompt request, a request of `PerformAction` with an unreadable-request
@@ -393,7 +396,9 @@ export class ClaudeReader implements NetworkReader {
    * no ID of the prompt message always gives a prompt line.
    *
    * Each try of a prompt gives an open request, so that its failure gives an
-   * error line and ends the answer of the try.
+   * error line, and ends the answer of the try when no event of its answer
+   * message came. A try with the same ID of the answer message keeps the
+   * open answer.
    */
   private prompt(event: RequestSent, prompt: ClaudePromptRequest, endpoint: string): OpenRequest {
     const { conversationId, messageId, text, files } = prompt;

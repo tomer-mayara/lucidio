@@ -1317,6 +1317,10 @@ const answerComplete = "answer-complete.response.events.json";
 const answerAfterModelChange = "answer-after-model-change.response.events.json";
 /** The text of the answer of answer-complete.response.events.json. */
 const helloText = "Hello! How can I help you today?";
+/** An answer whose end event has no text block, in conversation2, and its text. */
+const answerWebSearch = "answer-web-search.response.events.json";
+const webSearchText =
+  "The first lighthouses were fires on hills. Later, towers held oil lamps. Then came lenses that made the light strong. Today, most lights work with no keeper. Many old towers are now museums. You can visit some of them in the summer.";
 const encoder = new TextEncoder();
 
 /** The page opens a stream with this frame, and Claude starts the event stream. Returns the time of the request. */
@@ -1328,9 +1332,18 @@ function openStream(feed: NetworkEventFeed, requestId: string, frame: Uint8Array
 
 /** Claude sends the events of the stream sample with this name, from `start` to before `end`, one piece for each event. Returns the time of each event. */
 function sendEvents(feed: NetworkEventFeed, requestId: string, name: string, start = 0, end?: number): string[] {
-  return ClaudeFixtures.events(name)
-    .slice(start, end)
-    .map((event) => feed.bytes(requestId, encoder.encode(event)));
+  return sendEventsOf(feed, requestId, ClaudeFixtures.events(name).slice(start, end));
+}
+
+/** Claude sends these events, one piece for each event. Returns the time of each event. */
+function sendEventsOf(feed: NetworkEventFeed, requestId: string, events: readonly string[]): string[] {
+  return events.map((event) => feed.bytes(requestId, encoder.encode(event)));
+}
+
+/** The events of answer-complete.response.events.json, for the answer message `b<number>` in place of b0001. */
+function answerCompleteFor(number: string): string[] {
+  const trees = JSON.stringify(ClaudeFixtures.eventTrees(answerComplete)).replaceAll("0000000b0001", `0000000b${number}`);
+  return ClaudeFixtures.eventsOf(JSON.parse(trees) as ReturnType<typeof ClaudeFixtures.eventTrees>);
 }
 
 /** A response line of the reader of Claude. */
@@ -1398,13 +1411,13 @@ test("each complete answer of the third sample gives one response line at its en
       text: "Today in Example Town, the sky is grey with some rain. The wind is light. It is 10 degrees now. In the afternoon, it stays near 10 degrees. Rain stops in the evening. Tomorrow is dry. Take a coat if you go out. The web agrees with the forecast.",
     },
     {
-      stream: "answer-web-search.response.events.json",
+      stream: answerWebSearch,
       prompt: promptOfConversation2("0006", "Search the web for the history of the lighthouses."),
       frame: streamOpen2,
       threadId: conversation2,
       end: 22,
       firstText: 14,
-      text: "The first lighthouses were fires on hills. Later, towers held oil lamps. Then came lenses that made the light strong. Today, most lights work with no keeper. Many old towers are now museums. You can visit some of them in the summer.",
+      text: webSearchText,
     },
   ];
 
@@ -1567,16 +1580,149 @@ test("an answer with no event of its answer message gives no response line, and 
   }
 });
 
-test("a failed prompt request ends its open answer: it gives its error line and no response line", () => {
+test("a failed prompt request ends its open answer when no event of the answer message came: it gives its error line and no response line", () => {
   const { sink, feed } = claudeReader();
   sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
   openStream(feed, "s1");
-  sendEvents(feed, "s1", answerComplete, 0, 18);
+  // The events before the answer message: the conversation, and the prompt in the stream.
+  sendEvents(feed, "s1", answerComplete, 0, 14);
 
   feed.failed("p1", "net::ERR_INTERNET_DISCONNECTED");
-  sendEvents(feed, "s1", answerComplete, 18);
+  sendEvents(feed, "s1", answerComplete, 14);
 
   assert.deepEqual(typesAndAnswers(sink), ["prompt", "error"]);
+});
+
+test("a failed prompt request keeps an answer that started: the answer ends as each other answer, and its response line has all its text and the seq of its first text", () => {
+  const { sink, feed } = claudeReader();
+  sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+  openStream(feed, "s1");
+  const firstText = sendEvents(feed, "s1", answerComplete, 0, 18)[15] ?? "";
+
+  feed.failed("p1", "net::ERR_CONNECTION_RESET");
+  sendEvents(feed, "s1", answerComplete, 18);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "error", `response complete: ${helloText}`]);
+  // The response line took its seq at the first text, before the error line: no seq is without a line.
+  assert.deepEqual(
+    sink.records.map((record) => record.seq),
+    [1, 3, 2],
+  );
+  assert.deepEqual(sink.records[2], responseLine(firstText, 2, conversation1, helloText, true));
+});
+
+test("a prompt that the page sends again with the same ID of the answer message keeps the open answer, after a failed try and with no failure", () => {
+  const prompt = promptOfConversation2("0006", "Search the web for the history of the lighthouses.");
+  for (const failedTry of [true, false]) {
+    const { sink, feed } = claudeReader();
+    sendBody(feed, "p1", prompt);
+    openStream(feed, "s1", streamOpen2);
+    // Each event before the end: the end event has no text block, so only the open answer knows the text.
+    sendEvents(feed, "s1", answerWebSearch, 0, 22);
+    if (failedTry) feed.failed("p1", "net::ERR_CONNECTION_RESET");
+
+    // The second try has the same IDs (fact F9). The stream named the model of conversation2 after the first try, so
+    // the second try gives a new prompt line with that model.
+    sendBody(feed, "p2", prompt);
+    feed.response("p2", 200, "application/proto");
+    feed.finished("p2");
+    sendEvents(feed, "s1", answerWebSearch, 22);
+
+    const lines = failedTry ? ["prompt", "error", "prompt", `response complete: ${webSearchText}`] : ["prompt", "prompt", `response complete: ${webSearchText}`];
+    assert.deepEqual(typesAndAnswers(sink), lines, `failed try: ${failedTry}`);
+  }
+});
+
+test("an abort of a prompt request by the page is not a failure: it gives no error line and does not end the answer", () => {
+  const { sink, feed } = claudeReader();
+  sendBody(feed, "p1", ClaudeFixtures.body(firstPrompt));
+  openStream(feed, "s1");
+
+  // The abort comes before each event of the answer message: an answer with no event is open.
+  feed.failed("p1", "net::ERR_ABORTED");
+  sendEvents(feed, "s1", answerComplete);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`]);
+});
+
+test("a prompt with no ID of its answer message, or with an empty one, gives its prompt line and ends the open answer of its conversation, and the reader opens no answer for it", () => {
+  const changes: readonly (readonly [string, (prompt: Record<string, unknown>) => void])[] = [
+    ["no 2.2", (prompt) => delete prompt["2"]],
+    ["an empty 2.2", (prompt) => (prompt["2"] = "")],
+  ];
+  for (const [name, change] of changes) {
+    const { sink, feed } = claudeReader();
+    const firstText = startAnswer(feed);
+
+    sendBody(feed, "p2", changedBody("prompt-next.request.message.json", (tree) => change(tree["2"] ?? {})));
+    // The events of the answer of the second prompt (b0002): the reader opens no answer for them, so they give no line.
+    sendEventsOf(feed, "s1", answerCompleteFor("0002"));
+
+    assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`, "prompt"], name);
+    assert.deepEqual(sink.records[1], responseLine(firstText, 2, conversation1, helloText, false), name);
+  }
+});
+
+/** One event of the stream with this message, as Claude sends it with no compression. */
+function eventOf(message: MessageTree): string[] {
+  return ClaudeFixtures.eventsOf([message]);
+}
+
+test("the text of an answer with two text blocks is the text of each block, in the order of their first text, with an empty line between them", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 19);
+
+  // A second text block in the group of the answer, after the first block is complete.
+  sendEventsOf(feed, "s1", eventOf({ 1: { 1: { 5: { 1: "blk_0003", 2: "grp_0002", 9: "Anything else?" } } } }));
+  sendEvents(feed, "s1", answerComplete, 19);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}\n\nAnything else?`]);
+});
+
+test("a stop of the capture forgets the open streams: after the stop, the end of the only stream that the reader reads ends an answer that started", () => {
+  const { sink, feed } = claudeReader();
+  startAnswer(feed);
+  feed.captureStopped("detach");
+
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+  openStream(feed, "s2", streamResume);
+  // The events of the answer of the second prompt (b0002), to its first text.
+  sendEventsOf(feed, "s2", answerCompleteFor("0002").slice(0, 18));
+  feed.finished("s2");
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`, "gap", "prompt", `response not complete: ${helloText}`]);
+});
+
+test("only a text that is not empty gives the time and the seq of the response line", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 15);
+
+  // The group and the text block of the answer, with an empty text, before the first text. Then a line of another
+  // conversation takes the next seq.
+  const answerGroup = { 1: "grp_0002", 2: "00000000-0000-4000-8000-0000000b0001" };
+  sendEventsOf(feed, "s1", eventOf({ 1: { 1: { 4: answerGroup, 5: { 1: "blk_0002", 2: "grp_0002", 9: "" } } } }));
+  sendAction(feed, "p2", "prompt-other-model.request.message.json");
+  const [firstText = ""] = sendEvents(feed, "s1", answerComplete, 15);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "prompt", `response complete: ${helloText}`]);
+  assert.deepEqual(sink.records[2], responseLine(firstText, 3, conversation1, helloText, true));
+});
+
+test("the model of a conversation event goes to the conversation in 1.1.2.1, and not to the conversation of the stream", () => {
+  const { sink, feed } = claudeReader();
+  openStream(feed, "s1");
+
+  // The stream of conversation1 gives a conversation event of conversation2.
+  sendEventsOf(feed, "s1", eventOf({ 1: { 1: { 2: { 1: conversation2, 6: { 2: "claude-c" } } } } }));
+  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+
+  // prompt-to-stop is in conversation2, and prompt-next in conversation1. Neither request has a model.
+  assert.deepEqual(promptModels(sink), ["claude-c", undefined]);
 });
 
 test("a failed stream request gives an error line with the conversation ID as its thread ID, and an abort by the page gives none", () => {

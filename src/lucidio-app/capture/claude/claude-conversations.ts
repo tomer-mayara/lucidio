@@ -138,10 +138,16 @@ export class ClaudeConversations {
     return conversation.answer;
   }
 
-  /** The prompt request of the answer failed: the answer ends, and gives no response line. */
+  /**
+   * The prompt request of the answer failed. When no event of its answer
+   * message came, the answer ends and gives no response line. An answer that
+   * started stays open: its events come in the stream, and it ends as each
+   * other answer does, with its response line (ticket T15, version 18 of
+   * the plan). An abort of the request by the page is not a failure.
+   */
   promptFailed(answer: ClaudeAnswer): void {
     const conversation = this.conversations.get(answer.conversationId);
-    if (conversation?.answer === answer) conversation.answer = undefined;
+    if (conversation?.answer === answer && !answer.started) conversation.answer = undefined;
   }
 
   /** True when the conversation has an open answer. */
@@ -180,8 +186,13 @@ export class ClaudeConversations {
 
   /**
    * The capture stopped. Each open answer ends with no completion: an answer
-   * that started writes its response line. No stream is open any more. The
-   * reader keeps the last model of each conversation.
+   * that started writes its response line. The reader forgets the open
+   * streams, so the count of the open streams of each conversation is 0. At
+   * a crash or a quit, the page loses its stream. After a detach or a failed
+   * `Network.enable`, the page can keep its stream, but the tap and the
+   * reader forget its request, and the reader reads none of its events.
+   * Ticket T19 has the rule for that case. The reader keeps the last model
+   * of each conversation.
    */
   captureStopped(): void {
     for (const conversation of this.conversations.values()) {

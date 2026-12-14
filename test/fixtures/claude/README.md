@@ -173,6 +173,13 @@ The reader finds the end of an answer by `1.1.3.7` = 1 on the answer message. On
 
 **All the text of an answer** is in the text blocks of the answer, with the rule of [The text of an answer](#how-to-read-an-answer-stream). The reader must also read the compressed frames: in the third sample, a text block of one answer came first in a compressed frame, with all its text so far in `1.1.5.9`. In each answer of the third sample, the last `1.1.5.9` of each text block had all the text of the block, and no part came after it. In two of the six answers, that last `1.1.5.9` was in the event that ends the answer.
 
+**A failed prompt request, and a prompt with no `2.2` (ticket T15).** The reader opens the answer of a prompt from its request, with the ID of the answer message in `2.2`.
+
+- A failed prompt request gives its error line. When no event of the answer message came before the failure, the answer ends, and it gives no response line. An answer that started stays open: its events come in the stream, and it ends as each other answer does, with its response line and all its text. Its response line has the seq of its first text, so no seq is without a line.
+- The page sends a failed prompt again with the same IDs (F9). A prompt with the ID of the open answer message of its conversation keeps that answer as it is.
+- An abort of a prompt request by the page is not a failure. It gives no error line, and it does not end the answer.
+- A prompt with no `2.2`, or with an empty `2.2`, gives its prompt line. It ends the open answer of its conversation, as each other prompt does. The reader opens no answer for it, so the events of its answer give no line. Ticket T19 changes this case.
+
 **A stopped answer with text (third sample, step 4).** The stop is the action of field 3. After the stop, the stream had `1.14` and `1.5` with the counter of the stop, and a second `1.5` with `1.5.4` = 1. Then more parts of the text came, the complete text block, the answer message, and the event that ends the answer. That event has the same form as for a complete answer: no field of it marks the stop. The parts after the stop are a part of the text of the answer.
 
 **A stopped answer with no text (second sample, step 5).** After the stop, the stream had `1.14` and `1.5` with the counter of the stop, a second `1.5` with `1.5.4` = 1, the tool block again, and then a compressed frame that the recorder did not read. The answer had no text, because Claude had started a tool.
@@ -282,7 +289,7 @@ The reader of Claude follows rules 1 to 14 of the [browser capture plan](../../.
   - the upload of a file, `POST /api/<org>/upload` (ticket T22). Its error line has no thread ID and no file ID;
   - the stream request, `POST …/ConversationService/StreamTimeline` (ticket T15). Its error line has the conversation ID of the frame of the request as its thread ID. A failure after the stream gave an event, while no answer of its conversation is open, loses no data: it gives no error line, as in the reader of ChatGPT. Thus an idle stream gives no error line when the laptop loses the network. A stream request whose frame the reader cannot read, or whose body the tap could not get, gives a gap line, and its failure gives an error line with no thread ID.
 
-  No error line comes for a failed account request, sign-out, action of the fields 3, 9 and 15, or unknown action. Such a request has no prompt and no answer. The reader does not read the `PATCH` of `model_selector_state` (ticket T15). The reader of ChatGPT writes an error line for its account request. The reader reads the upload and the stream request, and their failure gives an error line, as rule 11 says. A failed prompt request ends its open answer: the answer gives no response line. Ticket T17 decides the error line of a failed stop.
+  No error line comes for a failed account request, sign-out, action of the fields 3, 9 and 15, or unknown action. Such a request has no prompt and no answer. The reader does not read the `PATCH` of `model_selector_state` (ticket T15). The reader of ChatGPT writes an error line for its account request. The reader reads the upload and the stream request, and their failure gives an error line, as rule 11 says. A failed prompt request ends its open answer only when no event of the answer message came: see [The end of an answer](#the-end-of-an-answer). Ticket T17 decides the error line of a failed stop.
 
 ## What the samples leave out
 
