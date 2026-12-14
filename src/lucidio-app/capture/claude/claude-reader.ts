@@ -39,7 +39,7 @@ interface OpenRequest {
   readonly stream?: ClaudeStreamRequest;
   /** The open answer of a prompt request. A failure of the request ends it (ticket T15). */
   readonly answer?: ClaudeAnswer;
-  /** The open answer that a stop request stopped. A failure of the request ends the stop (ticket T17). */
+  /** The open answer that a stop request stopped. A failure of the request no longer counts as a stop of the answer (ticket T17). */
   readonly stopped?: ClaudeAnswer;
 }
 
@@ -74,8 +74,8 @@ interface PromptLine {
  *   `failed()`). The action of field 27 is a change of the model inside a
  *   conversation: the reader reads its model, and writes no line. Its
  *   failure gives an error line. The action of field 3 is a stop: a stop of
- *   an open answer gives a user-stopped error line, and its failure gives
- *   an error line (see `stop()`). A body that the reader cannot read gives
+ *   an open answer that is not a stopped answer gives a user-stopped error
+ *   line, and its failure gives an error line (see `stop()`). A body that the reader cannot read gives
  *   an unreadable-request gap line, and an action that it does not know
  *   gives an unknown-request gap line (see `action()`). Another action
  *   gives no line.
@@ -272,9 +272,10 @@ export class ClaudeReader implements NetworkReader {
    * failed prompt request ends its open answer when no event of the answer
    * message came: that answer gives no response line. An answer that started
    * stays open, and ends as each other answer does (ticket T15, see
-   * `ClaudeConversations.promptFailed()`). A failed stop request ends the
-   * stop of its answer (ticket T17, see `ClaudeAnswer.stopFailed()`). An
-   * abort by the page does not end the answer or the stop. Then a request
+   * `ClaudeConversations.promptFailed()`). A failed stop request no longer
+   * counts as a stop of its answer (ticket T17, see
+   * `ClaudeAnswer.stopFailed()`). An abort by the page does not end the
+   * answer or the stop. Then a request
    * with an error endpoint gives the error line of `failure`, with the
    * endpoint, and with the conversation ID as the thread ID when the reader
    * knows it (tickets T15, T17, T18, T19, T22 and T31): a prompt request, a
@@ -421,11 +422,12 @@ export class ClaudeReader implements NetworkReader {
   /**
    * A stop of an answer, the action of field 3 (ticket T17, and rule 12).
    * When the answer with the ID of `3.1` is open, it is a stopped answer from
-   * now on, and it writes a user-stopped error line at the time of the stop
-   * request (see `ClaudeConversations.stop()`). A stop for an answer that is
-   * not open gives no line. A failed stop request gives an error line, with
-   * the conversation ID in `1.2` of the stop as the thread ID (rule 11), and
-   * the answer is then not a stopped answer (see `failed()`).
+   * now on. When it was not a stopped answer, it writes a user-stopped error
+   * line at the time of the stop request (see `ClaudeAnswer.stop()`). A stop
+   * for an answer that is not open gives no line. A failed stop request gives
+   * an error line, with the conversation ID in `1.2` of the stop as the
+   * thread ID (rule 11), and it no longer counts as a stop of the answer (see
+   * `failed()`).
    */
   private stop(event: RequestSent, stop: Stop, endpoint: string): OpenRequest {
     const stopped = this.conversations.stop(stop.answerId, event.time);

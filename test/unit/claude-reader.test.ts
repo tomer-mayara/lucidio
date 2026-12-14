@@ -1879,8 +1879,9 @@ test("the reader no longer names the PATCH of model_selector_state: it gives no 
 // the conversation ID as the thread ID, and the endpoint of the prompt request (rule 12). No field of the stream marks a
 // stopped answer, and text comes after the stop: it is text of the answer. The response line comes at the end of the
 // answer, and is not complete. A stop for an answer that is not open gives no line. A failed stop request gives an
-// error line, with the conversation ID in 1.2 of the stop as its thread ID (rule 11), and then the answer is not a
-// stopped answer: its response line is complete at its end.
+// error line, with the conversation ID in 1.2 of the stop as its thread ID (rule 11). An answer is a stopped answer
+// while one of its stop requests did not fail. A stop of a stopped answer gives no second line. When each stop request
+// of the answer failed, its response line is complete at its end, and the next stop gives its own user-stopped line.
 
 /** The sample of the stop of the answer message b0004 of prompt-to-stop.request.message.json, in conversation2. */
 const stopSample = "stop.request.message.json";
@@ -1931,6 +1932,33 @@ test("the text after the stop is text of the answer: at the end of the stopped a
 
   assert.deepEqual(linesWithCategories(sink), ["prompt", "error user-stopped", `response not complete: ${stoppedText}`]);
   assert.deepEqual(sink.records[2], responseLine(firstText, 2, conversation2, stoppedText, false));
+});
+
+test("a stop right after the prompt request, before the first event of the answer message, stops the open answer: its response line is not complete when the answer comes later and ends", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
+  const stopped = sendAction(feed, "x1", stopSample);
+  openStream(feed, "s1", streamOpen2);
+
+  const firstText = sendEvents(feed, "s1", stoppedWithText)[7] ?? "";
+
+  assert.deepEqual(sink.records.slice(1), [userStopped(stopped, 2), responseLine(firstText, 3, conversation2, stoppedText, false)]);
+});
+
+test("a stopped answer with no event of its answer message gives its user-stopped line and no response line", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
+  const stopped = sendAction(feed, "x1", stopSample);
+  openStream(feed, "s1", streamOpen2);
+
+  // The stream ends with no event, and the next prompt of the conversation ends the answer.
+  feed.finished("s1");
+  sendBody(feed, "p2", promptOfConversation2("0005", "And next week?"));
+  feed.response("p2", 200, "application/proto");
+  feed.finished("p2");
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "error", "prompt"]);
+  assert.deepEqual(sink.records[1], userStopped(stopped, 2));
 });
 
 test("a stopped answer with no text gives a response line with an empty text that is not complete, at the time of the first event of its answer message", () => {
@@ -2001,7 +2029,7 @@ test("a failed stop request gives an error line at the time of the failure, with
   ]);
 });
 
-test("after a failed stop request, the answer is not a stopped answer: its response line is complete at its end", () => {
+test("when the only stop request of the answer failed, the answer is not a stopped answer: its response line is complete at its end", () => {
   const failures: readonly (readonly [string, (feed: NetworkEventFeed) => void, string])[] = [
     [
       "an HTTP error",
@@ -2026,6 +2054,21 @@ test("after a failed stop request, the answer is not a stopped answer: its respo
   }
 });
 
+test("a stop request that fails after the end of the answer does not change the response line", () => {
+  const { sink, feed } = claudeReader();
+  const firstText = startStoppedAnswer(feed);
+  const stopped = sendBody(feed, "x1", ClaudeFixtures.body(stopSample));
+  sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+  const failure = feed.failed("x1", "net::ERR_CONNECTION_RESET");
+
+  assert.deepEqual(sink.records.slice(1), [
+    userStopped(stopped, 3),
+    responseLine(firstText, 2, conversation2, stoppedText, false),
+    { ...errorFields(conversation2), time: failure, seq: 4, category: "network", detail: "net::ERR_CONNECTION_RESET" },
+  ]);
+});
+
 test("an abort of a stop request by the page is not a failure: the answer stays a stopped answer", () => {
   const { sink, feed } = claudeReader();
   startStoppedAnswer(feed);
@@ -2047,6 +2090,73 @@ test("a second stop of a stopped answer gives no second user-stopped line, and t
   sendEvents(feed, "s1", stoppedWithText, afterStop);
 
   assert.deepEqual(linesWithCategories(sink), ["prompt", "error user-stopped", "error network", `response not complete: ${stoppedText}`]);
+});
+
+/** A change of the stop: its 1.2 has the conversation ID of another conversation than the answer of its 3.1. */
+function inConversation1(tree: Record<string, Record<string, unknown>>): void {
+  tree["1"] = { ...tree["1"], 2: conversation1 };
+}
+
+test("a stop finds its open answer by 3.1: a stop with no conversation ID, or with the conversation ID of another conversation, stops the answer, and its user-stopped line has the conversation ID of the answer", () => {
+  const stops: readonly (readonly [string, (tree: Record<string, Record<string, unknown>>) => void])[] = [
+    ["no conversation ID", (tree) => delete tree["1"]?.["2"]],
+    ["the conversation ID of another conversation", inConversation1],
+  ];
+
+  for (const [name, change] of stops) {
+    const { sink, feed } = claudeReader();
+    const firstText = startStoppedAnswer(feed);
+    const stopped = sendBody(feed, "x1", changedBody(stopSample, change));
+    feed.response("x1", 200, "application/proto");
+    feed.finished("x1");
+
+    sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+    assert.deepEqual(sink.records.slice(1), [userStopped(stopped, 3), responseLine(firstText, 2, conversation2, stoppedText, false)], name);
+  }
+});
+
+test("a failed stop with the conversation ID of another conversation gives an error line with that conversation ID as its thread ID", () => {
+  const { sink, feed } = claudeReader();
+  const firstText = startStoppedAnswer(feed);
+  const stopped = sendBody(feed, "x1", changedBody(stopSample, inConversation1));
+
+  const failure = feed.failed("x1", "net::ERR_CONNECTION_RESET");
+  sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+  assert.deepEqual(sink.records.slice(1), [
+    userStopped(stopped, 3),
+    { ...errorFields(conversation1), time: failure, seq: 4, category: "network", detail: "net::ERR_CONNECTION_RESET" },
+    responseLine(firstText, 2, conversation2, stoppedText, true),
+  ]);
+});
+
+test("two stop requests of the answer that do not fail give one user-stopped line, at the time of the first", () => {
+  const { sink, feed } = claudeReader();
+  const firstText = startStoppedAnswer(feed);
+  const firstStop = sendAction(feed, "x1", stopSample);
+  sendAction(feed, "x2", stopSample);
+
+  sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+  assert.deepEqual(sink.records.slice(1), [userStopped(firstStop, 3), responseLine(firstText, 2, conversation2, stoppedText, false)]);
+});
+
+test("when each stop request of the answer failed, the next stop gives its own user-stopped line at the time of its request, and the answer is a stopped answer again", () => {
+  const { sink, feed } = claudeReader();
+  const firstText = startStoppedAnswer(feed);
+  const failedStop = sendBody(feed, "x1", ClaudeFixtures.body(stopSample));
+  const failure = feed.failed("x1", "net::ERR_CONNECTION_RESET");
+  const secondStop = sendAction(feed, "x2", stopSample);
+
+  sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+  assert.deepEqual(sink.records.slice(1), [
+    userStopped(failedStop, 3),
+    { ...errorFields(conversation2), time: failure, seq: 4, category: "network", detail: "net::ERR_CONNECTION_RESET" },
+    userStopped(secondStop, 5),
+    responseLine(firstText, 2, conversation2, stoppedText, false),
+  ]);
 });
 
 test("a stopped answer that ends with no completion gives its user-stopped line and its response line, not complete", () => {

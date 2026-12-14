@@ -35,8 +35,6 @@ export class ClaudeAnswer {
   private textStamp: RecordBase | undefined;
   /** The count of the stop requests of the answer that did not fail. The answer is a stopped answer when the count is not 0. */
   private stops = 0;
-  /** True when the answer wrote its user-stopped error line. */
-  private stopWritten = false;
 
   constructor(
     /** The ID of the answer message, in `2.2` of the prompt. */
@@ -93,23 +91,22 @@ export class ClaudeAnswer {
    * The employee stopped the open answer with a stop request at `time`
    * (ticket T17, and rule 12). From now on, the answer is a stopped answer:
    * the text that comes after the stop is text of the answer, and the
-   * response line at the end is not complete. The first stop writes the
-   * user-stopped error line, with this time, the conversation ID as the
-   * thread ID, and the endpoint of the prompt request. The answer writes
-   * only one such line, as the reader of ChatGPT does.
+   * response line at the end is not complete. A stop of an answer that is
+   * not a stopped answer writes the user-stopped error line, with this time,
+   * the conversation ID as the thread ID, and the endpoint of the prompt
+   * request. A stop of a stopped answer writes no second line.
    */
   stop(time: string): void {
     this.stops += 1;
-    if (this.stopWritten) return;
-    this.stopWritten = true;
+    if (this.stops > 1) return;
     this.lines.write({ ...this.lines.stamp(time), type: "error", threadId: this.conversationId, category: "user-stopped", endpoint: this.endpoint });
   }
 
   /**
-   * A stop request of the answer failed (ticket T17). When no other stop
-   * request of the answer is left that did not fail, the answer is not a
-   * stopped answer: its response line is complete when its end comes. The
-   * user-stopped error line stays in the log.
+   * A stop request of the answer failed (ticket T17). When each stop request
+   * of the answer failed, the answer is not a stopped answer: its response
+   * line is complete when its end comes, and the next stop writes its own
+   * user-stopped error line. The user-stopped error lines stay in the log.
    */
   stopFailed(): void {
     this.stops = Math.max(0, this.stops - 1);
@@ -178,7 +175,8 @@ export class ClaudeConversations {
   /**
    * The employee stopped the answer with this ID of the answer message, at
    * `time` (ticket T17). When an open answer of a conversation has this ID,
-   * it is a stopped answer from now on (see `ClaudeAnswer.stop()`), and the
+   * it is a stopped answer from now on, and it writes its user-stopped error
+   * line when it was not a stopped answer (see `ClaudeAnswer.stop()`). The
    * method gives it. A stop for an answer that is not open does nothing, and
    * gives undefined: for example a stop after the end of the answer.
    */
