@@ -6,7 +6,7 @@ import { JsonObject } from "../json-object.ts";
 import { LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import { RequestFailure } from "../request-failure.ts";
-import { ClaudePromptRequest, UnknownAction, UnreadablePrompt } from "./claude-prompt-request.ts";
+import { ClaudePromptRequest, ModelChange, UnknownAction, UnreadablePrompt } from "./claude-prompt-request.ts";
 import { ClaudeUploadResponse } from "./claude-upload-response.ts";
 import { ClaudeUserResponse } from "./claude-user-response.ts";
 
@@ -27,9 +27,10 @@ interface OpenRequest {
   /**
    * The method, the origin and the path of a request whose failure gives an
    * error line: a prompt request (ticket T18), a request of `PerformAction`
-   * with an unreadable-request gap line or with a lost body (ticket T19), and
-   * the upload of a file (ticket T22). Absent for each other request: its
-   * failure gives no error line.
+   * with an unreadable-request gap line or with a lost body (ticket T19), the
+   * upload of a file (ticket T22), and a change of the model in field 27
+   * (ticket T31). Absent for each other request: its failure gives no error
+   * line.
    */
   readonly errorEndpoint?: string;
 }
@@ -51,7 +52,7 @@ interface PromptLine {
 
 /**
  * The reader of Claude (plan of more AI products, tickets T07, T14, T16, T18,
- * T19, T22 and T23).
+ * T19, T22, T23 and T31).
  * The README of the fixtures of Claude gives the paths and the field numbers
  * that it reads. It reads these requests of the page, each with only the
  * body that it needs:
@@ -62,13 +63,15 @@ interface PromptLine {
  *   `ClaudePromptRequest`). A prompt with files gives an attachment line
  *   right after its prompt line (see `writePrompt()`). A failed prompt
  *   request gives an error line (see
- *   `failed()`). A body that the reader cannot read gives an
- *   unreadable-request gap line, and an action that it does not know gives
- *   an unknown-request gap line (see `action()`). Another action gives no
- *   line.
+ *   `failed()`). The action of field 27 is a change of the model inside a
+ *   conversation: the reader reads its model, and writes no line. Its
+ *   failure gives an error line. A body that the reader cannot read gives
+ *   an unreadable-request gap line, and an action that it does not know
+ *   gives an unknown-request gap line (see `action()`). Another action
+ *   gives no line.
  * - `PATCH /api/organizations/<organization ID>/model_selector_state/chat`:
- *   the person selected a model. The reader reads the model of the JSON
- *   request body.
+ *   the person selected a model before a conversation. The reader reads the
+ *   model of the JSON request body.
  * - `GET /edge-api/bootstrap/<organization ID>/app_start` and
  *   `GET /edge-api/bootstrap`: the account. The reader reads the email of the
  *   account from the JSON response body (see `ClaudeUserResponse`).
@@ -91,8 +94,10 @@ interface PromptLine {
  *
  * The prompt line has the model of its request. A prompt with no model in
  * its request gets the last model that the page named before it: in an
- * earlier prompt, or in a change of the model (the owner's decision 4 in the
- * plan). When the page named no model yet, the line has no model.
+ * earlier prompt, or in a change of the model, the `PATCH` or the action of
+ * field 27 (the owner's decision 4 in the plan). The reader keeps one last
+ * model for the page, not one for each conversation. When the page named no
+ * model yet, the line has no model.
  *
  * The page sends a prompt again, with the same IDs, after a try that failed
  * (fact F9 of the README of the fixtures). Each try gives its own error line
@@ -238,9 +243,10 @@ export class ClaudeReader implements NetworkReader {
    * The request ended at `time` with no complete response. The exchange ends
    * first. Then a request with an error endpoint gives the error line of
    * `failure`, with the endpoint, and with the conversation ID as the thread
-   * ID when the reader knows it (tickets T18, T19 and T22): a prompt request,
-   * a request of `PerformAction` with an unreadable-request gap line, a
-   * request of `PerformAction` whose body is lost, and the upload of a file.
+   * ID when the reader knows it (tickets T18, T19, T22 and T31): a prompt
+   * request, a request of `PerformAction` with an unreadable-request gap line,
+   * a request of `PerformAction` whose body is lost, the upload of a file,
+   * and a change of the model in field 27.
    * The error line of an upload has no thread ID and no file ID. The reader
    * writes nothing more when the page aborted the request (`failure` is
    * undefined), and for each other request.
@@ -300,17 +306,33 @@ export class ClaudeReader implements NetworkReader {
   }
 
   /**
-   * An action of `PerformAction` (ticket T19). A body that the reader cannot
-   * read gives an unreadable-request gap line, with the cause as its message.
-   * Its failure gives an error line. An action that the reader does not know
-   * gives an unknown-request gap line, with the number of its field in the
-   * message. Its failure gives no error line. Each gap line has the time of
-   * the request, and the conversation ID as its thread ID, when the reader
-   * can read it. Another action that is not a prompt gives no line.
+   * An action of `PerformAction` (tickets T19 and T31). A change of the model
+   * inside a conversation, the action of field 27, gives no line. Its model
+   * is the last model of the page from the time of the request, as for the
+   * `PATCH` of the model (see `modelChange()`). Its failure gives an error
+   * line, with the conversation ID as the thread ID when the reader can read
+   * it. The next prompt has no model in its request (the third sample of G1c
+   * in the README of the fixtures), so the log must show the failure before
+   * the prompt lines that it can make wrong. The reader keeps the model of a
+   * change that failed: after a closed connection, the server can have made
+   * the change. A failed `PATCH` of the model gives no error line.
+   *
+   * A body that the reader cannot read gives an unreadable-request gap
+   * line, with the cause as its message, and does not change the last model.
+   * A change of the model with no model that the reader can read is such a
+   * body. Its failure gives an error line. An action that the reader does
+   * not know gives an unknown-request gap line, with the number of its field
+   * in the message. Its failure gives no error line. Each gap line has the
+   * time of the request, and the conversation ID as its thread ID, when the
+   * reader can read it. Another action that is not a prompt gives no line.
    */
   private action(event: RequestSent, endpoint: string): OpenRequest | undefined {
     const action = ClaudePromptRequest.read(event);
     if (action instanceof ClaudePromptRequest) return this.prompt(event, action, endpoint);
+    if (action instanceof ModelChange) {
+      this.model = action.model;
+      return { exchange: new LinkedRequest({ threadId: action.conversationId }), errorEndpoint: endpoint };
+    }
     if (action instanceof UnreadablePrompt) {
       const threadId = action.conversationId;
       this.lines.write(new RequestGap("unreadable-request", action.cause).line(this.lines.stamp(event.time), endpoint, { threadId }));
@@ -406,7 +428,7 @@ export class ClaudeReader implements NetworkReader {
   }
 
   /**
-   * The page named a model in a change of the model: `{"model": …}`. The
+   * The page named a model in the `PATCH` of the model: `{"model": …}`. The
    * reader keeps it as the last model at the time of the request. A body
    * with no model, an empty model, or a body that is not JSON does not
    * change the last model.

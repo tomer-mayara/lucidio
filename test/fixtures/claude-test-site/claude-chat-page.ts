@@ -17,10 +17,13 @@ export interface ChatPaths {
  * products, ticket T14). It acts as the page of Claude, in the form of the
  * fixtures of Claude (see the README in test/fixtures/claude/):
  *
- * - When the employee selects a model, the page sends
- *   `PATCH /api/organizations/<org>/model_selector_state/chat` with the
- *   model in a JSON body, as in model-selector-state.request.json. When the
- *   response comes, the page shows `modelSavedText()`.
+ * - When the employee selects a model before the first prompt, the page
+ *   sends `PATCH /api/organizations/<org>/model_selector_state/chat` with
+ *   the model in a JSON body, as in model-selector-state.request.json. After
+ *   the first prompt, it sends the action of field 27 of `PerformAction`, as
+ *   in model-change.request.message.json (ticket T31): the conversation ID
+ *   in `1.2`, the model in `27.1.2`, and the counter of the page in `1.1.2`.
+ *   When the response comes, the page shows `modelSavedText()`.
  * - The page sends each prompt as two actions of `PerformAction`, each a
  *   protobuf message. First the settings of the draft (field 15), as in
  *   draft-settings.request.message.json. Then the prompt (field 2), as in
@@ -158,21 +161,35 @@ export class ClaudeChatPage {
       firstPrompt: ClaudeFixtures.tree("prompt-new-conversation.request.message.json"),
       nextPrompt: ClaudeFixtures.tree("prompt-next.request.message.json"),
       attachFile: ClaudeFixtures.tree("attach-file.request.message.json"),
+      modelChange: ClaudeFixtures.tree("model-change.request.message.json"),
     };
     return `"use strict";
 const settings = ${JSON.stringify(settings)};
 const encoder = new TextEncoder();
 // conversationId: undefined until the first prompt or the first attached file. counter: the counter of the page in
-// 1.1.2 of each prompt, and the number of prompts. files: the files of the draft, each in the form of 2.4 of a prompt.
+// 1.1.2 of each prompt and of each change of the model after the first prompt. It is 0 until the first prompt. files:
+// the files of the draft, each in the form of 2.4 of a prompt.
 const chat = { conversationId: undefined, counter: 0, files: [] };
 
+// As Claude does: before the first prompt, the PATCH of the model. Inside a conversation, the action of field 27.
 document.querySelector("select[name=model]").addEventListener("change", async (event) => {
   const model = event.currentTarget.value;
   const state = document.getElementById("model-state");
   state.textContent = "";
-  await fetch(settings.modelPath, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
+  if (chat.counter === 0) await fetch(settings.modelPath, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
+  else await performAction(modelChange(model));
   state.textContent = settings.modelSaved.replace("MODEL", model);
 });
+
+// The action of field 27 that changes the model inside the conversation. The counter of the page adds 1 for it.
+function modelChange(model) {
+  chat.counter += 1;
+  const change = structuredClone(settings.modelChange);
+  change[1][1][2] = chat.counter;
+  change[1][2] = chat.conversationId;
+  change[27][1][2] = model;
+  return change;
+}
 
 document.getElementById("composer").addEventListener("submit", (event) => {
   event.preventDefault();

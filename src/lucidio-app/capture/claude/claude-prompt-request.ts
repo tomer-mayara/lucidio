@@ -36,6 +36,24 @@ export class UnknownAction {
   ) {}
 }
 
+/**
+ * A change of the model inside a conversation: the action of field 27
+ * (ticket T31). The page names the new model in `27.1.2`, in the form of
+ * `2.7.2` of a prompt.
+ */
+export class ModelChange {
+  constructor(
+    /** The model in `27.1.2`. It is not empty. */
+    readonly model: string,
+    /**
+     * The conversation ID in field 1.2, when the class can read it. It is the
+     * thread ID of the error line of a failed change. A change of the model
+     * needs no conversation ID.
+     */
+    readonly conversationId: string | undefined,
+  ) {}
+}
+
 /** A body of `PerformAction` whose action is not a prompt, for example a stop or the settings of the draft. */
 interface NotAPrompt {
   readonly notAPrompt: true;
@@ -128,18 +146,22 @@ class FieldPath {
 
 /**
  * The facts of one prompt of Claude (plan of more AI products, rule 12, and
- * tickets T14 and T19). The page sends each change of a conversation as
+ * tickets T14, T19 and T31). The page sends each change of a conversation as
  * `POST …/ConversationService/PerformAction`, with one protobuf message as
  * its body. The class reads the body with no schema, by the field numbers of
  * the README of the fixtures of Claude. Field 1 is the head of each action,
  * and one more field tells the action: 2 a prompt, 3 a stop, 9 a setting of
- * the conversation, and 15 the settings of the draft. In a prompt:
+ * the conversation, 15 the settings of the draft, and 27 a change of the
+ * model inside a conversation. In a prompt:
  *
  * - `1.2` is the conversation ID;
  * - `2.1` is the ID of the prompt message;
  * - `2.3` is the text;
  * - `2.7.2` is the model, only in the first prompt of a new conversation;
  * - `2.4` is each file: `2.4.1` its file ID, and `2.4.2` its name.
+ *
+ * In a change of the model, `1.2` is the conversation ID, when the class can
+ * read it, and `27.1.2` is the model (see `ModelChange`).
  *
  * The class reads only these fields. It never reads the ID of the page in
  * `1.1` or the bytes of `1.15`: they are secret values of the page. It has
@@ -150,11 +172,15 @@ export class ClaudePromptRequest {
   static readonly notAPrompt: NotAPrompt = { notAPrompt: true };
   /** The field of the prompt. */
   private static readonly promptField = 2;
+  /** The field of a change of the model inside a conversation (ticket T31). */
+  private static readonly modelChangeField = 27;
   /** The fields of the actions that are not a prompt: a stop, a setting of the conversation, and the settings of the draft. */
   private static readonly otherActions: ReadonlySet<number> = new Set([3, 9, 15]);
   private static readonly noBody = new UnreadablePrompt("The request has no body.");
   private static readonly noConversation = new UnreadablePrompt("The body has no conversation ID in field 1.2.");
   private static readonly noText = new UnreadablePrompt("The prompt has no text in field 2.3.");
+  /** The cause of a change of the model with no model. It is a text, because the cause also has the conversation ID. */
+  private static readonly noModel = "The change of the model has no model in field 27.1.2.";
   /** The cause of a body with no action. It is a text, because the cause also has the conversation ID. */
   private static readonly noAction = "The body has no action: it has only field 1.";
 
@@ -172,30 +198,49 @@ export class ClaudePromptRequest {
 
   /**
    * Reads the bytes of the body of a request of `PerformAction`. Gives the
-   * facts of the prompt, `notAPrompt` when the action is another action that
-   * the class knows, an `UnknownAction` when the class does not know the
-   * action, or the cause when the class cannot read the body: the request has
-   * no body or a body of 0 bytes, the body is not a protobuf message, the body
-   * has only field 1, the prompt has no conversation ID or no text, or a field
-   * that the class reads has the wrong type or more than one value.
+   * facts of the prompt, the `ModelChange` of a change of the model,
+   * `notAPrompt` when the action is another action that the class knows, an
+   * `UnknownAction` when the class does not know the action, or the cause
+   * when the class cannot read the body: the request has no body or a body of
+   * 0 bytes, the body is not a protobuf message, the body has only field 1,
+   * the prompt has no conversation ID or no text, the change of the model
+   * has no model, or a field that the class reads has the wrong type or more
+   * than one value.
    *
-   * The body has field 2: it is a prompt. Else a field 3, 9 or 15 tells
-   * another action that the class knows. A field that the class does not
-   * know next to the field of a known action does not change the action. An
-   * empty ID, model or name counts as absent. A file with no name is left
-   * out.
+   * The body has field 2: it is a prompt. Else the body has field 27: it is a
+   * change of the model. A change of the model that the class cannot read
+   * must give a cause, so field 27 comes before the fields 3, 9 and 15 (ticket
+   * T31). Else a field 3, 9 or 15 tells another action that the class knows.
+   * A field that the class does not know next to the field of a known action
+   * does not change the action. An empty ID, model or name counts as absent.
+   * A file with no name is left out.
    */
-  static read(request: RequestSent): ClaudePromptRequest | NotAPrompt | UnknownAction | UnreadablePrompt {
+  static read(request: RequestSent): ClaudePromptRequest | ModelChange | NotAPrompt | UnknownAction | UnreadablePrompt {
     // A body of 0 bytes is a protobuf message with no field: it has no field 1 either.
     if (request.bytes === undefined || request.bytes.length === 0) return ClaudePromptRequest.noBody;
     const body = FieldPath.read(request.bytes);
     if (body instanceof UnreadablePrompt) return body;
     if (body.has(ClaudePromptRequest.promptField)) return ClaudePromptRequest.prompt(body);
+    if (body.has(ClaudePromptRequest.modelChangeField)) return ClaudePromptRequest.modelChange(body);
     const actions = body.numbers().filter((number) => number !== 1);
     if (actions.some((number) => ClaudePromptRequest.otherActions.has(number))) return ClaudePromptRequest.notAPrompt;
     const conversationId = ClaudePromptRequest.conversationOf(body);
     const [unknown] = actions;
     return unknown === undefined ? new UnreadablePrompt(ClaudePromptRequest.noAction, conversationId) : new UnknownAction(unknown, conversationId);
+  }
+
+  /**
+   * The change of the model in `27.1.2`, or the cause when the class cannot
+   * read a model that is not empty. The change and the cause have the
+   * conversation ID when the class can read it. The change of the model does
+   * not need the conversation ID.
+   */
+  private static modelChange(body: FieldPath): ModelChange | UnreadablePrompt {
+    const model = body.text(ClaudePromptRequest.modelChangeField, 1, 2);
+    const conversationId = ClaudePromptRequest.conversationOf(body);
+    if (typeof model === "string" && model !== "") return new ModelChange(model, conversationId);
+    const cause = model instanceof UnreadablePrompt ? model.cause : ClaudePromptRequest.noModel;
+    return new UnreadablePrompt(cause, conversationId);
   }
 
   /** The conversation ID in field 1.2, or undefined when the class cannot read it. */

@@ -8,12 +8,13 @@ import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import type { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07, T14, T16, T18, T19 and T23 of the plan of more AI products). It reads the prompts
-// with their files, the changes of the model, the account and the sign-out, and writes an error line for a failed prompt
-// request. A request that it cannot read, and a body that the tap could not get, give a gap line. It reads no answer
-// yet. It names each other POST to the origin of Claude with no body, to find an answer at an address that it does not
-// know (rule 13 of the browser capture plan). The tests give the reader a test address: no test opens Claude. The
-// README of the fixtures of Claude gives the paths and the field numbers.
+// The reader of Claude (tickets T07, T14, T16, T18, T19, T23 and T31 of the plan of more AI products). It reads the
+// prompts with their files, the changes of the model, the account and the sign-out, and writes an error line for a
+// failed prompt request and for a failed change of the model in field 27. A request that it cannot read, and a body
+// that the tap could not get, give a gap line. It
+// reads no answer yet. It names each other POST to the origin of Claude with no body, to find an answer at an address
+// that it does not know (rule 13 of the browser capture plan). The tests give the reader a test address: no test opens
+// Claude. The README of the fixtures of Claude gives the paths and the field numbers.
 
 /** The address of Claude that the reader gets. */
 const { product } = ClaudeReaderHarness;
@@ -488,6 +489,10 @@ test("after a stop of the capture, the reader keeps the user, and forgets an acc
 const performActionEndpoint = `POST ${product.origin}${performActionPath}`;
 /** The sample of the first prompt of a new conversation. */
 const firstPrompt = "prompt-new-conversation.request.message.json";
+/** The sample of the change of the model inside a conversation (ticket T31), with the model "claude-b" in 27.1.2. */
+const modelChangeSample = "model-change.request.message.json";
+/** The sample of the prompt after the change of the model. It has no model in its request. */
+const promptAfterModelChange = "prompt-after-model-change.request.message.json";
 /** The fields of each error line of a request of PerformAction, with this thread ID, or with no thread ID. */
 function errorFields(threadId: string | undefined): object {
   return { formatVersion: 2, product: "claude-webapp", source: "browser", user: "unknown", type: "error", ...(threadId === undefined ? {} : { threadId }), endpoint: performActionEndpoint };
@@ -709,10 +714,12 @@ test("the reader keeps the values of the last prompt line only: the same prompt 
   assert.deepEqual(typesAndTimes(sink), [`prompt ${first}`, `prompt ${next}`, `prompt ${again}`]);
 });
 
-test("a failed action that is not a prompt, and a failed change of the model, give no line", () => {
+test("a failed action that is not a prompt and not a change of the model, and a failed PATCH of the model, give no line", () => {
   const { sink, feed } = claudeReader();
 
-  for (const [index, name] of ["draft-settings.request.message.json", "stop.request.message.json", "attach-file.request.message.json"].entries()) {
+  // A failed change of the model inside a conversation, the action of field 27, gives an error line (ticket T31).
+  const actions = ["draft-settings.request.message.json", "stop.request.message.json", "attach-file.request.message.json"];
+  for (const [index, name] of actions.entries()) {
     sendBody(feed, `a${index}-401`, ClaudeFixtures.body(name));
     feed.response(`a${index}-401`, 401, "application/json");
     feed.finished(`a${index}-401`);
@@ -815,6 +822,15 @@ const unreadable: readonly { readonly name: string; readonly body: Uint8Array; r
     cause: "The body has no action: it has only field 1.",
     threadId: conversation2,
   },
+  {
+    // Ticket T31: the action of field 27, a change of the model inside a conversation, with no model in 27.1.2.
+    name: "a change of the model with no model",
+    body: changedBody("model-change.request.message.json", (tree) => {
+      tree["27"] = { 1: {} };
+    }),
+    cause: "The change of the model has no model in field 27.1.2.",
+    threadId: conversation1,
+  },
 ];
 
 test("a request of PerformAction that the reader cannot read gives one unreadable-request gap line at the time of the request, with the cause as its message, and no prompt line", () => {
@@ -880,7 +896,7 @@ test("an action whose field number the reader does not know gives one unknown-re
   ]);
 });
 
-test("the reader knows the actions of the fields 2, 3, 9 and 15: a known action next to a field that the reader does not know is still that action", () => {
+test("the reader knows the actions of the fields 2, 3, 9, 15 and 27: a known action next to a field that the reader does not know is still that action", () => {
   const { sink, feed } = claudeReader();
 
   // The README has no sample of the action of field 9: in the recording, 9.1.17 was a word for the effort of the thinking.
@@ -889,8 +905,13 @@ test("the reader knows the actions of the fields 2, 3, 9 and 15: a known action 
   sendBody(feed, "s2", MessageTreeBytes.message({ ...stop, 22: 1 } as MessageTree));
   const prompt = structuredClone(ClaudeFixtures.tree(firstPrompt));
   const sent = sendBody(feed, "p1", MessageTreeBytes.message({ ...prompt, 22: 1 } as MessageTree));
+  // The action of field 27 changes the model of the next prompt (ticket T31).
+  const change = structuredClone(ClaudeFixtures.tree(modelChangeSample));
+  sendBody(feed, "m1", MessageTreeBytes.message({ ...change, 22: 1 } as MessageTree));
+  const next = sendAction(feed, "p2", promptAfterModelChange);
 
-  assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`]);
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${sent}`, `prompt ${next}`]);
+  assert.deepEqual(promptModels(sink), ["claude-a", "claude-b"]);
 });
 
 // Ticket T19, row 3: the tap could not get a body that the reader names (the lost event, rule 14 of the browser capture
@@ -1158,5 +1179,155 @@ test("a request with a gap line gives no attachment line: a prompt with files th
       [reason],
       name,
     );
+  }
+});
+
+// Ticket T31, row 3: inside a conversation, the page changes the model with the action of field 27 of PerformAction.
+// The model in 27.1.2 is the last model of the page from the time of the request, as for the PATCH of the model. The
+// reader keeps one last model for the page. The action gives no line. Its failure gives an error line, as rule 11 of
+// the browser capture plan says, because the next prompt has no model in its request (the third sample of G1c): the log
+// must show the failure before the prompt lines that it can make wrong. The reader keeps the model of a change that
+// failed: after a closed connection, the server can have made the change.
+
+test("the action of field 27 gives no line, and the next prompt gives a prompt line with its model", () => {
+  const { sink, feed } = claudeReader();
+
+  const first = sendAction(feed, "p1", firstPrompt);
+  sendAction(feed, "m1", modelChangeSample);
+  const next = sendAction(feed, "p2", promptAfterModelChange);
+
+  assert.deepEqual(typesAndTimes(sink), [`prompt ${first}`, `prompt ${next}`]);
+  assert.deepEqual(sink.records[1], {
+    ...promptBase,
+    time: next,
+    seq: 2,
+    threadId: conversation1,
+    messageId: "00000000-0000-4000-8000-0000000a0010",
+    model: "claude-b",
+    text: "Now say it in German.",
+  });
+});
+
+test("the model of the action of field 27 is the last model of the page from the time of its request, as for the PATCH of the model", () => {
+  const { sink, feed } = claudeReader();
+
+  sendAction(feed, "p1", firstPrompt);
+  // The next prompt comes before the end of the change of the model.
+  sendBody(feed, "m1", ClaudeFixtures.body(modelChangeSample));
+  sendAction(feed, "p2", promptAfterModelChange);
+  feed.response("m1", 200, "application/proto");
+  feed.finished("m1");
+  changeModel(feed, "m2", '{"model":"claude-c"}');
+  sendAction(feed, "p3", "prompt-next.request.message.json");
+  sendAction(feed, "m3", modelChangeSample);
+  sendAction(feed, "p4", "prompt-reopened-conversation.request.message.json");
+
+  assert.deepEqual(promptModels(sink), ["claude-a", "claude-b", "claude-c", "claude-b"]);
+});
+
+test("a change of the model in field 27 that the reader cannot read gives one unreadable-request gap line at the time of the request, with the cause as its message, and does not change the last model", () => {
+  const cases: readonly (readonly [string, (tree: Record<string, Record<string, unknown>>) => void, string])[] = [
+    ["no model", (tree) => (tree["27"] = { 1: {} }), "The change of the model has no model in field 27.1.2."],
+    ["an empty model", (tree) => (tree["27"] = { 1: { 2: "" } }), "The change of the model has no model in field 27.1.2."],
+    ["a model of the wrong type", (tree) => (tree["27"] = { 1: { 2: 7 } }), "Field 27.1.2 is not a text."],
+  ];
+
+  for (const [name, change, cause] of cases) {
+    const { sink, feed } = claudeReader();
+
+    sendAction(feed, "p1", firstPrompt);
+    const sent = sendBody(feed, "m1", changedBody(modelChangeSample, change));
+    feed.response("m1", 200, "application/proto");
+    feed.finished("m1");
+    sendAction(feed, "p2", promptAfterModelChange);
+
+    assert.deepEqual(promptModels(sink), ["claude-a", "gap line", "claude-a"], name);
+    assert.deepEqual(sink.records[1], actionGap(sent, 2, "unreadable-request", cause, conversation1), name);
+  }
+});
+
+/** The cases of a body of the action of field 27: the body, and the thread ID of its error line. */
+const modelChangeBodies: readonly { readonly name: string; readonly body: Uint8Array; readonly threadId?: string }[] = [
+  { name: "the sample", body: ClaudeFixtures.body(modelChangeSample), threadId: conversation1 },
+  {
+    name: "a conversation ID that the reader cannot read",
+    body: changedBody(modelChangeSample, (tree) => {
+      tree["1"] = { ...tree["1"], 2: 7 };
+    }),
+  },
+];
+
+test("a failed action of field 27 with an HTTP error, or whose connection closes, gives one error line at the time of the failure, with the endpoint, and with the conversation ID as the thread ID when the reader can read it", () => {
+  for (const { name, body, threadId } of modelChangeBodies) {
+    const { sink, feed } = claudeReader();
+
+    sendBody(feed, "m1", body);
+    const unauthorized = feed.response("m1", 401, "application/json");
+    feed.finished("m1");
+    sendBody(feed, "m2", body);
+    const serverError = feed.response("m2", 500, "application/json");
+    feed.finished("m2");
+    sendBody(feed, "m3", body);
+    const disconnected = feed.failed("m3", "net::ERR_INTERNET_DISCONNECTED");
+    sendBody(feed, "m4", body);
+    feed.response("m4", 200, "application/proto");
+    const reset = feed.failed("m4", "net::ERR_CONNECTION_RESET");
+
+    const base = errorFields(threadId);
+    assert.deepEqual(
+      sink.records,
+      [
+        { ...base, time: unauthorized, seq: 1, category: "auth", httpStatus: 401 },
+        { ...base, time: serverError, seq: 2, category: "server", httpStatus: 500 },
+        { ...base, time: disconnected, seq: 3, category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" },
+        { ...base, time: reset, seq: 4, category: "network", detail: "net::ERR_CONNECTION_RESET" },
+      ],
+      name,
+    );
+  }
+});
+
+test("an abort of an action of field 27 by the page, a redirect and a complete response give no line, and the reader forgets the request at its end", () => {
+  const { sink, feed } = claudeReader();
+
+  sendBody(feed, "m1", ClaudeFixtures.body(modelChangeSample));
+  feed.failed("m1", "net::ERR_ABORTED");
+  sendBody(feed, "m2", ClaudeFixtures.body(modelChangeSample));
+  feed.redirect("m2", 307);
+  sendAction(feed, "m3", modelChangeSample);
+  // A failure with the ID of a request that ended gives no line: the reader forgot the request.
+  for (const requestId of ["m1", "m2", "m3"]) feed.failed(requestId, "net::ERR_CONNECTION_RESET");
+
+  assert.deepEqual(sink.records, []);
+});
+
+test("after a failed action of field 27, the next prompt line has the model of the change: the reader does not put the old model back", () => {
+  const failures: readonly (readonly [string, (feed: NetworkEventFeed) => void])[] = [
+    [
+      "401",
+      (feed) => {
+        feed.response("m1", 401, "application/json");
+        feed.finished("m1");
+      },
+    ],
+    [
+      "500",
+      (feed) => {
+        feed.response("m1", 500, "application/json");
+        feed.finished("m1");
+      },
+    ],
+    ["a closed connection", (feed) => feed.failed("m1", "net::ERR_INTERNET_DISCONNECTED")],
+  ];
+
+  for (const [name, fail] of failures) {
+    const { sink, feed } = claudeReader();
+
+    sendAction(feed, "p1", firstPrompt);
+    sendBody(feed, "m1", ClaudeFixtures.body(modelChangeSample));
+    fail(feed);
+    sendAction(feed, "p2", promptAfterModelChange);
+
+    assert.deepEqual(promptModels(sink), ["claude-a", "error line", "claude-b"], name);
   }
 });
