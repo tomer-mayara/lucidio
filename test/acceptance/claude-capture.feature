@@ -145,7 +145,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And both lines have the same thread ID
     And the event log has no response line
 
-  @wip
   Scenario: A tool call and the tool response in Claude are recorded as separate lines
     Given the Lucidio app offers only Claude
     When the employee sends a prompt in Claude that makes Claude search the web for "weather in Paris"

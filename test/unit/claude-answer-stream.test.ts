@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AnswerEvent, ClaudeAnswerStream, StreamEnd, UnreadableEvent } from "../../src/lucidio-app/capture/claude/claude-answer-stream.ts";
+import { AnswerEvent, ClaudeAnswerStream, StreamEnd, type ToolFact, UnreadableEvent } from "../../src/lucidio-app/capture/claude/claude-answer-stream.ts";
 import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 import type { MessageTree, ProtobufTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
@@ -11,7 +11,9 @@ import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 // compressed message, and the flag 2 ends the stream. The class gives what the reader needs of each event: a
 // conversation with its model (1.1.2.1, 1.1.2.6.2), a message with its kind and its end (1.1.3.1, 1.1.3.3, 1.1.3.7),
 // the groups (1.1.4.1, 1.1.4.2), the blocks with the text of a text block (1.1.5.1, 1.1.5.2, 1.1.5.9), a part of a
-// text (1.2.1, 1.2.2), or the end of the stream. The README of the fixtures of Claude gives these field numbers.
+// text (1.2.1, 1.2.2), or the end of the stream. From ticket T20, it also gives the tool of a tool block: its name
+// (1.1.5.40), its input (.16), if it is done (.8), and its output (.13). The README of the fixtures of Claude gives these
+// field numbers.
 
 /** An ID of the samples, from the last 5 characters: c is a conversation, a a prompt message and b an answer message. */
 function id(end: string): string {
@@ -238,4 +240,115 @@ test("an event with only fields that the class does not read gives no fact, and 
   assert.deepEqual(readTrees(conversationEvent({ 6: { 2: "" } })).map(summary), [[`conversation ${id("c0001")} (no model)`]]);
   const noIds: MessageTree = { 1: { 1: { 2: { 1: "", 6: { 2: "claude-a" } }, 3: { 1: "", 3: 2, 7: 1 }, 4: { 1: "grp_0002" }, 5: { 2: "grp_0002", 9: "Hello!" } } } };
   assert.deepEqual(readTrees(noIds, { 1: { 2: { 2: " more text" } } }).map(summary), [[], []]);
+});
+
+/** A tool fact, in one short line: the name, the input, if the block is done, and the output. */
+function toolSummary(tool: ToolFact): string {
+  const input = tool.input === undefined ? "no input" : `input "${tool.input}"`;
+  const { output } = tool;
+  const pages = output?.pages?.map((page) => `"${page.title ?? "(no title)"}" at ${page.address ?? "(no address)"}`);
+  const outputText = output === undefined ? "no output" : pages === undefined ? "output of another form" : `output: ${pages.join(", ") || "no page"}`;
+  return `${tool.name}, ${input}, ${tool.done ? "done" : "runs"}, ${outputText}`;
+}
+
+/** The tool of each tool block of each event of these results, in short lines: the index of the event, the block ID, and its tool. */
+function toolLines(results: readonly (AnswerEvent | StreamEnd | UnreadableEvent)[]): string[] {
+  return results.flatMap((result, index) =>
+    result instanceof AnswerEvent ? result.blocks.flatMap((block) => (block.tool === undefined ? [] : [`${index} ${block.id} ${toolSummary(block.tool)}`])) : [],
+  );
+}
+
+test("for each tool block of the fixtures, the class gives the name in 1.1.5.40 as it is, the input in .16, if the block is done in .8, and the output in .13", () => {
+  const lighthouses = '"Lighthouses of the coast" at https://example.com/lighthouses';
+  const search = 'search_web, input "history of the lighthouses"';
+  const weatherSearch = 'search_web, input "weather in Example Town"';
+  const weather = 'lookup_weather, input "Example Town"';
+  const tools: readonly (readonly [string, readonly string[]])[] = [
+    [
+      "answer-web-search.response.events.json",
+      [
+        "6 blk_0032 search_web, no input, runs, no output",
+        `7 blk_0032 ${search}, runs, no output`,
+        `8 blk_0032 ${search}, done, no output`,
+        `9 blk_0032 ${search}, done, output: ${lighthouses}, "The first lamps" at https://example.org/first-lamps`,
+      ],
+    ],
+    [
+      // A tool with no input and no output, with a name of the form mcp__<connector>__<tool>; the weather tool of a
+      // connector, with a short name and its own output from its first event; and a web search.
+      "answer-thinking-and-tool.response.events.json",
+      [
+        "7 blk_0022 mcp__fake__prepare, no input, runs, no output",
+        "8 blk_0022 mcp__fake__prepare, no input, done, no output",
+        "12 blk_0024 lookup_weather, no input, runs, output of another form",
+        `13 blk_0024 ${weather}, runs, output of another form`,
+        "13 blk_0025 search_web, no input, runs, no output",
+        `14 blk_0025 ${weatherSearch}, runs, no output`,
+        `15 blk_0025 ${weatherSearch}, done, no output`,
+        `16 blk_0024 ${weather}, done, output of another form`,
+        `17 blk_0025 ${weatherSearch}, done, output: "Weather in Example Town" at https://example.com/weather, "Rain and wind" at https://example.org/rain`,
+      ],
+    ],
+    [
+      // The tool that reads a page: the address in .16, and one page as its output.
+      "answer-page-read.response.events.json",
+      [
+        "4 blk_0030 search_web, no input, runs, no output",
+        "5 blk_0032 fetch_page, no input, runs, no output",
+        `5 blk_0030 ${search}, runs, no output`,
+        '6 blk_0032 fetch_page, input "https://example.com/lighthouses", runs, no output',
+        `7 blk_0030 ${search}, done, no output`,
+        '8 blk_0032 fetch_page, input "https://example.com/lighthouses", done, no output',
+        `10 blk_0032 fetch_page, input "https://example.com/lighthouses", done, output: ${lighthouses}`,
+      ],
+    ],
+    [
+      // The tool that ran when the employee stopped the answer.
+      "answer-stopped.response.events.json",
+      ["4 blk_0010 lookup_weather, no input, runs, output of another form", `8 blk_0010 ${weather}, runs, output of another form`],
+    ],
+  ];
+  for (const [name, lines] of tools) assert.deepEqual(toolLines(readSample(name)), lines, name);
+  assert.deepEqual(toolLines(readSample(answerComplete)), [], "A text block is not a tool block");
+});
+
+/** An event with one block blk_0032 of the group grp_0032, with these fields added to the block. */
+function blockEvent(fields: MessageTree): MessageTree {
+  return { 1: { 1: { 5: { 1: "blk_0032", 2: "grp_0032", ...fields } } } };
+}
+
+test("an empty name, input, title or address counts as absent: a block with no name is not a tool block, and the class reads no other field of the tool for it", () => {
+  const blocks: readonly (readonly [MessageTree, readonly string[]])[] = [
+    // The class reads .16, .8 and .13 only for a block with a name, so a wrong type there is not a cause.
+    [{ 40: "", 16: 7, 8: "done", 13: 7 }, []],
+    [{ 16: "weather in Paris", 8: 2 }, []],
+    [{ 40: "search_web", 16: "" }, ["0 blk_0032 search_web, no input, runs, no output"]],
+    [{ 40: "search_web", 8: 1 }, ["0 blk_0032 search_web, no input, runs, no output"]],
+    [{ 40: "search_web", 8: 3 }, ["0 blk_0032 search_web, no input, runs, no output"]],
+    [
+      { 40: "search_web", 8: 2, 13: { 4: { 1: [{ 1: "", 3: "https://example.com/paris" }, { 1: "Weather in Paris", 3: "" }, { 2: "example.com" }] } } },
+      ['0 blk_0032 search_web, no input, done, output: "(no title)" at https://example.com/paris, "Weather in Paris" at (no address), "(no title)" at (no address)'],
+    ],
+    [{ 40: "search_web", 13: { 4: { 2: 1 } } }, ["0 blk_0032 search_web, no input, runs, output: no page"]],
+    [{ 40: "search_web", 13: { bytes: 0 } }, ["0 blk_0032 search_web, no input, runs, output of another form"]],
+    [{ 40: "lookup_weather", 13: { 13: { 1: "Example Town" } } }, ["0 blk_0032 lookup_weather, no input, runs, output of another form"]],
+  ];
+  for (const [fields, lines] of blocks) assert.deepEqual(toolLines(readTrees(blockEvent(fields))), lines, JSON.stringify(fields));
+});
+
+test("the class gives the cause for a field of a tool block that has the wrong type or more than one value", () => {
+  const page = (fields: MessageTree): MessageTree => ({ 40: "search_web", 13: { 4: { 1: fields } } });
+  const wrongTypes: readonly (readonly [MessageTree, string])[] = [
+    [{ 40: 7 }, "Field 1.1.5.40 is not a text."],
+    [{ 40: ["search_web", "fetch_page"] }, "Field 1.1.5.40 has more than one value."],
+    [{ 40: "search_web", 16: 7 }, "Field 1.1.5.16 is not a text."],
+    [{ 40: "search_web", 8: "done" }, "Field 1.1.5.8 is not a number."],
+    [{ 40: "search_web", 13: 7 }, "Field 1.1.5.13 is not a message."],
+    [{ 40: "search_web", 13: [{ 4: {} }, { 4: {} }] }, "Field 1.1.5.13 has more than one value."],
+    [{ 40: "search_web", 13: { 4: 7 } }, "Field 1.1.5.13.4 is not a message."],
+    [{ 40: "search_web", 13: { 4: { 1: 7 } } }, "Field 1.1.5.13.4.1 is not a message."],
+    [page({ 1: 7, 3: "https://example.com/paris" }), "Field 1.1.5.13.4.1.1 is not a text."],
+    [page({ 1: "Weather in Paris", 3: 7 }), "Field 1.1.5.13.4.1.3 is not a text."],
+  ];
+  for (const [fields, cause] of wrongTypes) assert.equal(causeOf(readTrees(blockEvent(fields))), cause, JSON.stringify(fields));
 });
