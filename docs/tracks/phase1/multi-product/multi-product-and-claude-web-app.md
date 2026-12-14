@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 19 · 13 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. No point is open. On 13 December 2026, the owner decided the two points after T30: the model of a prompt in another conversation, and the output of a tool. See "The decisions after T30" in [The Claude web app: what we know](#the-claude-web-app-what-we-know). Version 17 has the results of T30, these two decisions, and the scenarios of the second part of the reader line. It also has one new rule of T31, from the review of its pull request: a failed change of the model inside a conversation gives an error line. Version 18 has three rules from the deep review of the pull request of T15, and one more check of G2. The owner accepted them on 13 December 2026. Version 19 has the results of T15, and the corrections of T17 and T19 that follow from them. It also has one rule from the deep review of the pull request of T17. The owner accepted it on 13 December 2026. See [Changes since version 5](#changes-since-version-5).
+Plan · Version 20 · 13 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. No point is open. On 13 December 2026, the owner decided the two points after T30: the model of a prompt in another conversation, and the output of a tool. See "The decisions after T30" in [The Claude web app: what we know](#the-claude-web-app-what-we-know). Version 17 has the results of T30, these two decisions, and the scenarios of the second part of the reader line. It also has one new rule of T31, from the review of its pull request: a failed change of the model inside a conversation gives an error line. Version 18 has three rules from the deep review of the pull request of T15, and one more check of G2. The owner accepted them on 13 December 2026. Version 19 has the results of T15, and the corrections of T17 and T19 that follow from them. It also has one rule from the deep review of the pull request of T17. The owner accepted it on 13 December 2026. Version 20 has the result of T17, and one rule for a worker. See [Changes since version 5](#changes-since-version-5).
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -509,6 +509,8 @@ Version 19 adds one rule to this part, in T17: a stop after a failed stop gives 
 - **Architecture.** No rule changes. In `src/`, only files of `capture/claude/` change. The check is `bun run boundaries`.
 - **Interface.** The line contract does not change: the category `user-stopped` of an error line is in the contract today. The log structure names this case of Claude in T24. `bun run contracts` shows that the contract did not change.
 
+Version 20 changes no decision of this part. It has the result of T17, and no new rule for the app.
+
 ## Work
 
 The [tickets](#appendix-tickets) are the work. Each ticket starts with its acceptance test, and then has its TDD steps. `bun run check` passes after each ticket. The manager gives one ticket to one worker and reviews the result. The manager writes no code: a worker does P0 and each ticket. At most four workers work at the same time ([AGENTS.md](../../../../AGENTS.md)).
@@ -558,10 +560,10 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 **The order.**
 
 - **G1 came first.** It needed no code, because the app of today can open another address. It tested the largest risk: that Claude does not work in the app. Claude works in the app. G1 also showed that the recorder of today cannot record the chat of Claude.
-- **P0, T01 to T16, T18, T22, T23 and T26 to T31 are done. The first part of T19 is done.** The owner did G1, G1b and G1c, and the check before T26. T06 wrote the fixtures from the second sample, and T30 added the samples of the third sample. T15 is done: its pull request was merged on 13 December 2026, with the two rules of T15 of version 18. The next ticket is T17: its pull request is open since 13 December 2026. The deep review of it gave one rule, which version 19 has. The third rule of version 18 is in T19. T30 is merged, and the owner deleted the third recording on 13 December 2026. The next step of the owner is G2.
+- **P0, T01 to T18, T22, T23 and T26 to T31 are done. The first part of T19 is done.** The owner did G1, G1b and G1c, and the check before T26. T06 wrote the fixtures from the second sample, and T30 added the samples of the third sample. T15 is done: its pull request was merged on 13 December 2026, with the two rules of T15 of version 18. T17 is done: its pull request was merged on 13 December 2026, with the rule of version 19. The next ticket is the second scenario of T19. The third rule of version 18 is in T19. T30 is merged, and the owner deleted the third recording on 13 December 2026. The next step of the owner is G2.
 - **T07 and T27 came after T05, at the same time.** T07 changes `capture/claude/`, the catalog, the settings and the test sites. T27 changes the tap and the network events. T07 no longer needs T06: it takes the sign-in hosts from this plan, and T28 gives Claude its recording rules.
 - **After T07, the window line went:** T08 to T13, and then T26. It changed `shell/` and the driver. It needed no fact of the traffic of Claude. It is done.
-- **The reader line has two parts.** The fixtures of T06 do not show the end of an answer, because the recorder did not read the compressed frames. The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It started after T06, and it is done. The second part waited for T30: T15, T17, the second scenario of T19, T20 and T21. It started after T31, and its tickets go in this order. T15 is done. The two parts change `capture/claude/` and the test site of Claude.
+- **The reader line has two parts.** The fixtures of T06 do not show the end of an answer, because the recorder did not read the compressed frames. The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It started after T06, and it is done. The second part waited for T30: T15, T17, the second scenario of T19, T20 and T21. It started after T31, and its tickets go in this order. T15 and T17 are done. The two parts change `capture/claude/` and the test site of Claude.
 - **T29, G1c and T30.** T29 changed the recorder. The owner recorded the third sample (G1c) on 13 December 2026. Then T30 added the samples of the compressed frames: each compressed frame was gzip, and the recorder read each one. T29 and the first part of the reader line went at the same time: they change different files.
 - **T31 comes after T30, and before T15.** The review of the pull request of T30 showed that the page changes the model inside a conversation with an action that the reader does not know. T31 does not read the answer stream, but it needs two samples of T30. It changes `claude-reader.ts`, as T15 does, so the two do not go at the same time.
 - **T29 and the window line.** T29 changed `traffic-record/`, `capture/protobuf-message.ts`, a new file in `shell/`, and two lines of `shell/app-capture.ts`: the import of the class, and the call that makes the recorder. T13 changed other lines of that file, and the two changes gave no conflict.
@@ -774,6 +776,15 @@ Version 19 has the results of T15, and one rule of T17. The owner asked for the 
 - **No scenario and no contract changes.** The four constraints tell why.
 - **The status in [Work](#work):** T15 is done. T17 has a pull request since 13 December 2026.
 
+Version 20 has the result of T17. The owner asked for it on 13 December 2026:
+
+- **T17 is done.** Pull request 94 was merged on 13 December 2026, with the rule of version 19. The ticket has its result.
+- **One choice of T17 is new:** a stop before the first event of the answer message. T24 has one more point for it.
+- **Two sentences of T17 are corrected:** the run of the third scenario, and the state of the pull request.
+- **One rule for a worker is new,** in [How to do a ticket](#how-to-do-a-ticket): a worker stops only the commands that it started. The worker of T17 stopped a check by the name of its process, which can also stop the check of another session. The manager added the rule, and the owner accepted it on 13 December 2026.
+- **No scenario, no rule of the app and no contract changes.**
+- **The status in [Work](#work):** T17 is done. The next ticket is the second scenario of T19.
+
 The changes of version 6:
 
 Mistakes that version 6 corrects:
@@ -819,6 +830,7 @@ These rules apply to each ticket:
 - **Step words.** A step that names a product has the words of the step of today, with the name of the product in the place of "the AI product". Write one step definition with a parameter for the product. Do not write a second step for the same check.
 - **A ticket that is too large.** Divide it between two rows of its table. Each part starts with its own scenario or specification, and `bun run check` passes after each part.
 - **A changed constraint.** If a ticket needs another rule, contract or scenario, the manager changes this plan first.
+- **Other sessions.** More than one session can run a check on the same computer at the same time. Stop only a command that you started, by its ID. Do not stop a process by its name: that can also stop the check of another session.
 
 ### The first step, and the steps of the owner
 
@@ -1722,7 +1734,7 @@ Rows 6 and 7, and the test of the first address in row 3, came from the review o
 These rules apply to T14 to T23, and to T31:
 
 - The scenarios are in `claude-capture.feature`. Each starts with `Given the Lucidio app offers only Claude`.
-- **The line has two parts** (the owner's decision 7). The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It is done: its scenarios are in the feature file with no `@wip`, and they pass. The second part reads the answer stream: T15, T17, the second scenario of T19, T20 and T21. It waited for T30. Version 17 has its scenarios with their final words. They are in the feature file with `@wip`, and each ticket removes the tag of its scenarios. T15 is done: its three scenarios have no `@wip`.
+- **The line has two parts** (the owner's decision 7). The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It is done: its scenarios are in the feature file with no `@wip`, and they pass. The second part reads the answer stream: T15, T17, the second scenario of T19, T20 and T21. It waited for T30. Version 17 has its scenarios with their final words. They are in the feature file with `@wip`, and each ticket removes the tag of its scenarios. T15 and T17 are done: their six scenarios have no `@wip`.
 - **T31 goes between the two parts.** It does not read the answer stream, but it needs two samples of T30. It goes after T30 and before T15.
 - The tickets of a part go one after the other, in their order. Each ticket changes `claude-reader.ts`.
 - **The [README](../../../../test/fixtures/claude/README.md) of the fixtures** is the contract for the traffic. A ticket reads a field by the number that the README gives. The reader never reads the fields `1.1.2.42` and `1.1.2.43` of a conversation event: they had a device of the person.
@@ -1947,7 +1959,7 @@ T16 writes no error line for a failed account request or sign-out. It also write
     And the event log has no gap line
 ```
 
-Before row 1, the three scenarios fail for a cause of the driver. The manager ran them on `main` after T15, on 13 December 2026. The test site of Claude sends no answer in parts: the first and the third scenario stop at the step with the first part. Four steps of the first and the second scenario have no step code. After row 1, the first scenario fails because the reader of T15 does not know a stop: the response line is complete, and the event log has no error line. The second and the third are guards. T15 has the code for the third: an answer that started gets its response line when the capture stops, also at a quit. No run shows the third scenario with a test site that sends an answer in parts. If it fails after row 1, the worker reports the cause.
+Before row 1, the three scenarios fail for a cause of the driver. The manager ran them on `main` after T15, on 13 December 2026. The test site of Claude sends no answer in parts: the first and the third scenario stop at the step with the first part. Four steps of the first and the second scenario have no step code. After row 1, the first scenario fails because the reader of T15 does not know a stop: the response line is complete, and the event log has no error line. The second and the third are guards. T15 has the code for the third: an answer that started gets its response line when the capture stops, also at a quit. Before T17, no run showed the third scenario with a test site that sends an answer in parts. The result of T17, below, has that run.
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
@@ -1963,7 +1975,16 @@ The rules of [the reader of Claude](#the-reader-of-claude) have the decisions of
 - **Text comes after the stop (F23).** The page shows it, so it is text of the answer.
 - **The second sample shows a stop while a tool ran.** That answer had no text, and the recorder did not read its last frames. The third sample shows a stop while Claude wrote text.
 
-**From the deep review of the pull request of T17 (version 19).** Pull request 94 is open since 13 December 2026. The review found no defect against the ticket. It gave one rule, and the owner accepted it on 13 December 2026: a stop after a failed stop gives its own `user-stopped` error line. Before the rule, the reader wrote one such line for each answer. Then the only stop in the log was the stop that failed, and no line had the time of the stop that did not fail. The rules of [the reader of Claude](#the-reader-of-claude) have the rule. The review also asked for the two cases more of row 2, and for the rules of row 5.
+**From the deep review of the pull request of T17 (version 19).** The manager did the deep review of pull request 94 on 13 December 2026. The review found no defect against the ticket. It gave one rule, and the owner accepted it on 13 December 2026: a stop after a failed stop gives its own `user-stopped` error line. Before the rule, the reader wrote one such line for each answer. Then the only stop in the log was the stop that failed, and no line had the time of the stop that did not fail. The rules of [the reader of Claude](#the-reader-of-claude) have the rule. The review also asked for the two cases more of row 2, and for the rules of row 5.
+
+**The result of T17 (version 20).** Pull request 94 was merged on 13 December 2026. It had two commits: the ticket, and the changes after the deep review.
+
+- **The code.** In `src/`, only three files of `capture/claude/` changed. `ClaudePromptRequest` gives a `Stop` for the action of field 3, with the ID of the answer message and the conversation ID. `ClaudeAnswer` counts its stop requests that did not fail. Its `stop()` writes the `user-stopped` error line when the count was 0. Its `stopFailed()` takes one stop from the count. `ClaudeConversations.stop()` finds the open answer by the ID of the answer message. `ClaudeReader` keeps the stopped answer with the open stop request, and tells the answer when that request fails.
+- **The driver.** Four files of `test/fixtures/claude-test-site/` changed, and four steps are new, as row 1 says.
+- **The scenarios.** The three scenarios have no `@wip`, and they pass. No word of a scenario changed. The worker reports the run after row 1: the first scenario failed for the cause of the ticket, and the second and the third passed.
+- **Row 4.** T15 has the code of this row. T17 added two guard tests, and no code.
+- **After the deep review.** The second commit has the rule of version 19. The test of the rule failed first: no second `user-stopped` error line came. The commit also has six guard tests. Four are for the two cases more of row 2. One is for two stops that do not fail. One is for a stop request that fails after the end of the answer. They passed first, because the code was correct. The README of the fixtures has the rules of a stop as a list.
+- **The checks.** The worker reports that `bun run check` passed on the last commit. In CI, `check` and `electron-linux` passed on that commit. The manager read the second commit, and ran three unit test files of the reader of Claude on it: `claude-reader.test.ts`, `claude-prompt-request.test.ts` and `claude-answer-stream.test.ts`. Their 136 tests passed. Then the manager made six wrong changes in the code, one at a time. Each made a test fail, and each of the seven new tests failed one time or more.
 
 **Choices of T17.** The plan did not decide these points. The manager accepted them in the review of the pull request:
 
@@ -1974,6 +1995,7 @@ The rules of [the reader of Claude](#the-reader-of-claude) have the decisions of
 - **A stop that the reader cannot read.** A stop with no ID of the answer message in `3.1`, or with an empty one, gives an `unreadable-request` gap line, with the conversation ID. A stop with a field of the wrong type in `3.1` or in `1.2` also gives this gap line. When the reader cannot read `1.2`, the gap line has no thread ID. Such a stop does not stop its answer, and its failure gives an error line.
 - **The action of a body.** A body with field 2 is a prompt. Else a body with field 27 is a change of the model. Else a body with field 3 is a stop, also next to a field 9 or 15.
 - **A failed stop of an answer that is not open** gives its error line (rule 11).
+- **A stop before the first event of the answer message (version 20).** The answer is open from its prompt request, so the stop gives the `user-stopped` error line. When the answer comes later and ends, its response line is not complete. When no event of the answer message comes, the log has the `user-stopped` error line and no response line.
 - **The test site.** For each stop in a conversation with an open stream, it sends the three events after a stop of `answer-stopped-with-text.response.events.json`. The page shows the count of the stream events that it read, so that a step can wait until the page has read the events of an answer.
 
 #### T18 · A failed request to Claude is recorded as an error line
@@ -2024,7 +2046,7 @@ The error line has the conversation ID of the prompt as its thread ID. T19 added
     And the event log has no response line
 ```
 
-They fail first because the reader ignores a body that it cannot read. The first scenario and rows 1, 3 and 4 are in the first part of the line: they are done. The second scenario and row 2 come after T17. In the second scenario, the test site of Claude sends a compressed frame whose bytes no compression knows (a driver step of row 2).
+They fail first because the reader ignores a body that it cannot read. The first scenario and rows 1, 3 and 4 are in the first part of the line: they are done. The second scenario and row 2 come after T17. T17 is done, so they are the next ticket. In the second scenario, the test site of Claude sends a compressed frame whose bytes no compression knows (a driver step of row 2).
 
 | # | Level | Test first (red) | Then the code (green) |
 |---|---|---|---|
@@ -2162,7 +2184,7 @@ It fails first because the log structure has no example of `claude-webapp`.
 | 1 | Interface | The scenario. | The log structure gets the notes of Claude: its example lines, tool names, thread IDs and model IDs, and the differences from ChatGPT. It tells how the app knows the model of a prompt in Claude (the owner's decision 4). The comment of `model` in `capture-record.tsp` gets the same words. No field, no type and no `formatVersion` changes. |
 | 2 | — | No test: a person reads these texts. | The README tells about the product bar and the windows. The team guide tells the two ways to sign in to Claude: with Google in the sign-in window, and with the link in an email. It also tells how to use the product bar and the windows (its parts 6 to 8). The owner approves the text. |
 
-T19 has one more point for row 1: the `unknown-request` gap line of an action that the reader of Claude does not know. Version 17 has two more points for row 1. The first: the words for the model of a prompt follow the owner's decision 1 after T30. The second: the log structure and the comment of `output` in `capture-record.tsp` tell which output of a tool the app does not read (the owner's decision 2 after T30). Row 2 has one more point: the team guide tells that a passkey with Touch ID does not work in the sign-in window (see [Risks](#risks)). Version 18 has one more point for row 1: the `not-available` gap line of an answer of Claude whose stream was open at a stop of the capture. Version 19 has one more point for row 1: one answer of Claude can have more than one `user-stopped` error line, when a stop comes after a failed stop.
+T19 has one more point for row 1: the `unknown-request` gap line of an action that the reader of Claude does not know. Version 17 has two more points for row 1. The first: the words for the model of a prompt follow the owner's decision 1 after T30. The second: the log structure and the comment of `output` in `capture-record.tsp` tell which output of a tool the app does not read (the owner's decision 2 after T30). Row 2 has one more point: the team guide tells that a passkey with Touch ID does not work in the sign-in window (see [Risks](#risks)). Version 18 has one more point for row 1: the `not-available` gap line of an answer of Claude whose stream was open at a stop of the capture. Version 19 has one more point for row 1: one answer of Claude can have more than one `user-stopped` error line, when a stop comes after a failed stop. Version 20 has one more point for row 1: a stopped answer of Claude with no event of its answer message has a `user-stopped` error line and no response line.
 
 #### T25 · The packaged app offers Claude
 
