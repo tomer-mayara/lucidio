@@ -7,9 +7,10 @@ import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 /**
  * The scenarios of gap lines. The AI product changes the form of its chat
  * (see `ChatForm`), so that the app cannot read the request or the answer.
- * The page still operates as usual.
+ * The page still operates as usual. The steps of Claude also use
+ * `waitForQuietLog()` (ticket T17).
  */
-class GapScenario {
+export class GapScenario {
   /** The answer of the AI product to the prompt of each scenario. */
   static readonly answer = "Hi! How can I help you today?";
   /** The time in ms in which the event log must not change: see `waitForQuietLog()`. */

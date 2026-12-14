@@ -20,7 +20,7 @@ export type PromptFailure = { readonly status: number } | "close-connection";
 
 /**
  * A local web site that acts as the Claude web app (plan of more AI products,
- * tickets T07, T14, T15, T16, T18, T19 and T22). It listens on 127.0.0.1, on a
+ * tickets T07, T14, T15, T16, T17, T18, T19 and T22). It listens on 127.0.0.1, on a
  * free port. It uses the server code of the test site of ChatGPT:
  * `LocalServer`, the sign-in of `SiteSignIn` and the pages of `SitePage`.
  *
@@ -59,8 +59,13 @@ export type PromptFailure = { readonly status: number } | "close-connection";
  * with `POST …/ConversationService/StreamTimeline`, and the site writes the
  * events of each prompt, and the answer of `answer()`, in the form of the
  * fixtures. The site can have a conversation before the page opens: see
- * `addConversation()`. The page lists it, and opens it from the list. The
- * later tickets of the reader of Claude add the other parts.
+ * `addConversation()`. The page lists it, and opens it from the list. An
+ * answer can also start with a first part, and end later with a last part,
+ * so that the employee can stop it between the two (ticket T17): see
+ * `startAnswer()` and `endAnswer()`. At the stop, the site writes the events
+ * after a stop to the stream, in the form of
+ * answer-stopped-with-text.response.events.json. The later tickets of the
+ * reader of Claude add the other parts.
  *
  * The site keeps each request that it receives, with its headers and its
  * body: see `takeReceivedRequests()`.
@@ -146,10 +151,31 @@ export class ClaudeTestSite {
   /**
    * Answers the last prompt of the page with the complete answer `text`, in
    * the open stream of its conversation (ticket T15). Resolves when the site
-   * has written the events of the answer. The stream stays open.
+   * has written the events of the answer, with the count of the events of
+   * that stream, as `startAnswer()` does. The stream stays open.
    */
-  answer(text: string): Promise<void> {
+  answer(text: string): Promise<number> {
     return this.streams.answer(text);
+  }
+
+  /**
+   * Starts the answer of the last prompt of the page, with the first part
+   * `part` of its text, in the open stream of its conversation (ticket T17).
+   * Then the site sends nothing more of the answer until `endAnswer()`.
+   * Resolves when the site has written the events, with the count of the
+   * events of that stream: the page shows it when it has read them (see
+   * `ClaudeChatPage.streamEventsText()`).
+   */
+  startAnswer(part: string): Promise<number> {
+    return this.streams.startAnswer(part);
+  }
+
+  /**
+   * Sends the last part `part` of the answer of `startAnswer()`, and ends
+   * the answer (ticket T17). Resolves when the site has written the events.
+   */
+  endAnswer(part: string): Promise<void> {
+    return this.streams.endAnswer(part);
   }
 
   /** The account request gives the email `email` from now on, when the employee is signed in. */

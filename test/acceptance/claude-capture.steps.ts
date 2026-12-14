@@ -7,6 +7,7 @@ import type { LogLine } from "../fixtures/event-log-file.ts";
 import { RequestText } from "../fixtures/request-text.ts";
 import { TestFile } from "../fixtures/test-file.ts";
 import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
+import { GapScenario } from "./browser-capture-gaps.steps.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
 // The capture of Claude (plan of more AI products, tickets T07, T14 to T23 and T31). The test site of Claude acts as
@@ -122,6 +123,38 @@ When("the employee sends the prompt {string} in the same conversation", async fu
 // The page of Claude sends the prompt to the conversation that it shows (ticket T15).
 When("the employee sends the prompt {string} in that conversation", async function (this: BrowserCaptureWorld, prompt: string) {
   await this.sendPrompt(prompt, false, { product: "claude-webapp" });
+});
+
+// The employee stops the answer of the last prompt (ticket T17): the page sends the action of field 3. The step ends when
+// the test Claude answered the stop. Before that, the test Claude wrote the events after a stop to the stream.
+When("the employee stops the answer in {product}", async function (this: BrowserCaptureWorld, product: Product) {
+  assertClaude(product);
+  await ClaudeChatPage.stop(await this.startPage(product));
+});
+
+// The test Claude sends the last part of the answer that it started, and the event that ends the answer (ticket T17).
+When("{product} sends the last part {string} and ends the answer", async function (this: BrowserCaptureWorld, product: Product, part: string) {
+  assertClaude(product);
+  await this.runningClaudeSite.endAnswer(part);
+});
+
+// The step ends when the page has read the events of the answer: then the app has them before a later stop request.
+Given(
+  "{product} answered the prompt {string} with {string} and ended the answer",
+  async function (this: BrowserCaptureWorld, product: Product, prompt: string, answer: string) {
+    assertClaude(product);
+    await this.sendPrompt(prompt, false, { product });
+    const events = await this.runningClaudeSite.answer(answer);
+    await ClaudeChatPage.waitForStreamEvents(await this.startPage(product), events);
+  },
+);
+
+// The page sends the stop of the answer of the last prompt (ticket T17). The step then waits until the event log has not
+// changed for a short time, so that a later "the event log has no … line" step is meaningful: the app read the stop.
+When("the page of {product} sends the stop request for that answer", async function (this: BrowserCaptureWorld, product: Product) {
+  assertClaude(product);
+  await ClaudeChatPage.stop(await this.startPage(product));
+  await GapScenario.waitForQuietLog(this.runningApp.eventLog);
 });
 
 /**

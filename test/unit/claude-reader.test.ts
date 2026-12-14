@@ -8,9 +8,10 @@ import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import type { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07, T14, T15, T16, T18, T19, T23 and T31 of the plan of more AI products). It reads
-// the prompts with their files, the changes of the model, the answers, the account and the sign-out, and writes an
-// error line for a failed prompt request, for a failed change of the model in field 27 and for a failed stream request.
+// The reader of Claude (tickets T07, T14, T15, T16, T17, T18, T19, T23 and T31 of the plan of more AI products). It
+// reads the prompts with their files, the changes of the model, the answers, the stops, the account and the sign-out,
+// and writes an error line for a failed prompt request, for a failed change of the model in field 27, for a failed stop
+// and for a failed stream request. A stop of an open answer gives a user-stopped error line.
 // A request that it cannot read, and a body that the tap could not get, give a gap line. It names each other POST to
 // the origin of Claude with no body, to find an answer at an address that it does not know (rule 13 of the browser
 // capture plan). The tests give the reader a test address: no test opens Claude. The README of the fixtures of Claude
@@ -693,11 +694,12 @@ test("the reader keeps the values of the last prompt line only: the same prompt 
   assert.deepEqual(typesAndTimes(sink), [`prompt ${first}`, `prompt ${next}`, `prompt ${again}`]);
 });
 
-test("a failed action that is not a prompt and not a change of the model gives no line", () => {
+test("a failed action that is not a prompt, not a stop and not a change of the model gives no line", () => {
   const { sink, feed } = claudeReader();
 
-  // A failed change of the model inside a conversation, the action of field 27, gives an error line (ticket T31).
-  const actions = ["draft-settings.request.message.json", "stop.request.message.json", "attach-file.request.message.json"];
+  // A failed change of the model inside a conversation, the action of field 27, gives an error line (ticket T31), and a
+  // failed stop gives one too (ticket T17).
+  const actions = ["draft-settings.request.message.json", "attach-file.request.message.json"];
   for (const [index, name] of actions.entries()) {
     sendBody(feed, `a${index}-401`, ClaudeFixtures.body(name));
     feed.response(`a${index}-401`, 401, "application/json");
@@ -819,6 +821,15 @@ const unreadable: readonly { readonly name: string; readonly body: Uint8Array; r
       delete tree["1"]?.["2"];
     }),
     cause: "The change of the model has no conversation ID in field 1.2.",
+  },
+  {
+    // Ticket T17: the stop names its answer message in 3.1.
+    name: "a stop with no ID of the answer message",
+    body: changedBody("stop.request.message.json", (tree) => {
+      tree["3"] = { 2: 1 };
+    }),
+    cause: "The stop has no ID of the answer message in field 3.1.",
+    threadId: conversation2,
   },
 ];
 
@@ -1861,4 +1872,228 @@ test("the reader no longer names the PATCH of model_selector_state: it gives no 
   sendAction(feed, "p2", "prompt-next.request.message.json");
 
   assert.deepEqual(promptModels(sink), ["claude-a", "claude-a"]);
+});
+
+// Ticket T17, rows 2 and 3: a stopped answer. The stop is the action of field 3, with the ID of the answer message in
+// 3.1 (F23). When that answer is open, the reader writes a user-stopped error line, with the time of the stop request,
+// the conversation ID as the thread ID, and the endpoint of the prompt request (rule 12). No field of the stream marks a
+// stopped answer, and text comes after the stop: it is text of the answer. The response line comes at the end of the
+// answer, and is not complete. A stop for an answer that is not open gives no line. A failed stop request gives an
+// error line, with the conversation ID in 1.2 of the stop as its thread ID (rule 11), and then the answer is not a
+// stopped answer: its response line is complete at its end.
+
+/** The sample of the stop of the answer message b0004 of prompt-to-stop.request.message.json, in conversation2. */
+const stopSample = "stop.request.message.json";
+/** The stopped answer with text of the third sample, and the index of its first event after the stop: `1.14` of the stop. */
+const stoppedWithText = "answer-stopped-with-text.response.events.json";
+const afterStop = 10;
+/** The text of the stopped answer with text before the stop, and all its text: the parts before the stop, and the parts after it. */
+const textBeforeStop = "Here is the weather in Example Town for each day of this week. On Monday, the sky is grey and the wind is light.";
+const stoppedText = `${textBeforeStop} On Tuesday, rain comes in the morning. On Wednesday, the sun`;
+
+/** The user-stopped error line of the answer of prompt-to-stop: the thread ID and the endpoint of the prompt request. */
+function userStopped(time: string, seq: number): object {
+  return { ...errorFields(conversation2), time, seq, category: "user-stopped" };
+}
+
+/** The type of each line of the sink, with the category of an error line, and the text and the completion of a response line. */
+function linesWithCategories(sink: RecordingRecordSink): string[] {
+  const lines = typesAndAnswers(sink);
+  return sink.records.map((record, index) => (record.type === "error" ? `error ${record.category}` : (lines[index] ?? "")));
+}
+
+/**
+ * The page sends prompt-to-stop, and opens the stream of conversation2. Claude starts the stopped answer with text, up
+ * to the stop. Returns the time of the first text.
+ */
+function startStoppedAnswer(feed: NetworkEventFeed): string {
+  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
+  openStream(feed, "s1", streamOpen2);
+  return sendEvents(feed, "s1", stoppedWithText, 0, afterStop)[7] ?? "";
+}
+
+test("the stop of the fixtures gives a user-stopped error line at the time of the stop request, with the thread ID and the endpoint of the prompt request", () => {
+  const { sink, feed } = claudeReader();
+  startStoppedAnswer(feed);
+
+  const stopped = sendAction(feed, "x1", stopSample);
+
+  // The response line took the seq 2 at the first text, before the stop.
+  assert.deepEqual(sink.records.slice(1), [userStopped(stopped, 3)]);
+});
+
+test("the text after the stop is text of the answer: at the end of the stopped answer, the response line has the text before and after the stop, and is not complete", () => {
+  const { sink, feed } = claudeReader();
+  const firstText = startStoppedAnswer(feed);
+  sendAction(feed, "x1", stopSample);
+
+  sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+  assert.deepEqual(linesWithCategories(sink), ["prompt", "error user-stopped", `response not complete: ${stoppedText}`]);
+  assert.deepEqual(sink.records[2], responseLine(firstText, 2, conversation2, stoppedText, false));
+});
+
+test("a stopped answer with no text gives a response line with an empty text that is not complete, at the time of the first event of its answer message", () => {
+  const { sink, feed } = claudeReader();
+  // The stop while a tool ran, of the second sample. The test leaves out the two compressed frames that the recorder did
+  // not read, and adds the event that ends the stopped answer of the third sample: the same answer message.
+  const events = ClaudeFixtures.events("answer-stopped.response.events.json");
+  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
+  openStream(feed, "s1", streamOpen2);
+  // Event 4 has the group of the answer message and the tool block: the first event of the answer message.
+  const [toolBlock = ""] = sendEventsOf(feed, "s1", [...events.slice(0, 3), ...events.slice(4, 5)]).slice(3);
+
+  const stopped = sendAction(feed, "x1", stopSample);
+  sendEventsOf(feed, "s1", [...events.slice(5, 9), ...ClaudeFixtures.events(stoppedWithText).slice(17, 18)]);
+
+  // A response line with no text takes its seq when the reader writes it, at the end of the answer.
+  assert.deepEqual(sink.records.slice(1), [userStopped(stopped, 2), responseLine(toolBlock, 3, conversation2, "", false)]);
+});
+
+test("a stop after the end of its answer, and a stop for an answer that is not open, give no line", () => {
+  const ended = claudeReader();
+  sendAction(ended.feed, "p1", "prompt-to-stop.request.message.json");
+  openStream(ended.feed, "s1", streamOpen2);
+  // With no stop request, the answer of the sample is complete at its end.
+  sendEvents(ended.feed, "s1", stoppedWithText);
+  sendAction(ended.feed, "x1", stopSample);
+  assert.deepEqual(typesAndAnswers(ended.sink), ["prompt", `response complete: ${stoppedText}`], "after the end");
+
+  const notComplete = claudeReader();
+  startStoppedAnswer(notComplete.feed);
+  notComplete.feed.finished("s1");
+  sendAction(notComplete.feed, "x1", stopSample);
+  assert.deepEqual(typesAndAnswers(notComplete.sink), ["prompt", `response not complete: ${textBeforeStop}`], "after an end with no completion");
+
+  // A stop of another answer message, while the answer of prompt-to-stop is open.
+  const other = claudeReader();
+  startStoppedAnswer(other.feed);
+  sendBody(other.feed, "x1", changedBody(stopSample, (tree) => (tree["3"] = { 1: "00000000-0000-4000-8000-0000000b0099", 2: 1 })));
+  sendEvents(other.feed, "s1", stoppedWithText, afterStop);
+  assert.deepEqual(typesAndAnswers(other.sink), ["prompt", `response complete: ${stoppedText}`], "another answer");
+});
+
+test("a failed stop request gives an error line at the time of the failure, with the endpoint and the conversation ID as the thread ID, and an abort by the page gives none", () => {
+  const { sink, feed } = claudeReader();
+
+  // No answer is open: the failure still gives its error line (rule 11).
+  sendBody(feed, "x1", ClaudeFixtures.body(stopSample));
+  const serverError = feed.response("x1", 500, "application/json");
+  feed.finished("x1");
+  sendBody(feed, "x2", ClaudeFixtures.body(stopSample));
+  const disconnected = feed.failed("x2", "net::ERR_INTERNET_DISCONNECTED");
+  sendBody(feed, "x3", ClaudeFixtures.body(stopSample));
+  feed.failed("x3", "net::ERR_ABORTED");
+  // A stop with no conversation ID in 1.2 finds its answer by 3.1, and its error line has no thread ID.
+  sendBody(
+    feed,
+    "x4",
+    changedBody(stopSample, (tree) => {
+      delete tree["1"]?.["2"];
+    }),
+  );
+  const noConversation = feed.failed("x4", "net::ERR_CONNECTION_RESET");
+
+  assert.deepEqual(sink.records, [
+    { ...errorFields(conversation2), time: serverError, seq: 1, category: "server", httpStatus: 500 },
+    { ...errorFields(conversation2), time: disconnected, seq: 2, category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" },
+    { ...errorFields(undefined), time: noConversation, seq: 3, category: "network", detail: "net::ERR_CONNECTION_RESET" },
+  ]);
+});
+
+test("after a failed stop request, the answer is not a stopped answer: its response line is complete at its end", () => {
+  const failures: readonly (readonly [string, (feed: NetworkEventFeed) => void, string])[] = [
+    [
+      "an HTTP error",
+      (feed) => {
+        feed.response("x1", 503, "application/json");
+        feed.finished("x1");
+      },
+      "error server",
+    ],
+    ["a closed connection", (feed) => feed.failed("x1", "net::ERR_CONNECTION_RESET"), "error network"],
+  ];
+
+  for (const [name, fail, failureLine] of failures) {
+    const { sink, feed } = claudeReader();
+    startStoppedAnswer(feed);
+    sendBody(feed, "x1", ClaudeFixtures.body(stopSample));
+
+    fail(feed);
+    sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+    assert.deepEqual(linesWithCategories(sink), ["prompt", "error user-stopped", failureLine, `response complete: ${stoppedText}`], name);
+  }
+});
+
+test("an abort of a stop request by the page is not a failure: the answer stays a stopped answer", () => {
+  const { sink, feed } = claudeReader();
+  startStoppedAnswer(feed);
+  sendBody(feed, "x1", ClaudeFixtures.body(stopSample));
+
+  feed.failed("x1", "net::ERR_ABORTED");
+  sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+  assert.deepEqual(linesWithCategories(sink), ["prompt", "error user-stopped", `response not complete: ${stoppedText}`]);
+});
+
+test("a second stop of a stopped answer gives no second user-stopped line, and the answer stays stopped while one of its stop requests has not failed", () => {
+  const { sink, feed } = claudeReader();
+  startStoppedAnswer(feed);
+  sendBody(feed, "x1", ClaudeFixtures.body(stopSample));
+  sendBody(feed, "x2", ClaudeFixtures.body(stopSample));
+
+  feed.failed("x1", "net::ERR_CONNECTION_RESET");
+  sendEvents(feed, "s1", stoppedWithText, afterStop);
+
+  assert.deepEqual(linesWithCategories(sink), ["prompt", "error user-stopped", "error network", `response not complete: ${stoppedText}`]);
+});
+
+test("a stopped answer that ends with no completion gives its user-stopped line and its response line, not complete", () => {
+  for (const cause of ["detach", "quit"] as const) {
+    const { sink, feed } = claudeReader();
+    startStoppedAnswer(feed);
+    sendAction(feed, "x1", stopSample);
+
+    feed.captureStopped(cause);
+
+    const lines = ["prompt", "error user-stopped", `response not complete: ${textBeforeStop}`, ...(cause === "quit" ? [] : ["gap"])];
+    assert.deepEqual(linesWithCategories(sink), lines, cause);
+  }
+});
+
+// Ticket T17, row 4: an end with no completion. Ticket T15 has the code, and the tests above of T15 have most cases. These
+// tests add the cases that had no test.
+
+test("an end with no completion gives no user-stopped error line and no gap line of the answer: a failed stream gives its own error line, and a detach only its capture-stopped gap line", () => {
+  const failed = claudeReader();
+  const firstText = startAnswer(failed.feed);
+  const disconnected = failed.feed.failed("s1", "net::ERR_INTERNET_DISCONNECTED");
+  assert.deepEqual(failed.sink.records.slice(1), [
+    responseLine(firstText, 2, conversation1, helloText, false),
+    streamError(disconnected, 3, conversation1, { category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" }),
+  ]);
+
+  const detached = claudeReader();
+  startAnswer(detached.feed);
+  detached.feed.captureStopped("detach");
+  assert.deepEqual(
+    detached.sink.records.map((record) => (record.type === "gap" ? `gap ${record.reason}` : record.type)),
+    ["prompt", "response", "gap capture-stopped"],
+  );
+});
+
+test("the reader ignores a later event of an answer that ended with no completion: after the end of its last stream, and after the next prompt", () => {
+  const streamEnded = claudeReader();
+  startAnswer(streamEnded.feed);
+  streamEnded.feed.finished("s1");
+  openStream(streamEnded.feed, "s2", streamResume);
+  sendEvents(streamEnded.feed, "s2", answerComplete, 15);
+  assert.deepEqual(typesAndAnswers(streamEnded.sink), ["prompt", `response not complete: ${helloText}`], "after the end of the stream");
+
+  const nextPrompt = claudeReader();
+  startAnswer(nextPrompt.feed);
+  sendAction(nextPrompt.feed, "p2", "prompt-next.request.message.json");
+  sendEvents(nextPrompt.feed, "s1", answerComplete, 15);
+  assert.deepEqual(typesAndAnswers(nextPrompt.sink), ["prompt", `response not complete: ${helloText}`, "prompt"], "after the next prompt");
 });

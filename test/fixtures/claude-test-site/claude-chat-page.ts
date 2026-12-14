@@ -17,7 +17,7 @@ export interface ChatPaths {
 
 /**
  * The chat part of the start page of the test Claude (plan of more AI
- * products, tickets T14, T15, T22 and T31). It acts as the page of Claude, in
+ * products, tickets T14, T15, T17, T22 and T31). It acts as the page of Claude, in
  * the form of the fixtures of Claude (see the README in
  * test/fixtures/claude/):
  *
@@ -64,7 +64,16 @@ export interface ChatPaths {
  *   stream-open.request.frame.json. When the page had a stream of the
  *   conversation before, the frame has a position, as in
  *   stream-resume.request.frame.json. The page reads the stream to its end,
- *   but does not show the answer.
+ *   but does not show the answer. It shows the count of the events that it
+ *   read from the stream of the conversation that it shows:
+ *   `streamEventsText()` (ticket T17).
+ * - When the employee clicks `stopButton`, the page sends the stop of the
+ *   answer of the last prompt of the conversation that it shows (ticket
+ *   T17): the action of field 3 of `PerformAction`, as in
+ *   stop.request.message.json, with the conversation ID in `1.2`, the ID of
+ *   the answer message of that prompt in `3.1`, and the ID of the page and
+ *   the counter of the page in `1.1`. When the response comes, the page
+ *   shows `stoppedText`.
  * - The page starts with no conversation. Its first prompt starts a new
  *   conversation, and each next prompt goes to the same conversation. An
  *   attached file before the first prompt gets the conversation ID of that
@@ -94,6 +103,15 @@ export class ClaudeChatPage {
   static readonly newConversationButton = "New conversation";
   /** The text that the page shows when the employee started a new conversation. */
   static readonly newConversationText = "A new conversation.";
+  /** The name of the button that stops the answer (ticket T17). */
+  static readonly stopButton = "Stop";
+  /** The text that the page shows when the test Claude answered the stop. */
+  static readonly stoppedText = "Stopped.";
+
+  /** The text that the page shows when it read `count` events from the stream of the conversation that it shows. */
+  static streamEventsText(count: number): string {
+    return `Stream events: ${count}`;
+  }
 
   /** The title of the new conversation `number` of the page in the list: 1 for the first. */
   static conversationTitle(number: number): string {
@@ -152,6 +170,17 @@ export class ClaudeChatPage {
     await page.getByText(ClaudeChatPage.promptFailedText(text), { exact: true }).waitFor();
   }
 
+  /** Resolves when the page has read `count` events from the stream of the conversation that it shows. */
+  static async waitForStreamEvents(page: Page, count: number): Promise<void> {
+    await page.getByText(ClaudeChatPage.streamEventsText(count), { exact: true }).waitFor();
+  }
+
+  /** The employee clicks the stop button: the page sends the stop of the last answer. Resolves when the test Claude answered the stop. */
+  static async stop(page: Page): Promise<void> {
+    await page.getByRole("button", { name: ClaudeChatPage.stopButton, exact: true }).click();
+    await page.getByText(ClaudeChatPage.stoppedText, { exact: true }).waitFor();
+  }
+
   /** The employee starts a new conversation on the page. Its next prompt starts the conversation. */
   static async startNewConversation(page: Page): Promise<void> {
     await page.getByRole("button", { name: ClaudeChatPage.newConversationButton, exact: true }).click();
@@ -188,7 +217,8 @@ export class ClaudeChatPage {
       `<label>${ClaudeChatPage.attachLabel} <input type="file" id="files" multiple></label>` +
       `<button>${ClaudeChatPage.sendButton}</button>` +
       `</form>` +
-      `<p id="model-state"></p><p id="chat-state"></p><ul id="files-state"></ul>` +
+      `<button type="button" id="stop">${ClaudeChatPage.stopButton}</button>` +
+      `<p id="model-state"></p><p id="chat-state"></p><p id="stream-events"></p><p id="stop-state"></p><ul id="files-state"></ul>` +
       `<script>${ClaudeChatPage.script(paths, stored)}</script>`
     );
   }
@@ -212,6 +242,8 @@ export class ClaudeChatPage {
       conversationTitle: ClaudeChatPage.conversationTitle(0).replace("0", "NUMBER"),
       conversationOpen: ClaudeChatPage.conversationOpenText("TITLE"),
       newConversation: ClaudeChatPage.newConversationText,
+      streamEvents: ClaudeChatPage.streamEventsText(0).replace("0", "COUNT"),
+      stopped: ClaudeChatPage.stoppedText,
       // The page changes the fields of the conversation, of the messages, of the text and of the model in these trees.
       draft: ClaudeFixtures.tree("draft-settings.request.message.json"),
       firstPrompt: ClaudeFixtures.tree("prompt-new-conversation.request.message.json"),
@@ -221,6 +253,7 @@ export class ClaudeChatPage {
       modelChange: ClaudeFixtures.tree("model-change.request.message.json"),
       streamOpen: ClaudeFixtures.tree("stream-open.request.frame.json"),
       streamResume: ClaudeFixtures.tree("stream-resume.request.frame.json"),
+      stop: ClaudeFixtures.tree("stop.request.message.json"),
     };
     return `"use strict";
 const settings = ${JSON.stringify(settings)};
@@ -228,11 +261,12 @@ const encoder = new TextEncoder();
 // conversations: each conversation of the list. current: the conversation that the page shows, or undefined before the
 // first prompt or the first attached file of a new conversation. files: the files of the draft, each in the form of 2.4
 // of a prompt. A conversation has: its id and its title; stored: true for a conversation of the test Claude before the
-// page opened; counter: the counter of the page in 1.1.2 of each prompt and of each change of the model in the
-// conversation, 0 until its first prompt; streamed: true when the page had a stream of it; stream: the AbortController
-// of its open stream, or undefined.
+// page opened; counter: the counter of the page in 1.1.2 of each prompt, of each stop and of each change of the model in
+// the conversation, 0 until its first prompt; streamed: true when the page had a stream of it; stream: the
+// AbortController of its open stream, or undefined; events: the count of the events of its open stream; last: the ID of
+// the page in 1.1.1 and the ID of the answer message in 2.2 of its last prompt, or undefined before its first prompt.
 const chat = { conversations: [], current: undefined, files: [] };
-for (const { id, title } of settings.stored) addConversation({ id, title, stored: true, counter: 0, streamed: false, stream: undefined });
+for (const { id, title } of settings.stored) addConversation({ id, title, stored: true, counter: 0, streamed: false, stream: undefined, events: 0, last: undefined });
 
 function addConversation(conversation) {
   chat.conversations.push(conversation);
@@ -249,7 +283,7 @@ function addConversation(conversation) {
 // As Claude does, the page makes the ID of a new conversation.
 function newConversation() {
   const number = chat.conversations.filter(({ stored }) => !stored).length + 1;
-  return addConversation({ id: crypto.randomUUID(), title: settings.conversationTitle.replace("NUMBER", number), stored: false, counter: 0, streamed: false, stream: undefined });
+  return addConversation({ id: crypto.randomUUID(), title: settings.conversationTitle.replace("NUMBER", number), stored: false, counter: 0, streamed: false, stream: undefined, events: 0, last: undefined });
 }
 
 // True before the first prompt of a new conversation.
@@ -296,16 +330,45 @@ async function openStream(conversation) {
   return { ended: readStream(conversation, controller, response) };
 }
 
-// Reads the stream to its end, or until the page aborts it. The page does not show the answer.
+// Reads the stream to its end, or until the page aborts it. The page does not show the answer. It counts the events of
+// the stream: each event ends with an empty line.
 async function readStream(conversation, controller, response) {
+  const decoder = new TextDecoder();
+  let rest = "";
+  conversation.events = 0;
+  showEvents(conversation);
   try {
     const reader = response.body.getReader();
-    while (!(await reader.read()).done);
+    for (let read = await reader.read(); !read.done; read = await reader.read()) {
+      const events = (rest + decoder.decode(read.value, { stream: true })).split("\\n\\n");
+      rest = events.pop();
+      if (conversation.stream === controller) conversation.events += events.length;
+      showEvents(conversation);
+    }
   } catch {
     // The page aborted the stream, or the connection closed.
   }
   if (conversation.stream === controller) conversation.stream = undefined;
 }
+
+// Shows the count of the events of the stream of the conversation, when the page shows that conversation.
+function showEvents(conversation) {
+  if (chat.current === conversation) document.getElementById("stream-events").textContent = settings.streamEvents.replace("COUNT", conversation.events);
+}
+
+// As Claude does: the stop of the answer of the last prompt of the conversation. The counter of the page adds 1 for it.
+document.getElementById("stop").addEventListener("click", async () => {
+  const state = document.getElementById("stop-state");
+  state.textContent = "";
+  const conversation = chat.current;
+  conversation.counter += 1;
+  const stop = structuredClone(settings.stop);
+  stop[1][1] = { 1: conversation.last.pageId, 2: conversation.counter };
+  stop[1][2] = conversation.id;
+  stop[3][1] = conversation.last.answerId;
+  await performAction(stop);
+  state.textContent = settings.stopped;
+});
 
 // As Claude does: before the first prompt, the PATCH of the model. Inside a conversation, the action of field 27.
 document.querySelector("select[name=model]").addEventListener("change", async (event) => {
@@ -352,6 +415,7 @@ async function send(model, text) {
   if (first) prompt[2][7][2] = model;
   if (chat.files.length > 0) Object.assign(prompt[2], { 4: chat.files, 63: 1 });
   chat.files = [];
+  conversation.last = { pageId: prompt[1][1][1], answerId: prompt[2][2] };
   try {
     if (conversation.stream === undefined) await openStream(conversation);
     await performAction(draft);
