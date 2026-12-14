@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ClaudePromptRequest, UnknownAction, UnreadablePrompt } from "../../src/lucidio-app/capture/claude/claude-prompt-request.ts";
+import { ClaudePromptRequest, ModelChange, UnknownAction, UnreadablePrompt } from "../../src/lucidio-app/capture/claude/claude-prompt-request.ts";
 import type { RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
 import type { MessageTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 
-// The prompt request of Claude (ticket T14 of the plan of more AI products, row 1, ticket T19, row 1, and rule 12). The
-// class gets a request of PerformAction with the bytes of its body, and gives the facts of the prompt. The README of the
-// fixtures of Claude gives the field numbers: 1.2 the conversation ID, 2.1 the ID of the prompt message, 2.3 the text,
-// 2.7.2 the model, and 2.4 each file, with its file ID in 2.4.1 and its name in 2.4.2. The field after the head in
-// field 1 tells the action: 2 a prompt, 3 a stop, 9 a setting of the conversation, and 15 the settings of the draft.
+// The prompt request of Claude (ticket T14 of the plan of more AI products, row 1, ticket T19, row 1, ticket T31, row 2,
+// and rule 12). The class gets a request of PerformAction with the bytes of its body, and gives the facts of the prompt.
+// The README of the fixtures of Claude gives the field numbers: 1.2 the conversation ID, 2.1 the ID of the prompt
+// message, 2.3 the text, 2.7.2 the model, and 2.4 each file, with its file ID in 2.4.1 and its name in 2.4.2. The field
+// after the head in field 1 tells the action: 2 a prompt, 3 a stop, 9 a setting of the conversation, 15 the settings of
+// the draft, and 27 a change of the model inside a conversation, with the model in 27.1.2.
 
 /** The request event of a PerformAction with these bytes, as the tap gives it to a reader that reads the body as bytes. */
 function performAction(bytes?: Uint8Array): RequestSent {
@@ -91,6 +92,8 @@ test("each prompt of the fixtures gives its text, its model, its conversation ID
       "prompt-reopened-conversation.request.message.json",
       { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0009", text: "Name one fruit in one short sentence.", files: [] },
     ],
+    // The prompt after a change of the model inside a conversation has no model (ticket T31).
+    ["prompt-after-model-change.request.message.json", { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0010", text: "Now say it in German.", files: [] }],
   ];
 
   for (const [name, expected] of prompts) assert.deepEqual(facts(sample(name)), expected, name);
@@ -224,5 +227,111 @@ test("a cause after the class read field 1.2 has the conversation ID, and a caus
   assert.equal(read(performAction(MessageTreeBytes.message({ 1: stopHead } as MessageTree))).cause, "The body has no action: it has only field 1.");
   for (const request of [wrongConversation, performAction(), performAction(new Uint8Array(0)), performAction(ProtobufBytes.frame(0, ClaudeFixtures.body("prompt-next.request.message.json")))]) {
     assert.equal(read(request).conversationId, undefined);
+  }
+});
+
+// Ticket T31, row 2: the action of field 27 is a change of the model inside a conversation. 27.1.2 is the model, in the
+// form of 2.7.2 of a prompt. The conversation ID is in 1.2. A body with field 2 is a prompt. Else a body with field 27
+// is a change of the model, also next to a field 3, 9 or 15.
+
+/** The sample of the change of the model inside a conversation, with the conversation ID `conversation1` in 1.2. */
+const modelChangeSample = "model-change.request.message.json";
+/** The cause of a change of the model with no model that the class can read. */
+const noModel = "The change of the model has no model in field 27.1.2.";
+
+/** The values of the change of the model that the class gives for this request, as a plain object. */
+function modelChange(request: RequestSent): object {
+  const read = ClaudePromptRequest.read(request);
+  assert.ok(read instanceof ModelChange, `The request is not a change of the model that the class can read: ${JSON.stringify(read)}`);
+  return { ...read };
+}
+
+/** The cause and the conversation ID of a request that the class cannot read. */
+function causeAndConversation(request: RequestSent): object {
+  const read = ClaudePromptRequest.read(request);
+  assert.ok(read instanceof UnreadablePrompt, `The class read the request: ${JSON.stringify(read)}`);
+  return { cause: read.cause, conversationId: read.conversationId };
+}
+
+test("the action of field 27 of the fixtures is a change of the model, with the model in 27.1.2 and no other value", () => {
+  assert.deepEqual(modelChange(sample(modelChangeSample)), { model: "claude-b" });
+});
+
+test("a body with field 27 and no model in 27.1.2, or with an empty model, gives the cause, with the conversation ID", () => {
+  const cases: readonly (readonly [string, (tree: Record<string, Record<string, unknown>>) => void])[] = [
+    ["no field 27.1", (tree) => (tree["27"] = {})],
+    ["no field 27.1.2", (tree) => (tree["27"] = { 1: {} })],
+    ["an empty model", (tree) => (tree["27"] = { 1: { 2: "" } })],
+  ];
+
+  for (const [name, change] of cases) {
+    assert.deepEqual(causeAndConversation(changedSample(modelChangeSample, change)), { cause: noModel, conversationId: conversation1 }, name);
+  }
+});
+
+test("a field of the wrong type, or with more than one value, on the path 27.1.2 gives the cause, with the conversation ID", () => {
+  const cases: readonly (readonly [(tree: Record<string, Record<string, unknown>>) => void, string])[] = [
+    [(tree) => (tree["27"] = 7 as unknown as Record<string, unknown>), "Field 27 is not a message."],
+    [(tree) => (tree["27"] = { 1: 7 }), "Field 27.1 is not a message."],
+    [(tree) => (tree["27"] = { 1: { 2: 7 } }), "Field 27.1.2 is not a text."],
+    // Three zero bytes are not a text: a text has no control character other than a tab and the end of a line.
+    [(tree) => (tree["27"] = { 1: { 2: { bytes: 3 } } }), "Field 27.1.2 is not a text."],
+    [(tree) => (tree["27"] = { 1: { 2: ["claude-b", "claude-c"] } }), "Field 27.1.2 has more than one value."],
+    [(tree) => (tree["27"] = [tree["27"], tree["27"]] as unknown as Record<string, unknown>), "Field 27 has more than one value."],
+  ];
+
+  for (const [change, expected] of cases) {
+    assert.deepEqual(causeAndConversation(changedSample(modelChangeSample, change)), { cause: expected, conversationId: conversation1 }, expected);
+  }
+});
+
+test("a change of the model needs no conversation ID, and its cause has no conversation ID when the class cannot read field 1.2", () => {
+  const wrongConversation = (tree: Record<string, Record<string, unknown>>): void => {
+    tree["1"] = { ...tree["1"], 2: 7 };
+  };
+  const noHead = (tree: Record<string, Record<string, unknown>>): void => {
+    delete tree["1"];
+  };
+
+  for (const change of [wrongConversation, noHead]) {
+    assert.deepEqual(modelChange(changedSample(modelChangeSample, change)), { model: "claude-b" });
+    const noModelChange = changedSample(modelChangeSample, (tree) => {
+      change(tree);
+      tree["27"] = { 1: {} };
+    });
+    assert.deepEqual(causeAndConversation(noModelChange), { cause: noModel, conversationId: undefined });
+  }
+});
+
+test("a body with field 2 and field 27 is a prompt, and the class does not read field 27 of it", () => {
+  for (const action of [{ 1: { 2: "claude-c" } }, { 1: {} }, 7]) {
+    const request = changedSample("prompt-after-model-change.request.message.json", (tree) => {
+      tree["27"] = action as Record<string, unknown>;
+    });
+    assert.deepEqual(
+      facts(request),
+      { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0010", text: "Now say it in German.", files: [] },
+      JSON.stringify(action),
+    );
+  }
+});
+
+test("a body with field 27 and a field 3, 9 or 15 is a change of the model, also when the class cannot read its model", () => {
+  const actions: readonly (readonly [string, unknown])[] = [
+    ["3", ClaudeFixtures.tree("stop.request.message.json")["3"]],
+    ["9", { 1: { 17: "high" } }],
+    ["15", ClaudeFixtures.tree("draft-settings.request.message.json")["15"]],
+  ];
+
+  for (const [number, action] of actions) {
+    const withAction = (tree: Record<string, Record<string, unknown>>): void => {
+      tree[number] = action as Record<string, unknown>;
+    };
+    assert.deepEqual(modelChange(changedSample(modelChangeSample, withAction)), { model: "claude-b" }, number);
+    const noModelChange = changedSample(modelChangeSample, (tree) => {
+      withAction(tree);
+      tree["27"] = { 1: {} };
+    });
+    assert.deepEqual(causeAndConversation(noModelChange), { cause: noModel, conversationId: conversation1 }, number);
   }
 });
