@@ -17,6 +17,10 @@ import type { AnswerEvent } from "./claude-answer-stream.ts";
  * an empty line between two blocks. The response line has the time of the
  * first text, and takes its seq then (rule 12). A response line with no text
  * has the time of the first event of the answer message.
+ *
+ * The employee can stop the answer (ticket T17). No field of the stream
+ * marks a stopped answer (F23), so the answer knows a stop only from the
+ * stop request: see `stop()`.
  */
 export class ClaudeAnswer {
   /** The IDs of the groups of the answer message. */
@@ -29,12 +33,16 @@ export class ClaudeAnswer {
   private firstEvent: string | undefined;
   /** The fields of the response line, from the time of the first text. */
   private textStamp: RecordBase | undefined;
+  /** The count of the stop requests of the answer that did not fail. The answer is a stopped answer when the count is not 0. */
+  private stops = 0;
 
   constructor(
     /** The ID of the answer message, in `2.2` of the prompt. */
     readonly answerId: string,
-    /** The conversation ID. It is the thread ID of the response line. */
+    /** The conversation ID. It is the thread ID of the response line and of the user-stopped error line. */
     readonly conversationId: string,
+    /** The method, the origin and the path of the prompt request: the endpoint of the user-stopped error line. */
+    private readonly endpoint: string,
     private readonly lines: LineWriter,
   ) {}
 
@@ -69,14 +77,39 @@ export class ClaudeAnswer {
 
   /**
    * Writes the response line, with all the text so far. `complete` is true
-   * at the event that ends the answer. An answer with no event of its answer
-   * message writes no line.
+   * at the event that ends the answer. A stopped answer is never complete.
+   * An answer with no event of its answer message writes no line.
    */
   writeResponse(complete: boolean): void {
     if (this.firstEvent === undefined) return;
     const stamp = this.textStamp ?? this.lines.stamp(this.firstEvent);
     const text = [...this.texts.values()].filter((blockText) => blockText !== "").join("\n\n");
-    this.lines.write({ ...stamp, type: "response", threadId: this.conversationId, text, complete });
+    this.lines.write({ ...stamp, type: "response", threadId: this.conversationId, text, complete: complete && this.stops === 0 });
+  }
+
+  /**
+   * The employee stopped the open answer with a stop request at `time`
+   * (ticket T17, and rule 12). From now on, the answer is a stopped answer:
+   * the text that comes after the stop is text of the answer, and the
+   * response line at the end is not complete. A stop of an answer that is
+   * not a stopped answer writes the user-stopped error line, with this time,
+   * the conversation ID as the thread ID, and the endpoint of the prompt
+   * request. A stop of a stopped answer writes no second line.
+   */
+  stop(time: string): void {
+    this.stops += 1;
+    if (this.stops > 1) return;
+    this.lines.write({ ...this.lines.stamp(time), type: "error", threadId: this.conversationId, category: "user-stopped", endpoint: this.endpoint });
+  }
+
+  /**
+   * A stop request of the answer failed (ticket T17). When each stop request
+   * of the answer failed, the answer is not a stopped answer: its response
+   * line is complete when its end comes, and the next stop writes its own
+   * user-stopped error line. The user-stopped error lines stay in the log.
+   */
+  stopFailed(): void {
+    this.stops = Math.max(0, this.stops - 1);
   }
 
   /** The block has this text now. The first text that is not empty gives the time and the seq of the response line. */
@@ -99,8 +132,9 @@ interface Conversation {
 /**
  * What the reader of Claude knows of each conversation, by its conversation
  * ID (ticket T15): the last model, the open answer, and the count of its open
- * streams. The reader keeps the last model for each conversation (the owner's
- * decision 1 after T30). An open answer ends with no completion in three
+ * streams. A stop finds the open answer by the ID of its answer message
+ * (ticket T17). The reader keeps the last model for each conversation (the
+ * owner's decision 1 after T30). An open answer ends with no completion in three
  * cases: an event of its answer message came, and then its conversation has
  * no open stream any more; the next prompt of its conversation comes; or the
  * capture stops. Then its response line has the text so far and is not
@@ -124,18 +158,35 @@ export class ClaudeConversations {
   }
 
   /**
-   * A prompt of the conversation, with the ID of its answer message. The
-   * open answer of the conversation ends with no completion, unless it has
-   * the same ID: the page sends a prompt again with the same IDs. Gives the
-   * open answer of the prompt, or undefined when the prompt has no ID of its
-   * answer message.
+   * A prompt of the conversation, with the ID of its answer message, sent
+   * to `endpoint`. The open answer of the conversation ends with no
+   * completion, unless it has the same ID: the page sends a prompt again with
+   * the same IDs. Gives the open answer of the prompt, or undefined when the
+   * prompt has no ID of its answer message.
    */
-  prompt(conversationId: string, answerId: string | undefined): ClaudeAnswer | undefined {
+  prompt(conversationId: string, answerId: string | undefined, endpoint: string): ClaudeAnswer | undefined {
     const conversation = this.of(conversationId);
     if (conversation.answer !== undefined && conversation.answer.answerId === answerId) return conversation.answer;
     conversation.answer?.writeResponse(false);
-    conversation.answer = answerId === undefined ? undefined : new ClaudeAnswer(answerId, conversationId, this.lines);
+    conversation.answer = answerId === undefined ? undefined : new ClaudeAnswer(answerId, conversationId, endpoint, this.lines);
     return conversation.answer;
+  }
+
+  /**
+   * The employee stopped the answer with this ID of the answer message, at
+   * `time` (ticket T17). When an open answer of a conversation has this ID,
+   * it is a stopped answer from now on, and it writes its user-stopped error
+   * line when it was not a stopped answer (see `ClaudeAnswer.stop()`). The
+   * method gives it. A stop for an answer that is not open does nothing, and
+   * gives undefined: for example a stop after the end of the answer.
+   */
+  stop(answerId: string, time: string): ClaudeAnswer | undefined {
+    for (const { answer } of this.conversations.values()) {
+      if (answer?.answerId !== answerId) continue;
+      answer.stop(time);
+      return answer;
+    }
+    return undefined;
   }
 
   /**

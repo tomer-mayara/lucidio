@@ -282,11 +282,18 @@ export class BrowserCaptureWorld extends World {
    * `product` sends the first part of its answer to the prompt that the
    * employee sent, and then nothing more until the employee stops the
    * answer. Resolves when the page in `window` shows the first part. With no
-   * `window`, the page is in the one window of the app. Only the test site
-   * of ChatGPT answers a prompt.
+   * `window`, the page is in the one window of the app. The page of the test
+   * Claude does not show the answer: the step ends when that page has read
+   * the events of the first part (ticket T17). Then the app has them before
+   * a later stop request.
    */
   async sendFirstPart(product: Product, part: string, window?: AppWindowName): Promise<void> {
-    assert.equal(product, BrowserCaptureWorld.chatProduct, "Only the test site of ChatGPT answers a prompt");
+    if (product === "claude-webapp") {
+      const events = await this.runningClaudeSite.startAnswer(part);
+      await ClaudeChatPage.waitForStreamEvents(await this.runningApp.startPage(product, window), events);
+      return;
+    }
+    assert.equal(product, BrowserCaptureWorld.chatProduct, "Only the test sites of ChatGPT and of Claude answer a prompt");
     const answering = this.runningSite.startAnswer(part);
     // A later step waits for the end of the answer. Until then, an error of the answer must not stop the test run.
     answering.catch(() => {});

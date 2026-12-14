@@ -13,6 +13,13 @@ interface SiteConversation extends StreamConversation {
   stream: ServerResponse | undefined;
 }
 
+/** The last prompt of the page: its conversation, the prompt, and the text of its answer after `startAnswer()`. */
+interface LastPrompt {
+  readonly conversation: SiteConversation;
+  readonly prompt: StreamPrompt;
+  text?: string;
+}
+
 /** A conversation that the site has before the page opens: its ID and its title, for the list of the page. */
 export interface StoredConversation {
   readonly id: string;
@@ -80,16 +87,22 @@ class SiteFields {
  *   selected last in the `PATCH` of the model. The stream stays open.
  *
  * At each prompt of the page, the site writes the events of the prompt to
- * the open stream of its conversation. `answer()` writes the answer. A
+ * the open stream of its conversation. `answer()` writes the answer. The
+ * answer can also come in two steps (ticket T17): `startAnswer()` writes its
+ * start with a first part, and `endAnswer()` writes a last part and its end.
+ * At a stop of the page, the action of field 3, the site writes the events
+ * after a stop to the open stream of the conversation of the stop. A
  * conversation has one open stream at most: a new stream of the conversation
- * takes its place.
+ * takes its place. The site counts the events that it writes to each stream.
  */
 export class ClaudeConversationStreams {
   private readonly conversations = new Map<string, SiteConversation>();
   /** The model of the last `PATCH` of the model. It is the model of a new conversation. */
   private selectedModel: string;
-  /** The conversation of the last prompt, and the prompt, or undefined before the first prompt. */
-  private lastPrompt: { readonly conversation: SiteConversation; readonly prompt: StreamPrompt } | undefined;
+  /** The last prompt, or undefined before the first prompt. */
+  private lastPrompt: LastPrompt | undefined;
+  /** The count of the events that the site wrote to each stream. */
+  private readonly written = new WeakMap<ServerResponse, number>();
 
   constructor(
     /** The model of a new conversation before the first `PATCH` of the model. */
@@ -132,12 +145,12 @@ export class ClaudeConversationStreams {
     this.conversations.set(id, conversation);
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     response.flushHeaders();
-    if (fields.has(2)) ClaudeConversationStreams.write(response, ClaudeStreamEvents.resumed());
+    if (fields.has(2)) this.write(response, ClaudeStreamEvents.resumed());
     else if (conversation.stored) {
-      ClaudeConversationStreams.write(response, ClaudeStreamEvents.opened(conversation));
+      this.write(response, ClaudeStreamEvents.opened(conversation));
       response.end();
       return;
-    } else ClaudeConversationStreams.write(response, ClaudeStreamEvents.newConversation(conversation));
+    } else this.write(response, ClaudeStreamEvents.newConversation(conversation));
     conversation.stream = response;
     response.on("close", () => {
       if (conversation.stream === response) conversation.stream = undefined;
@@ -148,7 +161,9 @@ export class ClaudeConversationStreams {
    * Takes the body of an action of `PerformAction`. A prompt (field 2) with
    * its model in `2.7.2` and a change of the model (field 27) change the
    * model of the conversation in `1.2`. A prompt writes its events to the
-   * open stream of its conversation, when it has one.
+   * open stream of its conversation, when it has one. A stop (field 3)
+   * writes the events after a stop, with the ID of the page in `1.1.1` and
+   * the counter in `1.1.2` of the stop, to that stream (ticket T17).
    */
   action(body: Uint8Array): void {
     const fields = SiteFields.of(body);
@@ -157,6 +172,7 @@ export class ClaudeConversationStreams {
     const conversation = this.conversations.get(id) ?? { id, model: this.selectedModel, stored: false, stream: undefined };
     this.conversations.set(id, conversation);
     if (fields.has(27)) conversation.model = fields.text(27, 1, 2) ?? conversation.model;
+    if (fields.has(3) && conversation.stream !== undefined) this.write(conversation.stream, ClaudeStreamEvents.stop(fields.text(1, 1, 1) ?? "", fields.number(1, 1, 2) ?? 0));
     if (!fields.has(2)) return;
     conversation.model = fields.text(2, 7, 2) ?? conversation.model;
     const prompt: StreamPrompt = {
@@ -167,26 +183,69 @@ export class ClaudeConversationStreams {
       counter: fields.number(1, 1, 2) ?? 0,
     };
     this.lastPrompt = { conversation, prompt };
-    if (conversation.stream !== undefined) ClaudeConversationStreams.write(conversation.stream, ClaudeStreamEvents.prompt(conversation, prompt));
+    if (conversation.stream !== undefined) this.write(conversation.stream, ClaudeStreamEvents.prompt(conversation, prompt));
   }
 
   /**
    * Writes the answer `text` of the last prompt to the open stream of its
-   * conversation. Resolves when the site has written the events. Rejects
-   * when no prompt came, or when its conversation has no open stream.
+   * conversation. Resolves when the site has written the events, with the
+   * count of the events that the site wrote to that stream. Rejects when no
+   * prompt came, or when its conversation has no open stream.
    */
-  async answer(text: string): Promise<void> {
-    const { lastPrompt } = this;
-    if (lastPrompt === undefined) throw new Error("The page of the test Claude sent no prompt.");
-    const { conversation, prompt } = lastPrompt;
-    const { stream } = conversation;
+  async answer(text: string): Promise<number> {
+    const { last, stream } = this.answering();
+    await this.writeAll(stream, ClaudeStreamEvents.answer(last.conversation, last.prompt, text));
+    return this.written.get(stream) ?? 0;
+  }
+
+  /**
+   * Writes the start of the answer of the last prompt, with the first part
+   * `part` of its text, to the open stream of its conversation (ticket T17).
+   * Resolves when the site has written the events, with the count of the
+   * events that the site wrote to that stream. Rejects as `answer()` does.
+   */
+  async startAnswer(part: string): Promise<number> {
+    const { last, stream } = this.answering();
+    last.text = part;
+    await this.writeAll(stream, ClaudeStreamEvents.answerStart(last.conversation, last.prompt, part));
+    return this.written.get(stream) ?? 0;
+  }
+
+  /**
+   * Writes the last part `part` of the answer that `startAnswer()` started,
+   * and the end of the answer with all its text, to the open stream of its
+   * conversation (ticket T17). Resolves when the site has written the
+   * events. Rejects as `answer()` does, and when no answer started.
+   */
+  async endAnswer(part: string): Promise<void> {
+    const { last, stream } = this.answering();
+    const { conversation, prompt, text } = last;
+    if (text === undefined) throw new Error("The test Claude did not start the answer of the last prompt.");
+    await this.writeAll(stream, [...ClaudeStreamEvents.answerPart(conversation, prompt, part), ...ClaudeStreamEvents.answerEnd(conversation, prompt, text + part)]);
+  }
+
+  /**
+   * The last prompt, with the open stream of its conversation. Throws when
+   * no prompt came, or when its conversation has no open stream.
+   */
+  private answering(): { readonly last: LastPrompt; readonly stream: ServerResponse } {
+    const last = this.lastPrompt;
+    if (last === undefined) throw new Error("The page of the test Claude sent no prompt.");
+    const { stream } = last.conversation;
     if (stream === undefined) throw new Error("The conversation of the last prompt has no open stream.");
-    ClaudeConversationStreams.write(stream, ClaudeStreamEvents.answer(conversation, prompt, text));
+    return { last, stream };
+  }
+
+  /** Writes the events to the stream. Resolves when the site has written them. */
+  private async writeAll(stream: ServerResponse, events: readonly string[]): Promise<void> {
+    this.write(stream, events);
     await new Promise<void>((resolve) => stream.write("", () => resolve()));
   }
 
-  /** Writes the events to the stream, if the page did not close it. */
-  private static write(stream: ServerResponse, events: readonly string[]): void {
-    if (!stream.writableEnded && !stream.destroyed) for (const event of events) stream.write(event);
+  /** Writes the events to the stream, if the page did not close it, and counts them. */
+  private write(stream: ServerResponse, events: readonly string[]): void {
+    if (stream.writableEnded || stream.destroyed) return;
+    for (const event of events) stream.write(event);
+    this.written.set(stream, (this.written.get(stream) ?? 0) + events.length);
   }
 }

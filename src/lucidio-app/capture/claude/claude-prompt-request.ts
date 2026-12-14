@@ -55,20 +55,36 @@ export class ModelChange {
   ) {}
 }
 
-/** A body of `PerformAction` whose action is not a prompt, for example a stop or the settings of the draft. */
+/**
+ * A stop of an answer: the action of field 3 (ticket T17). The page names
+ * the answer message that the employee stopped in `3.1`.
+ */
+export class Stop {
+  constructor(
+    /** The ID of the answer message in `3.1`. It is not empty. */
+    readonly answerId: string,
+    /**
+     * The conversation ID in field 1.2, or undefined when the body has none.
+     * It is the thread ID of the error line of a failed stop.
+     */
+    readonly conversationId: string | undefined,
+  ) {}
+}
+
+/** A body of `PerformAction` whose action is not a prompt, for example the settings of the draft. */
 interface NotAPrompt {
   readonly notAPrompt: true;
 }
 
 /**
  * The facts of one prompt of Claude (plan of more AI products, rule 12, and
- * tickets T14, T19 and T31). The page sends each change of a conversation as
- * `POST …/ConversationService/PerformAction`, with one protobuf message as
- * its body. The class reads the body with no schema, by the field numbers of
- * the README of the fixtures of Claude. Field 1 is the head of each action,
- * and one more field tells the action: 2 a prompt, 3 a stop, 9 a setting of
- * the conversation, 15 the settings of the draft, and 27 a change of the
- * model inside a conversation. In a prompt:
+ * tickets T14, T17, T19 and T31). The page sends each change of a
+ * conversation as `POST …/ConversationService/PerformAction`, with one
+ * protobuf message as its body. The class reads the body with no schema, by
+ * the field numbers of the README of the fixtures of Claude. Field 1 is the
+ * head of each action, and one more field tells the action: 2 a prompt, 3 a
+ * stop, 9 a setting of the conversation, 15 the settings of the draft, and
+ * 27 a change of the model inside a conversation. In a prompt:
  *
  * - `1.2` is the conversation ID;
  * - `2.1` is the ID of the prompt message;
@@ -78,7 +94,8 @@ interface NotAPrompt {
  * - `2.4` is each file: `2.4.1` its file ID, and `2.4.2` its name.
  *
  * In a change of the model, `1.2` is the conversation ID, and `27.1.2` is
- * the model (see `ModelChange`).
+ * the model (see `ModelChange`). In a stop, `1.2` is the conversation ID,
+ * and `3.1` is the ID of the answer message (see `Stop`).
  *
  * The class reads only these fields. It never reads the ID of the page in
  * `1.1` or the bytes of `1.15`: they are secret values of the page. It has
@@ -91,14 +108,18 @@ export class ClaudePromptRequest {
   private static readonly promptField = 2;
   /** The field of a change of the model inside a conversation (ticket T31). */
   private static readonly modelChangeField = 27;
-  /** The fields of the actions that are not a prompt: a stop, a setting of the conversation, and the settings of the draft. */
-  private static readonly otherActions: ReadonlySet<number> = new Set([3, 9, 15]);
+  /** The field of a stop (ticket T17). */
+  private static readonly stopField = 3;
+  /** The fields of the other actions that the class knows: a setting of the conversation, and the settings of the draft. */
+  private static readonly otherActions: ReadonlySet<number> = new Set([9, 15]);
   private static readonly noBody = new UnreadablePrompt("The request has no body.");
   private static readonly noConversation = new UnreadablePrompt("The body has no conversation ID in field 1.2.");
   private static readonly noText = new UnreadField("The prompt has no text in field 2.3.");
   /** The cause of a change of the model with no model. It is a text, because the cause also has the conversation ID. */
   private static readonly noModel = "The change of the model has no model in field 27.1.2.";
   private static readonly noModelConversation = new UnreadablePrompt("The change of the model has no conversation ID in field 1.2.");
+  /** The cause of a stop with no ID of the answer message. It is a text, because the cause also has the conversation ID. */
+  private static readonly noStopAnswer = "The stop has no ID of the answer message in field 3.1.";
   /** The cause of a body with no action. It is a text, because the cause also has the conversation ID. */
   private static readonly noAction = "The body has no action: it has only field 1.";
 
@@ -118,24 +139,27 @@ export class ClaudePromptRequest {
 
   /**
    * Reads the bytes of the body of a request of `PerformAction`. Gives the
-   * facts of the prompt, the `ModelChange` of a change of the model,
-   * `notAPrompt` when the action is another action that the class knows, an
-   * `UnknownAction` when the class does not know the action, or the cause
-   * when the class cannot read the body: the request has no body or a body of
-   * 0 bytes, the body is not a protobuf message, the body has only field 1,
-   * the prompt has no conversation ID or no text, the change of the model
-   * has no model or no conversation ID, or a field that the class reads has
-   * the wrong type or more than one value.
+   * facts of the prompt, the `ModelChange` of a change of the model, the
+   * `Stop` of a stop, `notAPrompt` when the action is another action that the
+   * class knows, an `UnknownAction` when the class does not know the action,
+   * or the cause when the class cannot read the body: the request has no body
+   * or a body of 0 bytes, the body is not a protobuf message, the body has
+   * only field 1, the prompt has no conversation ID or no text, the change of
+   * the model has no model or no conversation ID, the stop has no ID of the
+   * answer message, or a field that the class reads has the wrong type or
+   * more than one value.
    *
    * The body has field 2: it is a prompt. Else the body has field 27: it is a
    * change of the model. A change of the model that the class cannot read
    * must give a cause, so field 27 comes before the fields 3, 9 and 15 (ticket
-   * T31). Else a field 3, 9 or 15 tells another action that the class knows.
-   * A field that the class does not know next to the field of a known action
-   * does not change the action. An empty ID, model or name counts as absent.
-   * A file with no name is left out.
+   * T31). Else the body has field 3: it is a stop. For the same reason, field
+   * 3 comes before the fields 9 and 15 (ticket T17). Else a field 9 or 15
+   * tells another action that the class knows. A field that the class does
+   * not know next to the field of a known action does not change the action.
+   * An empty ID, model or name counts as absent. A file with no name is left
+   * out.
    */
-  static read(request: RequestSent): ClaudePromptRequest | ModelChange | NotAPrompt | UnknownAction | UnreadablePrompt {
+  static read(request: RequestSent): ClaudePromptRequest | ModelChange | Stop | NotAPrompt | UnknownAction | UnreadablePrompt {
     // A body of 0 bytes is a protobuf message with no field: it has no field 1 either.
     if (request.bytes === undefined || request.bytes.length === 0) return ClaudePromptRequest.noBody;
     const message = ProtobufMessage.read(request.bytes);
@@ -143,6 +167,7 @@ export class ClaudePromptRequest {
     const body = ProtobufFields.of(message);
     if (body.has(ClaudePromptRequest.promptField)) return ClaudePromptRequest.prompt(body);
     if (body.has(ClaudePromptRequest.modelChangeField)) return ClaudePromptRequest.modelChange(body);
+    if (body.has(ClaudePromptRequest.stopField)) return ClaudePromptRequest.stop(body);
     const actions = body.numbers().filter((number) => number !== 1);
     if (actions.some((number) => ClaudePromptRequest.otherActions.has(number))) return ClaudePromptRequest.notAPrompt;
     const conversationId = ClaudePromptRequest.conversationOf(body);
@@ -167,6 +192,25 @@ export class ClaudePromptRequest {
     const conversationId = body.text(1, 2);
     if (conversationId instanceof UnreadField) return new UnreadablePrompt(conversationId.cause);
     return conversationId === undefined || conversationId === "" ? ClaudePromptRequest.noModelConversation : new ModelChange(model, conversationId);
+  }
+
+  /**
+   * The stop with the ID of the answer message in `3.1` (ticket T17), or the
+   * cause: `3.1` has no ID that is not empty, or a field on the path `3.1`
+   * or `1.2` has the wrong type or more than one value. The stop finds its
+   * answer by that ID, so it needs no conversation ID: a stop with no `1.2`,
+   * or an empty one, has none. The cause about `3.1` comes first, and has
+   * the conversation ID when the class can read it.
+   */
+  private static stop(body: ProtobufFields): Stop | UnreadablePrompt {
+    const answerId = body.text(ClaudePromptRequest.stopField, 1);
+    if (typeof answerId !== "string" || answerId === "") {
+      const cause = answerId instanceof UnreadField ? answerId.cause : ClaudePromptRequest.noStopAnswer;
+      return new UnreadablePrompt(cause, ClaudePromptRequest.conversationOf(body));
+    }
+    const conversationId = body.text(1, 2);
+    if (conversationId instanceof UnreadField) return new UnreadablePrompt(conversationId.cause);
+    return new Stop(answerId, ClaudePromptRequest.nonEmpty(conversationId));
   }
 
   /** The conversation ID in field 1.2, or undefined when the class cannot read it. */

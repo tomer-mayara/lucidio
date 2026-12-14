@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ClaudePromptRequest, ModelChange, UnknownAction, UnreadablePrompt } from "../../src/lucidio-app/capture/claude/claude-prompt-request.ts";
+import { ClaudePromptRequest, ModelChange, Stop, UnknownAction, UnreadablePrompt } from "../../src/lucidio-app/capture/claude/claude-prompt-request.ts";
 import type { RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
 import type { MessageTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
@@ -8,11 +8,12 @@ import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 
 // The prompt request of Claude (ticket T14 of the plan of more AI products, row 1, ticket T19, row 1, ticket T31, row 2,
-// and rule 12). The class gets a request of PerformAction with the bytes of its body, and gives the facts of the prompt.
+// ticket T17, row 2, and rule 12). The class gets a request of PerformAction with the bytes of its body, and gives the facts of the prompt.
 // The README of the fixtures of Claude gives the field numbers: 1.2 the conversation ID, 2.1 the ID of the prompt
 // message, 2.3 the text, 2.7.2 the model, and 2.4 each file, with its file ID in 2.4.1 and its name in 2.4.2. The field
 // after the head in field 1 tells the action: 2 a prompt, 3 a stop, 9 a setting of the conversation, 15 the settings of
-// the draft, and 27 a change of the model inside a conversation, with the model in 27.1.2.
+// the draft, and 27 a change of the model inside a conversation, with the model in 27.1.2. A stop names the answer message
+// in 3.1.
 
 /** The request event of a PerformAction with these bytes, as the tap gives it to a reader that reads the body as bytes. */
 function performAction(bytes?: Uint8Array): RequestSent {
@@ -134,8 +135,9 @@ test("a prompt with no ID of its message or of its answer message, or with no mo
   assert.deepEqual(facts(emptyAnswerId), { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0002", text: "Now say it in French.", files: [] });
 });
 
-test("the stop, the settings of the draft and the action that attaches a file are not a prompt", () => {
-  for (const name of ["stop.request.message.json", "draft-settings.request.message.json", "attach-file.request.message.json"]) {
+test("the settings of the draft and the action that attaches a file are not a prompt", () => {
+  // From ticket T17, the class reads the stop: see the tests of the stop at the end of this file.
+  for (const name of ["draft-settings.request.message.json", "attach-file.request.message.json"]) {
     assert.equal(ClaudePromptRequest.read(sample(name)), ClaudePromptRequest.notAPrompt, name);
   }
 });
@@ -342,24 +344,111 @@ test("a body with field 2 and field 27 is a prompt, and the class does not read 
   }
 });
 
-test("a body with field 27 and a field 3, 9 or 15, or a field that the class does not know, is a change of the model, also when the class cannot read its model", () => {
-  const actions: readonly (readonly [string, unknown])[] = [
-    ["3", ClaudeFixtures.tree("stop.request.message.json")["3"]],
-    ["9", { 1: { 17: "high" } }],
-    ["15", ClaudeFixtures.tree("draft-settings.request.message.json")["15"]],
-    // The class does not know the action of field 22.
-    ["22", 1],
-  ];
+/** The actions of field 9 and 15, and the action of field 22, which the class does not know, by the number of their field. */
+const otherActions: readonly (readonly [string, unknown])[] = [
+  ["9", { 1: { 17: "high" } }],
+  ["15", ClaudeFixtures.tree("draft-settings.request.message.json")["15"]],
+  // The class does not know the action of field 22.
+  ["22", 1],
+];
 
+/** Calls `check` for each action, with a change that puts that action into the tree of a body, and the number of its field. */
+function forEachAction(
+  actions: readonly (readonly [string, unknown])[],
+  check: (withAction: (tree: Record<string, Record<string, unknown>>) => void, number: string) => void,
+): void {
   for (const [number, action] of actions) {
-    const withAction = (tree: Record<string, Record<string, unknown>>): void => {
+    check((tree) => {
       tree[number] = action as Record<string, unknown>;
-    };
+    }, number);
+  }
+}
+
+test("a body with field 27 and a field 3, 9 or 15, or a field that the class does not know, is a change of the model, also when the class cannot read its model", () => {
+  forEachAction([["3", ClaudeFixtures.tree("stop.request.message.json")["3"]], ...otherActions], (withAction, number) => {
     assert.deepEqual(modelChange(changedSample(modelChangeSample, withAction)), { model: "claude-b", conversationId: conversation1 }, number);
     const noModelChange = changedSample(modelChangeSample, (tree) => {
       withAction(tree);
       tree["27"] = { 1: {} };
     });
     assert.deepEqual(causeAndConversation(noModelChange), { cause: noModel, conversationId: conversation1 }, number);
+  });
+});
+
+// Ticket T17, row 2: the action of field 3 is a stop. 3.1 is the ID of the answer message that the employee stopped, and
+// 1.2 is the conversation ID: it is the thread ID of the error line of a failed stop. A body with field 2 is a prompt.
+// Else a body with field 27 is a change of the model. Else a body with field 3 is a stop, also next to a field 9 or 15,
+// or next to a field that the class does not know: a stop that the class cannot read must give a cause.
+
+/** The sample of the stop, with the answer message `stoppedAnswer` in 3.1 and the conversation ID `conversation2` in 1.2. */
+const stopSample = "stop.request.message.json";
+const stoppedAnswer = "00000000-0000-4000-8000-0000000b0004";
+/** The cause of a stop with no ID of the answer message that the class can read. */
+const noStopAnswer = "The stop has no ID of the answer message in field 3.1.";
+
+/** The values of the stop that the class gives for this request and that have a value, as a plain object. */
+function stop(request: RequestSent): object {
+  const read = ClaudePromptRequest.read(request);
+  assert.ok(read instanceof Stop, `The request is not a stop that the class can read: ${JSON.stringify(read)}`);
+  return definedValues(read);
+}
+
+test("the stop of the fixtures gives the ID of the answer message in 3.1, the conversation ID in 1.2, and no other value", () => {
+  assert.deepEqual(stop(sample(stopSample)), { answerId: stoppedAnswer, conversationId: conversation2 });
+});
+
+test("a stop with no ID of the answer message in 3.1, or with an empty one, gives the cause, with the conversation ID", () => {
+  const cases: readonly (readonly [string, (tree: Record<string, Record<string, unknown>>) => void])[] = [
+    ["no field 3.1", (tree) => (tree["3"] = { 2: 1 })],
+    ["an empty ID", (tree) => (tree["3"] = { 1: "", 2: 1 })],
+    ["an empty field 3", (tree) => (tree["3"] = {})],
+  ];
+
+  for (const [name, change] of cases) {
+    assert.deepEqual(causeAndConversation(changedSample(stopSample, change)), { cause: noStopAnswer, conversationId: conversation2 }, name);
   }
+});
+
+test("a field of the wrong type, or with more than one value, on the path 3.1 gives the cause, with the conversation ID", () => {
+  const cases: readonly (readonly [(tree: Record<string, Record<string, unknown>>) => void, string])[] = [
+    [(tree) => (tree["3"] = 7 as unknown as Record<string, unknown>), "Field 3 is not a message."],
+    [(tree) => (tree["3"] = { 1: 7, 2: 1 }), "Field 3.1 is not a text."],
+    [(tree) => (tree["3"] = { 1: [stoppedAnswer, "00000000-0000-4000-8000-0000000b0005"], 2: 1 }), "Field 3.1 has more than one value."],
+    [(tree) => (tree["3"] = [tree["3"], tree["3"]] as unknown as Record<string, unknown>), "Field 3 has more than one value."],
+  ];
+
+  for (const [change, expected] of cases) {
+    assert.deepEqual(causeAndConversation(changedSample(stopSample, change)), { cause: expected, conversationId: conversation2 }, expected);
+  }
+});
+
+test("a stop with no conversation ID, or an empty one, is a stop with no conversation ID, and a field 1.2 of the wrong type gives the cause", () => {
+  for (const change of [(tree: Record<string, Record<string, unknown>>) => delete tree["1"]?.["2"], (tree: Record<string, Record<string, unknown>>) => (tree["1"] = { ...tree["1"], 2: "" })]) {
+    assert.deepEqual(stop(changedSample(stopSample, change)), { answerId: stoppedAnswer });
+  }
+  assert.deepEqual(causeAndConversation(changedSample(stopSample, (tree) => (tree["1"] = { ...tree["1"], 2: 7 }))), { cause: "Field 1.2 is not a text.", conversationId: undefined });
+});
+
+test("a body with field 3 and a field 9 or 15, or a field that the class does not know, is a stop, also when the class cannot read its answer ID", () => {
+  forEachAction(otherActions, (withAction, number) => {
+    assert.deepEqual(stop(changedSample(stopSample, withAction)), { answerId: stoppedAnswer, conversationId: conversation2 }, number);
+    const noAnswer = changedSample(stopSample, (tree) => {
+      withAction(tree);
+      tree["3"] = { 2: 1 };
+    });
+    assert.deepEqual(causeAndConversation(noAnswer), { cause: noStopAnswer, conversationId: conversation2 }, number);
+  });
+});
+
+test("a body with field 2 and field 3 is a prompt, and a body with field 27 and field 3 is a change of the model", () => {
+  const stopAction = ClaudeFixtures.tree(stopSample)["3"] as Record<string, unknown>;
+  const prompt = changedSample("prompt-next.request.message.json", (tree) => {
+    tree["3"] = stopAction;
+  });
+  const change = changedSample(modelChangeSample, (tree) => {
+    tree["3"] = stopAction;
+  });
+
+  assert.ok(ClaudePromptRequest.read(prompt) instanceof ClaudePromptRequest);
+  assert.ok(ClaudePromptRequest.read(change) instanceof ModelChange);
 });

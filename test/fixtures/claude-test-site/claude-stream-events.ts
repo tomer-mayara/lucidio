@@ -46,7 +46,11 @@ export interface StreamPrompt {
  *   the recorder did not read. The stream ends with the frame with the flag 2.
  * - The events at a prompt, and the events of its answer:
  *   answer-complete.response.events.json, from its fifth event. The text of
- *   the answer comes in parts, one for each word.
+ *   the answer comes in parts, one for each word. An answer can also start
+ *   with a first part, and end later with a last part (ticket T17).
+ * - The events after a stop (ticket T17): `1.14` and `1.5` with the ID of the
+ *   page and the counter of the stop, and the second `1.5` with `1.5.4` = 1,
+ *   as in answer-stopped-with-text.response.events.json.
  */
 export class ClaudeStreamEvents {
   /** The fake values of the samples that the test replaces. */
@@ -58,6 +62,8 @@ export class ClaudeStreamEvents {
     title: "Short greeting",
     promptText: "Say hello in one short sentence.",
     pageId: "fake_000000000000001",
+    /** The ID of the page in answer-stopped-with-text.response.events.json. */
+    stoppedPageId: "fake_000000000000002",
   } as const;
   /** The events of a complete answer, from the start of the stream to its end. */
   private static readonly complete = ClaudeFixtures.eventTrees("answer-complete.response.events.json");
@@ -65,6 +71,10 @@ export class ClaudeStreamEvents {
   private static readonly promptIndex = 4;
   /** The index of the event in `complete` that names the answer message first. The events before it come at the prompt. */
   private static readonly answerIndex = 14;
+  /** The events of a stopped answer with text, from the start of the stream to its end. */
+  private static readonly stopped = ClaudeFixtures.eventTrees("answer-stopped-with-text.response.events.json");
+  /** The first and the last index of the events in `stopped` that came right after the stop: `1.14`, `1.5`, and the second `1.5`. */
+  private static readonly stopEvents = { first: 10, last: 12 } as const;
 
   /** The events at the start of the stream of a new conversation, before its first prompt. */
   static newConversation(conversation: StreamConversation): string[] {
@@ -102,13 +112,50 @@ export class ClaudeStreamEvents {
    * comes.
    */
   static answer(conversation: StreamConversation, prompt: StreamPrompt, text: string): string[] {
-    const { complete, answerIndex } = ClaudeStreamEvents;
     const [first = "", ...others] = text.match(/\s*\S+/g) ?? [];
+    return [
+      ...ClaudeStreamEvents.answerStart(conversation, prompt, first),
+      ...others.flatMap((part) => ClaudeStreamEvents.answerPart(conversation, prompt, part)),
+      ...ClaudeStreamEvents.answerEnd(conversation, prompt, text),
+    ];
+  }
+
+  /** The events at the start of the answer of a prompt: the answer message, and the text block with the first part `part`. */
+  static answerStart(conversation: StreamConversation, prompt: StreamPrompt, part: string): string[] {
+    const { complete, answerIndex } = ClaudeStreamEvents;
+    const blockStart = ClaudeStreamEvents.replaced(complete[answerIndex + 1], new Map([[ClaudeStreamEvents.blockText(complete[answerIndex + 1]), part]]));
+    return ClaudeStreamEvents.ofPrompt([complete[answerIndex], blockStart], conversation, prompt);
+  }
+
+  /** The event of one more part `part` of the text block of the answer of a prompt. */
+  static answerPart(conversation: StreamConversation, prompt: StreamPrompt, part: string): string[] {
+    const event = ClaudeStreamEvents.complete[ClaudeStreamEvents.answerIndex + 2];
+    return ClaudeStreamEvents.ofPrompt([ClaudeStreamEvents.replaced(event, new Map([[ClaudeStreamEvents.partText(event), part]]))], conversation, prompt);
+  }
+
+  /**
+   * The events at the end of the answer of a prompt, with all its text
+   * `text`: the complete text block, the limits, the event that ends the
+   * answer, and a heartbeat.
+   */
+  static answerEnd(conversation: StreamConversation, prompt: StreamPrompt, text: string): string[] {
+    const { complete, answerIndex } = ClaudeStreamEvents;
     const sampleText = ClaudeStreamEvents.blockText(complete[answerIndex + 4]);
-    const blockStart = ClaudeStreamEvents.replaced(complete[answerIndex + 1], new Map([[ClaudeStreamEvents.blockText(complete[answerIndex + 1]), first]]));
-    const parts = others.map((part) => ClaudeStreamEvents.replaced(complete[answerIndex + 2], new Map([[ClaudeStreamEvents.partText(complete[answerIndex + 2]), part]])));
-    const rest = complete.slice(answerIndex + 4, -1).map((event) => ClaudeStreamEvents.replaced(event, new Map([[sampleText, text]])));
-    return ClaudeStreamEvents.ofPrompt([complete[answerIndex], blockStart, ...parts, ...rest], conversation, prompt);
+    const events = complete.slice(answerIndex + 4, -1).map((event) => ClaudeStreamEvents.replaced(event, new Map([[sampleText, text]])));
+    return ClaudeStreamEvents.ofPrompt(events, conversation, prompt);
+  }
+
+  /**
+   * The events that came right after the stop in
+   * answer-stopped-with-text.response.events.json (ticket T17): `1.14` and
+   * `1.5` with the ID of the page `pageId` and the counter `counter` of the
+   * stop, and the second `1.5` with `1.5.4` = 1. They name no answer.
+   */
+  static stop(pageId: string, counter: number): string[] {
+    const { stopped, stopEvents, sample } = ClaudeStreamEvents;
+    const values = new Map([[sample.stoppedPageId, pageId]]);
+    const events = stopped.slice(stopEvents.first, stopEvents.last + 1).map((event) => ClaudeStreamEvents.withCounter(ClaudeStreamEvents.replaced(event, values), counter));
+    return ClaudeFixtures.eventsOf(events);
   }
 
   /** The events with the values of the conversation and of the prompt, and with the counter of the page in each action that they name. */
@@ -134,7 +181,7 @@ export class ClaudeStreamEvents {
 
   /** A copy of the event, with each text of `values` replaced by its new value. */
   private static replaced(event: EventTree | undefined, values: ReadonlyMap<string, string>): EventTree {
-    if (event === undefined) throw new Error("The sample answer-complete.response.events.json has fewer events than the test site needs.");
+    if (event === undefined) throw new Error("A stream sample has fewer events than the test site needs.");
     return JSON.parse(JSON.stringify(event), (_key, value: unknown) => (typeof value === "string" ? (values.get(value) ?? value) : value)) as EventTree;
   }
 

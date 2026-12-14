@@ -110,7 +110,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the employee sends the prompt "Go on" in that conversation
     Then the last prompt line has the model "claude-a"
 
-  @wip
   Scenario: A stopped answer in Claude is recorded as not complete
     Given the Lucidio app offers only Claude
     And Claude started to answer the prompt "Write a long story"
@@ -122,7 +121,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the response line has the text "Once upon a time, there was a keeper." and is not complete
     And the error line has the category "user-stopped"
 
-  @wip
   Scenario: A stop after the end of an answer of Claude is not an error
     Given the Lucidio app offers only Claude
     And Claude answered the prompt "Hello" with "Hi" and ended the answer
@@ -130,7 +128,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     Then the event log has a prompt line and a complete response line, in this order
     And the event log has no error line
 
-  @wip
   Scenario: An answer of Claude that has not ended is recorded when the employee quits
     Given the Lucidio app offers only Claude
     And Claude started to answer the prompt "Write a long story"
