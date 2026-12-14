@@ -2,19 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ClaudeProduct } from "../../src/lucidio-app/capture/claude/claude-product.ts";
 import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
+import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 
 // The declaration of Claude (plan of more AI products, "The product catalog",
 // rules 2 and 3, and ticket T07). The test only compares the value of the
 // start page: no test opens the real Claude.
 
 test("the declaration of Claude has the ID claude-webapp, the name Claude, the start page https://claude.ai/ and the partition persist:claude", () => {
-  const { id, name, startPage, partition } = new ClaudeProduct();
+  const { id, name, startPage, partition } = new ClaudeProduct(new ZlibMessageCompression());
 
   assert.deepEqual({ id, name, startPage: startPage.href, partition }, { id: "claude-webapp", name: "Claude", startPage: "https://claude.ai/", partition: "persist:claude" });
 });
 
 test("Claude is a product of a development build, with no own requests", () => {
-  const claude = new ClaudeProduct();
+  const claude = new ClaudeProduct(new ZlibMessageCompression());
   const product: WebProduct = claude;
 
   assert.equal(claude.availability, "development");
@@ -23,14 +24,14 @@ test("Claude is a product of a development build, with no own requests", () => {
 });
 
 test("the sign-in hosts of Claude are the hosts of the Google sign-in", () => {
-  assert.deepEqual(new ClaudeProduct().signInHosts, ["accounts.google.com", "accounts.youtube.com"]);
+  assert.deepEqual(new ClaudeProduct(new ZlibMessageCompression()).signInHosts, ["accounts.google.com", "accounts.youtube.com"]);
 });
 
 test("Claude lists the seven paths whose bodies the traffic recorder reads, with the form of each body, and no other path", () => {
   const rpc = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService";
 
   // The account request (fact F7) is not in the list: its response has the name of the account.
-  assert.deepEqual(new ClaudeProduct().recordingRules, {
+  assert.deepEqual(new ClaudeProduct(new ZlibMessageCompression()).recordingRules, {
     pathsWithNoBody: [],
     pathsWithBody: [
       { path: `${rpc}/PerformAction`, requestBody: "protobuf", responseBody: "protobuf" },

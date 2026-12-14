@@ -87,7 +87,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     When the employee sends the prompt "Compare these files" in Claude
     Then the event log has a prompt line and an attachment line with the file "expenses.csv"
 
-  @wip
   Scenario: The answer of Claude is recorded and linked to its prompt
     Given the Lucidio app offers only Claude
     When the employee sends the prompt "Summarize the expense report" in Claude
@@ -96,7 +95,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And both lines have the same thread ID
     And the response line has the complete text "Expenses rose by 4 percent."
 
-  @wip
   Scenario: A prompt in a conversation of Claude that the employee opens again has the model of the conversation
     Given the Lucidio app offers only Claude
     And Claude has a conversation with the model "claude-b"
@@ -104,7 +102,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the employee sends the prompt "Go on" in that conversation
     Then the last prompt line has the model "claude-b"
 
-  @wip
   Scenario: A prompt in Claude has the model of its own conversation
     Given the Lucidio app offers only Claude
     And the employee sent a prompt with the model "claude-a" in a new conversation of Claude

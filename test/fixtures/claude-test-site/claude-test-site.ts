@@ -10,6 +10,7 @@ import { RequestBody } from "../test-site/request-body.ts";
 import { SitePage } from "../test-site/site-page.ts";
 import { SiteSignIn } from "../test-site/site-sign-in.ts";
 import { ClaudeChatPage } from "./claude-chat-page.ts";
+import { ClaudeConversationStreams } from "./claude-conversation-streams.ts";
 
 /**
  * How the site fails each next prompt request (ticket T18): it answers with
@@ -19,7 +20,7 @@ export type PromptFailure = { readonly status: number } | "close-connection";
 
 /**
  * A local web site that acts as the Claude web app (plan of more AI products,
- * tickets T07, T14, T16, T18, T19 and T22). It listens on 127.0.0.1, on a
+ * tickets T07, T14, T15, T16, T18, T19 and T22). It listens on 127.0.0.1, on a
  * free port. It uses the server code of the test site of ChatGPT:
  * `LocalServer`, the sign-in of `SiteSignIn` and the pages of `SitePage`.
  *
@@ -51,8 +52,15 @@ export type PromptFailure = { readonly status: number } | "close-connection";
  * `POST /api/<org>/upload` with the file in `multipart/form-data`, gets a
  * response in the form of upload.response.json, with a new fake file ID, and
  * with the name, the size and the media type of the file that the page sent
- * (ticket T22). The later tickets of the reader of Claude add the other
- * parts.
+ * (ticket T22).
+ *
+ * The answer stream has the part of the chat that ticket T15 needs (see
+ * `ClaudeConversationStreams`): the page opens the stream of a conversation
+ * with `POST …/ConversationService/StreamTimeline`, and the site writes the
+ * events of each prompt, and the answer of `answer()`, in the form of the
+ * fixtures. The site can have a conversation before the page opens: see
+ * `addConversation()`. The page lists it, and opens it from the list. The
+ * later tickets of the reader of Claude add the other parts.
  *
  * The site keeps each request that it receives, with its headers and its
  * body: see `takeReceivedRequests()`.
@@ -68,6 +76,8 @@ export class ClaudeTestSite {
   static readonly streamEndedText = "The stream ended.";
   /** The path of each action on a conversation (README of the fixtures of Claude, "The paths"). */
   static readonly performActionPath = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction";
+  /** The path of the answer stream of a conversation (README of the fixtures of Claude, "The paths"). */
+  static readonly streamPath = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline";
   /** The fake organization ID in the paths of the site. */
   private static readonly organizationId = "00000000-0000-4000-8000-0000000d0001";
   /** The path of the change of the model. */
@@ -95,6 +105,8 @@ export class ClaudeTestSite {
   private account = ClaudeTestSite.appStartAccount().email_address;
   /** How the site fails each next prompt request, or undefined when it answers each prompt request. */
   private promptFailure: PromptFailure | undefined;
+  /** The conversations, and the answer stream of each. A new conversation has the first model of the page until the first `PATCH` of the model. */
+  private readonly streams = new ClaudeConversationStreams(ClaudeChatPage.models[0]);
 
   private constructor(
     private readonly server: Server,
@@ -120,6 +132,24 @@ export class ClaudeTestSite {
     response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
     for (const event of ClaudeTestSite.streamEvents) response.write(`data: ${event}\n\n`);
     await new Promise<void>((resolve) => response.end(resolve));
+  }
+
+  /**
+   * Adds a conversation with the model `model` to the list of the site, as
+   * a conversation that the employee had before (ticket T15). The page lists
+   * it from its next load. Gives the title of the conversation in the list.
+   */
+  addConversation(model: string): string {
+    return this.streams.add(model);
+  }
+
+  /**
+   * Answers the last prompt of the page with the complete answer `text`, in
+   * the open stream of its conversation (ticket T15). Resolves when the site
+   * has written the events of the answer. The stream stays open.
+   */
+  answer(text: string): Promise<void> {
+    return this.streams.answer(text);
   }
 
   /** The account request gives the email `email` from now on, when the employee is signed in. */
@@ -156,8 +186,9 @@ export class ClaudeTestSite {
 
   /**
    * Answers a request: the sign-in, the start page, the account request, the
-   * sign-out, an action of the chat, the change of the model, the upload of a
-   * file, or a request to the stream address, which waits.
+   * sign-out, an action of the chat, the answer stream of a conversation, the
+   * change of the model, the upload of a file, or a request to the stream
+   * address that the app does not know, which waits.
    */
   private respond(request: IncomingMessage, response: ServerResponse): void {
     this.received.push(`${request.method ?? ""} ${request.url ?? ""}`);
@@ -167,8 +198,8 @@ export class ClaudeTestSite {
     if (SiteSignIn.handle(response, pathname)) return;
     if (pathname === "/") {
       const signedIn = SiteSignIn.signedIn(request);
-      const { performActionPath, modelPath, uploadPath } = ClaudeTestSite;
-      const chat = ClaudeChatPage.html({ performActionPath, modelPath, uploadPath });
+      const { performActionPath, streamPath, modelPath, uploadPath } = ClaudeTestSite;
+      const chat = ClaudeChatPage.html({ performActionPath, streamPath, modelPath, uploadPath }, this.streams.stored);
       const content = SiteSignIn.state(request) + ClaudeTestSite.accountPart(signedIn) + chat + ClaudeTestSite.unknownRequest();
       SitePage.send(response, ClaudeTestSite.startPageTitle, ClaudeTestSite.startPageText, content);
       return;
@@ -186,8 +217,15 @@ export class ClaudeTestSite {
       this.answerAction(request, response).catch(() => response.destroy());
       return;
     }
+    if (request.method === "POST" && pathname === ClaudeTestSite.streamPath) {
+      // A body that stops before its end gets no answer.
+      RequestBody.of(request)
+        .then((body) => this.streams.open(body, response))
+        .catch(() => response.destroy());
+      return;
+    }
     if (request.method === "PATCH" && pathname === ClaudeTestSite.modelPath) {
-      ClaudeTestSite.answerModel(request, response).catch(() => response.destroy());
+      this.answerModel(request, response).catch(() => response.destroy());
       return;
     }
     if (request.method === "POST" && pathname === ClaudeTestSite.uploadPath) {
@@ -231,13 +269,19 @@ export class ClaudeTestSite {
   /**
    * Answers an action of `PerformAction`, after its body has come, with the
    * response of each action: `{6: a time of the server}`. After
-   * `failPrompts()`, a prompt request fails.
+   * `failPrompts()`, a prompt request fails. Before the response, the
+   * conversations take the action: a prompt writes its events to the stream
+   * of its conversation.
    */
   private async answerAction(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const failure = ClaudeTestSite.isPrompt(await RequestBody.of(request)) ? this.promptFailure : undefined;
+    const body = await RequestBody.of(request);
+    const failure = ClaudeTestSite.isPrompt(body) ? this.promptFailure : undefined;
     if (failure === "close-connection") response.destroy();
     else if (failure !== undefined) response.writeHead(failure.status).end();
-    else response.writeHead(200, { "content-type": "application/proto" }).end(ClaudeFixtures.body("perform-action.response.message.json"));
+    else {
+      this.streams.action(body);
+      response.writeHead(200, { "content-type": "application/proto" }).end(ClaudeFixtures.body("perform-action.response.message.json"));
+    }
   }
 
   /** True when the body of an action is a prompt: a protobuf message with field 2 (README of the fixtures of Claude). */
@@ -246,9 +290,14 @@ export class ClaudeTestSite {
     return message instanceof ProtobufMessage && message.field(2).length > 0;
   }
 
-  /** Answers the change of the model with the model of the request, in the form of model-selector-state.response.json. */
-  private static async answerModel(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  /**
+   * Answers the change of the model with the model of the request, in the
+   * form of model-selector-state.response.json. The model is the model of
+   * each next new conversation.
+   */
+  private async answerModel(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const model = JsonObject.parse((await RequestBody.of(request)).toString("utf8"))?.text("model");
+    this.streams.selectModel(model);
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "chat", model }));
   }
 

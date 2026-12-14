@@ -1,0 +1,239 @@
+import { EventStreamParser } from "../event-stream-parser.ts";
+import { type MessageCompression, type NotRead, ProtobufFrame, ProtobufMessage } from "../protobuf-message.ts";
+import { ProtobufFields, UnreadField } from "./protobuf-fields.ts";
+
+/** The conversation of an event (`1.1.2`): its ID, and its model when the event names one. */
+export interface ConversationFact {
+  readonly id: string;
+  /** The model of the conversation in `1.1.2.6.2`. */
+  readonly model?: string;
+}
+
+/** The message of an event (`1.1.3`): its ID, its kind, and true when the event ends the answer. */
+export interface MessageFact {
+  readonly id: string;
+  /** `1.1.3.3`: 1 is the prompt message, and 2 is the answer message. Undefined for another value or no value. */
+  readonly kind: "prompt" | "answer" | undefined;
+  /** True when `1.1.3.7` is 1: the event ends the answer (F20). */
+  readonly end: boolean;
+}
+
+/** A group of blocks (`1.1.4`): its ID, and the ID of its message. */
+export interface GroupFact {
+  readonly id: string;
+  readonly messageId: string;
+}
+
+/** A block (`1.1.5`): its ID, the ID of its group, and all the text so far of a text block. */
+export interface BlockFact {
+  readonly id: string;
+  readonly groupId: string;
+  /** `1.1.5.9`: all the text of a text block so far. Only a text block has it. */
+  readonly text?: string;
+}
+
+/** A part of a text (`1.2`): the ID of its block, and more text of the block. */
+export interface PartFact {
+  readonly blockId: string;
+  /** `1.2.2`. */
+  readonly text: string;
+}
+
+/**
+ * What the reader needs of one event of the stream. An event with only
+ * fields that the class does not read gives an event with no fact.
+ */
+export class AnswerEvent {
+  constructor(
+    readonly conversation: ConversationFact | undefined,
+    readonly message: MessageFact | undefined,
+    /** The groups, in the order of the event. One event can have one group or a list. */
+    readonly groups: readonly GroupFact[],
+    /** The blocks, in the order of the event. One event can have one block or a list. */
+    readonly blocks: readonly BlockFact[],
+    readonly part: PartFact | undefined,
+  ) {}
+}
+
+/** A frame that ends the stream: the flag 2 or 3. The class does not read its bytes. */
+export class StreamEnd {}
+
+/** An event that the class cannot read, and the cause. The cause is a fixed text, with no part of the event. */
+export class UnreadableEvent {
+  constructor(readonly cause: string) {}
+}
+
+/**
+ * Reads the answer stream of Claude: the response of `StreamTimeline`
+ * (ticket T15, and rule 15 of the plan of more AI products). The response is
+ * an event stream, and the data of each event is base64 of a frame of the
+ * Connect protocol. The flag 0 is a message, the flag 1 is a compressed
+ * message, and the flags 2 and 3 end the stream. For each event, the class
+ * gives what the reader needs, by the field numbers of the README of the
+ * fixtures of Claude:
+ *
+ * - `1.1.2` the conversation: `.1` its ID, and `.6.2` its model;
+ * - `1.1.3` a message: `.1` its ID, `.3` its kind, and `.7` the end of the answer;
+ * - `1.1.4` each group: `.1` its ID, and `.2` the ID of its message;
+ * - `1.1.5` each block: `.1` its ID, `.2` the ID of its group, and `.9` all the text of a text block so far;
+ * - `1.2` a part: `.1` the ID of its block, and `.2` more text.
+ *
+ * The class reads only these fields. It never reads the fields `1.1.2.42`
+ * and `1.1.2.43`: they had a device of the person. An empty ID, model or
+ * text of a part counts as absent: a fact with no ID is left out.
+ *
+ * It gives the cause for an event that it cannot read: the data is not
+ * base64 of a frame, the frame has a flag that the protocol does not name,
+ * no compression gives the message of a compressed frame, the bytes are not
+ * a protobuf message, or a field that the class reads has the wrong type or
+ * more than one value. The class keeps the state of one stream: the pieces
+ * of the response come in their order. It has no input or output.
+ */
+export class ClaudeAnswerStream {
+  private static readonly notBase64 = new UnreadableEvent("The data of the event is not base64.");
+  private static readonly unknownFlag: NotRead = { cause: "The frame has a flag that the Connect protocol does not name." };
+  private static readonly streamEnd = new StreamEnd();
+  private static readonly answerKind = 2n;
+  private static readonly promptKind = 1n;
+
+  /** The text of the stream: the data of each event is base64, so the class keeps a character of UTF-8 that two pieces split. */
+  private readonly decoder = new TextDecoder();
+  private readonly parser = new EventStreamParser();
+
+  constructor(private readonly compression: MessageCompression) {}
+
+  /** Takes the next piece of the response body. Gives the result of each event that the piece completes, in their order. */
+  push(piece: Uint8Array): (AnswerEvent | StreamEnd | UnreadableEvent)[] {
+    return this.parser.push(this.decoder.decode(piece, { stream: true })).map((event) => this.event(event.data));
+  }
+
+  /**
+   * The fields of the message of the frame of the Connect protocol in these
+   * bytes, after the removal of its compression. The `StreamEnd` for a frame
+   * with the flag 2 or 3: the class does not read its bytes. The cause when
+   * the bytes are not a frame, when the frame has a flag that the protocol
+   * does not name, when no compression gives the message of a compressed
+   * frame, or when the message is not a protobuf message. `place` names the
+   * bytes at the start of a cause, for example "The body". The request of
+   * the stream also has such a frame (see `ClaudeStreamRequest`).
+   */
+  static frameMessage(bytes: Uint8Array, place: string, compression: MessageCompression): ProtobufFields | StreamEnd | NotRead {
+    const frame = ProtobufFrame.read(bytes);
+    if (!(frame instanceof ProtobufFrame)) return { cause: `${place} is not a frame: ${frame.cause}.` };
+    if (frame.unknownFlag) return ClaudeAnswerStream.unknownFlag;
+    if (frame.endsStream) return ClaudeAnswerStream.streamEnd;
+    let messageBytes = frame.message;
+    if (frame.compressed) {
+      const removed = compression.remove(frame.message);
+      if ("cause" in removed) return { cause: `No compression gives the message of the frame: ${removed.cause}.` };
+      messageBytes = removed.bytes;
+    }
+    const message = ProtobufMessage.read(messageBytes);
+    return message instanceof ProtobufMessage ? ProtobufFields.of(message) : { cause: `The message of the frame is not a protobuf message: ${message.cause}.` };
+  }
+
+  /** The result of one event, from its data. */
+  private event(data: string): AnswerEvent | StreamEnd | UnreadableEvent {
+    const bytes = ClaudeAnswerStream.base64(data);
+    if (bytes === undefined) return ClaudeAnswerStream.notBase64;
+    const message = ClaudeAnswerStream.frameMessage(bytes, "The data of the event", this.compression);
+    if (message instanceof StreamEnd) return message;
+    if (!(message instanceof ProtobufFields)) return new UnreadableEvent(message.cause);
+    const event = ClaudeAnswerStream.facts(message);
+    return event instanceof UnreadField ? new UnreadableEvent(event.cause) : event;
+  }
+
+  /** The facts of the message of an event, or the cause when a field that the class reads has the wrong type. */
+  private static facts(event: ProtobufFields): AnswerEvent | UnreadField {
+    const conversation = ClaudeAnswerStream.conversation(event);
+    if (conversation instanceof UnreadField) return conversation;
+    const message = ClaudeAnswerStream.message(event);
+    if (message instanceof UnreadField) return message;
+    const groups = ClaudeAnswerStream.groups(event);
+    if (groups instanceof UnreadField) return groups;
+    const blocks = ClaudeAnswerStream.blocks(event);
+    if (blocks instanceof UnreadField) return blocks;
+    const part = ClaudeAnswerStream.part(event);
+    if (part instanceof UnreadField) return part;
+    return new AnswerEvent(conversation, message, groups, blocks, part);
+  }
+
+  /** The conversation in `1.1.2`, with its model in `.6.2`. */
+  private static conversation(event: ProtobufFields): ConversationFact | undefined | UnreadField {
+    const id = event.text(1, 1, 2, 1);
+    if (id instanceof UnreadField) return id;
+    const model = event.text(1, 1, 2, 6, 2);
+    if (model instanceof UnreadField) return model;
+    if (id === undefined || id === "") return undefined;
+    return model === undefined || model === "" ? { id } : { id, model };
+  }
+
+  /** The message in `1.1.3`, with its kind in `.3` and the end of the answer in `.7`. */
+  private static message(event: ProtobufFields): MessageFact | undefined | UnreadField {
+    const id = event.text(1, 1, 3, 1);
+    if (id instanceof UnreadField) return id;
+    const kind = event.number(1, 1, 3, 3);
+    if (kind instanceof UnreadField) return kind;
+    const end = event.number(1, 1, 3, 7);
+    if (end instanceof UnreadField) return end;
+    if (id === undefined || id === "") return undefined;
+    return { id, kind: ClaudeAnswerStream.kindOf(kind), end: end === 1n };
+  }
+
+  private static kindOf(kind: bigint | undefined): MessageFact["kind"] {
+    if (kind === ClaudeAnswerStream.promptKind) return "prompt";
+    return kind === ClaudeAnswerStream.answerKind ? "answer" : undefined;
+  }
+
+  /** Each group in `1.1.4` with its ID in `.1` and the ID of its message in `.2`. */
+  private static groups(event: ProtobufFields): GroupFact[] | UnreadField {
+    const values = event.messages(1, 1, 4);
+    if (values instanceof UnreadField) return values;
+    const groups: GroupFact[] = [];
+    for (const value of values) {
+      const id = value.text(1);
+      if (id instanceof UnreadField) return id;
+      const messageId = value.text(2);
+      if (messageId instanceof UnreadField) return messageId;
+      if (id !== undefined && id !== "" && messageId !== undefined && messageId !== "") groups.push({ id, messageId });
+    }
+    return groups;
+  }
+
+  /** Each block in `1.1.5` with its ID in `.1`, the ID of its group in `.2`, and the text of a text block in `.9`. */
+  private static blocks(event: ProtobufFields): BlockFact[] | UnreadField {
+    const values = event.messages(1, 1, 5);
+    if (values instanceof UnreadField) return values;
+    const blocks: BlockFact[] = [];
+    for (const value of values) {
+      const id = value.text(1);
+      if (id instanceof UnreadField) return id;
+      const groupId = value.text(2);
+      if (groupId instanceof UnreadField) return groupId;
+      const text = value.text(9);
+      if (text instanceof UnreadField) return text;
+      if (id !== undefined && id !== "" && groupId !== undefined && groupId !== "") blocks.push(text === undefined ? { id, groupId } : { id, groupId, text });
+    }
+    return blocks;
+  }
+
+  /** The part in `1.2`, with the ID of its block in `.1` and more text in `.2`. */
+  private static part(event: ProtobufFields): PartFact | undefined | UnreadField {
+    const blockId = event.text(1, 2, 1);
+    if (blockId instanceof UnreadField) return blockId;
+    const text = event.text(1, 2, 2);
+    if (text instanceof UnreadField) return text;
+    return blockId === undefined || blockId === "" || text === undefined || text === "" ? undefined : { blockId, text };
+  }
+
+  /** The bytes of base64, or undefined when the data is not base64. */
+  private static base64(data: string): Uint8Array | undefined {
+    let binary: string;
+    try {
+      binary = atob(data);
+    } catch {
+      return undefined;
+    }
+    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  }
+}

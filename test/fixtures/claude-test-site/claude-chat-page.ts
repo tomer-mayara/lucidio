@@ -1,11 +1,14 @@
 import type { Page } from "playwright";
 import { ClaudeFixtures } from "../claude/claude-fixtures.ts";
 import type { FilePayload } from "../test-file.ts";
+import type { StoredConversation } from "./claude-conversation-streams.ts";
 
 /** The paths to which the chat sends its requests. */
 export interface ChatPaths {
   /** The path of each action on a conversation. */
   readonly performActionPath: string;
+  /** The path of the answer stream of a conversation. */
+  readonly streamPath: string;
   /** The path of the change of the model. */
   readonly modelPath: string;
   /** The path of the upload of a file. */
@@ -14,22 +17,26 @@ export interface ChatPaths {
 
 /**
  * The chat part of the start page of the test Claude (plan of more AI
- * products, ticket T14). It acts as the page of Claude, in the form of the
- * fixtures of Claude (see the README in test/fixtures/claude/):
+ * products, tickets T14, T15, T22 and T31). It acts as the page of Claude, in
+ * the form of the fixtures of Claude (see the README in
+ * test/fixtures/claude/):
  *
- * - When the employee selects a model before the first prompt, the page
- *   sends `PATCH /api/organizations/<org>/model_selector_state/chat` with
- *   the model in a JSON body, as in model-selector-state.request.json. After
- *   the first prompt, it sends the action of field 27 of `PerformAction`, as
- *   in model-change.request.message.json (ticket T31): the conversation ID
- *   in `1.2`, the model in `27.1.2`, and the counter of the page in `1.1.2`.
+ * - When the employee selects a model before the first prompt of a new
+ *   conversation, the page sends
+ *   `PATCH /api/organizations/<org>/model_selector_state/chat` with the model
+ *   in a JSON body, as in model-selector-state.request.json. Inside a
+ *   conversation, it sends the action of field 27 of `PerformAction`, as in
+ *   model-change.request.message.json (ticket T31): the conversation ID in
+ *   `1.2`, the model in `27.1.2`, and the counter of the page in `1.1.2`.
  *   When the response comes, the page shows `modelSavedText()`.
  * - The page sends each prompt as two actions of `PerformAction`, each a
  *   protobuf message. First the settings of the draft (field 15), as in
  *   draft-settings.request.message.json. Then the prompt (field 2), as in
  *   prompt-new-conversation.request.message.json for the first prompt of a
- *   new conversation, and as in prompt-next.request.message.json for the
- *   next prompt. Only the first prompt and the settings before it have the
+ *   new conversation, as in prompt-next.request.message.json for the next
+ *   prompt, and as in prompt-reopened-conversation.request.message.json for
+ *   a prompt in a conversation that the page opened from the list. Only the
+ *   first prompt of a new conversation and the settings before it have the
  *   model. A prompt with an empty text has no field 2.3: a prompt request
  *   with no text (ticket T19). When the response of the prompt comes, the
  *   page shows `promptSentText()`, or `noTextSentText` for a prompt with no
@@ -48,15 +55,29 @@ export interface ChatPaths {
  *   and the media type of the upload response, and the flag `2.63` (ticket
  *   T23). After that prompt, the draft has no file.
  * - The page makes the conversation ID and the IDs of the two messages of
- *   each prompt with `crypto.randomUUID()`. The ID of the page and the 32
- *   bytes of `1.15` are the fake values of the fixtures.
+ *   each prompt with `crypto.randomUUID()`. The ID of the page, the 32 bytes
+ *   of `1.15` and the position of a stream are the fake values of the
+ *   fixtures.
+ * - Before a prompt, the page opens the answer stream of its conversation,
+ *   if the conversation has no open stream (ticket T15):
+ *   `POST …/ConversationService/StreamTimeline`, with a frame as in
+ *   stream-open.request.frame.json. When the page had a stream of the
+ *   conversation before, the frame has a position, as in
+ *   stream-resume.request.frame.json. The page reads the stream to its end,
+ *   but does not show the answer.
  * - The page starts with no conversation. Its first prompt starts a new
  *   conversation, and each next prompt goes to the same conversation. An
  *   attached file before the first prompt gets the conversation ID of that
- *   prompt.
- *
- * The page does not open the answer stream: the reader of T14 does not read
- * it (ticket T15).
+ *   prompt. The button `newConversationButton` starts a new conversation
+ *   with the next prompt.
+ * - The page lists each conversation: first the conversations of the test
+ *   Claude before the page opens, and then each new conversation of the
+ *   page, with the title `conversationTitle()`. When the employee opens a
+ *   conversation of the list, the page aborts the stream of the conversation
+ *   that it shows, and opens the stream of the other conversation. For a
+ *   conversation of the test Claude, the page waits for the end of that
+ *   stream: the stream gives the title and the model of the conversation.
+ *   Then the page shows `conversationOpenText()`.
  */
 export class ClaudeChatPage {
   /** The label of the model selector. */
@@ -69,6 +90,20 @@ export class ClaudeChatPage {
   static readonly sendButton = "Send";
   /** The label of the file input. */
   static readonly attachLabel = "Attach files";
+  /** The name of the button that starts a new conversation. */
+  static readonly newConversationButton = "New conversation";
+  /** The text that the page shows when the employee started a new conversation. */
+  static readonly newConversationText = "A new conversation.";
+
+  /** The title of the new conversation `number` of the page in the list: 1 for the first. */
+  static conversationTitle(number: number): string {
+    return `Conversation ${number}`;
+  }
+
+  /** The text that the page shows when it opened the conversation with the title `title`. */
+  static conversationOpenText(title: string): string {
+    return `Open: ${title}`;
+  }
 
   /** The text that the page shows when the test Claude saved the model that the employee selected. */
   static modelSavedText(model: string): string {
@@ -117,6 +152,18 @@ export class ClaudeChatPage {
     await page.getByText(ClaudeChatPage.promptFailedText(text), { exact: true }).waitFor();
   }
 
+  /** The employee starts a new conversation on the page. Its next prompt starts the conversation. */
+  static async startNewConversation(page: Page): Promise<void> {
+    await page.getByRole("button", { name: ClaudeChatPage.newConversationButton, exact: true }).click();
+    await page.getByText(ClaudeChatPage.newConversationText, { exact: true }).waitFor();
+  }
+
+  /** The employee opens the conversation with the title `title` from the list of the page. Resolves when the page shows it. */
+  static async openConversation(page: Page, title: string): Promise<void> {
+    await page.getByRole("button", { name: title, exact: true }).click();
+    await page.getByText(ClaudeChatPage.conversationOpenText(title), { exact: true }).waitFor();
+  }
+
   /**
    * The employee attaches the files in one selection. Resolves when the test
    * Claude answered the action that attaches each file to the draft.
@@ -126,10 +173,15 @@ export class ClaudeChatPage {
     for (const { name } of files) await page.getByText(ClaudeChatPage.fileAttachedText(name), { exact: true }).waitFor();
   }
 
-  /** The HTML of the chat, with its script. The page sends its requests to `paths`. */
-  static html(paths: ChatPaths): string {
+  /**
+   * The HTML of the chat, with its script. The page sends its requests to
+   * `paths`. The list has the conversations `stored` of the test Claude first.
+   */
+  static html(paths: ChatPaths, stored: readonly StoredConversation[]): string {
     const options = ClaudeChatPage.models.map((model) => `<option>${model}</option>`).join("");
     return (
+      `<button type="button" id="new-conversation">${ClaudeChatPage.newConversationButton}</button>` +
+      `<ul id="conversations"></ul><p id="conversation-state"></p>` +
       `<form id="composer">` +
       `<label>${ClaudeChatPage.modelLabel} <select name="model">${options}</select></label>` +
       `<label>${ClaudeChatPage.promptLabel} <textarea name="prompt"></textarea></label>` +
@@ -137,7 +189,7 @@ export class ClaudeChatPage {
       `<button>${ClaudeChatPage.sendButton}</button>` +
       `</form>` +
       `<p id="model-state"></p><p id="chat-state"></p><ul id="files-state"></ul>` +
-      `<script>${ClaudeChatPage.script(paths)}</script>`
+      `<script>${ClaudeChatPage.script(paths, stored)}</script>`
     );
   }
 
@@ -148,45 +200,129 @@ export class ClaudeChatPage {
     await page.getByRole("button", { name: ClaudeChatPage.sendButton, exact: true }).click();
   }
 
-  private static script(paths: ChatPaths): string {
+  private static script(paths: ChatPaths, stored: readonly StoredConversation[]): string {
     const settings = {
       ...paths,
+      stored,
       modelSaved: ClaudeChatPage.modelSavedText("MODEL"),
       promptSent: ClaudeChatPage.promptSentText("TEXT"),
       noTextSent: ClaudeChatPage.noTextSentText,
       promptFailed: ClaudeChatPage.promptFailedText("TEXT"),
       fileAttached: ClaudeChatPage.fileAttachedText("NAME"),
+      conversationTitle: ClaudeChatPage.conversationTitle(0).replace("0", "NUMBER"),
+      conversationOpen: ClaudeChatPage.conversationOpenText("TITLE"),
+      newConversation: ClaudeChatPage.newConversationText,
       // The page changes the fields of the conversation, of the messages, of the text and of the model in these trees.
       draft: ClaudeFixtures.tree("draft-settings.request.message.json"),
       firstPrompt: ClaudeFixtures.tree("prompt-new-conversation.request.message.json"),
       nextPrompt: ClaudeFixtures.tree("prompt-next.request.message.json"),
+      reopenedPrompt: ClaudeFixtures.tree("prompt-reopened-conversation.request.message.json"),
       attachFile: ClaudeFixtures.tree("attach-file.request.message.json"),
       modelChange: ClaudeFixtures.tree("model-change.request.message.json"),
+      streamOpen: ClaudeFixtures.tree("stream-open.request.frame.json"),
+      streamResume: ClaudeFixtures.tree("stream-resume.request.frame.json"),
     };
     return `"use strict";
 const settings = ${JSON.stringify(settings)};
 const encoder = new TextEncoder();
-// conversationId: undefined until the first prompt or the first attached file. counter: the counter of the page in
-// 1.1.2 of each prompt and of each change of the model after the first prompt. It is 0 until the first prompt. files:
-// the files of the draft, each in the form of 2.4 of a prompt.
-const chat = { conversationId: undefined, counter: 0, files: [] };
+// conversations: each conversation of the list. current: the conversation that the page shows, or undefined before the
+// first prompt or the first attached file of a new conversation. files: the files of the draft, each in the form of 2.4
+// of a prompt. A conversation has: its id and its title; stored: true for a conversation of the test Claude before the
+// page opened; counter: the counter of the page in 1.1.2 of each prompt and of each change of the model in the
+// conversation, 0 until its first prompt; streamed: true when the page had a stream of it; stream: the AbortController
+// of its open stream, or undefined.
+const chat = { conversations: [], current: undefined, files: [] };
+for (const { id, title } of settings.stored) addConversation({ id, title, stored: true, counter: 0, streamed: false, stream: undefined });
+
+function addConversation(conversation) {
+  chat.conversations.push(conversation);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = conversation.title;
+  button.addEventListener("click", () => openConversation(conversation));
+  const item = document.createElement("li");
+  item.append(button);
+  document.getElementById("conversations").append(item);
+  return conversation;
+}
+
+// As Claude does, the page makes the ID of a new conversation.
+function newConversation() {
+  const number = chat.conversations.filter(({ stored }) => !stored).length + 1;
+  return addConversation({ id: crypto.randomUUID(), title: settings.conversationTitle.replace("NUMBER", number), stored: false, counter: 0, streamed: false, stream: undefined });
+}
+
+// True before the first prompt of a new conversation.
+function beforeFirstPrompt() {
+  return chat.current === undefined || (!chat.current.stored && chat.current.counter === 0);
+}
+
+// The page aborts the stream of the conversation that it shows, and shows no conversation.
+function leave() {
+  chat.current?.stream?.abort();
+  if (chat.current !== undefined) chat.current.stream = undefined;
+  chat.current = undefined;
+}
+
+document.getElementById("new-conversation").addEventListener("click", () => {
+  leave();
+  document.getElementById("conversation-state").textContent = settings.newConversation;
+});
+
+async function openConversation(conversation) {
+  const state = document.getElementById("conversation-state");
+  state.textContent = "";
+  if (chat.current !== conversation) leave();
+  chat.current = conversation;
+  if (conversation.stream === undefined) {
+    const first = !conversation.streamed;
+    const { ended } = await openStream(conversation);
+    // The stream of a conversation of the test Claude gives its title and its model, and then ends.
+    if (conversation.stored && first) await ended;
+  }
+  state.textContent = settings.conversationOpen.replace("TITLE", conversation.title);
+}
+
+// Opens the answer stream of the conversation: with a position when the page had a stream of it before. Resolves when
+// the response came, with the promise of the end of the stream. Rejects when the request fails before the response.
+async function openStream(conversation) {
+  const frame = structuredClone(conversation.streamed ? settings.streamResume : settings.streamOpen);
+  frame[1] = conversation.id;
+  conversation.streamed = true;
+  const controller = new AbortController();
+  conversation.stream = controller;
+  const body = new Uint8Array(frameBytes(messageBytes(frame)));
+  const response = await fetch(settings.streamPath, { method: "POST", headers: { "content-type": "application/connect+proto" }, body, signal: controller.signal });
+  return { ended: readStream(conversation, controller, response) };
+}
+
+// Reads the stream to its end, or until the page aborts it. The page does not show the answer.
+async function readStream(conversation, controller, response) {
+  try {
+    const reader = response.body.getReader();
+    while (!(await reader.read()).done);
+  } catch {
+    // The page aborted the stream, or the connection closed.
+  }
+  if (conversation.stream === controller) conversation.stream = undefined;
+}
 
 // As Claude does: before the first prompt, the PATCH of the model. Inside a conversation, the action of field 27.
 document.querySelector("select[name=model]").addEventListener("change", async (event) => {
   const model = event.currentTarget.value;
   const state = document.getElementById("model-state");
   state.textContent = "";
-  if (chat.counter === 0) await fetch(settings.modelPath, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
+  if (beforeFirstPrompt()) await fetch(settings.modelPath, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
   else await performAction(modelChange(model));
   state.textContent = settings.modelSaved.replace("MODEL", model);
 });
 
 // The action of field 27 that changes the model inside the conversation. The counter of the page adds 1 for it.
 function modelChange(model) {
-  chat.counter += 1;
+  chat.current.counter += 1;
   const change = structuredClone(settings.modelChange);
-  change[1][1][2] = chat.counter;
-  change[1][2] = chat.conversationId;
+  change[1][1][2] = chat.current.counter;
+  change[1][2] = chat.current.id;
   change[27][1][2] = model;
   return change;
 }
@@ -200,22 +336,24 @@ document.getElementById("composer").addEventListener("submit", (event) => {
 async function send(model, text) {
   const state = document.getElementById("chat-state");
   state.textContent = "";
-  const first = chat.counter === 0;
-  chat.conversationId ??= crypto.randomUUID();
-  chat.counter += 1;
+  const first = beforeFirstPrompt();
+  chat.current ??= newConversation();
+  const conversation = chat.current;
+  conversation.counter += 1;
   const draft = structuredClone(settings.draft);
-  draft[1][2] = chat.conversationId;
+  draft[1][2] = conversation.id;
   if (first) draft[15][1][7][2] = model;
   else for (const field of [7, 8, 21]) delete draft[15][1][field];
-  const prompt = structuredClone(first ? settings.firstPrompt : settings.nextPrompt);
-  prompt[1][1][2] = chat.counter;
-  prompt[1][2] = chat.conversationId;
+  const prompt = structuredClone(first ? settings.firstPrompt : conversation.stored ? settings.reopenedPrompt : settings.nextPrompt);
+  prompt[1][1][2] = conversation.counter;
+  prompt[1][2] = conversation.id;
   Object.assign(prompt[2], { 1: crypto.randomUUID(), 2: crypto.randomUUID(), 3: text });
   if (text === "") delete prompt[2][3];
   if (first) prompt[2][7][2] = model;
   if (chat.files.length > 0) Object.assign(prompt[2], { 4: chat.files, 63: 1 });
   chat.files = [];
   try {
+    if (conversation.stream === undefined) await openStream(conversation);
     await performAction(draft);
     await performAction(prompt);
     state.textContent = text === "" ? settings.noTextSent : settings.promptSent.replace("TEXT", text);
@@ -235,9 +373,9 @@ async function attach(file) {
   const response = await fetch(settings.uploadPath, { method: "POST", body: form });
   if (!response.ok) throw new Error("The upload failed.");
   const uploaded = await response.json();
-  chat.conversationId ??= crypto.randomUUID();
+  chat.current ??= newConversation();
   const action = structuredClone(settings.attachFile);
-  action[1][2] = chat.conversationId;
+  action[1][2] = chat.current.id;
   action[15][1][4][1] = uploaded.file_uuid;
   await performAction(action);
   chat.files.push({ 1: uploaded.file_uuid, 2: uploaded.file_name, 3: uploaded.size_bytes, 4: uploaded.media_type });
@@ -258,6 +396,12 @@ async function performAction(tree) {
 // each item.
 function messageBytes(tree) {
   return Object.entries(tree).flatMap(([key, value]) => (Array.isArray(value) ? value : [value]).flatMap((item) => field(Number(key), item)));
+}
+
+// A frame of the Connect protocol: the flag 0, the length of the message in 4 bytes (big-endian), and the message.
+function frameBytes(message) {
+  const length = message.length;
+  return [0, (length >>> 24) & 0xff, (length >>> 16) & 0xff, (length >>> 8) & 0xff, length & 0xff, ...message];
 }
 
 function field(number, value) {

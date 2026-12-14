@@ -50,7 +50,12 @@ export class ClaudeFixtures {
 
   /** The events of a stream sample, as the page receives them: each a `data` line with base64 of a frame, and the empty line at its end. */
   static events(name: string): string[] {
-    return ClaudeFixtures.eventTrees(name).map((event) => `data: ${ProtobufBytes.base64(ClaudeFixtures.frame(event))}\n\n`);
+    return ClaudeFixtures.eventsOf(ClaudeFixtures.eventTrees(name));
+  }
+
+  /** The events of these trees, in the form of `events()`. The test site of Claude makes its stream from the trees of the samples. */
+  static eventsOf(trees: readonly (ProtobufTree | UnreadEvent)[]): string[] {
+    return trees.map((event) => `data: ${ProtobufBytes.base64(ClaudeFixtures.frame(event))}\n\n`);
   }
 
   /** The text of a stream sample, as the page receives it. */

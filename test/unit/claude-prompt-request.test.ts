@@ -60,26 +60,27 @@ function cause(request: RequestSent): string {
 const conversation1 = "00000000-0000-4000-8000-0000000c0001";
 const conversation2 = "00000000-0000-4000-8000-0000000c0002";
 
-test("each prompt of the fixtures gives its text, its model, its conversation ID, the ID of its message and its files, and no other value", () => {
+test("each prompt of the fixtures gives its text, its model, its conversation ID, the IDs of its message and of its answer message, and its files, and no other value", () => {
   const prompts: readonly (readonly [string, object])[] = [
     [
       "prompt-new-conversation.request.message.json",
-      { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0001", model: "claude-a", text: "Say hello in one short sentence.", files: [] },
+      { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0001", answerId: "00000000-0000-4000-8000-0000000b0001", model: "claude-a", text: "Say hello in one short sentence.", files: [] },
     ],
-    ["prompt-next.request.message.json", { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0002", text: "Now say it in French.", files: [] }],
+    ["prompt-next.request.message.json", { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0002", answerId: "00000000-0000-4000-8000-0000000b0002", text: "Now say it in French.", files: [] }],
     [
       "prompt-other-model.request.message.json",
-      { conversationId: conversation2, messageId: "00000000-0000-4000-8000-0000000a0003", model: "claude-b", text: "What is the capital of France?", files: [] },
+      { conversationId: conversation2, messageId: "00000000-0000-4000-8000-0000000a0003", answerId: "00000000-0000-4000-8000-0000000b0003", model: "claude-b", text: "What is the capital of France?", files: [] },
     ],
     [
       "prompt-to-stop.request.message.json",
-      { conversationId: conversation2, messageId: "00000000-0000-4000-8000-0000000a0004", text: "What is the weather in Example Town this week?", files: [] },
+      { conversationId: conversation2, messageId: "00000000-0000-4000-8000-0000000a0004", answerId: "00000000-0000-4000-8000-0000000b0004", text: "What is the weather in Example Town this week?", files: [] },
     ],
     [
       "prompt-with-file.request.message.json",
       {
         conversationId: conversation2,
         messageId: "00000000-0000-4000-8000-0000000a0007",
+        answerId: "00000000-0000-4000-8000-0000000b0007",
         text: "Summarize this file in one sentence.",
         files: [{ name: "expenses.csv", fileId: "00000000-0000-4000-8000-0000000f0001" }],
       },
@@ -89,16 +90,17 @@ test("each prompt of the fixtures gives its text, its model, its conversation ID
       {
         conversationId: conversation2,
         messageId: "00000000-0000-4000-8000-0000000a0008",
+        answerId: "00000000-0000-4000-8000-0000000b0008",
         text: "Describe this chart in one sentence.",
         files: [{ name: "chart.png", fileId: "00000000-0000-4000-8000-0000000f0002" }],
       },
     ],
     [
       "prompt-reopened-conversation.request.message.json",
-      { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0009", text: "Name one fruit in one short sentence.", files: [] },
+      { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0009", answerId: "00000000-0000-4000-8000-0000000b0009", text: "Name one fruit in one short sentence.", files: [] },
     ],
     // The prompt after a change of the model inside a conversation has no model (ticket T31).
-    ["prompt-after-model-change.request.message.json", { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0010", text: "Now say it in German.", files: [] }],
+    ["prompt-after-model-change.request.message.json", { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0010", answerId: "00000000-0000-4000-8000-0000000b0010", text: "Now say it in German.", files: [] }],
   ];
 
   for (const [name, expected] of prompts) assert.deepEqual(facts(sample(name)), expected, name);
@@ -112,18 +114,24 @@ test("a prompt gives each file of 2.4 in its order, leaves out a file with no na
   assert.deepEqual(facts(request), {
     conversationId: conversation2,
     messageId: "00000000-0000-4000-8000-0000000a0007",
+    answerId: "00000000-0000-4000-8000-0000000b0007",
     text: "Summarize this file in one sentence.",
     files: [{ name: "first.csv", fileId: "file-1" }, { name: "third.png" }],
   });
 });
 
-test("a prompt with no ID of its message, or with no model in 2.7, gives no message ID or no model", () => {
+test("a prompt with no ID of its message or of its answer message, or with no model in 2.7, gives no message ID, no answer ID or no model", () => {
   const request = changedSample("prompt-new-conversation.request.message.json", (tree) => {
     delete tree["2"]?.["1"];
+    delete tree["2"]?.["2"];
     tree["2"] = { ...tree["2"], 7: { 1: 1 } };
+  });
+  const emptyAnswerId = changedSample("prompt-next.request.message.json", (tree) => {
+    tree["2"] = { ...tree["2"], 2: "" };
   });
 
   assert.deepEqual(facts(request), { conversationId: conversation1, text: "Say hello in one short sentence.", files: [] });
+  assert.deepEqual(facts(emptyAnswerId), { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0002", text: "Now say it in French.", files: [] });
 });
 
 test("the stop, the settings of the draft and the action that attaches a file are not a prompt", () => {
@@ -165,6 +173,8 @@ test("a field of the wrong type gives the cause, with the path of the field", ()
     // Three zero bytes are not a text: a text has no control character other than a tab and the end of a line.
     [(tree) => (tree["2"] = { ...tree["2"], 3: { bytes: 3 } }), "Field 2.3 is not a text."],
     [(tree) => (tree["2"] = { ...tree["2"], 1: 7 }), "Field 2.1 is not a text."],
+    // The ID of the answer message (ticket T15).
+    [(tree) => (tree["2"] = { ...tree["2"], 2: 7 }), "Field 2.2 is not a text."],
     [(tree) => (tree["2"] = { ...tree["2"], 7: 7 }), "Field 2.7 is not a message."],
     [(tree) => (tree["2"] = { ...tree["2"], 7: { 2: 7 } }), "Field 2.7.2 is not a text."],
     [(tree) => (tree["2"] = { ...tree["2"], 4: [{ 2: "first.csv" }, 7] }), "Field 2.4 is not a message."],
@@ -237,7 +247,8 @@ test("a cause after the class read field 1.2 has the conversation ID, and a caus
 
 // Ticket T31, row 2: the action of field 27 is a change of the model inside a conversation. 27.1.2 is the model, in the
 // form of 2.7.2 of a prompt. The conversation ID is in 1.2. A change of the model has the conversation ID when the class
-// can read it: it is the thread ID of the error line of a failed change. A change of the model needs no conversation ID.
+// can read it: it is the thread ID of the error line of a failed change. From ticket T15, a change of the model needs a
+// conversation ID: the reader keeps the last model for each conversation.
 // A body with field 2 is a prompt. Else a body with field 27 is a change of the model, also next to a field 3, 9 or 15,
 // or next to a field that the class does not know.
 
@@ -292,21 +303,23 @@ test("a field of the wrong type, or with more than one value, on the path 27.1.2
   }
 });
 
-test("a change of the model needs no conversation ID: with a field 1.2 that the class cannot read, or with no field 1, it has the model and no conversation ID, and its cause has no conversation ID", () => {
-  const wrongConversation = (tree: Record<string, Record<string, unknown>>): void => {
-    tree["1"] = { ...tree["1"], 2: 7 };
-  };
-  const noHead = (tree: Record<string, Record<string, unknown>>): void => {
-    delete tree["1"];
-  };
+test("a change of the model needs a conversation ID (ticket T15): a field 1.2 that the class cannot read, an empty one, or no field 1 gives the cause, with no conversation ID", () => {
+  const noConversation = "The change of the model has no conversation ID in field 1.2.";
+  const cases: readonly (readonly [string, (tree: Record<string, Record<string, unknown>>) => void, string])[] = [
+    ["a conversation ID of the wrong type", (tree) => (tree["1"] = { ...tree["1"], 2: 7 }), "Field 1.2 is not a text."],
+    ["an empty conversation ID", (tree) => (tree["1"] = { ...tree["1"], 2: "" }), noConversation],
+    ["no field 1.2", (tree) => delete tree["1"]?.["2"], noConversation],
+    ["no field 1", (tree) => delete tree["1"], noConversation],
+  ];
 
-  for (const change of [wrongConversation, noHead]) {
-    assert.deepEqual(modelChange(changedSample(modelChangeSample, change)), { model: "claude-b" });
+  for (const [name, change, expected] of cases) {
+    assert.deepEqual(causeAndConversation(changedSample(modelChangeSample, change)), { cause: expected, conversationId: undefined }, name);
+    // The cause about the model comes first.
     const noModelChange = changedSample(modelChangeSample, (tree) => {
       change(tree);
       tree["27"] = { 1: {} };
     });
-    assert.deepEqual(causeAndConversation(noModelChange), { cause: noModel, conversationId: undefined });
+    assert.deepEqual(causeAndConversation(noModelChange), { cause: noModel, conversationId: undefined }, `${name} and no model`);
   }
 });
 
@@ -317,7 +330,13 @@ test("a body with field 2 and field 27 is a prompt, and the class does not read 
     });
     assert.deepEqual(
       facts(request),
-      { conversationId: conversation1, messageId: "00000000-0000-4000-8000-0000000a0010", text: "Now say it in German.", files: [] },
+      {
+        conversationId: conversation1,
+        messageId: "00000000-0000-4000-8000-0000000a0010",
+        answerId: "00000000-0000-4000-8000-0000000b0010",
+        text: "Now say it in German.",
+        files: [],
+      },
       JSON.stringify(action),
     );
   }

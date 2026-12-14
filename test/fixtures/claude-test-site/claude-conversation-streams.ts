@@ -1,0 +1,192 @@
+import { randomUUID } from "node:crypto";
+import type { ServerResponse } from "node:http";
+import { ProtobufFrame, ProtobufMessage } from "../../../src/lucidio-app/capture/protobuf-message.ts";
+import { ClaudeStreamEvents, type StreamConversation, type StreamPrompt } from "./claude-stream-events.ts";
+
+/** A conversation of the test Claude. */
+interface SiteConversation extends StreamConversation {
+  /** The model of the conversation. A prompt or a change of the model changes it. */
+  model: string;
+  /** True for a conversation that the site has before the page opens: the page opens it from the list. */
+  readonly stored: boolean;
+  /** The open stream of the conversation, or undefined. */
+  stream: ServerResponse | undefined;
+}
+
+/** A conversation that the site has before the page opens: its ID and its title, for the list of the page. */
+export interface StoredConversation {
+  readonly id: string;
+  readonly title: string;
+}
+
+/**
+ * The fields of a protobuf message that the test site reads, by the path of
+ * their numbers. A field that is absent, or that has another form, gives
+ * undefined. The site reads the bodies of its page only, so it checks less
+ * than the reader of the app.
+ */
+class SiteFields {
+  private constructor(private readonly message: ProtobufMessage) {}
+
+  /** The fields of the message of these bytes, or undefined when the bytes are not a message. */
+  static of(bytes: Uint8Array): SiteFields | undefined {
+    const message = ProtobufMessage.read(bytes);
+    return message instanceof ProtobufMessage ? new SiteFields(message) : undefined;
+  }
+
+  /** True when the message has the field with this number. */
+  has(number: number): boolean {
+    return this.message.field(number).length > 0;
+  }
+
+  /** The text at the path. */
+  text(...path: readonly number[]): string | undefined {
+    const field = this.last(path);
+    return field?.wireType === "length" ? ProtobufMessage.text(field.bytes) : undefined;
+  }
+
+  /** The varint at the path, as a number. */
+  number(...path: readonly number[]): number | undefined {
+    const field = this.last(path);
+    return field?.wireType === "varint" ? Number(field.varint) : undefined;
+  }
+
+  /** The first value of the last field of the path. */
+  private last(path: readonly number[]): ReturnType<ProtobufMessage["field"]>[number] | undefined {
+    const [number, ...rest] = path;
+    if (number === undefined) return undefined;
+    const [field] = this.message.field(number);
+    if (rest.length === 0 || field?.wireType !== "length") return rest.length === 0 ? field : undefined;
+    return SiteFields.of(field.bytes)?.last(rest);
+  }
+}
+
+/**
+ * The conversations of the test Claude, and the answer stream of each
+ * (plan of more AI products, ticket T15). The page opens the stream of a
+ * conversation with `POST …/ConversationService/StreamTimeline`, and its
+ * body is a frame with the conversation ID in field 1, as
+ * stream-open.request.frame.json. A request with a position in `2.1`, as
+ * stream-resume.request.frame.json, opens the stream again. The site
+ * answers with an event stream in the form of the fixtures (see
+ * `ClaudeStreamEvents`):
+ *
+ * - For a conversation that the site has before the page opens, and a
+ *   request with no position: the title and the model of the conversation,
+ *   and then the end of the stream.
+ * - For a request with a position: two heartbeats, with no model. The stream
+ *   stays open.
+ * - For a new conversation: the conversation, with the model that the page
+ *   selected last in the `PATCH` of the model. The stream stays open.
+ *
+ * At each prompt of the page, the site writes the events of the prompt to
+ * the open stream of its conversation. `answer()` writes the answer. A
+ * conversation has one open stream at most: a new stream of the conversation
+ * takes its place.
+ */
+export class ClaudeConversationStreams {
+  private readonly conversations = new Map<string, SiteConversation>();
+  /** The model of the last `PATCH` of the model. It is the model of a new conversation. */
+  private selectedModel: string;
+  /** The conversation of the last prompt, and the prompt, or undefined before the first prompt. */
+  private lastPrompt: { readonly conversation: SiteConversation; readonly prompt: StreamPrompt } | undefined;
+
+  constructor(
+    /** The model of a new conversation before the first `PATCH` of the model. */
+    defaultModel: string,
+  ) {
+    this.selectedModel = defaultModel;
+  }
+
+  /** The conversations that the site has before the page opens, in their order. */
+  get stored(): StoredConversation[] {
+    return [...this.conversations.values()].filter(({ stored }) => stored).map(({ id, title = "" }) => ({ id, title }));
+  }
+
+  /** Adds a conversation with the model `model` to the list of the site. Gives its title. */
+  add(model: string): string {
+    const id = randomUUID();
+    const title = `Stored conversation ${this.stored.length + 1}`;
+    this.conversations.set(id, { id, model, title, stored: true, stream: undefined });
+    return title;
+  }
+
+  /** The page selected `model` in the `PATCH` of the model. It is the model of each next new conversation. */
+  selectModel(model: string | undefined): void {
+    if (model !== undefined) this.selectedModel = model;
+  }
+
+  /**
+   * Answers the request of a stream, with the bytes of its body. A body with
+   * no conversation ID gets the status 400.
+   */
+  open(body: Uint8Array, response: ServerResponse): void {
+    const frame = ProtobufFrame.read(body);
+    const fields = frame instanceof ProtobufFrame ? SiteFields.of(frame.message) : undefined;
+    const id = fields?.text(1);
+    if (fields === undefined || id === undefined) {
+      response.writeHead(400).end();
+      return;
+    }
+    const conversation = this.conversations.get(id) ?? { id, model: this.selectedModel, stored: false, stream: undefined };
+    this.conversations.set(id, conversation);
+    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    response.flushHeaders();
+    if (fields.has(2)) ClaudeConversationStreams.write(response, ClaudeStreamEvents.resumed());
+    else if (conversation.stored) {
+      ClaudeConversationStreams.write(response, ClaudeStreamEvents.opened(conversation));
+      response.end();
+      return;
+    } else ClaudeConversationStreams.write(response, ClaudeStreamEvents.newConversation(conversation));
+    conversation.stream = response;
+    response.on("close", () => {
+      if (conversation.stream === response) conversation.stream = undefined;
+    });
+  }
+
+  /**
+   * Takes the body of an action of `PerformAction`. A prompt (field 2) with
+   * its model in `2.7.2` and a change of the model (field 27) change the
+   * model of the conversation in `1.2`. A prompt writes its events to the
+   * open stream of its conversation, when it has one.
+   */
+  action(body: Uint8Array): void {
+    const fields = SiteFields.of(body);
+    const id = fields?.text(1, 2);
+    if (fields === undefined || id === undefined) return;
+    const conversation = this.conversations.get(id) ?? { id, model: this.selectedModel, stored: false, stream: undefined };
+    this.conversations.set(id, conversation);
+    if (fields.has(27)) conversation.model = fields.text(27, 1, 2) ?? conversation.model;
+    if (!fields.has(2)) return;
+    conversation.model = fields.text(2, 7, 2) ?? conversation.model;
+    const prompt: StreamPrompt = {
+      promptId: fields.text(2, 1) ?? "",
+      answerId: fields.text(2, 2) ?? "",
+      text: fields.text(2, 3) ?? "",
+      pageId: fields.text(1, 1, 1) ?? "",
+      counter: fields.number(1, 1, 2) ?? 0,
+    };
+    this.lastPrompt = { conversation, prompt };
+    if (conversation.stream !== undefined) ClaudeConversationStreams.write(conversation.stream, ClaudeStreamEvents.prompt(conversation, prompt));
+  }
+
+  /**
+   * Writes the answer `text` of the last prompt to the open stream of its
+   * conversation. Resolves when the site has written the events. Rejects
+   * when no prompt came, or when its conversation has no open stream.
+   */
+  async answer(text: string): Promise<void> {
+    const { lastPrompt } = this;
+    if (lastPrompt === undefined) throw new Error("The page of the test Claude sent no prompt.");
+    const { conversation, prompt } = lastPrompt;
+    const { stream } = conversation;
+    if (stream === undefined) throw new Error("The conversation of the last prompt has no open stream.");
+    ClaudeConversationStreams.write(stream, ClaudeStreamEvents.answer(conversation, prompt, text));
+    await new Promise<void>((resolve) => stream.write("", () => resolve()));
+  }
+
+  /** Writes the events to the stream, if the page did not close it. */
+  private static write(stream: ServerResponse, events: readonly string[]): void {
+    if (!stream.writableEnded && !stream.destroyed) for (const event of events) stream.write(event);
+  }
+}
