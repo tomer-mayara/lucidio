@@ -4,8 +4,8 @@ import type { ToolFact, ToolOutputFact } from "./claude-answer-stream.ts";
 
 /** What an answer knows of one of its tool blocks. */
 interface ToolBlock {
-  /** The last name of the tool. */
-  tool: string;
+  /** The name of the tool in the first event of the block. */
+  readonly tool: string;
   /** The time of the first event of the block, and the seq that the line took then. Undefined after the reader wrote the tool-call line. */
   call: RecordBase | undefined;
   /** The time of the event that made the block done, and the seq that the line took then. Undefined before that event. */
@@ -17,7 +17,8 @@ interface ToolBlock {
 /**
  * The tool lines of one answer of Claude (ticket T20, and "The tool lines
  * (T20)" in the rules of the reader of Claude). Each tool block of the
- * answer gives one tool-call line, with the name of its tool and its input.
+ * answer gives one tool-call line, with the name of its tool in the first event
+ * of the block, and its input.
  * The line has the time of the first event of the block, and takes its seq
  * then (rule 6 of the browser capture plan). The input can come after the
  * start of the block, so the reader writes the line at the first of three
@@ -53,13 +54,12 @@ export class ClaudeToolLines {
       block = { tool: tool.name, call: this.lines.stamp(time), done: undefined, responded: false };
       this.blocks.set(blockId, block);
     }
-    block.tool = tool.name;
     if (tool.done) block.done ??= this.lines.stamp(time);
     if (tool.input !== undefined || tool.done) this.writeCall(block, tool.input);
     if (block.done !== undefined && tool.output !== undefined) this.writeResponse(block, { ...block.done, time }, tool.output);
   }
 
-  /** The answer ended: writes each tool-call line that waits, and the tool-response line of each block that is done and waits, in the order of the blocks. */
+  /** The answer ended: writes the lines that wait in the order of the blocks. For each block, the tool-call line that waits, and then the tool-response line that waits when the block is done. */
   end(): void {
     for (const block of this.blocks.values()) {
       this.writeCall(block, undefined);

@@ -319,9 +319,11 @@ function blockEvent(fields: MessageTree): MessageTree {
 
 test("an empty name, input, title or address counts as absent: a block with no name is not a tool block, and the class reads no other field of the tool for it", () => {
   const blocks: readonly (readonly [MessageTree, readonly string[]])[] = [
+    // An empty name, and no name, with correct values in the other fields of the tool.
+    [{ 40: "", 16: "weather in Paris", 8: 2 }, []],
+    [{ 16: "weather in Paris", 8: 2 }, []],
     // The class reads .16, .8 and .13 only for a block with a name, so a wrong type there is not a cause.
     [{ 40: "", 16: 7, 8: "done", 13: 7 }, []],
-    [{ 16: "weather in Paris", 8: 2 }, []],
     [{ 40: "search_web", 16: "" }, ["0 blk_0032 search_web, no input, runs, no output"]],
     [{ 40: "search_web", 8: 1 }, ["0 blk_0032 search_web, no input, runs, no output"]],
     [{ 40: "search_web", 8: 3 }, ["0 blk_0032 search_web, no input, runs, no output"]],
@@ -333,7 +335,12 @@ test("an empty name, input, title or address counts as absent: a block with no n
     [{ 40: "search_web", 13: { bytes: 0 } }, ["0 blk_0032 search_web, no input, runs, output of another form"]],
     [{ 40: "lookup_weather", 13: { 13: { 1: "Example Town" } } }, ["0 blk_0032 lookup_weather, no input, runs, output of another form"]],
   ];
-  for (const [fields, lines] of blocks) assert.deepEqual(toolLines(readTrees(blockEvent(fields))), lines, JSON.stringify(fields));
+  for (const [fields, lines] of blocks) {
+    const results = readTrees(blockEvent(fields));
+    // An event that the class cannot read gives no tool line too: thus the test also checks that the class read the event.
+    assert.ok(results.length === 1 && results[0] instanceof AnswerEvent, `${JSON.stringify(fields)} gives one event that the class can read`);
+    assert.deepEqual(toolLines(results), lines, JSON.stringify(fields));
+  }
 });
 
 test("the class gives the cause for a field of a tool block that has the wrong type or more than one value", () => {

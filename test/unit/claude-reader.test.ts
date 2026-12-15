@@ -2863,6 +2863,22 @@ test("at each end of an answer with no completion, the reader writes the tool li
   }
 });
 
+test("at an end of the answer, the reader writes the tool lines that wait in the order of the blocks: for each block, its tool-call line and then its tool-response line", () => {
+  const { sink, feed } = claudeReader();
+  startPromptOfConversation2(feed, "0005", "Weather today?");
+  // mcp__fake__prepare is done in event 8 with no output: its tool-response line waits. lookup_weather starts in event
+  // 12 with no input, and is not done: its tool-call line waits.
+  const times = sendEvents(feed, "s1", thinkingAndTool, 0, 13);
+  const at = (index: number): string => times[index] ?? "";
+  const linesBeforeEnd = sink.records.length;
+
+  feed.finished("s1");
+
+  assert.equal(linesBeforeEnd, 2, "the two lines wait for the end of the answer");
+  assert.deepEqual(typesAndTools(sink), ["prompt", "tool-call mcp__fake__prepare", "tool-response mcp__fake__prepare", "tool-call lookup_weather", "response not complete: "]);
+  assert.deepEqual(sink.records.slice(2, 4), [toolResponse(at(8), 3, "mcp__fake__prepare"), toolCall(at(12), 4, "lookup_weather")]);
+});
+
 test("an event that the reader cannot read ends the answer: the reader writes the tool lines that wait, and then the unreadable-response gap line", () => {
   // The block of the web search is done with no output when the event comes.
   const done = claudeReader();
