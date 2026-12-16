@@ -35,6 +35,15 @@ Then(
   },
 );
 
+// The thinking line that the last "the event log has" step found. The step also looks at all thinking lines of the log, so
+// that a second thinking line fails the step.
+Then("the thinking line has the kind {string} and the text {string}", async function (this: BrowserCaptureWorld, kind: string, text: string) {
+  const thinking = this.foundLine("thinking");
+  assert.deepEqual([thinking.kind, thinking.text], [kind, text]);
+  const lines = (await this.runningApp.eventLog.lines()).filter((line) => line.type === "thinking");
+  assert.equal(lines.length, 1, `The event log has ${lines.length} thinking lines, not one`);
+});
+
 // All thinking lines of the log, so that a line with a draft of the thought, or a second line of an entry, fails the step.
 Then(
   "the thinking lines have the kinds note, thought and recap, with the texts {string}, {string} and {string}",

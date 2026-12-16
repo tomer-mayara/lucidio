@@ -67,8 +67,8 @@ export type PromptFailure = { readonly status: number } | "close-connection";
  * answer-stopped-with-text.response.events.json. Claude can change the form
  * of its answer stream, so that the app cannot read it (ticket T19): see
  * `changeAnswerStream()`. An answer can have a web search before its text
- * (ticket T20): see `searchWeb()`. The later tickets of the reader of Claude
- * add the other parts.
+ * (ticket T20): see `searchWeb()`. An answer can have the thinking before its
+ * text (ticket T21): see `showThinking()`.
  *
  * The site keeps each request that it receives, with its headers and its
  * body: see `takeReceivedRequests()`.
@@ -204,6 +204,16 @@ export class ClaudeTestSite {
   /** The web search of the next answer finds the page `title` at `address` (ticket T20). */
   findPage(title: string, address: string): void {
     this.streams.findPage(title, address);
+  }
+
+  /**
+   * The next answer of `answer()` shows the thinking `text` before its text
+   * (ticket T21), in the form of the first thinking block of
+   * answer-web-search.response.events.json: the start of the block, one part
+   * for each word, and the complete block with all its parts.
+   */
+  showThinking(text: string): void {
+    this.streams.showThinking(text);
   }
 
   /** The account request gives the email `email` from now on, when the employee is signed in. */

@@ -158,7 +158,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the tool-response line has the output "Weather in Paris — https://example.com/paris"
     And the response line has the complete text "It is cloudy in Paris."
 
-  @wip
   Scenario: The thinking that the page of Claude shows is recorded
     Given the Lucidio app offers only Claude
     When the employee sends the prompt "Compare the two files" in Claude

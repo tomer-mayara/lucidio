@@ -2,6 +2,7 @@ import type { RecordBase } from "../../audit-log/capture-record.ts";
 import { RequestGap } from "../gap-line.ts";
 import type { LineWriter } from "../line-writer.ts";
 import type { AnswerEvent } from "./claude-answer-stream.ts";
+import { ClaudeThinkingLines } from "./claude-thinking-lines.ts";
 import { ClaudeToolLines } from "./claude-tool-lines.ts";
 
 /**
@@ -21,9 +22,12 @@ import { ClaudeToolLines } from "./claude-tool-lines.ts";
  * has the time of the first event of the answer message.
  *
  * Each tool block of the answer gives tool lines (ticket T20): see
- * `ClaudeToolLines`. At each end of the answer, the answer writes the tool
- * lines that wait, and then its response line or the gap line that takes
- * its place.
+ * `ClaudeToolLines`. Each thinking block with text gives a thinking line
+ * (ticket T21): see `ClaudeThinkingLines`. In one event, the thinking comes
+ * first, so a thinking line that the event writes takes its seq before the
+ * other lines of the event. At each end of the answer, the answer writes the
+ * thinking lines that wait, then the tool lines that wait, and then its
+ * response line or the gap line that takes its place.
  *
  * The employee can stop the answer (ticket T17). No field of the stream
  * marks a stopped answer (F23), so the answer knows a stop only from the
@@ -54,6 +58,8 @@ export class ClaudeAnswer {
   private textStamp: RecordBase | undefined;
   /** The tool lines of the tool blocks of the answer (ticket T20). */
   private readonly tools: ClaudeToolLines;
+  /** The thinking lines of the thinking blocks of the answer (ticket T21). */
+  private readonly thinking: ClaudeThinkingLines;
   /** The count of the stop requests of the answer that did not fail. The answer is a stopped answer when the count is not 0. */
   private stops = 0;
   /** The endpoint of the last stream of the conversation that gave an event after the prompt request, or undefined when no stream gave one. */
@@ -71,6 +77,7 @@ export class ClaudeAnswer {
     private readonly lines: LineWriter,
   ) {
     this.tools = new ClaudeToolLines(conversationId, lines);
+    this.thinking = new ClaudeThinkingLines(conversationId, lines);
   }
 
   /** True when an event of the answer message came. */
@@ -93,30 +100,31 @@ export class ClaudeAnswer {
       this.groups.add(group.id);
       ofAnswer = true;
     }
-    for (const block of event.blocks) {
-      if (!this.groups.has(block.groupId)) continue;
-      this.blocks.add(block.id);
-      ofAnswer = true;
+    const blocks = event.blocks.filter((block) => this.groups.has(block.groupId));
+    for (const block of blocks) this.blocks.add(block.id);
+    const part = event.part !== undefined && this.blocks.has(event.part.blockId) ? event.part : undefined;
+    if (blocks.length > 0 || part !== undefined) ofAnswer = true;
+    // The thinking first: a thinking line takes its seq before the other lines of the event (ticket T21).
+    this.thinking.take(time, blocks, part);
+    for (const block of blocks) {
       if (block.text !== undefined) this.setText(time, block.id, block.text);
       if (block.tool !== undefined) this.tools.take(time, block.id, block.tool);
     }
-    const { part } = event;
-    if (part !== undefined && this.blocks.has(part.blockId)) {
-      ofAnswer = true;
-      this.setText(time, part.blockId, (this.texts.get(part.blockId) ?? "") + part.text);
-    }
+    if (part?.text !== undefined) this.setText(time, part.blockId, (this.texts.get(part.blockId) ?? "") + part.text);
     if (ofAnswer) this.firstEvent ??= time;
     return message?.end === true;
   }
 
   /**
-   * The answer ends: it writes the tool lines that wait, and then the
-   * response line, with all the text so far. `complete` is true at the event
-   * that ends the answer. A stopped answer is never complete. An answer with
-   * no event of its answer message writes no line.
+   * The answer ends: it writes the thinking lines that wait (ticket T21),
+   * then the tool lines that wait (ticket T20), and then the response line,
+   * with all the text so far. `complete` is true at the event that ends the
+   * answer. A stopped answer is never complete. An answer with no event of
+   * its answer message writes no line.
    */
   end(complete: boolean): void {
     if (this.firstEvent === undefined) return;
+    this.thinking.end();
     this.tools.end();
     const stamp = this.textStamp ?? this.lines.stamp(this.firstEvent);
     const text = [...this.texts.values()].filter((blockText) => blockText !== "").join("\n\n");
@@ -178,12 +186,14 @@ export class ClaudeAnswer {
 
   /**
    * The answer ends at `time` with a gap line in the place of its response
-   * line (ticket T19). It writes the tool lines that wait (ticket T20), and
-   * gives the fields of the gap line. When the text of the answer took a
-   * seq, the gap line takes that seq, so that no seq is lost (rule 13 of the
-   * browser capture plan).
+   * line (ticket T19). It writes the thinking lines that wait (ticket T21),
+   * then the tool lines that wait (ticket T20), and gives the fields of the
+   * gap line. When the text of the answer took a seq, the gap line takes that
+   * seq, so that no seq is lost (rule 13 of the browser capture plan). Then
+   * a line that waited has a higher seq than the gap line.
    */
   endWithGap(time: string): RecordBase {
+    this.thinking.end();
     this.tools.end();
     return this.textStamp === undefined ? this.lines.stamp(time) : { ...this.textStamp, time };
   }
@@ -358,9 +368,10 @@ export class ClaudeConversations {
    * conversation ID as the thread ID, and the cause as its message. It takes
    * the seq of the first text of the open answer, when the text took one
    * (see `ClaudeAnswer.endWithGap()`). The open answer of the conversation
-   * ends, and gives no response line: it writes the tool lines that wait,
-   * and then the gap line (ticket T20). The reader writes no second such gap
-   * line for the conversation before its next prompt.
+   * ends, and gives no response line: it writes the thinking lines that
+   * wait (ticket T21), then the tool lines that wait (ticket T20), and then
+   * the gap line. The reader writes no second such gap line for the
+   * conversation before its next prompt.
    */
   unreadableEvent(conversationId: string, endpoint: string, time: string, cause: string): void {
     const conversation = this.of(conversationId);

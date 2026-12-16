@@ -97,7 +97,8 @@ class SiteFields {
  * After `changeForm()`, each prompt also writes a compressed frame whose bytes
  * no compression knows, and then a complete answer (ticket T19). After
  * `searchWeb()`, the next answer of `answer()` has a web search before its
- * text (ticket T20).
+ * text (ticket T20). After `showThinking()`, the next answer of `answer()`
+ * has the thinking before its text and before a web search (ticket T21).
  */
 export class ClaudeConversationStreams {
   /** The text of the answer that comes after the frame of `changeForm()`. */
@@ -114,6 +115,8 @@ export class ClaudeConversationStreams {
   private changedForm = false;
   /** The web search of the next answer, with the pages that it finds, or undefined when the next answer has no web search (ticket T20). */
   private search: { readonly query: string; readonly pages: SearchPage[] } | undefined;
+  /** The text of the thinking of the next answer, or undefined when the next answer has no thinking (ticket T21). */
+  private thinking: string | undefined;
 
   constructor(
     /** The model of a new conversation before the first `PATCH` of the model. */
@@ -154,6 +157,11 @@ export class ClaudeConversationStreams {
    */
   searchWeb(query: string): void {
     this.search = { query, pages: [] };
+  }
+
+  /** The next answer of `answer()` shows the thinking `text` before its text (ticket T21). */
+  showThinking(text: string): void {
+    this.thinking = text;
   }
 
   /** The web search of the next answer finds the page `title` at `address`. Throws when the next answer has no web search. */
@@ -231,17 +239,19 @@ export class ClaudeConversationStreams {
 
   /**
    * Writes the answer `text` of the last prompt to the open stream of its
-   * conversation, with the web search of `searchWeb()` before its text when
-   * there is one (ticket T20). Resolves when the site has written the
+   * conversation, with the thinking of `showThinking()` and the web search
+   * of `searchWeb()` before its text when there are (tickets T21 and T20).
+   * Resolves when the site has written the
    * events, with the count of the events that the site wrote to that
    * stream. Rejects when no prompt came, or when its conversation has no
    * open stream.
    */
   async answer(text: string): Promise<number> {
     const { last, stream } = this.answering();
-    const { search } = this;
+    const { search, thinking } = this;
     this.search = undefined;
-    await this.writeAll(stream, ClaudeStreamEvents.answer(last.conversation, last.prompt, text, search));
+    this.thinking = undefined;
+    await this.writeAll(stream, ClaudeStreamEvents.answer(last.conversation, last.prompt, text, { thinking, search }));
     return this.written.get(stream) ?? 0;
   }
 

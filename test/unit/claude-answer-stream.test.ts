@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AnswerEvent, ClaudeAnswerStream, StreamEnd, type ToolFact, UnreadableEvent } from "../../src/lucidio-app/capture/claude/claude-answer-stream.ts";
+import { AnswerEvent, ClaudeAnswerStream, StreamEnd, type ThinkingFact, type ToolFact, UnreadableEvent } from "../../src/lucidio-app/capture/claude/claude-answer-stream.ts";
 import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 import type { MessageTree, ProtobufTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
@@ -12,8 +12,9 @@ import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 // conversation with its model (1.1.2.1, 1.1.2.6.2), a message with its kind and its end (1.1.3.1, 1.1.3.3, 1.1.3.7),
 // the groups (1.1.4.1, 1.1.4.2), the blocks with the text of a text block (1.1.5.1, 1.1.5.2, 1.1.5.9), a part of a
 // text (1.2.1, 1.2.2), or the end of the stream. From ticket T20, it also gives the tool of a tool block: its name
-// (1.1.5.40), its input (.16), if it is done (.8), and its output (.13). The README of the fixtures of Claude gives these
-// field numbers.
+// (1.1.5.40), its input (.16), if it is done (.8), and its output (.13). From ticket T21, it also gives the thinking of a
+// thinking block (1.1.5.10.1 = 1): its parts (.12.1) and if it is complete (.4), and a part of the thinking (1.2.6.1). The
+// README of the fixtures of Claude gives these field numbers.
 
 /** An ID of the samples, from the last 5 characters: c is a conversation, a a prompt message and b an answer message. */
 function id(end: string): string {
@@ -50,7 +51,9 @@ function summary(result: AnswerEvent | StreamEnd | UnreadableEvent): string[] {
   if (result.message !== undefined) lines.push(`${result.message.kind ?? "(no kind)"} message ${result.message.id}${result.message.end ? ", end" : ""}`);
   for (const group of result.groups) lines.push(`group ${group.id} of ${group.messageId}`);
   for (const block of result.blocks) lines.push(`block ${block.id} of ${block.groupId}${block.text === undefined ? "" : `: ${block.text}`}`);
-  if (result.part !== undefined) lines.push(`part of ${result.part.blockId}: ${result.part.text}`);
+  const { part } = result;
+  if (part?.text !== undefined) lines.push(`part of ${part.blockId}: ${part.text}`);
+  if (part?.thinking !== undefined) lines.push(`part of the thinking of ${part.blockId}: ${part.thinking}`);
   return lines;
 }
 
@@ -317,6 +320,21 @@ function blockEvent(fields: MessageTree): MessageTree {
   return { 1: { 1: { 5: { 1: "blk_0032", 2: "grp_0032", ...fields } } } };
 }
 
+/**
+ * For each block, with these fields and the IDs of `blockEvent()`: the class reads the event, and `linesOf` gives these
+ * lines. An event that the class cannot read also gives no line: thus the helper also checks that the class read the event.
+ */
+function assertBlockLines(
+  blocks: readonly (readonly [MessageTree, readonly string[]])[],
+  linesOf: (results: readonly (AnswerEvent | StreamEnd | UnreadableEvent)[]) => string[],
+): void {
+  for (const [fields, lines] of blocks) {
+    const results = readTrees(blockEvent(fields));
+    assert.ok(results.length === 1 && results[0] instanceof AnswerEvent, `${JSON.stringify(fields)} gives one event that the class can read`);
+    assert.deepEqual(linesOf(results), lines, JSON.stringify(fields));
+  }
+}
+
 test("an empty name, input, title or address counts as absent: a block with no name is not a tool block, and the class reads no other field of the tool for it", () => {
   const blocks: readonly (readonly [MessageTree, readonly string[]])[] = [
     // An empty name, and no name, with correct values in the other fields of the tool.
@@ -335,12 +353,7 @@ test("an empty name, input, title or address counts as absent: a block with no n
     [{ 40: "search_web", 13: { bytes: 0 } }, ["0 blk_0032 search_web, no input, runs, output of another form"]],
     [{ 40: "lookup_weather", 13: { 13: { 1: "Example Town" } } }, ["0 blk_0032 lookup_weather, no input, runs, output of another form"]],
   ];
-  for (const [fields, lines] of blocks) {
-    const results = readTrees(blockEvent(fields));
-    // An event that the class cannot read gives no tool line too: thus the test also checks that the class read the event.
-    assert.ok(results.length === 1 && results[0] instanceof AnswerEvent, `${JSON.stringify(fields)} gives one event that the class can read`);
-    assert.deepEqual(toolLines(results), lines, JSON.stringify(fields));
-  }
+  assertBlockLines(blocks, toolLines);
 });
 
 test("the class gives the cause for a field of a tool block that has the wrong type or more than one value", () => {
@@ -358,4 +371,122 @@ test("the class gives the cause for a field of a tool block that has the wrong t
     [page({ 1: "Weather in Paris", 3: 7 }), "Field 1.1.5.13.4.1.3 is not a text."],
   ];
   for (const [fields, cause] of wrongTypes) assert.equal(causeOf(readTrees(blockEvent(fields))), cause, JSON.stringify(fields));
+});
+
+/** A thinking fact, in one short line: if the block is complete, and its parts. */
+function thinkingSummary(thinking: ThinkingFact): string {
+  const parts = thinking.parts === undefined ? "no parts" : `parts ${JSON.stringify(thinking.parts)}`;
+  return `${thinking.complete ? "complete" : "runs"}, ${parts}`;
+}
+
+/**
+ * The thinking of each event of these results, in short lines: the index of the event, and the thinking of each thinking
+ * block and of the part of the thinking.
+ */
+function thinkingLines(results: readonly (AnswerEvent | StreamEnd | UnreadableEvent)[]): string[] {
+  return results.flatMap((result, index) => {
+    if (!(result instanceof AnswerEvent)) return [];
+    const blocks = result.blocks.flatMap((block) => (block.thinking === undefined ? [] : [`${index} ${block.id} ${thinkingSummary(block.thinking)}`]));
+    const { part } = result;
+    return part?.thinking === undefined ? blocks : [...blocks, `${index} part of ${part.blockId}: ${JSON.stringify(part.thinking)}`];
+  });
+}
+
+test("for each thinking block of the fixtures, the class gives if the block is complete in .4, the parts in .12, and each part of the thinking in 1.2.6.1", () => {
+  const thinking: readonly (readonly [string, readonly string[]])[] = [
+    [
+      // Two thinking blocks. The event that makes each one complete also starts the next block: a tool block, and then
+      // the text block of the answer.
+      "answer-web-search.response.events.json",
+      [
+        "4 blk_0031 runs, no parts",
+        '5 part of blk_0031: "I search the web for the history."',
+        '6 blk_0031 complete, parts ["I search the web for the history."]',
+        "10 blk_0033 runs, no parts",
+        '11 part of blk_0033: "The results agree on the main dates."',
+        '12 part of blk_0033: "I write a short answer."',
+        '14 blk_0033 complete, parts ["The results agree on the main dates.","I write a short answer."]',
+      ],
+    ],
+    [
+      // The second thinking block never gets text or an end. In event 21, the text block comes before the thinking block.
+      "answer-thinking-and-tool.response.events.json",
+      [
+        "4 blk_0021 runs, no parts",
+        '6 part of blk_0021: "I look up the weather first."',
+        '7 blk_0021 complete, parts ["I look up the weather first."]',
+        "11 blk_0023 runs, no parts",
+        "18 blk_0026 runs, no parts",
+        '19 part of blk_0026: "I compare the forecast with the web."',
+        '20 part of blk_0026: "I write the answer."',
+        '21 blk_0026 complete, parts ["I compare the forecast with the web.","I write the answer."]',
+      ],
+    ],
+    [
+      "answer-stopped-with-text.response.events.json",
+      [
+        "4 blk_0071 runs, no parts",
+        '5 part of blk_0071: "I give the weather for each day."',
+        '6 part of blk_0071: "I start with Monday."',
+        '7 blk_0071 complete, parts ["I give the weather for each day.","I start with Monday."]',
+      ],
+    ],
+    [
+      // No event that the recorder read makes the block complete. The second part starts with a space.
+      "answer-page-read.response.events.json",
+      ["11 blk_0033 runs, no parts", '12 part of blk_0033: "I compare the two sources."', '13 part of blk_0033: " Both give the same year."'],
+    ],
+  ];
+  for (const [name, lines] of thinking) assert.deepEqual(thinkingLines(readSample(name)), lines, name);
+  assert.deepEqual(thinkingLines(readSample(answerComplete)), [], "A text block is not a thinking block");
+});
+
+test("only a block with 1 in .10.1 is a thinking block, the class reads .4 and .12 only for it, and an empty part counts as absent", () => {
+  const blocks: readonly (readonly [MessageTree, readonly string[]])[] = [
+    // A text block, a block with another kind and a block with no kind, with values of the wrong type in .4 and .12.
+    [{ 10: { 1: 2 }, 4: "complete", 12: 7 }, []],
+    [{ 10: { 1: 3 }, 4: 1, 12: { 1: "Hidden text" } }, []],
+    [{ 4: 1, 12: { 1: "Hidden text" } }, []],
+    [{ 10: {}, 4: 1, 12: { 1: "Hidden text" } }, []],
+    // .4 is 1 only for a complete block.
+    [{ 10: { 1: 1 }, 4: 2 }, ["0 blk_0032 runs, no parts"]],
+    [{ 10: { 1: 1 }, 4: 1, 12: [] }, ['0 blk_0032 complete, no parts']],
+    // A part with no text, or with an empty text, counts as absent.
+    [{ 10: { 1: 1 }, 4: 1, 12: [{ 1: "" }, { 2: 7 }, { 1: "I check the dates." }] }, ['0 blk_0032 complete, parts ["I check the dates."]']],
+    [{ 10: { 1: 1 }, 12: [{ 1: "" }] }, ["0 blk_0032 runs, parts []"]],
+  ];
+  assertBlockLines(blocks, thinkingLines);
+  const parts: readonly (readonly [MessageTree, readonly string[]])[] = [
+    [{ 1: { 2: { 1: "blk_0032", 6: { 1: "I check the dates." } } } }, ['0 part of blk_0032: "I check the dates."']],
+    [{ 1: { 2: { 1: "blk_0032", 6: { 1: "" } } } }, []],
+    [{ 1: { 2: { 1: "blk_0032", 6: {} } } }, []],
+    [{ 1: { 2: { 1: "", 6: { 1: "I check the dates." } } } }, []],
+  ];
+  for (const [tree, lines] of parts) {
+    const results = readTrees(tree);
+    assert.ok(results.length === 1 && results[0] instanceof AnswerEvent, `${JSON.stringify(tree)} gives one event that the class can read`);
+    assert.deepEqual(thinkingLines(results), lines, JSON.stringify(tree));
+  }
+  // A part with the text of a text block and the text of the thinking gives both.
+  assert.deepEqual(readTrees({ 1: { 2: { 1: "blk_0032", 2: " more text", 6: { 1: "I check the dates." } } } }).map(summary), [
+    ["part of blk_0032:  more text", "part of the thinking of blk_0032: I check the dates."],
+  ]);
+});
+
+test("the class gives the cause for a field of a thinking block or of a part of the thinking that has the wrong type or more than one value", () => {
+  const wrongTypes: readonly (readonly [MessageTree, string])[] = [
+    [blockEvent({ 10: 1 }), "Field 1.1.5.10 is not a message."],
+    [blockEvent({ 10: [{ 1: 1 }, { 1: 1 }] }), "Field 1.1.5.10 has more than one value."],
+    [blockEvent({ 10: { 1: "thinking" } }), "Field 1.1.5.10.1 is not a number."],
+    [blockEvent({ 10: { 1: 1 }, 4: "complete" }), "Field 1.1.5.4 is not a number."],
+    [blockEvent({ 10: { 1: 1 }, 4: [1, 1] }), "Field 1.1.5.4 has more than one value."],
+    [blockEvent({ 10: { 1: 1 }, 12: 7 }), "Field 1.1.5.12 is not a message."],
+    [blockEvent({ 10: { 1: 1 }, 12: [{ 1: "I check the dates." }, 7] }), "Field 1.1.5.12 is not a message."],
+    [blockEvent({ 10: { 1: 1 }, 12: { 1: 7 } }), "Field 1.1.5.12.1 is not a text."],
+    [blockEvent({ 10: { 1: 1 }, 12: { 1: ["I check", " the dates."] } }), "Field 1.1.5.12.1 has more than one value."],
+    [{ 1: { 2: { 1: "blk_0032", 6: 7 } } }, "Field 1.2.6 is not a message."],
+    [{ 1: { 2: { 1: "blk_0032", 6: [{ 1: "I check" }, { 1: " the dates." }] } } }, "Field 1.2.6 has more than one value."],
+    [{ 1: { 2: { 1: "blk_0032", 6: { 1: 7 } } } }, "Field 1.2.6.1 is not a text."],
+  ];
+  for (const [tree, cause] of wrongTypes) assert.equal(causeOf(readTrees(tree)), cause, JSON.stringify(tree));
 });

@@ -52,7 +52,15 @@ export interface ToolFact {
   readonly output?: ToolOutputFact;
 }
 
-/** A block (`1.1.5`): its ID, the ID of its group, all the text so far of a text block, and the tool of a tool block. */
+/** The thinking of a thinking block: a block with 1 in `1.1.5.10.1` (ticket T21). */
+export interface ThinkingFact {
+  /** True when `.4` is 1: the block is complete. */
+  readonly complete: boolean;
+  /** `.12`: the text of each part of the thinking so far, in their order. Absent when the event has no `.12`. */
+  readonly parts?: readonly string[];
+}
+
+/** A block (`1.1.5`): its ID, the ID of its group, all the text so far of a text block, the tool of a tool block, and the thinking of a thinking block. */
 export interface BlockFact {
   readonly id: string;
   readonly groupId: string;
@@ -60,13 +68,17 @@ export interface BlockFact {
   readonly text?: string;
   /** The tool of a tool block (ticket T20). Only a block with a name in `.40` has it. */
   readonly tool?: ToolFact;
+  /** The thinking of a thinking block (ticket T21). Only a block with 1 in `.10.1` has it. */
+  readonly thinking?: ThinkingFact;
 }
 
-/** A part of a text (`1.2`): the ID of its block, and more text of the block. */
+/** A part of a block (`1.2`): the ID of its block, and more text of a text block or of the thinking. It has at least one of the two texts. */
 export interface PartFact {
   readonly blockId: string;
-  /** `1.2.2`. */
-  readonly text: string;
+  /** `1.2.2`: more text of a text block. */
+  readonly text?: string;
+  /** `1.2.6.1`: more text of the thinking (ticket T21). */
+  readonly thinking?: string;
 }
 
 /**
@@ -111,12 +123,17 @@ export class UnreadableEvent {
  *   done, and `.13` the output. The class reads the pages of an output with
  *   a list of pages in `.13.4`: in each page `.13.4.1`, `1` the title and
  *   `3` the address. It does not read another form of output;
- * - `1.2` a part: `.1` the ID of its block, and `.2` more text.
+ * - the thinking of a thinking block (ticket T21): `1.1.5.10.1` the kind of
+ *   the block, which is 1 for a thinking block, and for a thinking block,
+ *   `.4` 1 when the block is complete, and the text `1` of each part `.12`;
+ * - `1.2` a part: `.1` the ID of its block, `.2` more text of a text block,
+ *   and `.6.1` more text of the thinking.
  *
  * The class reads only these fields. It never reads the fields `1.1.2.42`
  * and `1.1.2.43`: they had a device of the person. An empty ID, model, name,
  * input, title, address or text of a part counts as absent: a fact with no
- * ID is left out, and a block with no name is not a tool block.
+ * ID is left out, a block with no name is not a tool block, and a part of
+ * the thinking with no text is left out.
  *
  * It gives the cause for an event that it cannot read: the data is not
  * base64 of a frame, the frame has a flag that the protocol does not name,
@@ -133,6 +150,10 @@ export class ClaudeAnswerStream {
   private static readonly promptKind = 1n;
   /** `.8` of a tool block that is done. */
   private static readonly toolDone = 2n;
+  /** `.10.1` of a thinking block. */
+  private static readonly thinkingKind = 1n;
+  /** `.4` of a block that is complete. */
+  private static readonly blockComplete = 1n;
 
   /** The text of the stream: the data of each event is base64, so the class keeps a character of UTF-8 that two pieces split. */
   private readonly decoder = new TextDecoder();
@@ -240,8 +261,8 @@ export class ClaudeAnswerStream {
 
   /**
    * Each block in `1.1.5` with its ID in `.1`, the ID of its group in `.2`,
-   * the text of a text block in `.9`, and the tool of a tool block (see
-   * `tool()`).
+   * the text of a text block in `.9`, the tool of a tool block (see
+   * `tool()`), and the thinking of a thinking block (see `thinking()`).
    */
   private static blocks(event: ProtobufFields): BlockFact[] | UnreadField {
     const values = event.messages(1, 1, 5);
@@ -256,8 +277,10 @@ export class ClaudeAnswerStream {
       if (text instanceof UnreadField) return text;
       const tool = ClaudeAnswerStream.tool(value);
       if (tool instanceof UnreadField) return tool;
+      const thinking = ClaudeAnswerStream.thinking(value);
+      if (thinking instanceof UnreadField) return thinking;
       if (id === undefined || id === "" || groupId === undefined || groupId === "") continue;
-      blocks.push({ id, groupId, ...(text === undefined ? {} : { text }), ...(tool === undefined ? {} : { tool }) });
+      blocks.push({ id, groupId, ...(text === undefined ? {} : { text }), ...(tool === undefined ? {} : { tool }), ...(thinking === undefined ? {} : { thinking }) });
     }
     return blocks;
   }
@@ -310,13 +333,41 @@ export class ClaudeAnswerStream {
     return { pages };
   }
 
-  /** The part in `1.2`, with the ID of its block in `.1` and more text in `.2`. */
+  /**
+   * The thinking of a block with 1 in `.10.1` (ticket T21): true when `.4`
+   * is 1, and the text `1` of each part in `.12`. The class reads `.4` and
+   * `.12` only for a thinking block.
+   */
+  private static thinking(block: ProtobufFields): ThinkingFact | undefined | UnreadField {
+    const kind = block.number(10, 1);
+    if (kind instanceof UnreadField) return kind;
+    if (kind !== ClaudeAnswerStream.thinkingKind) return undefined;
+    const state = block.number(4);
+    if (state instanceof UnreadField) return state;
+    const values = block.messages(12);
+    if (values instanceof UnreadField) return values;
+    const parts: string[] = [];
+    for (const value of values) {
+      const part = value.text(1);
+      if (part instanceof UnreadField) return part;
+      if (part !== undefined && part !== "") parts.push(part);
+    }
+    const complete = state === ClaudeAnswerStream.blockComplete;
+    return block.has(12) ? { complete, parts } : { complete };
+  }
+
+  /** The part in `1.2`, with the ID of its block in `.1`, more text of a text block in `.2`, and more text of the thinking in `.6.1`. */
   private static part(event: ProtobufFields): PartFact | undefined | UnreadField {
     const blockId = event.text(1, 2, 1);
     if (blockId instanceof UnreadField) return blockId;
     const text = event.text(1, 2, 2);
     if (text instanceof UnreadField) return text;
-    return blockId === undefined || blockId === "" || text === undefined || text === "" ? undefined : { blockId, text };
+    const thinking = event.text(1, 2, 6, 1);
+    if (thinking instanceof UnreadField) return thinking;
+    const hasText = text !== undefined && text !== "";
+    const hasThinking = thinking !== undefined && thinking !== "";
+    if (blockId === undefined || blockId === "" || (!hasText && !hasThinking)) return undefined;
+    return { blockId, ...(hasText ? { text } : {}), ...(hasThinking ? { thinking } : {}) };
   }
 
   /** The bytes of base64, or undefined when the data is not base64. */
