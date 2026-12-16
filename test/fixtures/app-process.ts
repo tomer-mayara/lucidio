@@ -9,8 +9,10 @@ import { RepositoryFolder } from "./repository-folder.ts";
 /**
  * The built Lucidio app in a process of its own, as the employee starts it,
  * with no Playwright. Thus a test can see how the process ends, also when it
- * ends before Playwright can connect. Use it in an Electron test: the process
- * runs the Electron of the test, with the app of the repository.
+ * ends before Playwright can connect. With `start()`, use it in an Electron
+ * test: the process runs the Electron of the test, with the app of the
+ * repository. With `startWithCommand()`, use it in a test in Node or Bun: the
+ * process runs the entry point of `bun run app` (rule 25 of the macOS plan).
  *
  * The app gets the development settings of the test, and no other `LUCIDIO_`
  * variable of the person who runs the tests: only ChatGPT, the address of
@@ -53,8 +55,26 @@ export class AppProcess {
    * can add a setting, or give another value to a setting of the class.
    */
   static start(addresses: ProductAddresses, dataFolder: string, settings: Readonly<Record<string, string>> = {}): AppProcess {
+    return AppProcess.run(RepositoryFolder.path(), addresses, dataFolder, settings);
+  }
+
+  /**
+   * Starts the app as `bun run app` does after the build (rule 25 of the
+   * macOS plan). The runtime of the test runs the entry point
+   * `development-app-main.js`, and the entry point starts the app in a child
+   * process. Thus the process of the class is the process of the entry point.
+   * It ends with the exit code of the app. The app gets the settings of
+   * `start()`, and writes its error output to the error output of the entry
+   * point.
+   */
+  static startWithCommand(addresses: ProductAddresses, dataFolder: string): AppProcess {
+    return AppProcess.run(RepositoryFolder.path("dist", "src", "macos-release", "development-app-main.js"), addresses, dataFolder, {});
+  }
+
+  /** Runs `path` with the runtime of the test, with the settings of `start()`. */
+  private static run(path: string, addresses: ProductAddresses, dataFolder: string, settings: Readonly<Record<string, string>>): AppProcess {
     const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("LUCIDIO_"));
-    const child = spawn(process.execPath, [RepositoryFolder.path()], {
+    const child = spawn(process.execPath, [path], {
       env: {
         ...Object.fromEntries(inherited),
         ...ProductSettings.of(addresses),
@@ -73,6 +93,11 @@ export class AppProcess {
     return this.end === undefined;
   }
 
+  /** The process ID. Undefined when the process did not start. */
+  get pid(): number | undefined {
+    return this.child.pid;
+  }
+
   /** How the app ended, and its error output, for the message of a failed test. */
   get report(): string {
     return `The app: ${this.end ?? "runs"}. Error output: [${this.errorLines.join(" | ")}]`;
@@ -81,12 +106,18 @@ export class AppProcess {
   /**
    * Waits for the end of the app, and of its error output. Resolves with
    * `exit code <n>`, or `signal <name>`. Rejects when the app still runs after
-   * 30 seconds.
+   * 30 seconds. The wait does not keep the process of the test open: in a
+   * test in Node, the process of the test file ends when its tests end.
    */
   async exit(): Promise<string> {
-    const result = await Promise.race([this.outputEnded, delay(AppProcess.exitTimeout, "timeout")]);
+    const result = await Promise.race([this.outputEnded, delay(AppProcess.exitTimeout, "timeout", { ref: false })]);
     if (result === "timeout") throw new Error(`The app did not end in ${AppProcess.exitTimeout} ms. ${this.report}`);
     return this.end ?? "";
+  }
+
+  /** Sends SIGTERM, as the system does when it stops a program. Does not wait for the end of the process. */
+  terminate(): void {
+    this.child.kill("SIGTERM");
   }
 
   /** Kills the app with SIGKILL, as a crash does, and waits for the end of its process. Does nothing when the app has ended. */
