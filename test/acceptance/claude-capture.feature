@@ -22,6 +22,13 @@ Feature: Capture of the Claude web app in the Lucidio app
     And Claude answers the request with a stream
     Then the event log has a gap line with the reason "unknown-request" and the product "claude-webapp"
 
+  @wip
+  Scenario: A streamed answer of a connector to the page of Claude is not recorded as a gap
+    Given the Lucidio app offers only Claude
+    When the page of Claude sends a request to a connector
+    And Claude answers the request with a stream
+    Then the event log has no gap line
+
   Scenario: A prompt in Claude is recorded
     Given the Lucidio app offers only Claude
     And the employee selected the model "claude-a" in Claude
