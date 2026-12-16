@@ -1,6 +1,6 @@
 # Claude traffic fixtures
 
-These files are samples of the traffic of the Claude web app (`claude.ai`). They come from two traffic samples of the [plan of more AI products](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md): the second sample (G1b) and the third sample (G1c). The owner recorded G1b on 12 December 2026, with the traffic recorder of ticket T28. The owner recorded G1c on 13 December 2026, with the recorder of ticket T29, which also reads the compressed frames of an answer stream. Ticket T06 wrote the samples of G1b, and ticket T30 added the samples of G1c. The samples are the contract for the reader of Claude (tickets T14 to T23).
+These files are samples of the traffic of the Claude web app (`claude.ai`). They come from three traffic samples of the [plan of more AI products](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md): the second sample (G1b), the third sample (G1c) and the fourth sample (G2c). The owner recorded G1b on 12 December 2026, with the traffic recorder of ticket T28. The owner recorded G1c on 13 December 2026, with the recorder of ticket T29, which also reads the compressed frames of an answer stream. The owner recorded G2c on 16 December 2026, with a recorder that also reads the compressed frames. Ticket T06 wrote the samples of G1b, ticket T30 added the samples of G1c, and ticket T35 added the samples of G2c. The samples are the contract for the reader of Claude (tickets T14 to T23, and T36 to T39).
 
 - The form of each body is real: the paths, the field numbers, the types of the values and the order of the events.
 - Each value is fake: each ID, name, text, model, tool, time, email and address. No value comes from the recording.
@@ -8,7 +8,7 @@ These files are samples of the traffic of the Claude web app (`claude.ai`). They
 - The counts of bytes of the frames that the recorder did not read are near the counts of the recording, but not the same.
 - Never add a real body, a recording or a real token here.
 
-**The account of the recording.** The owner could not make a new test account. On 12 December 2026, the owner decided to record with an account in use. Thus M7 of the plan does not apply to these samples. The recording had the first name of the owner, the name of a connected device and the tools of the connectors of the owner. No sample has them. The samples have a short fake list of tools, and no field of a device. The third sample was also recorded with the account in use. It also had the requests of a sign-in, and the owner's own prompts and answers. No sample comes from the sign-in, and each text in the samples of G1c is fake.
+**The account of the recording.** The owner could not make a new test account. On 12 December 2026, the owner decided to record with an account in use. Thus M7 of the plan does not apply to these samples. The recording had the first name of the owner, the name of a connected device and the tools of the connectors of the owner. No sample has them. The samples have a short fake list of tools, and no field of a device. The third sample was also recorded with the account in use. It also had the requests of a sign-in, and the owner's own prompts and answers. No sample comes from the sign-in, and each text in the samples of G1c is fake. The fourth sample was also recorded with the account in use. It had no sign-in. It had the owner's own prompts, answers and files, and the tools of the connectors of the owner. No sample has them: each text, name, ID, time and position in the samples of G2c is fake.
 
 ## The recordings
 
@@ -34,6 +34,18 @@ The third sample (G1c) had one recording, in one start of the app. The owner sig
 
 The page opened the stream of the conversation before the prompt of step 1. Before the next prompt, it aborted that stream and opened a new stream with a position in `2.1`. The new stream stayed open until the sign-out.
 
+The fourth sample (G2c) had one recording, in one start of the app. The page was signed in before the recording, so the recording has no sign-in. The recording ends with the line `capture-stopped`. [The fourth sample](#the-fourth-sample-g2c) tells its facts.
+
+| Step of G2c | What the recording has |
+|---|---|
+| Load | The load of the page. |
+| 1 | Two prompts with the same text, in a new conversation. Each answer had a thinking block and a text block. |
+| 2 | A prompt in the same conversation that made Claude read a page, with the tool that reads a page. |
+| 3 | One prompt with two files in the same conversation: a PDF file and a markdown file. |
+| 4 | A new load of the page of the conversation, and then a prompt. |
+| 5 | A break of about ten minutes, and then a prompt in the same conversation. |
+| 6 | Two prompts in a new conversation, with another model. The first prompt had the text of step 1. The second prompt made Claude run a command. |
+
 ## The form of a sample
 
 The name of a sample is `<what>.<request or response>.<form>`. The end of the name tells the form of the body.
@@ -58,8 +70,9 @@ Each path is on `https://claude.ai`. `<org>` is the organization ID.
 | Request | Body of the request | Body of the response |
 |---|---|---|
 | `POST /claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction` | One protobuf message: an action on a conversation. | `application/proto`: one message. |
-| `POST /claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline` | A frame with the flag 0. | `text/event-stream`. |
+| `POST /claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline` | A frame with the flag 0. | `text/event-stream`. In the fourth sample, one response had the type `application/connect+proto`, and the recorder kept only its size. See [The fourth sample](#the-fourth-sample-g2c). |
 | `POST /api/<org>/upload` | The file. The recorder does not keep it. | JSON. |
+| `GET /api/<org>/files/<file ID>/thumbnail` | None. | `image/webp`: an image of an uploaded PDF file (fourth sample). The recorder does not keep it. |
 | `PATCH /api/organizations/<org>/model_selector_state/chat` | JSON. | JSON. |
 | `POST /api/auth/logout` | None. | JSON. |
 | `GET /edge-api/bootstrap/<org>/app_start` | None. | JSON with the account (F7). The recorder does not keep it. |
@@ -104,7 +117,8 @@ The prompt, field 2:
 | `2.1` | The ID of the prompt message. The page makes it. |
 | `2.2` | The ID of the answer message. The page makes it. |
 | `2.3` | The text of the prompt. |
-| `2.4` | A file: `2.4.1` the file ID, `2.4.2` the name, `2.4.3` the size in bytes, `2.4.4` the media type. The file ID is the `file_uuid` of the upload response. Each sample prompt has one file. Protobuf repeats a field for a list, so the reader reads each value of `2.4` as one file, in their order. The samples do not show a prompt with more than one file. The attachment line has only the name and the file ID (ticket T23). |
+| `2.4` | A file: `2.4.1` the file ID, `2.4.2` the name, `2.4.3` the size in bytes, `2.4.4` the media type. The file ID is the `file_uuid` of the upload response. Each sample prompt has one `2.4` or none. Protobuf repeats a field for a list, so the reader reads each value of `2.4` as one file, in their order. The samples do not show a prompt with more than one `2.4`. The attachment line has only the name and the file ID (ticket T23). |
+| `2.15` | A file that the page sends inside the prompt (fourth sample): `2.15.1` the name, `2.15.2` the size in bytes of its UTF-8 text, `2.15.3` the media type, `2.15.4` all the text of the file. It has no file ID. The page sent a markdown file in this form, with no upload. The reader does not read `2.15`. |
 | `2.7.2` | The model. Only in the first prompt of a new conversation. The prompt after a change of the model inside a conversation has no model (third sample). |
 | `2.8` | The tools of the connectors. `2.8.1.8.1` is a list, and `.1` of each item is the name of a tool. Only in the first prompt of a new conversation. |
 | `2.12` | The time zone. |
@@ -117,7 +131,7 @@ The response of each action is `{6: n}`: `n` is a time of the server, in millise
 
 The request is a frame with the flag 0. Its message has these fields: `1` the conversation ID, `3`, `4` flags, `5` the locale, `6`, `8` the time zone and `15`. When the page opens a stream again in the same page, for the next prompt, the request also has `2.1`: the position after which the stream starts. A position has 13 digits, `-` and one digit or more. Treat a position as a secret. The samples have fake positions of the same form.
 
-The stream stays open after the answer. It ends with a frame with the flag 2, or the page aborts it.
+The stream stays open after the answer. It ends with a frame with the flag 2, or the page aborts it. In the fourth sample, the page opened a new stream after each frame with the flag 2, with the last position of the stream before in `2.1`. The first event of the new stream was a heartbeat with that position in `1.6.2.1`. The first stream of the load of the page in step 4 had no position, and its response had the type `application/connect+proto`: see [The fourth sample](#the-fourth-sample-g2c).
 
 The reader reads the stream request (ticket T15): the bytes of the frame of the request and of the response. Field 1 of the frame is the conversation of the stream. The reader does not read the position in `2.1`. A failed stream request gives an error line, and a frame that the reader cannot read gives an `unreadable-request` gap line: see the error lines in [Differences from the reader of ChatGPT](#differences-from-the-reader-of-chatgpt). A stream that was open at a stop of the capture is a lost stream until the next stream request of its conversation (ticket T19): see [The end of an answer](#the-end-of-an-answer).
 
@@ -140,13 +154,13 @@ Each message has field 1. A message with a conversation event also has field 4: 
 | `1.5.1` | The server applied the action: the same two values, and `1.5.2` is 1. After the stop, a second `1.5` came, with `1.5.4` = 1. |
 | `1.23.1` | 2. We do not know what it is. |
 | `1.1.2` | The conversation: `.1` the ID, `.2` the title, `.3` 1 when no answer runs and 2 while an answer runs, `.4` and `.5` the times of the start and of the last change, `.6.2` the model, `.7` the last message, `.23` the last prompt message, `.24` the last answer message. |
-| `1.1.3` | A message: `.1` the ID of the message, `.2` the conversation ID, `.3` 1 for the prompt message and 2 for the answer message, `.4` the place of the message in the conversation, `.6` 1 when the message is complete, `.7` 1 at the end of the answer, `.9` a time, `.11` the ID of the message before it. For an answer message, `.11` is the ID of its prompt message. For a prompt message, it is the ID of the answer message before it. The second sample shows only the answer message, and no `.6` or `.7`. |
+| `1.1.3` | A message: `.1` the ID of the message, `.2` the conversation ID, `.3` 1 for the prompt message and 2 for the answer message, `.4` the place of the message in the conversation, `.6` 1 when the message is complete, `.7` 1 at the end of the answer, `.9` a time, `.11` the ID of the message before it. For an answer message, `.11` is the ID of its prompt message. For a prompt message, it is the ID of the answer message before it. `.12` is the list of the files of a prompt message (fourth sample, see [The files of step 3](#the-fourth-sample-g2c)). The second sample shows only the answer message, and no `.6` or `.7`. |
 | `1.1.4` | A group of blocks: `.1` the group ID, `.2` the ID of the message, `.3` the place of the group in the message (no field for the first group), `.4` 1 for text and 2 for a tool or the thinking, `.5` a title, `.6` 1 when the group is done, `.9` a summary of the tools of the group, which the reader does not need. One group, or a list of groups. |
-| `1.1.5` | A block: `.1` the block ID, `.2` the group ID, `.3` the place of the block in its group (no field for the first block), `.4` 1 when the block is complete, `.5` a title, `.8` 1 while a thinking block or a tool block runs and 2 when it is done, `.10.1` the kind (1 the thinking, 2 text; a tool block has no `.10`), `.24` 1 or 3 on a text block (we do not know what it is). One block, or a list of blocks. |
-| `1.1.5.9` | All the text of a text block so far. |
+| `1.1.5` | A block: `.1` the block ID, `.2` the group ID, `.3` the place of the block in its group (no field for the first block), `.4` 1 when the block is complete, `.5` a title, `.8` 1 while a thinking block or a tool block runs and 2 when it is done, `.10.1` the kind (1 the thinking, 2 text, 3 the output of the tool that runs a command; another tool block has no `.10`), `.24` 1 or 3 on a text block (we do not know what it is). One block, or a list of blocks. |
+| `1.1.5.9` | All the text of a text block so far. In the fourth sample, the tool block of the tool that runs a command also has its output in `.9`, with 3 in `.10.1`. |
 | `1.1.5.12` | The text of a thinking block: one `{1: the text}` for each part of the thinking (`1.2.6`), in their order. One item, or a list. `.21` has the times of its start and its end. |
-| `1.1.5.40` | The name of the tool of a tool block. `.41` is the ID of the tool call, `.15` is the name that the page shows, `.16` is the input, `.13` is the output, and `.8` is 1 while the tool runs and 2 when it is done. `.28` is the kind of the tool: 7 for a web search, 8 for the tool that reads a page (second sample), 10 for a tool of a connector, and 1 for a tool with no input and no output. `.29` is 6 for a web search. The output of a web search is `.13.4`: each page in `.13.4.1` has `1` the title, `2` the host, `3` the address, `5` a summary and `6` the name of the site. The tool that reads a page has the address in `.16`, the host in `.36` and a status word in `.34`, and its output is one page in `.13.4.1`. The output of the weather tool of a connector is `.13.13`. The two tools of a connector in the third sample name themselves in two forms: with `.28` = 1, `.40` has the `mcp__` name and `.15` a short word; with `.28` = 10, `.40` has a short name and `.15` the `mcp__` name. T20 takes the name of the tool from `.40`, and that name can have the two forms. |
-| `1.1.11`, `1.1.12` | The IDs of the next group and of the next block. |
+| `1.1.5.40` | The name of the tool of a tool block. `.41` is the ID of the tool call, `.15` is the name that the page shows, `.16` is the input, `.13` is the output, and `.8` is 1 while the tool runs and 2 when it is done. `.28` is the kind of the tool: 2 for the tool that runs a command (fourth sample), 7 for a web search, 8 for the tool that reads a page (second and fourth samples), 10 for a tool of a connector, and 1 for a tool with no input and no output. `.29` is 6 for a web search, and 2 for the tool that runs a command. For the tool that reads a page, it was 1 and then 5. The output of a web search is `.13.4`: each page in `.13.4.1` has `1` the title, `2` the host, `3` the address, `5` a summary and `6` the name of the site. The tool that reads a page has the address in `.16`, the host in `.36` and a status word in `.34`, and its output is one page in `.13.4.1`. The output of the weather tool of a connector is `.13.13`. The two tools of a connector in the third sample name themselves in two forms: with `.28` = 1, `.40` has the `mcp__` name and `.15` a short word; with `.28` = 10, `.40` has a short name and `.15` the `mcp__` name. T20 takes the name of the tool from `.40`, and that name can have the two forms. |
+| `1.1.11`, `1.1.12` | A group ID and a block ID. In the samples of G1c and G2c, an event with these fields starts a new group, and the two fields name a thinking group and a thinking block that started in an earlier event and got no text. In the samples of G1b, the block that they name is in no event that the recorder read. Before T35, this README said that they are the IDs of the next group and of the next block: no sample shows that. The reader does not read them. |
 | `1.2` | A part of a block: `.1` the block ID, `.2` more text of a text block, `.6.1` more text of the thinking. |
 | `1.4` | The limits of use of the account. The reader does not need it. |
 
@@ -239,9 +253,66 @@ Each thinking block of an answer that has text gives one `thinking` line (ticket
 
 **The test site of Claude (ticket T21).** `showThinking()` gives the next answer a thinking block before its text, in the form of the samples: the event that starts the block, one part of the thinking for each word, and the event that makes the block complete, with all the parts in `.12`. The block has the IDs of the first thinking block of `answer-web-search`.
 
+## The fourth sample (G2c)
+
+Ticket T35 wrote these facts for the tickets T36 to T39. Each fact tells field numbers, kinds of blocks and the order of the events. The numbers of the events are the places in the list of the sample, from 0. The recording had more heartbeats and more copies of the same group or block than the samples: thus the place of an event in the recording is not the same.
+
+**The thinking of the first answer of step 1** (`answer-thinking-first`). The thinking is in one block, with 1 in `.10.1`, in its own group with 2 in `.4`.
+
+- Event 12, a compressed event, gives the answer message and starts the thinking group and the thinking block. The block has `.8` = 1, a title in `.5` and the time of its start in `.21`. In the recording, the titles of the thinking groups and of the thinking blocks of G2c started with the same words. The samples have fake titles.
+- Events 13 and 14 give the two parts of the thinking, each in `1.2.6.1`, with the block ID in `1.2.1`.
+- Event 15 makes the block complete: `.4` = 1, `.8` = 2, and `.12` with the two parts. The same event starts the text group and the text block of the answer. It has a list of two groups and a list of two blocks, with the text group and the text block first.
+
+The thinking of this answer is in the form of the thinking of G1c. Thus the reader of T21 gives a thinking line for it.
+
+**The thinking of the second answer of step 1** (`answer-thinking-second`). A thinking block with 1 in `.10.1` and `.8` = 1 starts in a compressed event (event 6), as in the first answer. No part of the thinking comes, and the block never gets `.4`, `.8` = 2 or `.12`. The next event (event 7) starts the text group and the text block, and names the thinking group and the thinking block in `1.1.11` and `1.1.12`. Thus the stream that the recorder read has no text of the thinking of this answer, and the reader of T21 gives no thinking line. If the page showed thinking for this answer, that thinking was not in this stream.
+
+**The tool of step 2** (`answer-read-page-done`). The answer has a thinking block that gets no text (event 4), and then the tool block of the tool that reads a page, with 8 in `.28`.
+
+- Event 5 starts the tool block, with the name in `.40` and `.8` = 1. It names the thinking group and the thinking block in `1.1.11` and `1.1.12`.
+- Event 6 gives the input in `.16`.
+- Event 8 makes the block done, before the text of the answer: `.4` = 1, `.8` = 2, a status word in `.34` and the host in `.36`.
+- Event 10, a compressed event, gives the output in `.13.4`: one page in `.13.4.1` (`1` the title, `3` the address, `5` a summary, `6` the name of the site), and 1 in `.13.4.3`. In this event, `.29` changes from 1 to 5.
+- Event 14, the event that ends the answer, does not have the tool block. It has the group of the tool, with `.6` = 1.
+
+Thus the tool block is done before the end of the answer, and its output is in `.13.4.1`, in the form that the reader reads (ticket T20). The tool block has no `.9` and no `.10`.
+
+**The files of step 3** (`prompt-with-two-files`). The person attached a PDF file and a markdown file to one prompt.
+
+| File of step 3 | The requests that the page sent for the file | Where the prompt names the file |
+|---|---|---|
+| The PDF file | `POST /api/<org>/upload`: the recorder kept no body of the request, and the response is JSON (`upload-pdf.response.json`). Then three `GET /api/<org>/files/<file ID>/thumbnail`, with responses of the type `image/webp`: the recorder kept no body of them. Then the action of field 15 with the file ID in `15.1.4.1` (`attach-pdf.request.message.json`). | `2.4`: `2.4.1` the file ID, `2.4.2` the name, `2.4.3` the size, `2.4.4` the media type. |
+| The markdown file | No request of its own. The page did not send it to the upload address, and the action of field 15 does not name it. | `2.15`: `2.15.1` the name, `2.15.2` the size, `2.15.3` the media type `text/markdown`, `2.15.4` all the text of the file. The prompt has no file ID for it. |
+
+The page sent only one upload in step 3. Between the answer of step 2 and the upload, the page also sent four requests to a path of the form `/v1/toolbox/shttp/mcp/<ID>`, and loaded images from hosts of Google. The recorder kept no body of them. We know no link between them and the files.
+
+The stream gives the files back in `1.1.3.12` of the prompt message (event 2 of `answer-two-files`): a list of two items, first the markdown file and then the PDF file.
+
+- The markdown file: a file ID in `.1` that the server made, the name in `.2`, the path `/api/organizations/<org>/files/<file ID>/contents` in `.5` and in `.24`, and 1 in `.26`.
+- The PDF file: the file ID in `.1`, the name in `.2`, the size in `.3`, the media type in `.4`, the path of the `document_pdf` file in `.5` and in `.24`, the path of the thumbnail in `.6`, 3 in `.8`, and the width and the height of the thumbnail in `.15` and `.16`.
+
+The answer of step 3 has a thinking block with six parts, complete in the event that starts the text block, and a text block.
+
+**The event with more than one message.** No stream that the recorder read has such an event. In each event of G2c, `1.1.3` has one message or none. The lists of the recording were in `1.1.4`, `1.1.5`, `1.1.5.12`, `1.1.3.12` and `1.1.2.51`. The first stream of the load of step 4 can have such an event, but the recorder did not read it (see the next point). Thus no sample shows this event, and `conversation-opened.response.events.json` stays as it was. See point 6 of [Open points](#open-points).
+
+**The streams of steps 4 and 5.**
+
+- **Step 4, the load.** The page loaded again with `GET /chat/<conversation ID>`. Then it opened the stream of the conversation with no position (`stream-load.request.frame.json`): the fields 1, 3, 4, 5, 6 and 8, and no field 15. The response had the type `application/connect+proto`, and not `text/event-stream`. The recorder reads a body of protobuf only for `application/proto` and `text/event-stream`. Thus it kept only the size of this body: about 13 kB. About three seconds later, the page aborted this stream. At the same time, it opened a new stream with a position in `2.1`, and with field 15. Its response was an event stream. The prompt of step 4 came in this stream (`answer-after-load`), with a new ID of the page and the counter 1.
+- **Step 5, the break.** About ten minutes after it opened, the server ended the stream of step 4 with a frame with the flag 2: the last event of `answer-after-load`. The page aborted that stream, and opened a new stream at once, with no action of the person (`stream-after-break.request.frame.json`). Thus the page opened a new stream in step 5. Its request has the same fields as the second stream of step 4: 1, `2.1`, 3, 4, 5, 6, 8 and 15. The position in `2.1` is the last `1.10.1` of the stream before. The first event of the new stream is a heartbeat with that position in `1.6.2.1`. Then more heartbeats came, and then the prompt of step 5, with the same ID of the page and the counter 2 (`answer-after-break`). Thus the stream of step 5 has the form of the event stream of step 4. It does not have the form of the first stream of step 4.
+- **Steps 1 and 6.** After the first answer of each new conversation, the stream ended with a frame with the flag 2 (the last event of `answer-thinking-first`). Before the next prompt, the page opened a new stream with a position. The recording had seven stream requests: two in step 1, two in step 4, one in step 5 and two in step 6.
+
+**The command of step 6** (`answer-command`). The tool block of the tool that runs a command has 2 in `.28` and 2 in `.29`.
+
+- Event 10 makes the thinking block complete, and also starts the tool block, with `.8` = 1.
+- Event 11, a compressed event, gives the input of the command in `.16`, with 3 in `.23`.
+- Event 12, a compressed event, makes the tool block done: `.4` = 1, `.8` = 2, the output of the command in `.9`, and 3 in `.10.1`. The block had no `.9` and no `.10` before this event.
+- The block has no `.13`, and no part in `1.2` gives its output. In the recording, only this block had 3 in `.10.1`.
+
+These blocks of the answer have text in `.9`: the tool block (kind 3 in `.10.1`, the output of the command), and the text block (kind 2). The text block got all its text in `.9`, with no part in `1.2.2`. The thinking block (kind 1) has its text in `.12`, and not in `.9`. The text block of the prompt message also has `.9`, but it is not a block of the answer. Today the reader takes the text of an answer from `.9` of each block of the answer, so the output of the command is in the response line (ticket T39).
+
 ## Files
 
-The column "Sample, step" tells the traffic sample and its step. A sample of G1c that has the place of a sample of G1b keeps its fake IDs, its fake page ID and the fake text of its prompt. Thus each answer stream links to its prompt sample: the IDs of the messages and the counter of the page are the same. The fake times and positions are in order inside each sample, but not between two samples, also of one conversation. Thus a test must not play two samples in one stream and expect an order of their times or positions.
+The column "Sample, step" tells the traffic sample and its step. A sample of G1c that has the place of a sample of G1b keeps its fake IDs, its fake page ID and the fake text of its prompt. Thus each answer stream links to its prompt sample: the IDs of the messages and the counter of the page are the same. The fake times and positions are in order inside each sample, but not between two samples, also of one conversation. Thus a test must not play two samples in one stream and expect an order of their times or positions. The samples of G2c have their own fake IDs: the conversation `…c0003` for steps 1 to 5, and `…c0004` for step 6. Their times and positions are in order from step 1 to step 6, and each answer stream links to its prompt sample.
 
 | File | Sample, step | The fact that it shows |
 |---|---|---|
@@ -275,6 +346,24 @@ The column "Sample, step" tells the traffic sample and its step. A sample of G1c
 | `prompt-after-model-change.request.message.json` | G1c, 3 | The prompt after the change of the model. It has no model in `2.7.2`. |
 | `answer-stopped-with-text.response.events.json` | G1c, 4 | A stopped answer with text: the thinking, a text block, the stop in `1.14` and `1.5`, the second `1.5` with `1.5.4` = 1, more parts of the text after the stop, and the event that ends the answer. |
 | `answer-web-search.response.events.json` | G1c, 5 | An answer with the thinking on: two thinking blocks, a web search with its output in a compressed frame, and text. The complete text block is in a compressed frame, and then the event that ends the answer. Before T30, the sample of G1b, step 7, had this name: it now has a new name. |
+| `prompt-thinking-first.request.message.json` | G2c, 1 | The first prompt of a new conversation, with the model in `2.7.2` and the tools in `2.8`. |
+| `answer-thinking-first.response.events.json` | G2c, 1 | The first stream of a new conversation, with the first answer: a thinking block with two parts that gets complete in the event that starts the text block, and then the text. The stream ends with a frame with the flag 2. |
+| `prompt-thinking-second.request.message.json` | G2c, 1 | The second prompt, with the same text as the first prompt, and the counter 2. |
+| `answer-thinking-second.response.events.json` | G2c, 1 | A new stream with a position: a heartbeat with the position, and then the second answer. Its thinking block starts and gets no text, and the next event names it in `1.1.11` and `1.1.12`. |
+| `prompt-read-page.request.message.json` | G2c, 2 | The prompt that made Claude read a page. |
+| `answer-read-page-done.response.events.json` | G2c, 2 | The tool that reads a page (`.28` = 8) gets done before the text. Its output is one page in `.13.4.1`, in a compressed event after the done event. |
+| `upload-pdf.response.json` | G2c, 3 | The response of the upload of a PDF file, with the addresses of a thumbnail and of the `document_pdf` file. |
+| `attach-pdf.request.message.json` | G2c, 3 | The action of field 15 that attaches the PDF file, with its file ID in `15.1.4.1`. It does not name the markdown file. |
+| `prompt-with-two-files.request.message.json` | G2c, 3 | A prompt with two files: the PDF file in `2.4`, and the markdown file with all its text in `2.15`. |
+| `answer-two-files.response.events.json` | G2c, 3 | The prompt message in the stream has the two files in `1.1.3.12`. The answer has a thinking block with six parts, and text. |
+| `stream-load.request.frame.json` | G2c, 4 | The request of the first stream after the load of the page: no position, and no field 15. Its response had the type `application/connect+proto`, with no sample. |
+| `prompt-after-load.request.message.json` | G2c, 4 | The prompt after the load of the page, with a new ID of the page and the counter 1. |
+| `answer-after-load.response.events.json` | G2c, 4 | The event stream after the load of the page, with the answer of step 4. The server ended it with a frame with the flag 2, about ten minutes later. |
+| `stream-after-break.request.frame.json` | G2c, 5 | The request of the stream that the page opened after the frame with the flag 2, with no action of the person. It has the last position of the stream before in `2.1`. |
+| `prompt-after-break.request.message.json` | G2c, 5 | The prompt after the break, with the same ID of the page and the counter 2. |
+| `answer-after-break.response.events.json` | G2c, 5 | The new stream: a heartbeat with the position of the request, more heartbeats, and then the answer of step 5. |
+| `prompt-command.request.message.json` | G2c, 6 | The second prompt of the second conversation, which made Claude run a command. |
+| `answer-command.response.events.json` | G2c, 6 | The tool that runs a command (`.28` = 2). The event that makes it done has its output in `.9`, with 3 in `.10.1`. The text block has its text in `.9`. |
 
 **Steps with no sample.**
 
@@ -294,6 +383,14 @@ The third sample (G1c):
 - **The tool that reads a page.** G1c did not show it: its tools had the kinds 1, 7 and 10. Only the sample of G1b, step 7, shows it.
 - **The settings of the draft before each prompt, and `PATCH /api/account/settings` at the change of the model.** They have the form of `draft-settings.request.message.json`, with no model after the first prompt. The recorder keeps no body of the `PATCH`.
 - **The sign-out.** It has the form of the samples of G1b, step 10.
+
+The fourth sample (G2c):
+
+- **The load of the page at the start.** The recording has no sign-in, and no sample comes from the load.
+- **The body of the first stream of the load of step 4.** Its response had the type `application/connect+proto`, and the recorder kept only its size. See [The fourth sample](#the-fourth-sample-g2c).
+- **The request of the second stream of step 4.** It has the form of `stream-after-break.request.frame.json`.
+- **The bodies of the upload request, of the three requests of the thumbnail, and of the requests to `/v1/toolbox/shttp/mcp/<ID>`.** The recorder does not keep them.
+- **The first prompt and the first answer of step 6.** The prompt has the form of `prompt-thinking-first.request.message.json`, with the other model. The answer had a thinking block and a text block, and no tool. Then the stream ended with a frame with the flag 2, and the page opened a new stream with a position.
 
 ## Facts C1 to C5 and F1 to F10
 
@@ -329,7 +426,7 @@ The plan lists these facts. The third sample is the first that shows the compres
 
 ## Sign-in hosts
 
-The sign-in hosts are those of T07: `ClaudeProduct.signInHosts` has `accounts.google.com` and `accounts.youtube.com`. The samples do not show a sign-in. The third sample (G1c) had the requests of a sign-in, but no sample comes from them.
+The sign-in hosts are those of T07: `ClaudeProduct.signInHosts` has `accounts.google.com` and `accounts.youtube.com`. The samples do not show a sign-in. The third sample (G1c) had the requests of a sign-in, but no sample comes from them. The fourth sample (G2c) had no sign-in.
 
 ## Differences from the reader of ChatGPT
 
@@ -354,14 +451,19 @@ The reader of Claude follows rules 1 to 14 of the [browser capture plan](../../.
 - **The image of step 8.** Its upload response also had addresses of a thumbnail and of a preview, and the size of the image. The samples have only the response of the CSV file.
 - **Events of the third sample.** The samples of G1c have fewer heartbeats (`1.6`) than the recording, and fewer copies of the same group or block.
 - **Other fields of the third sample.** Some fields came one or two times: numbers in `1.1.1`, `1.1.27` and `1.1.35`, a text in `1.1.28`, the ID of the page and a counter in `1.1.20`, and a text in `1.1.3.34` of one message. The status of a group of tools in `1.1.4.9.2` was a sentence. The samples leave them out.
-- **The titles.** The titles of the groups and of the blocks of G1c are fake words such as "Group title 2".
+- **The titles.** The titles of the groups and of the blocks of G1c and G2c are fake words such as "Group title 2". In G2c, the titles of the groups changed from event to event.
+- **Fields of the fourth sample.** Each prompt of steps 1 and 6 had a text of about 400 characters in `2.23`, the same in the four prompts. We do not know what it is, and the samples leave it out. The samples also leave out words of the settings in `2.8.1.16` and `2.8.1.17`, a list in `1.1.2.51`, a number in `1.1.36`, the name of the tool again in `.75` of a tool block, and the fields `.7`, `.9`, `.12`, `.17`, `.18` and `.20` of a group. The upload response of the PDF file also had an image in `thumbnail_webp_base64`. The samples keep an empty message in `1.22`, and a number in `.13` of a tool group, in `.35` of a tool block and in `.15` of a thinking group: we do not know what they are, and the reader does not read them.
 
 ## Open points
 
-These points needed a decision of the manager and the owner before T14 to T23 use them. On 12 December 2026, the owner decided points 2 to 4: see "The owner's decisions after T06" in [the Claude web app: what we know](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md#the-claude-web-app-what-we-know), in the plan. T30 closed point 1 and found point 5. On 13 December 2026, the owner decided point 5, and the model of a prompt in another conversation (decision 1 of "The decisions after T30" in the plan), which changes points 4 and 5.
+These points needed a decision of the manager and the owner before T14 to T23 use them. On 12 December 2026, the owner decided points 2 to 4: see "The owner's decisions after T06" in [the Claude web app: what we know](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md#the-claude-web-app-what-we-know), in the plan. T30 closed point 1 and found point 5. T35 added point 6. On 13 December 2026, the owner decided point 5, and the model of a prompt in another conversation (decision 1 of "The decisions after T30" in the plan), which changes points 4 and 5.
 
 1. **The compressed frames.** Closed by T30. Each compressed frame of the third sample was gzip, and the recorder read it. The samples of G1c show the event that ends an answer, and all the text of each answer: see [The end of an answer](#the-end-of-an-answer). One thing stays open: no sample shows zstd or brotli. The recorder and the loader know them, but Claude did not use them.
 2. **The status 401 after the sign-out** (F10, T18). The sample has none. Decided (decision 2): no new recording. An error of the prompt request is an HTTP status, and the test site of Claude answers the prompt request with 401.
 3. **The account request** (F7, T16). The recorder keeps no body of it, so the sample comes from F7. Decided (decision 3): no new recording. The fixture comes from the field names of F7, and the live run (G2) checks the user of a line.
 4. **A change of the model inside a conversation** (F6, T14). The sample does not show it. Decided (decision 4): the model of a prompt is the last model that the page named before the prompt: in `2.7.2` of a prompt, in the `PATCH` of `model_selector_state`, or in `1.1.2.6.2` of a conversation event of a stream. G1c shows a change of the model inside a conversation: see point 5. On 13 December 2026, the owner changed these words (decision 1 after T30, ticket T15): the model of a prompt is the last model that the page named for the conversation of the prompt. The page names it in three places, each with a conversation ID: `2.7.2` of a prompt, `27.1.2` of the action of field 27, and `1.1.2.6.2` of a conversation event. The reader no longer reads the `PATCH`. See [The model of a prompt](#how-to-read-an-answer-stream).
 5. **The action of field 27** (F6, T14 and T31). Inside a conversation, the page names the new model in `27.1.2` of this action, and not in a `PATCH` of `model_selector_state`. Decided, after the review of the pull request of T30: the reader reads this action. Thus `27.1.2` of this action is the fourth place of decision 4 where the page names a model. See the owner's decision 4 in [the Claude web app: what we know](../../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md#the-claude-web-app-what-we-know), in the plan, and its ticket T31. After the review of the pull request of T31, the owner also decided that a failed action of field 27 gives an error line, and that the reader keeps the model of the change. On 13 December 2026, the owner decided that the reader keeps the last model for each conversation (decision 1 after T30, ticket T15). Thus the model of the action is the model of the conversation in `1.2`, and an action with no conversation ID that the reader can read gives an `unreadable-request` gap line.
+6. **The first frame of an opened conversation** (the risk of the plan with this name, T37). Still open after T35. In the live run, the page opened the stream of a conversation again, and an event listed more than one message in `1.1.3`. The reader reads only an event stream, so that event came in an event stream. G2c does not show such an event. These things are still open:
+   - **The stream of the load of the page.** In step 4, the first stream after the load of the page had no position, and its response had the type `application/connect+proto`. The recorder kept only its size. Thus we do not know the form of that body, and if a message of it lists the messages of the conversation. The body of `conversation-opened.response.events.json` also has a compressed frame that the recorder of T28 did not read, so that sample stays as it was.
+   - **The stream after a break.** In step 5, the new stream had a position, and its events had one message or none. Thus G2c does not show the case of the live run, in which the page opened its stream again with no action of the person and an event listed the messages.
+   - **The media type.** The reader reads the response of each stream request as an event stream. No sample shows the reader a response of the type `application/connect+proto`.
