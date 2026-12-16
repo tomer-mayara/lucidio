@@ -12,7 +12,7 @@
   "workspaces": [],
   "scripts": {
     "start": "bun src/index.ts",
-    "app": "bun run build && electron .",
+    "app": "bun run build && node dist/src/macos-release/development-app-main.js",
     "package:mac": "bun run build && node dist/src/macos-release/package-main.js",
     "download-page": "bun run build && node dist/src/macos-release/download-page-main.js",
     "postinstall": "install-electron",

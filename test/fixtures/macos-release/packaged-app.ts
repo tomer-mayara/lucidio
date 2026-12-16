@@ -6,7 +6,8 @@ import { AsarTool } from "./asar-tool.ts";
 /**
  * Reads a packaged `Lucidio.app` for the macOS tests: its `Info.plist` with
  * the tool `plutil` of macOS, the hash of the header of its `app.asar`, and
- * the digest of the asar integrity in its Electron Framework.
+ * the digest of the asar integrity in its Electron Framework. The tests of
+ * rule 25 also read the `Info.plist` of `Electron.app` and of its copy.
  */
 export class PackagedApp {
   /** The mark of Electron before the digest of the asar integrity in the Electron Framework. */
