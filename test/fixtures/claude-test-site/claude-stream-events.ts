@@ -26,6 +26,13 @@ export interface StreamSearch {
   readonly pages: readonly SearchPage[];
 }
 
+/** What the answer of the test Claude has before its text: the thinking (ticket T21), and then a web search (ticket T20). */
+export interface BeforeText {
+  /** The text of the thinking, or undefined when the answer has no thinking. */
+  readonly thinking?: string | undefined;
+  readonly search?: StreamSearch | undefined;
+}
+
 /** A prompt of the page, as the stream names it. */
 export interface StreamPrompt {
   /** The ID of the prompt message, from `2.1` of the prompt. */
@@ -60,6 +67,10 @@ export interface StreamPrompt {
  *   answer-complete.response.events.json, from its fifth event. The text of
  *   the answer comes in parts, one for each word. An answer can also start
  *   with a first part, and end later with a last part (ticket T17).
+ * - The thinking before the text of an answer (ticket T21): the first
+ *   thinking block of answer-web-search.response.events.json, with the text
+ *   of the test. The start of the block comes first, then one part for each
+ *   word, and then the complete block with all its parts.
  * - A web search before the text of an answer (ticket T20): the tool block
  *   of answer-web-search.response.events.json, with the input and the pages
  *   of the test. The tool block comes first, and its input comes in the next
@@ -99,6 +110,10 @@ export class ClaudeStreamEvents {
   private static readonly searched = ClaudeFixtures.eventTrees("answer-web-search.response.events.json");
   /** The index of each event of the web search in `searched`: the block with its input, the block that is done, and the block with its output. */
   private static readonly searchEvents = { input: 7, done: 8, output: 9 } as const;
+  /** The index of each event of the first thinking block in `searched`: its start, a part of it, and the complete block. */
+  private static readonly thinkingEvents = { start: 4, part: 5, complete: 6 } as const;
+  /** The ID of the first thinking block in `searched`, and the ID of its group. */
+  private static readonly thinkingBlock = { id: "blk_0031", groupId: "grp_0031" } as const;
   /** The fake values of answer-web-search.response.events.json that the test replaces. */
   private static readonly searchSample = {
     conversationId: "00000000-0000-4000-8000-0000000c0002",
@@ -149,15 +164,16 @@ export class ClaudeStreamEvents {
 
   /**
    * The events of the answer of a prompt with the text `text`: the answer
-   * message, the web search `search` when the answer has one (ticket T20),
-   * the text block with the first word, one part for each other word, the
-   * complete text block, the limits, the event that ends the answer, and a
-   * heartbeat. The stream stays open: no frame with the flag 2 comes.
+   * message, the thinking and the web search of `before` when the answer has
+   * them (tickets T21 and T20), the text block with the first word, one part
+   * for each other word, the complete text block, the limits, the event that
+   * ends the answer, and a heartbeat. The stream stays open: no frame with
+   * the flag 2 comes.
    */
-  static answer(conversation: StreamConversation, prompt: StreamPrompt, text: string, search?: StreamSearch): string[] {
-    const [first = "", ...others] = text.match(/\s*\S+/g) ?? [];
+  static answer(conversation: StreamConversation, prompt: StreamPrompt, text: string, before: BeforeText = {}): string[] {
+    const [first = "", ...others] = ClaudeStreamEvents.words(text);
     return [
-      ...ClaudeStreamEvents.answerStart(conversation, prompt, first, search),
+      ...ClaudeStreamEvents.answerStart(conversation, prompt, first, before),
       ...others.flatMap((part) => ClaudeStreamEvents.answerPart(conversation, prompt, part)),
       ...ClaudeStreamEvents.answerEnd(conversation, prompt, text),
     ];
@@ -165,17 +181,70 @@ export class ClaudeStreamEvents {
 
   /**
    * The events at the start of the answer of a prompt: the answer message,
-   * the web search `search` when the answer has one (ticket T20), and the
-   * text block with the first part `part`.
+   * the thinking and the web search of `before` when the answer has them
+   * (tickets T21 and T20), and the text block with the first part `part`.
    */
-  static answerStart(conversation: StreamConversation, prompt: StreamPrompt, part: string, search?: StreamSearch): string[] {
+  static answerStart(conversation: StreamConversation, prompt: StreamPrompt, part: string, { thinking, search }: BeforeText = {}): string[] {
     const { complete, answerIndex } = ClaudeStreamEvents;
     const blockStart = ClaudeStreamEvents.replaced(complete[answerIndex + 1], new Map([[ClaudeStreamEvents.blockText(complete[answerIndex + 1]), part]]));
     return [
       ...ClaudeStreamEvents.ofPrompt([complete[answerIndex]], conversation, prompt),
+      ...(thinking === undefined ? [] : ClaudeStreamEvents.thinking(conversation, prompt, thinking)),
       ...(search === undefined ? [] : ClaudeStreamEvents.webSearch(conversation, prompt, search)),
       ...ClaudeStreamEvents.ofPrompt([blockStart], conversation, prompt),
     ];
+  }
+
+  /** The words of a text, each with the white space before it: the parts of a text of the test Claude. */
+  private static words(text: string): string[] {
+    return text.match(/\s*\S+/g) ?? [];
+  }
+
+  /**
+   * The events of the thinking `text` in the answer of a prompt (ticket
+   * T21), in the form of the first thinking block of
+   * answer-web-search.response.events.json: the start of the block in a
+   * compressed frame, with the answer message; one part in `1.2.6.1` for
+   * each word of `text`; and the complete block, with each part in
+   * `1.1.5.12`. In the sample, the event that makes the block complete also
+   * starts the tool block of the web search. The test leaves that tool block
+   * and its group out.
+   */
+  private static thinking(conversation: StreamConversation, prompt: StreamPrompt, text: string): string[] {
+    const { searched, thinkingEvents, thinkingBlock } = ClaudeStreamEvents;
+    const values = ClaudeStreamEvents.searchValues(conversation, prompt);
+    const parts = ClaudeStreamEvents.words(text);
+    const partEvents = parts.map((part) => {
+      const event = ClaudeStreamEvents.replaced(searched[thinkingEvents.part], values);
+      ClaudeStreamEvents.record(event, ["1", "2", "6"])["1"] = part;
+      return event;
+    });
+    const complete = ClaudeStreamEvents.replaced(searched[thinkingEvents.complete], values);
+    const head = ClaudeStreamEvents.record(complete, ["1", "1"]);
+    head["4"] = ClaudeStreamEvents.withId(head["4"], thinkingBlock.groupId);
+    const block = ClaudeStreamEvents.withId(head["5"], thinkingBlock.id);
+    block["12"] = parts.length === 1 ? { 1: parts[0] } : parts.map((part) => ({ 1: part }));
+    head["5"] = block;
+    return ClaudeFixtures.eventsOf([ClaudeStreamEvents.replaced(searched[thinkingEvents.start], values), ...partEvents, complete]);
+  }
+
+  /** The item of a list of groups or of blocks of a sample with the ID `id` in `1`. */
+  private static withId(list: unknown, id: string): Record<string, unknown> {
+    const item = (Array.isArray(list) ? (list as unknown[]) : [list]).find((value) => typeof value === "object" && value !== null && (value as Record<string, unknown>)["1"] === id);
+    if (item === undefined) throw new Error(`The event of the sample has no group or block ${id}.`);
+    return item as Record<string, unknown>;
+  }
+
+  /** The values of the conversation and of the prompt, in the place of the fake values of answer-web-search.response.events.json. */
+  private static searchValues(conversation: StreamConversation, prompt: StreamPrompt): Map<string, string> {
+    const { searchSample } = ClaudeStreamEvents;
+    return new Map<string, string>([
+      [searchSample.conversationId, conversation.id],
+      [searchSample.model, conversation.model],
+      [searchSample.promptId, prompt.promptId],
+      [searchSample.answerId, prompt.answerId],
+      ...(conversation.title === undefined ? [] : [[searchSample.title, conversation.title] as const]),
+    ]);
   }
 
   /**
@@ -189,18 +258,12 @@ export class ClaudeStreamEvents {
    */
   private static webSearch(conversation: StreamConversation, prompt: StreamPrompt, search: StreamSearch): string[] {
     const { searched, searchEvents, searchSample } = ClaudeStreamEvents;
-    const values = new Map<string, string>([
-      [searchSample.conversationId, conversation.id],
-      [searchSample.model, conversation.model],
-      [searchSample.promptId, prompt.promptId],
-      [searchSample.answerId, prompt.answerId],
-      [searchSample.query, search.query],
-      ...(conversation.title === undefined ? [] : [[searchSample.title, conversation.title] as const]),
-    ]);
+    const values = ClaudeStreamEvents.searchValues(conversation, prompt).set(searchSample.query, search.query);
     const [start, input, done, output] = [searchEvents.input, searchEvents.input, searchEvents.done, searchEvents.output].map((index) =>
       ClaudeStreamEvents.replaced(searched[index], values),
     );
-    // The block with no input: the sample has it in an event with a thinking block, which this ticket does not need.
+    // The block with no input: the sample has it in the event that makes a thinking block complete. The test makes it from
+    // the block with its input.
     const startBlock = ClaudeStreamEvents.toolBlock(start);
     delete startBlock["16"];
     delete startBlock["29"];
@@ -212,9 +275,14 @@ export class ClaudeStreamEvents {
 
   /** The tool block in `1.1.5` of an event of the web search. The event is a copy, so a change of the block changes only that copy. */
   private static toolBlock(event: EventTree | undefined): Record<string, unknown> {
-    const block = ClaudeStreamEvents.field(event, ["1", "1", "5"]);
-    if (typeof block !== "object" || block === null || Array.isArray(block)) throw new Error("The event of the sample has no tool block.");
-    return block as Record<string, unknown>;
+    return ClaudeStreamEvents.record(event, ["1", "1", "5"]);
+  }
+
+  /** The message at the path of field numbers in the message of the event. The event is a copy, so a change of the message changes only that copy. */
+  private static record(event: EventTree | undefined, path: readonly string[]): Record<string, unknown> {
+    const value = ClaudeStreamEvents.field(event, path);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`The event of the sample has no message in ${path.join(".")}.`);
+    return value as Record<string, unknown>;
   }
 
   /** The event of one more part `part` of the text block of the answer of a prompt. */

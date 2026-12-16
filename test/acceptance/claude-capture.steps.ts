@@ -126,6 +126,17 @@ When("the search finds the page {string} at {string}", function (this: BrowserCa
   this.runningClaudeSite.findPage(title, address);
 });
 
+// The test Claude shows the thinking before the text of the answer of the last prompt (ticket T21). The step ends when it
+// has written the answer: its page does not show the answer.
+When(
+  "{product} shows its thinking {string} and then answers {string}",
+  async function (this: BrowserCaptureWorld, product: Product, thinking: string, answer: string) {
+    assertClaude(product);
+    this.runningClaudeSite.showThinking(thinking);
+    await this.runningClaudeSite.answer(answer);
+  },
+);
+
 // The page of Claude sends a prompt with no field 2.3 (ticket T19). If no step before started the AI products and the
 // app, the start page starts them. The step ends when the test Claude answered the request of the prompt.
 When("the page of {product} sends a prompt request with no text", async function (this: BrowserCaptureWorld, product: Product) {
