@@ -3,8 +3,8 @@ import { RepositoryFolder } from "../repository-folder.ts";
 
 /**
  * The fixture files of the release tests. `tool-outputs/` has real outputs
- * of the tools of macOS from the owner's Mac (macOS 27.2, 8 December 2026),
- * for the fake command runner. Each path of the owner's Mac in them is a
+ * of the tools of macOS from the owner's Mac (macOS 27.2, from 8 December
+ * 2026), for the fake command runner. Each path of the owner's Mac in them is a
  * neutral path, for example `/tmp/lucidio-release/Lucidio.app`. They have no
  * name of a person, no token and no key. `expected/` has the files that the
  * release code must write.

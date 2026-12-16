@@ -4,6 +4,7 @@ entries:
   - package-main.ts
   - release-main.ts
   - download-page-main.ts
+  - development-app-main.ts
 tests: ../../test
 scenarios: ../../test/acceptance/macos-app.feature
 contracts:
