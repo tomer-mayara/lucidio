@@ -14,6 +14,18 @@ export interface StreamConversation {
   readonly title?: string | undefined;
 }
 
+/** A page that a web search of the test Claude finds: its title and its address. */
+export interface SearchPage {
+  readonly title: string;
+  readonly address: string;
+}
+
+/** A web search of the test Claude before the text of an answer (ticket T20): its input, and the pages that it finds. */
+export interface StreamSearch {
+  readonly query: string;
+  readonly pages: readonly SearchPage[];
+}
+
 /** A prompt of the page, as the stream names it. */
 export interface StreamPrompt {
   /** The ID of the prompt message, from `2.1` of the prompt. */
@@ -48,6 +60,11 @@ export interface StreamPrompt {
  *   answer-complete.response.events.json, from its fifth event. The text of
  *   the answer comes in parts, one for each word. An answer can also start
  *   with a first part, and end later with a last part (ticket T17).
+ * - A web search before the text of an answer (ticket T20): the tool block
+ *   of answer-web-search.response.events.json, with the input and the pages
+ *   of the test. The tool block comes first, and its input comes in the next
+ *   event. Then the block is done, and its output comes in a compressed
+ *   frame. The text block of the answer comes after it.
  * - The events after a stop (ticket T17): `1.14` and `1.5` with the ID of the
  *   page and the counter of the stop, and the second `1.5` with `1.5.4` = 1,
  *   as in answer-stopped-with-text.response.events.json.
@@ -78,6 +95,19 @@ export class ClaudeStreamEvents {
   private static readonly stopped = ClaudeFixtures.eventTrees("answer-stopped-with-text.response.events.json");
   /** The first and the last index of the events in `stopped` that came right after the stop: `1.14`, `1.5`, and the second `1.5`. */
   private static readonly stopEvents = { first: 10, last: 12 } as const;
+  /** The events of an answer with a web search, from the start of the stream to its end. */
+  private static readonly searched = ClaudeFixtures.eventTrees("answer-web-search.response.events.json");
+  /** The index of each event of the web search in `searched`: the block with its input, the block that is done, and the block with its output. */
+  private static readonly searchEvents = { input: 7, done: 8, output: 9 } as const;
+  /** The fake values of answer-web-search.response.events.json that the test replaces. */
+  private static readonly searchSample = {
+    conversationId: "00000000-0000-4000-8000-0000000c0002",
+    promptId: "00000000-0000-4000-8000-0000000a0006",
+    answerId: "00000000-0000-4000-8000-0000000b0006",
+    model: "claude-b",
+    title: "Weather in Example Town",
+    query: "history of the lighthouses",
+  } as const;
 
   /** The events at the start of the stream of a new conversation, before its first prompt. */
   static newConversation(conversation: StreamConversation): string[] {
@@ -119,25 +149,72 @@ export class ClaudeStreamEvents {
 
   /**
    * The events of the answer of a prompt with the text `text`: the answer
-   * message, the text block with the first word, one part for each other
-   * word, the complete text block, the limits, the event that ends the
-   * answer, and a heartbeat. The stream stays open: no frame with the flag 2
-   * comes.
+   * message, the web search `search` when the answer has one (ticket T20),
+   * the text block with the first word, one part for each other word, the
+   * complete text block, the limits, the event that ends the answer, and a
+   * heartbeat. The stream stays open: no frame with the flag 2 comes.
    */
-  static answer(conversation: StreamConversation, prompt: StreamPrompt, text: string): string[] {
+  static answer(conversation: StreamConversation, prompt: StreamPrompt, text: string, search?: StreamSearch): string[] {
     const [first = "", ...others] = text.match(/\s*\S+/g) ?? [];
     return [
-      ...ClaudeStreamEvents.answerStart(conversation, prompt, first),
+      ...ClaudeStreamEvents.answerStart(conversation, prompt, first, search),
       ...others.flatMap((part) => ClaudeStreamEvents.answerPart(conversation, prompt, part)),
       ...ClaudeStreamEvents.answerEnd(conversation, prompt, text),
     ];
   }
 
-  /** The events at the start of the answer of a prompt: the answer message, and the text block with the first part `part`. */
-  static answerStart(conversation: StreamConversation, prompt: StreamPrompt, part: string): string[] {
+  /**
+   * The events at the start of the answer of a prompt: the answer message,
+   * the web search `search` when the answer has one (ticket T20), and the
+   * text block with the first part `part`.
+   */
+  static answerStart(conversation: StreamConversation, prompt: StreamPrompt, part: string, search?: StreamSearch): string[] {
     const { complete, answerIndex } = ClaudeStreamEvents;
     const blockStart = ClaudeStreamEvents.replaced(complete[answerIndex + 1], new Map([[ClaudeStreamEvents.blockText(complete[answerIndex + 1]), part]]));
-    return ClaudeStreamEvents.ofPrompt([complete[answerIndex], blockStart], conversation, prompt);
+    return [
+      ...ClaudeStreamEvents.ofPrompt([complete[answerIndex]], conversation, prompt),
+      ...(search === undefined ? [] : ClaudeStreamEvents.webSearch(conversation, prompt, search)),
+      ...ClaudeStreamEvents.ofPrompt([blockStart], conversation, prompt),
+    ];
+  }
+
+  /**
+   * The events of the web search `search` in the answer of a prompt (ticket
+   * T20), in the form of answer-web-search.response.events.json: the tool
+   * block `search_web` with no input, the block with its input, the block
+   * that is done, and the compressed event with the output. The output has
+   * one page in `.13.4.1` for each page of `search`: the title in `1`, the
+   * host in `2` and the address in `3`. Each page keeps the other fields of
+   * the first page of the sample.
+   */
+  private static webSearch(conversation: StreamConversation, prompt: StreamPrompt, search: StreamSearch): string[] {
+    const { searched, searchEvents, searchSample } = ClaudeStreamEvents;
+    const values = new Map<string, string>([
+      [searchSample.conversationId, conversation.id],
+      [searchSample.model, conversation.model],
+      [searchSample.promptId, prompt.promptId],
+      [searchSample.answerId, prompt.answerId],
+      [searchSample.query, search.query],
+      ...(conversation.title === undefined ? [] : [[searchSample.title, conversation.title] as const]),
+    ]);
+    const [start, input, done, output] = [searchEvents.input, searchEvents.input, searchEvents.done, searchEvents.output].map((index) =>
+      ClaudeStreamEvents.replaced(searched[index], values),
+    );
+    // The block with no input: the sample has it in an event with a thinking block, which this ticket does not need.
+    const startBlock = ClaudeStreamEvents.toolBlock(start);
+    delete startBlock["16"];
+    delete startBlock["29"];
+    const output13 = ClaudeStreamEvents.toolBlock(output)["13"] as { 4: { 1: Record<string, unknown>[] } };
+    const [samplePage] = output13[4][1];
+    output13[4][1] = search.pages.map(({ title, address }) => ({ ...samplePage, 1: title, 2: new URL(address).host, 3: address }));
+    return ClaudeFixtures.eventsOf([start, input, done, output].filter((event) => event !== undefined));
+  }
+
+  /** The tool block in `1.1.5` of an event of the web search. The event is a copy, so a change of the block changes only that copy. */
+  private static toolBlock(event: EventTree | undefined): Record<string, unknown> {
+    const block = ClaudeStreamEvents.field(event, ["1", "1", "5"]);
+    if (typeof block !== "object" || block === null || Array.isArray(block)) throw new Error("The event of the sample has no tool block.");
+    return block as Record<string, unknown>;
   }
 
   /** The event of one more part `part` of the text block of the answer of a prompt. */

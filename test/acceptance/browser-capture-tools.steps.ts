@@ -37,6 +37,14 @@ Then("the tool-call line names the tool {string}", function (this: ToolCallWorld
   assert.equal(this.foundLine("tool-call").tool, tool);
 });
 
+Then("the tool-call line has the input {string}", function (this: ToolCallWorld, input: string) {
+  assert.equal(this.foundLine("tool-call").input, input);
+});
+
+Then("the tool-response line names the tool {string}", function (this: ToolCallWorld, tool: string) {
+  assert.equal(this.foundLine("tool-response").tool, tool);
+});
+
 Then("the tool-response line has the output {string}", function (this: ToolCallWorld, output: string) {
   assert.equal(this.foundLine("tool-response").output, output);
 });

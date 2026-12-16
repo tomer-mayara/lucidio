@@ -20,7 +20,7 @@ export type PromptFailure = { readonly status: number } | "close-connection";
 
 /**
  * A local web site that acts as the Claude web app (plan of more AI products,
- * tickets T07, T14, T15, T16, T17, T18, T19 and T22). It listens on 127.0.0.1, on a
+ * tickets T07, T14, T15, T16, T17, T18, T19, T20 and T22). It listens on 127.0.0.1, on a
  * free port. It uses the server code of the test site of ChatGPT:
  * `LocalServer`, the sign-in of `SiteSignIn` and the pages of `SitePage`.
  *
@@ -66,8 +66,9 @@ export type PromptFailure = { readonly status: number } | "close-connection";
  * after a stop to the stream, in the form of
  * answer-stopped-with-text.response.events.json. Claude can change the form
  * of its answer stream, so that the app cannot read it (ticket T19): see
- * `changeAnswerStream()`. The later tickets of the reader of Claude add the
- * other parts.
+ * `changeAnswerStream()`. An answer can have a web search before its text
+ * (ticket T20): see `searchWeb()`. The later tickets of the reader of Claude
+ * add the other parts.
  *
  * The site keeps each request that it receives, with its headers and its
  * body: see `takeReceivedRequests()`.
@@ -189,6 +190,20 @@ export class ClaudeTestSite {
    */
   changeAnswerStream(): void {
     this.streams.changeForm();
+  }
+
+  /**
+   * The next answer of `answer()` has a web search for `query` before its
+   * text (ticket T20), in the form of answer-web-search.response.events.json.
+   * The search finds the pages of `findPage()`.
+   */
+  searchWeb(query: string): void {
+    this.streams.searchWeb(query);
+  }
+
+  /** The web search of the next answer finds the page `title` at `address` (ticket T20). */
+  findPage(title: string, address: string): void {
+    this.streams.findPage(title, address);
   }
 
   /** The account request gives the email `email` from now on, when the employee is signed in. */

@@ -1409,8 +1409,9 @@ test("the stream request no longer gives an unknown-request gap line, and a stre
 });
 
 test("each complete answer of the third sample gives one response line at its end, with all its text, the thread ID of the prompt, complete, and the time of its first text", () => {
+  // The seq of the response line: the tool lines of an answer with tools (ticket T20) take a seq before the first text.
   const answers = [
-    { stream: answerComplete, prompt: ClaudeFixtures.body(firstPrompt), frame: streamOpen, threadId: conversation1, end: 20, firstText: 15, text: helloText },
+    { stream: answerComplete, prompt: ClaudeFixtures.body(firstPrompt), frame: streamOpen, threadId: conversation1, end: 20, firstText: 15, seq: 2, text: helloText },
     {
       stream: answerAfterModelChange,
       prompt: ClaudeFixtures.body(promptAfterModelChange),
@@ -1418,6 +1419,7 @@ test("each complete answer of the third sample gives one response line at its en
       threadId: conversation1,
       end: 13,
       firstText: 10,
+      seq: 2,
       text: "Guten Tag! Wie kann ich Ihnen heute helfen?",
     },
     {
@@ -1427,6 +1429,7 @@ test("each complete answer of the third sample gives one response line at its en
       threadId: conversation2,
       end: 30,
       firstText: 21,
+      seq: 8,
       text: "Today in Example Town, the sky is grey with some rain. The wind is light. It is 10 degrees now. In the afternoon, it stays near 10 degrees. Rain stops in the evening. Tomorrow is dry. Take a coat if you go out. The web agrees with the forecast.",
     },
     {
@@ -1436,11 +1439,12 @@ test("each complete answer of the third sample gives one response line at its en
       threadId: conversation2,
       end: 22,
       firstText: 14,
+      seq: 4,
       text: webSearchText,
     },
   ];
 
-  for (const { stream, prompt, frame, threadId, end, firstText, text } of answers) {
+  for (const { stream, prompt, frame, threadId, end, firstText, seq, text } of answers) {
     const { sink, feed } = claudeReader();
     sendBody(feed, "p1", prompt);
     feed.response("p1", 200, "application/proto");
@@ -1448,11 +1452,12 @@ test("each complete answer of the third sample gives one response line at its en
     openStream(feed, "s1", frame);
 
     const times = sendEvents(feed, "s1", stream, 0, end);
-    assert.deepEqual(typesAndAnswers(sink), ["prompt"], `${stream}: no response line before the end`);
+    const responses = (): object[] => sink.records.filter((record) => record.type === "response");
+    assert.deepEqual(responses(), [], `${stream}: no response line before the end`);
     sendEvents(feed, "s1", stream, end);
 
-    assert.deepEqual(sink.records[1], responseLine(times[firstText] ?? "", 2, threadId, text, true), stream);
-    assert.equal(sink.records.length, 2, stream);
+    assert.deepEqual(responses(), [responseLine(times[firstText] ?? "", seq, threadId, text, true)], stream);
+    assert.equal(sink.records.at(-1)?.type, "response", `${stream}: the response line is the last line`);
   }
 });
 
@@ -1647,7 +1652,11 @@ test("a prompt that the page sends again with the same ID of the answer message 
     feed.finished("p2");
     sendEvents(feed, "s1", answerWebSearch, 22);
 
-    const lines = failedTry ? ["prompt", "error", "prompt", `response complete: ${webSearchText}`] : ["prompt", "prompt", `response complete: ${webSearchText}`];
+    // The tool block of the web search gives its two tool lines before the failure, and the second try gives no others (ticket T20).
+    const toolLines = ["tool-call", "tool-response"];
+    const lines = failedTry
+      ? ["prompt", ...toolLines, "error", "prompt", `response complete: ${webSearchText}`]
+      : ["prompt", ...toolLines, "prompt", `response complete: ${webSearchText}`];
     assert.deepEqual(typesAndAnswers(sink), lines, `failed try: ${failedTry}`);
   }
 });
@@ -1972,21 +1981,37 @@ test("a stopped answer with no event of its answer message gives its user-stoppe
   assert.deepEqual(sink.records[1], userStopped(stopped, 2));
 });
 
+/** The events of the stop while a tool ran, of the second sample. */
+const stoppedTool = ClaudeFixtures.events("answer-stopped.response.events.json");
+
+/**
+ * The page sends prompt-to-stop, and opens the stream of conversation2. Claude starts the stopped answer of the second
+ * sample, up to its event 4, and the page stops the answer. Event 4 has the group of the answer message and the tool
+ * block, with no input: the first event of the answer message. The events leave out event 3, a compressed frame that the
+ * recorder did not read. Returns the time of event 4 and the time of the stop request.
+ */
+function stopWhileToolRuns(feed: NetworkEventFeed): { readonly toolBlock: string; readonly stopped: string } {
+  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
+  openStream(feed, "s1", streamOpen2);
+  const [toolBlock = ""] = sendEventsOf(feed, "s1", [...stoppedTool.slice(0, 3), ...stoppedTool.slice(4, 5)]).slice(3);
+  return { toolBlock, stopped: sendAction(feed, "x1", stopSample) };
+}
+
 test("a stopped answer with no text gives a response line with an empty text that is not complete, at the time of the first event of its answer message", () => {
   const { sink, feed } = claudeReader();
   // The stop while a tool ran, of the second sample. The test leaves out the two compressed frames that the recorder did
   // not read, and adds the event that ends the stopped answer of the third sample: the same answer message.
-  const events = ClaudeFixtures.events("answer-stopped.response.events.json");
-  sendAction(feed, "p1", "prompt-to-stop.request.message.json");
-  openStream(feed, "s1", streamOpen2);
-  // Event 4 has the group of the answer message and the tool block: the first event of the answer message.
-  const [toolBlock = ""] = sendEventsOf(feed, "s1", [...events.slice(0, 3), ...events.slice(4, 5)]).slice(3);
+  const { toolBlock, stopped } = stopWhileToolRuns(feed);
+  sendEventsOf(feed, "s1", [...stoppedTool.slice(5, 9), ...ClaudeFixtures.events(stoppedWithText).slice(17, 18)]);
 
-  const stopped = sendAction(feed, "x1", stopSample);
-  sendEventsOf(feed, "s1", [...events.slice(5, 9), ...ClaudeFixtures.events(stoppedWithText).slice(17, 18)]);
-
-  // A response line with no text takes its seq when the reader writes it, at the end of the answer.
-  assert.deepEqual(sink.records.slice(1), [userStopped(stopped, 2), responseLine(toolBlock, 3, conversation2, "", false)]);
+  // A response line with no text takes its seq when the reader writes it, at the end of the answer. The tool block
+  // gives its tool-call line at event 8, with its input, and the seq of event 4: it is not done, so it gives no
+  // tool-response line (ticket T20).
+  assert.deepEqual(sink.records.slice(1), [
+    userStopped(stopped, 3),
+    toolCall(toolBlock, 2, "lookup_weather", "Example Town"),
+    responseLine(toolBlock, 4, conversation2, "", false),
+  ]);
 });
 
 test("a stop after the end of its answer, and a stop for an answer that is not open, give no line", () => {
@@ -2671,4 +2696,228 @@ test("a prompt with a file in a conversation with a lost stream gives its prompt
   const attachment = { formatVersion: 2, time: sent, seq: 4, product: "claude-webapp", source: "browser", user: "unknown", type: "attachment" };
   assert.deepEqual(sink.records[3], { ...attachment, threadId: conversation2, messageId: fileMessageId, files: [csvFile] });
   assert.deepEqual(sink.records[4], streamGap(sent, 5, "not-available", lostStreamMessage, conversation2));
+});
+
+// The tool lines (ticket T20, and "The tool lines (T20)" in the rules of the reader of Claude). Each tool block of an
+// answer gives one tool-call line, and a tool block that is done gives one tool-response line. The README of the
+// fixtures of Claude tells how the reader makes the output of a tool.
+
+const thinkingAndTool = "answer-thinking-and-tool.response.events.json";
+const pageRead = "answer-page-read.response.events.json";
+/** The output of the web search of answer-web-search.response.events.json: one line for each page. */
+const lighthousePages = "Lighthouses of the coast — https://example.com/lighthouses\nThe first lamps — https://example.org/first-lamps";
+
+/** A tool-call line of the reader of Claude, in `conversation2`. */
+function toolCall(time: string, seq: number, tool: string, input?: string): object {
+  const line = { formatVersion: 2, time, seq, product: "claude-webapp", source: "browser", user: "unknown", type: "tool-call", threadId: conversation2, tool };
+  return input === undefined ? line : { ...line, input };
+}
+
+/** A tool-response line of the reader of Claude, in `conversation2`. */
+function toolResponse(time: string, seq: number, tool: string, output?: string): object {
+  const line = { formatVersion: 2, time, seq, product: "claude-webapp", source: "browser", user: "unknown", type: "tool-response", threadId: conversation2, tool };
+  return output === undefined ? line : { ...line, output };
+}
+
+/** The type of each line of the sink, with the tool of a tool line, and the text and the completion of a response line. */
+function typesAndTools(sink: RecordingRecordSink): string[] {
+  const lines = typesAndAnswers(sink);
+  return sink.records.map((record, index) => (record.type === "tool-call" || record.type === "tool-response" ? `${record.type} ${record.tool}` : (lines[index] ?? "")));
+}
+
+/** The page sends a prompt of `conversation2` with this number, and opens the stream of `conversation2`. */
+function startPromptOfConversation2(feed: NetworkEventFeed, number: string, text: string): void {
+  sendBody(feed, "p1", promptOfConversation2(number, text));
+  feed.response("p1", 200, "application/proto");
+  feed.finished("p1");
+  openStream(feed, "s1", streamOpen2);
+}
+
+/** The events of answer-web-search.response.events.json, with these pages in the output of the web search, in event 9. */
+function webSearchWithPages(pages: readonly Record<string, string>[]): string[] {
+  const trees = ClaudeFixtures.eventTrees(answerWebSearch);
+  const output = JSON.parse(JSON.stringify(trees[9])) as { message: { 1: { 1: { 5: { 13: { 4: { 1: unknown } } } } } } };
+  output.message[1][1][5][13][4][1] = pages;
+  return ClaudeFixtures.eventsOf([...trees.slice(0, 9), output as unknown as MessageTree, ...trees.slice(10)]);
+}
+
+test("a tool block gives its tool-call line at the event that gives its input, with the time of the first event of the block, and its tool-response line at the event in which it is done and has its output", () => {
+  const { sink, feed } = claudeReader();
+  startPromptOfConversation2(feed, "0006", "Search the web for the history of the lighthouses.");
+
+  // Event 6 starts the tool block of the web search, with no input.
+  const times = sendEvents(feed, "s1", answerWebSearch, 0, 7);
+  assert.deepEqual(typesAndTools(sink), ["prompt"], "no line before the input");
+  times.push(...sendEvents(feed, "s1", answerWebSearch, 7, 8));
+  assert.deepEqual(sink.records.slice(1), [toolCall(times[6] ?? "", 2, "search_web", "history of the lighthouses")], "the input");
+  // Event 8 makes the block done, with no output. The output comes in event 9.
+  times.push(...sendEvents(feed, "s1", answerWebSearch, 8, 9));
+  assert.equal(sink.records.length, 2, "no tool-response line before the output");
+  times.push(...sendEvents(feed, "s1", answerWebSearch, 9, 10));
+  // The line takes the seq of the event that made the block done, and the time of the event that gives the output.
+  assert.deepEqual(sink.records[2], toolResponse(times[9] ?? "", 3, "search_web", lighthousePages), "the output");
+  times.push(...sendEvents(feed, "s1", answerWebSearch, 10));
+
+  assert.deepEqual(typesAndTools(sink), ["prompt", "tool-call search_web", "tool-response search_web", `response complete: ${webSearchText}`]);
+  assert.deepEqual(sink.records[3], responseLine(times[14] ?? "", 4, conversation2, webSearchText, true));
+});
+
+test("the answer with the thinking and three tools gives the tool lines of the rules: the weather tool of a connector and the tool with no output give a tool-response line with no output, and the thinking gives no line", () => {
+  const { sink, feed } = claudeReader();
+  startPromptOfConversation2(feed, "0005", "Weather today?");
+
+  const times = sendEvents(feed, "s1", thinkingAndTool);
+
+  const at = (index: number): string => times[index] ?? "";
+  assert.deepEqual(sink.records.slice(1), [
+    // mcp__fake__prepare starts in event 7 with no input, and is done in event 8: its tool-call line comes then.
+    toolCall(at(7), 2, "mcp__fake__prepare"),
+    // lookup_weather starts in event 12 with its output, and gets its input in event 13.
+    toolCall(at(12), 4, "lookup_weather", "Example Town"),
+    // search_web starts in event 13, and gets its input in event 14.
+    toolCall(at(13), 5, "search_web", "weather in Example Town"),
+    // lookup_weather is done in event 16. Its output in .13.13 is not a list of pages: the line has no output.
+    toolResponse(at(16), 7, "lookup_weather"),
+    // search_web is done in event 15, and gets its output in event 17.
+    toolResponse(at(17), 6, "search_web", "Weather in Example Town — https://example.com/weather\nRain and wind — https://example.org/rain"),
+    // mcp__fake__prepare never gets an output: its line comes at the end of the answer, with the time of event 8.
+    toolResponse(at(8), 3, "mcp__fake__prepare"),
+    responseLine(
+      at(21),
+      8,
+      conversation2,
+      "Today in Example Town, the sky is grey with some rain. The wind is light. It is 10 degrees now. In the afternoon, it stays near 10 degrees. Rain stops in the evening. Tomorrow is dry. Take a coat if you go out. The web agrees with the forecast.",
+      true,
+    ),
+  ]);
+});
+
+test("the output of the tool that reads a page is one line for its one page, and a block that is done with no output gives its tool-response line at the end of the answer", () => {
+  const { sink, feed } = claudeReader();
+  startPromptOfConversation2(feed, "0006", "Read the page about the lighthouses.");
+  // The test leaves out the compressed frames that the recorder did not read (ticket T19), so the sample has no end.
+  const times = sendEventsOf(feed, "s1", readableEvents(pageRead));
+  const at = (index: number): string => times[index] ?? "";
+  const linesBeforeEnd = sink.records.length;
+
+  feed.finished("s1");
+
+  assert.equal(linesBeforeEnd, 4, "the tool-response line of search_web waits for the end of the answer");
+  assert.deepEqual(sink.records.slice(1), [
+    // search_web starts in readable event 2, and fetch_page in readable event 3, with the input of search_web.
+    toolCall(at(2), 2, "search_web", "history of the lighthouses"),
+    toolCall(at(3), 3, "fetch_page", "https://example.com/lighthouses"),
+    // search_web is done in readable event 5, and fetch_page in readable event 6. Readable event 7 has its page.
+    toolResponse(at(7), 5, "fetch_page", "Lighthouses of the coast — https://example.com/lighthouses"),
+    toolResponse(at(5), 4, "search_web"),
+    responseLine(at(2), 6, conversation2, "", false),
+  ]);
+});
+
+test("the output of a list of pages: a page with no title gives its address, a page with no address gives no line, and a list with no address gives no output", () => {
+  const cases: readonly (readonly [string, readonly Record<string, string>[], string | undefined])[] = [
+    ["a page with no title", [{ 3: "https://example.com/a" }, { 1: "Page B", 3: "https://example.com/b" }], "https://example.com/a\nPage B — https://example.com/b"],
+    ["a page with no address", [{ 1: "Page A" }, { 1: "Page B", 2: "example.com", 3: "https://example.com/b" }], "Page B — https://example.com/b"],
+    ["an empty title and an empty address", [{ 1: "", 3: "https://example.com/a" }, { 1: "Page B", 3: "" }], "https://example.com/a"],
+    ["no page with an address", [{ 1: "Page A" }], undefined],
+    ["no page", [], undefined],
+  ];
+  for (const [name, pages, output] of cases) {
+    const { sink, feed } = claudeReader();
+    startPromptOfConversation2(feed, "0006", "Search the web for the history of the lighthouses.");
+    const times = sendEventsOf(feed, "s1", webSearchWithPages(pages));
+
+    assert.deepEqual(sink.records[2], toolResponse(times[9] ?? "", 3, "search_web", output), name);
+  }
+});
+
+test("at each end of an answer with no completion, the reader writes the tool lines that wait before the response line: the next prompt of the conversation, a stop of the capture, and the end of the last stream of the conversation", () => {
+  const ends: readonly (readonly [string, (feed: NetworkEventFeed) => void])[] = [
+    ["the next prompt", (feed) => sendBody(feed, "p2", promptOfConversation2("0007", "And the lamps?"))],
+    ["a stop of the capture", (feed) => feed.captureStopped("detach")],
+    ["the end of the last stream", (feed) => feed.finished("s1")],
+  ];
+  for (const [name, end] of ends) {
+    // After event 6, the tool block has no input and is not done: its tool-call line waits, with no input.
+    const started = claudeReader();
+    startPromptOfConversation2(started.feed, "0006", "Search the web for the history of the lighthouses.");
+    const startTimes = sendEvents(started.feed, "s1", answerWebSearch, 0, 7);
+    end(started.feed);
+    assert.deepEqual(
+      started.sink.records.filter((record) => record.type === "tool-call" || record.type === "tool-response"),
+      [toolCall(startTimes[6] ?? "", 2, "search_web")],
+      `${name}: a block that is not done`,
+    );
+    assert.equal(started.sink.records[2]?.type, "response", `${name}: the tool-call line comes before the response line`);
+
+    // After event 8, the block is done with no output: its tool-response line waits, with the time of event 8.
+    const done = claudeReader();
+    startPromptOfConversation2(done.feed, "0006", "Search the web for the history of the lighthouses.");
+    const doneTimes = sendEvents(done.feed, "s1", answerWebSearch, 0, 9);
+    end(done.feed);
+    assert.deepEqual(
+      done.sink.records.slice(1, 4),
+      [toolCall(doneTimes[6] ?? "", 2, "search_web", "history of the lighthouses"), toolResponse(doneTimes[8] ?? "", 3, "search_web"), responseLine(doneTimes[4] ?? "", 4, conversation2, "", false)],
+      `${name}: a block that is done`,
+    );
+  }
+});
+
+test("at an end of the answer, the reader writes the tool lines that wait in the order of the blocks: for each block, its tool-call line and then its tool-response line", () => {
+  const { sink, feed } = claudeReader();
+  startPromptOfConversation2(feed, "0005", "Weather today?");
+  // mcp__fake__prepare is done in event 8 with no output: its tool-response line waits. lookup_weather starts in event
+  // 12 with no input, and is not done: its tool-call line waits.
+  const times = sendEvents(feed, "s1", thinkingAndTool, 0, 13);
+  const at = (index: number): string => times[index] ?? "";
+  const linesBeforeEnd = sink.records.length;
+
+  feed.finished("s1");
+
+  assert.equal(linesBeforeEnd, 2, "the two lines wait for the end of the answer");
+  assert.deepEqual(typesAndTools(sink), ["prompt", "tool-call mcp__fake__prepare", "tool-response mcp__fake__prepare", "tool-call lookup_weather", "response not complete: "]);
+  assert.deepEqual(sink.records.slice(2, 4), [toolResponse(at(8), 3, "mcp__fake__prepare"), toolCall(at(12), 4, "lookup_weather")]);
+});
+
+test("an event that the reader cannot read ends the answer: the reader writes the tool lines that wait, and then the unreadable-response gap line", () => {
+  // The block of the web search is done with no output when the event comes.
+  const done = claudeReader();
+  startPromptOfConversation2(done.feed, "0006", "Search the web for the history of the lighthouses.");
+  const times = sendEvents(done.feed, "s1", answerWebSearch, 0, 9);
+  const [unread = ""] = sendEventsOf(done.feed, "s1", [unknownCompression]);
+  sendEvents(done.feed, "s1", answerWebSearch, 9);
+
+  assert.deepEqual(done.sink.records.slice(1), [
+    toolCall(times[6] ?? "", 2, "search_web", "history of the lighthouses"),
+    toolResponse(times[8] ?? "", 3, "search_web"),
+    unreadableResponse(unread, 4, noCompression, conversation2),
+  ]);
+
+  // The text of the answer took a seq before the event: the gap line takes it (ticket T19).
+  const withText = claudeReader();
+  startPromptOfConversation2(withText.feed, "0005", "Weather today?");
+  const textTimes = sendEvents(withText.feed, "s1", thinkingAndTool, 0, 22);
+  const [unreadAfterText = ""] = sendEventsOf(withText.feed, "s1", [unknownCompression]);
+
+  assert.deepEqual(typesAndTools(withText.sink), [
+    "prompt",
+    "tool-call mcp__fake__prepare",
+    "tool-call lookup_weather",
+    "tool-call search_web",
+    "tool-response lookup_weather",
+    "tool-response search_web",
+    "tool-response mcp__fake__prepare",
+    "gap",
+  ]);
+  assert.deepEqual(withText.sink.records.slice(6), [toolResponse(textTimes[8] ?? "", 3, "mcp__fake__prepare"), unreadableResponse(unreadAfterText, 8, noCompression, conversation2)]);
+});
+
+test("a stopped answer with a tool block that runs gives its tool-call line at the end of the answer, and no tool-response line", () => {
+  const { sink, feed } = claudeReader();
+  // The stop while a tool ran, of the second sample: event 4 starts the tool block, with no input.
+  const { toolBlock, stopped } = stopWhileToolRuns(feed);
+  // The event that ends the stopped answer of the third sample comes before the input of the tool.
+  sendEventsOf(feed, "s1", ClaudeFixtures.events(stoppedWithText).slice(17, 18));
+
+  assert.deepEqual(sink.records.slice(1), [userStopped(stopped, 3), toolCall(toolBlock, 2, "lookup_weather"), responseLine(toolBlock, 4, conversation2, "", false)]);
 });

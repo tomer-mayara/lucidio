@@ -56,6 +56,14 @@ export class ProtobufFields {
     return field.wireType === "varint" ? field.varint : this.wrongType(path, "a number");
   }
 
+  /** The one value of the field at the path, as a message. */
+  oneMessage(...path: readonly number[]): ProtobufFields | undefined | UnreadField {
+    const [number, ...rest] = path;
+    if (number === undefined) return undefined;
+    const child = this.child(number);
+    return rest.length === 0 || child === undefined || child instanceof UnreadField ? child : child.oneMessage(...rest);
+  }
+
   /** Each value of the last field of the path, as a message, in the order of the message. */
   messages(...path: readonly number[]): ProtobufFields[] | UnreadField {
     const [number, ...rest] = path;

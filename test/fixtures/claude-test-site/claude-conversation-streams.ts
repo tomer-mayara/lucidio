@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { ProtobufFrame, ProtobufMessage } from "../../../src/lucidio-app/capture/protobuf-message.ts";
-import { ClaudeStreamEvents, type StreamConversation, type StreamPrompt } from "./claude-stream-events.ts";
+import { ClaudeStreamEvents, type SearchPage, type StreamConversation, type StreamPrompt } from "./claude-stream-events.ts";
 
 /** A conversation of the test Claude. */
 interface SiteConversation extends StreamConversation {
@@ -95,7 +95,9 @@ class SiteFields {
  * conversation has one open stream at most: a new stream of the conversation
  * takes its place. The site counts the events that it writes to each stream.
  * After `changeForm()`, each prompt also writes a compressed frame whose bytes
- * no compression knows, and then a complete answer (ticket T19).
+ * no compression knows, and then a complete answer (ticket T19). After
+ * `searchWeb()`, the next answer of `answer()` has a web search before its
+ * text (ticket T20).
  */
 export class ClaudeConversationStreams {
   /** The text of the answer that comes after the frame of `changeForm()`. */
@@ -110,6 +112,8 @@ export class ClaudeConversationStreams {
   private readonly written = new WeakMap<ServerResponse, number>();
   /** True when Claude changed the form of its answer stream: see `changeForm()`. */
   private changedForm = false;
+  /** The web search of the next answer, with the pages that it finds, or undefined when the next answer has no web search (ticket T20). */
+  private search: { readonly query: string; readonly pages: SearchPage[] } | undefined;
 
   constructor(
     /** The model of a new conversation before the first `PATCH` of the model. */
@@ -142,6 +146,20 @@ export class ClaudeConversationStreams {
    */
   changeForm(): void {
     this.changedForm = true;
+  }
+
+  /**
+   * The next answer of `answer()` has a web search for `query` before its
+   * text (ticket T20). The search finds the pages of `findPage()`.
+   */
+  searchWeb(query: string): void {
+    this.search = { query, pages: [] };
+  }
+
+  /** The web search of the next answer finds the page `title` at `address`. Throws when the next answer has no web search. */
+  findPage(title: string, address: string): void {
+    if (this.search === undefined) throw new Error("The next answer of the test Claude has no web search.");
+    this.search.pages.push({ title, address });
   }
 
   /** The page selected `model` in the `PATCH` of the model. It is the model of each next new conversation. */
@@ -213,13 +231,17 @@ export class ClaudeConversationStreams {
 
   /**
    * Writes the answer `text` of the last prompt to the open stream of its
-   * conversation. Resolves when the site has written the events, with the
-   * count of the events that the site wrote to that stream. Rejects when no
-   * prompt came, or when its conversation has no open stream.
+   * conversation, with the web search of `searchWeb()` before its text when
+   * there is one (ticket T20). Resolves when the site has written the
+   * events, with the count of the events that the site wrote to that
+   * stream. Rejects when no prompt came, or when its conversation has no
+   * open stream.
    */
   async answer(text: string): Promise<number> {
     const { last, stream } = this.answering();
-    await this.writeAll(stream, ClaudeStreamEvents.answer(last.conversation, last.prompt, text));
+    const { search } = this;
+    this.search = undefined;
+    await this.writeAll(stream, ClaudeStreamEvents.answer(last.conversation, last.prompt, text, search));
     return this.written.get(stream) ?? 0;
   }
 

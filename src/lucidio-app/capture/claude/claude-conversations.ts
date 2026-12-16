@@ -2,6 +2,7 @@ import type { RecordBase } from "../../audit-log/capture-record.ts";
 import { RequestGap } from "../gap-line.ts";
 import type { LineWriter } from "../line-writer.ts";
 import type { AnswerEvent } from "./claude-answer-stream.ts";
+import { ClaudeToolLines } from "./claude-tool-lines.ts";
 
 /**
  * One answer of Claude, from its prompt request to its end (ticket T15, and
@@ -18,6 +19,11 @@ import type { AnswerEvent } from "./claude-answer-stream.ts";
  * an empty line between two blocks. The response line has the time of the
  * first text, and takes its seq then (rule 12). A response line with no text
  * has the time of the first event of the answer message.
+ *
+ * Each tool block of the answer gives tool lines (ticket T20): see
+ * `ClaudeToolLines`. At each end of the answer, the answer writes the tool
+ * lines that wait, and then its response line or the gap line that takes
+ * its place.
  *
  * The employee can stop the answer (ticket T17). No field of the stream
  * marks a stopped answer (F23), so the answer knows a stop only from the
@@ -46,6 +52,8 @@ export class ClaudeAnswer {
   private firstEvent: string | undefined;
   /** The fields of the response line, from the time of the first text. */
   private textStamp: RecordBase | undefined;
+  /** The tool lines of the tool blocks of the answer (ticket T20). */
+  private readonly tools: ClaudeToolLines;
   /** The count of the stop requests of the answer that did not fail. The answer is a stopped answer when the count is not 0. */
   private stops = 0;
   /** The endpoint of the last stream of the conversation that gave an event after the prompt request, or undefined when no stream gave one. */
@@ -61,7 +69,9 @@ export class ClaudeAnswer {
     /** The method, the origin and the path of the prompt request: the endpoint of the user-stopped error line. */
     private readonly endpoint: string,
     private readonly lines: LineWriter,
-  ) {}
+  ) {
+    this.tools = new ClaudeToolLines(conversationId, lines);
+  }
 
   /** True when an event of the answer message came. */
   get started(): boolean {
@@ -88,6 +98,7 @@ export class ClaudeAnswer {
       this.blocks.add(block.id);
       ofAnswer = true;
       if (block.text !== undefined) this.setText(time, block.id, block.text);
+      if (block.tool !== undefined) this.tools.take(time, block.id, block.tool);
     }
     const { part } = event;
     if (part !== undefined && this.blocks.has(part.blockId)) {
@@ -99,12 +110,14 @@ export class ClaudeAnswer {
   }
 
   /**
-   * Writes the response line, with all the text so far. `complete` is true
-   * at the event that ends the answer. A stopped answer is never complete.
-   * An answer with no event of its answer message writes no line.
+   * The answer ends: it writes the tool lines that wait, and then the
+   * response line, with all the text so far. `complete` is true at the event
+   * that ends the answer. A stopped answer is never complete. An answer with
+   * no event of its answer message writes no line.
    */
-  writeResponse(complete: boolean): void {
+  end(complete: boolean): void {
     if (this.firstEvent === undefined) return;
+    this.tools.end();
     const stamp = this.textStamp ?? this.lines.stamp(this.firstEvent);
     const text = [...this.texts.values()].filter((blockText) => blockText !== "").join("\n\n");
     this.lines.write({ ...stamp, type: "response", threadId: this.conversationId, text, complete: complete && this.stops === 0 });
@@ -155,7 +168,7 @@ export class ClaudeAnswer {
    */
   endAtNextPrompt(time: string): void {
     if (this.started) {
-      this.writeResponse(false);
+      this.end(false);
       return;
     }
     if (this.streamEndpoint === undefined || this.streamFailed || this.stops > 0) return;
@@ -164,11 +177,14 @@ export class ClaudeAnswer {
   }
 
   /**
-   * The fields of a gap line at `time` that takes the place of the response
-   * line. When the text of the answer took a seq, the gap line takes that
-   * seq, so that no seq is lost (rule 13 of the browser capture plan).
+   * The answer ends at `time` with a gap line in the place of its response
+   * line (ticket T19). It writes the tool lines that wait (ticket T20), and
+   * gives the fields of the gap line. When the text of the answer took a
+   * seq, the gap line takes that seq, so that no seq is lost (rule 13 of the
+   * browser capture plan).
    */
-  gapStamp(time: string): RecordBase {
+  endWithGap(time: string): RecordBase {
+    this.tools.end();
     return this.textStamp === undefined ? this.lines.stamp(time) : { ...this.textStamp, time };
   }
 
@@ -331,7 +347,7 @@ export class ClaudeConversations {
     if (named?.model !== undefined) this.setModel(named.id, named.model);
     const conversation = this.of(conversationId);
     if (conversation.answer?.take(time, event, endpoint) !== true) return;
-    conversation.answer.writeResponse(true);
+    conversation.answer.end(true);
     conversation.answer = undefined;
   }
 
@@ -341,15 +357,16 @@ export class ClaudeConversations {
    * unreadable-response gap line, with this time, the endpoint, the
    * conversation ID as the thread ID, and the cause as its message. It takes
    * the seq of the first text of the open answer, when the text took one
-   * (see `ClaudeAnswer.gapStamp()`). The open answer of the conversation
-   * ends, and gives no response line. The reader writes no second such gap
+   * (see `ClaudeAnswer.endWithGap()`). The open answer of the conversation
+   * ends, and gives no response line: it writes the tool lines that wait,
+   * and then the gap line (ticket T20). The reader writes no second such gap
    * line for the conversation before its next prompt.
    */
   unreadableEvent(conversationId: string, endpoint: string, time: string, cause: string): void {
     const conversation = this.of(conversationId);
     if (conversation.unreadable) return;
     conversation.unreadable = true;
-    const stamp = conversation.answer?.gapStamp(time) ?? this.lines.stamp(time);
+    const stamp = conversation.answer?.endWithGap(time) ?? this.lines.stamp(time);
     this.lines.write(new RequestGap("unreadable-response", cause).line(stamp, endpoint, { threadId: conversationId }));
     conversation.answer = undefined;
   }
@@ -364,7 +381,7 @@ export class ClaudeConversations {
     const conversation = this.of(conversationId);
     conversation.streams = Math.max(0, conversation.streams - 1);
     if (conversation.streams > 0 || conversation.answer?.started !== true) return;
-    conversation.answer.writeResponse(false);
+    conversation.answer.end(false);
     conversation.answer = undefined;
   }
 
@@ -383,7 +400,7 @@ export class ClaudeConversations {
    */
   captureStopped(): void {
     for (const conversation of this.conversations.values()) {
-      conversation.answer?.writeResponse(false);
+      conversation.answer?.end(false);
       conversation.answer = undefined;
       if (conversation.streams > 0) conversation.lostStream = conversation.streamEndpoint;
       conversation.streams = 0;

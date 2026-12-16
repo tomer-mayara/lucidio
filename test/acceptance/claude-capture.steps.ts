@@ -108,6 +108,24 @@ When("the employee sends a prompt with the model {string} in {product}", async f
   await this.sendPrompt("Summarize the expense report", false, { product });
 });
 
+// The test Claude answers the prompt with a web search for `query` before the text of the answer (ticket T20). The answer
+// comes in the step "Claude answers". If no step before started the AI products and the app, the start page starts them.
+When(
+  "the employee sends a prompt in {product} that makes {product} search the web for {string}",
+  async function (this: BrowserCaptureWorld, product: Product, searching: Product, query: string) {
+    assertClaude(product);
+    assert.equal(searching, product, "The AI product of the page answers the prompt");
+    await this.startPage(product);
+    this.runningClaudeSite.searchWeb(query);
+    await this.sendPrompt(`Search the web for ${query}.`, false, { product });
+  },
+);
+
+// The web search of the prompt before finds this page (ticket T20).
+When("the search finds the page {string} at {string}", function (this: BrowserCaptureWorld, title: string, address: string) {
+  this.runningClaudeSite.findPage(title, address);
+});
+
 // The page of Claude sends a prompt with no field 2.3 (ticket T19). If no step before started the AI products and the
 // app, the start page starts them. The step ends when the test Claude answered the request of the prompt.
 When("the page of {product} sends a prompt request with no text", async function (this: BrowserCaptureWorld, product: Product) {
