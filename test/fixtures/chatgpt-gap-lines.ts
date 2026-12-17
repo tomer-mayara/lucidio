@@ -3,6 +3,7 @@ import type { CaptureStop } from "../../src/lucidio-app/capture/network-event.ts
 import { ChatGptFixtures } from "./chatgpt/chatgpt-fixtures.ts";
 import { ChatGptStreamEvents } from "./chatgpt/chatgpt-stream-events.ts";
 import { ChatGptReaderHarness } from "./chatgpt-reader-harness.ts";
+import { LostBodyMessages } from "./lost-body-messages.ts";
 import { ChatBackend } from "./test-site/chat-backend.ts";
 
 const { product, handoffTopic } = ChatGptReaderHarness;
@@ -81,8 +82,9 @@ export class ChatGptGapLines {
     noReservationId: "The response has no reservation_id.",
     noFileId: "The response has no file_id.",
     noUploadUrl: "The response has no upload_url that is an address.",
-    lostRequest: "The browser did not give the request body in 5 seconds.",
-    lostResponse: "The browser did not give the response body in 5 seconds.",
+    /** The messages of a lost request body and of a lost response body, for each cause of the loss (ticket ER22). */
+    lostRequest: LostBodyMessages.request,
+    lostResponse: LostBodyMessages.response,
     notClaimed: "The app stopped reading before the claim of the upload, so it does not know the file name.",
   } as const;
   /** The message of the capture-stopped gap line of each cause of a stop of the capture. A quit gives no such line. */

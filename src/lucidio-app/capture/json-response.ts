@@ -2,6 +2,7 @@ import type { Exchange, ResponseHead } from "./exchange.ts";
 import { RequestGap } from "./gap-line.ts";
 import { JsonObject } from "./json-object.ts";
 import type { Actor, LineWriter } from "./line-writer.ts";
+import type { LostCause } from "./network-event.ts";
 
 /**
  * A request whose JSON response body the reader reads as text, at the end of
@@ -44,9 +45,9 @@ export abstract class JsonResponse implements Exchange {
 
   redirected(): void {}
 
-  responseLost(time: string): void {
+  responseLost(time: string, cause: LostCause): void {
     this.body = undefined;
-    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time, this.actor), this.endpoint));
+    this.lines.write(RequestGap.lostResponse(cause).line(this.lines.stamp(time, this.actor), this.endpoint));
   }
 
   captureStopped(): void {}

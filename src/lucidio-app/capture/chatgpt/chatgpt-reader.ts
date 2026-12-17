@@ -7,7 +7,7 @@ import { HeldRequest } from "../held-request.ts";
 import { JsonObject } from "../json-object.ts";
 import { JsonResponse } from "../json-response.ts";
 import { type Actor, LineWriter } from "../line-writer.ts";
-import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
+import type { BodyLost, CaptureStop, LostCause, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import type { ProductRequests } from "../product-request.ts";
 import { RequestFailure } from "../request-failure.ts";
 import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.ts";
@@ -398,13 +398,13 @@ class ConversationExchange implements Exchange {
   }
 
   /**
-   * The tap could not get the response body at `time`. The answer gets a
-   * not-available gap line with this time, in the place of the response
-   * line, if it has no gap line. Thus the end of the request gives no gap
-   * line for no content.
+   * The tap could not get the response body at `time`, for `cause`. The
+   * answer gets a not-available gap line with this time and the message of
+   * the cause (ticket ER22), in the place of the response line, if it has no
+   * gap line. Thus the end of the request gives no gap line for no content.
    */
-  responseLost(time: string): void {
-    this.addGap(time, RequestGap.lostResponse);
+  responseLost(time: string, cause: LostCause): void {
+    this.addGap(time, RequestGap.lostResponse(cause));
     this.writeLines();
   }
 
@@ -1004,11 +1004,11 @@ export class ChatGptReader implements NetworkReader {
   }
 
   receive(event: NetworkEvent): void {
-    const lost = this.held.release(event);
+    const lostBody = this.held.release(event);
     // The reader checks the time limit of the hand-off topics at each event, so the capture needs no timer.
     this.topics.checkLimit(event.time);
-    if (lost !== undefined) {
-      this.start(lost, event.time);
+    if (lostBody !== undefined) {
+      this.start(lostBody.request, lostBody.lost);
       return;
     }
     if (event.kind === "request") {
@@ -1041,7 +1041,7 @@ export class ChatGptReader implements NetworkReader {
         return;
       case "lost":
         // A lost request body comes only right after its request event (see `HeldRequest`), so the reader ignores it here.
-        if (event.body === "response") request.exchange?.responseLost(event.time);
+        if (event.body === "response") request.exchange?.responseLost(event.time, event.cause);
         return;
     }
   }
@@ -1091,10 +1091,10 @@ export class ChatGptReader implements NetworkReader {
 
   /**
    * Starts a request that the reader names. The tap gives no other request.
-   * When the tap could not get the request body, `lost` is the time of the
-   * lost event (see `bodyLost()`).
+   * When the tap could not get the request body, `lost` is the lost event
+   * (see `bodyLost()`).
    */
-  private start(event: RequestSent, lost?: string): void {
+  private start(event: RequestSent, lost?: BodyLost): void {
     const kind = this.requestKind(event.method, event.url);
     if (kind === undefined) return;
     const endpoint = `${event.method} ${event.url}`;
@@ -1104,16 +1104,17 @@ export class ChatGptReader implements NetworkReader {
   }
 
   /**
-   * The tap could not get the request body of the request `event`, at
-   * `time`. The request gives a not-available gap line with this time, its
-   * endpoint and the links that the reader knows. The gap line takes the
-   * place of the lines that need the body: for a conversation request, the
-   * prompt line and the response line. The reader reads no more of the
-   * request, but a failure of the request gives its error line.
+   * The tap could not get the request body of the request `event`. The
+   * request gives a not-available gap line with the time of `lost`, the
+   * message of its cause (ticket ER22), its endpoint and the links that the
+   * reader knows. The gap line takes the place of the lines that need the
+   * body: for a conversation request, the prompt line and the response line.
+   * The reader reads no more of the request, but a failure of the request
+   * gives its error line.
    */
-  private bodyLost(kind: RequestKind, event: RequestSent, endpoint: string, time: string): LinkedRequest {
+  private bodyLost(kind: RequestKind, event: RequestSent, endpoint: string, lost: BodyLost): LinkedRequest {
     const links = kind === "upload" ? this.uploads.requestLost(event) : {};
-    this.lines.write(RequestGap.lostRequest.line(this.lines.stamp(time), endpoint, links));
+    this.lines.write(RequestGap.lostRequest(lost.cause).line(this.lines.stamp(lost.time), endpoint, links));
     return new LinkedRequest(links);
   }
 

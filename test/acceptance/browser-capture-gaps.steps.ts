@@ -124,3 +124,8 @@ Then(
 Then("the message does not contain {string}", function (this: BrowserCaptureWorld, text: string) {
   assert.ok(!GapScenario.messageOf(this).includes(text), `The message of the gap line contains "${text}"`);
 });
+
+// The message of a lost body names its cause (ticket ER22).
+Then("the gap line has the message {string}", function (this: BrowserCaptureWorld, message: string) {
+  assert.equal(GapScenario.messageOf(this), message);
+});
