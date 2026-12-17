@@ -379,3 +379,44 @@ test("a sample of a compressed message gives a compressed frame", () => {
   const at = `${name}, event ${index}`;
   assertCompressedFrame(eventFrame(ClaudeFixtures.events(name)[index], at), tree, at);
 });
+
+// Scenario: The samples of the fourth sample have each event of their streams (ticket T35 of the plan of more AI
+// products).
+//   Given the stream samples of the fourth sample
+//   When the loader gives the events of each stream
+//   Then each event has a tree
+//   And one event of a stream of the opened conversation has more than one message
+// The fourth sample of Claude (G2c) has no event with more than one message, so this test does not have the last step.
+// At the load of the page, the page opened the stream of the conversation with a response of the media type
+// `application/connect+proto`, and the recorder kept only its size. The README tells it.
+
+/** The stream samples of the fourth sample (G2c), in the order of its steps. */
+const fourthSampleStreams: readonly string[] = [
+  "answer-thinking-first.response.events.json",
+  "answer-thinking-second.response.events.json",
+  "answer-read-page-done.response.events.json",
+  "answer-two-files.response.events.json",
+  "answer-after-load.response.events.json",
+  "answer-after-break.response.events.json",
+  "answer-command.response.events.json",
+];
+
+test("the samples of the fourth sample have each event of their streams", () => {
+  for (const name of fourthSampleStreams) {
+    const trees = ClaudeFixtures.eventTrees(name);
+    const events = ClaudeFixtures.events(name);
+    assert.equal(events.length, trees.length, name);
+    for (const [index, tree] of trees.entries()) {
+      const at = `${name}, event ${index}`;
+      const frame = eventFrame(events[index], at);
+      if (isUnread(tree)) {
+        // The end of a stream: a frame with the flag 2 has no message, and the recorder does not read it.
+        assert.equal(tree.unread, "frame flag 2", `${at} has no tree`);
+        assert.equal(index, trees.length - 1, `${at}: only the last event of a stream can be its end`);
+        assert.equal(frame.flag, 2, at);
+      } else {
+        assert.ok(frame.flag === 0 || frame.flag === 1, `${at}: the flag ${frame.flag}`);
+      }
+    }
+  }
+});
