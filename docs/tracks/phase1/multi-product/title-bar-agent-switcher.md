@@ -55,8 +55,14 @@ Append verified Mac apps in catalog order. Keep at least one web product.
 - **Sign-in windows and traffic recording** always omit the switcher.
 
 Preserve [release eligibility](../../../../src/lucidio-app/shell/product-catalog.ts).
-The package offers ChatGPT Web and any verified Mac apps in the catalog.
-Claude Web remains available in development.
+The package offers ChatGPT Web. Claude Web remains available in development.
+Each entry of the [Mac app catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts)
+is also a development entry. An entry stays a development entry until the
+checks with the real vendor app pass: a cold start, VoiceOver and native
+dragging. The owner decided this on 16 December 2026. Thus only a
+development build, such as `bun run app`, offers ChatGPT and Claude for
+Mac. To release an entry later, change its `availability` in the catalog
+from `development` to `released`. Then a package offers that Mac app.
 
 ## Implementation
 
@@ -148,7 +154,9 @@ saves both current values from shared state.
 ### 3. Launch Mac apps separately
 
 The [Mac app catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts)
-lists ChatGPT and Claude in that order. For each approved name, the
+lists ChatGPT and Claude in that order. A packaged app looks only for the
+released entries. When no entry is released, a packaged app does not look
+for Mac apps. For each approved name, the
 [launcher](../../../../src/lucidio-app/shell/mac-app-launcher.ts) checks
 `/Applications` and then the employee’s `Applications` folder. It uses
 the first matching bundle. The folder and the bundle must be real folders,
@@ -354,7 +362,7 @@ unstarted tickets, verify the predicted first failure during implementation.
 | Web picker | [TB01](#tb01-switch-web-agents-from-the-window-title) · [TB02](#tb02-switch-from-the-keyboard) · [TB03](#tb03-dismiss-the-picker-safely) · [TB04](#tb04-recover-from-a-failed-picker) · [TB05](#tb05-identify-services-by-logo-and-name) | Verify the title bar on a Mac before adding shortcuts. |
 | Pinned shortcuts | [TB06](#tb06-pin-the-menu-for-direct-switching) · [TB07](#tb07-inherit-the-pin-in-new-windows) · [TB08](#tb08-restore-the-pin-after-restart) · [TB09](#tb09-keep-every-shortcut-reachable-in-a-narrow-window) | Release the web switcher after TB09. |
 | Mac app behavior | [TB10](#tb10-distinguish-two-destinations-with-the-same-name) · [TB11](#tb11-explain-a-failed-mac-launch-and-allow-retry) · [TB12](#tb12-prevent-duplicate-mac-activations) | Use fixtures. Keep real Mac entries hidden. |
-| Mac activation | [TB13](#tb13-open-a-supported-mac-app) | ChatGPT and Claude enabled on macOS. |
+| Mac activation | [TB13](#tb13-open-a-supported-mac-app) | ChatGPT and Claude for Mac in development builds. Release each one after its vendor checks. |
 
 **How to run each ticket**
 

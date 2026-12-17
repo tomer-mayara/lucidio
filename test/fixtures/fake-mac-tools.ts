@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { MacAppIdentity, MacTools } from "../../src/lucidio-app/shell/mac-app-launcher.ts";
+import type { MacAppIdentity } from "../../src/lucidio-app/shell/mac-app-launch.ts";
+import type { MacTools } from "../../src/lucidio-app/shell/mac-app-launcher.ts";
 
 /** What the system tools find in one test bundle. */
 interface FakeBundle {

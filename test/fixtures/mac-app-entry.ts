@@ -4,10 +4,7 @@ import { AppStartup } from "../../src/lucidio-app/shell/startup.ts";
 import { ControlledMacApp } from "./controlled-mac-app.ts";
 import { RepositoryFolder } from "./repository-folder.ts";
 
-// Keep the employee's installed apps out of all acceptance tests.
+// Keep the employee's installed apps out of all acceptance tests. The catalog has only the signed test app, if any.
 const [, , path, bundleId, requirement] = process.argv;
-AppStartup.start((report) => {
-  if (!path) return MacAppLauncher.discover([], { report });
-  const identity = ControlledMacApp.identity(bundleId, requirement);
-  return MacAppLauncher.discover([identity], { folders: [dirname(path)], report });
-}, RepositoryFolder.path());
+const catalog = path ? [{ ...ControlledMacApp.identity(bundleId, requirement), availability: "development" as const }] : [];
+AppStartup.start(catalog, (apps, report) => MacAppLauncher.discover(apps, { folders: path ? [dirname(path)] : [], report }), RepositoryFolder.path());

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { basename } from "node:path";
 import { test, type TestContext } from "node:test";
 import { supportedMacApps } from "../../src/lucidio-app/shell/mac-app-catalog.ts";
-import { MacAppLauncher, MacToolRunner, type MacAppIdentity } from "../../src/lucidio-app/shell/mac-app-launcher.ts";
+import type { MacAppIdentity } from "../../src/lucidio-app/shell/mac-app-launch.ts";
+import { MacAppLauncher, MacToolRunner } from "../../src/lucidio-app/shell/mac-app-launcher.ts";
 import { FakeMacTools } from "../fixtures/fake-mac-tools.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 

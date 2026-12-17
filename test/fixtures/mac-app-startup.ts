@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { AppCapture } from "../../src/lucidio-app/shell/app-capture.ts";
 import type { AppMenu } from "../../src/lucidio-app/shell/app-menu.ts";
 import type { WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
+import { type MacCatalogEntry, supportedMacApps } from "../../src/lucidio-app/shell/mac-app-catalog.ts";
 import type { MacDiscovery } from "../../src/lucidio-app/shell/mac-app-launch.ts";
 import { LaunchSettings } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { ProductCatalog } from "../../src/lucidio-app/shell/product-catalog.ts";
@@ -22,22 +23,28 @@ export class MacAppStartup {
   discoveryWait?: Promise<void>;
   /** Replaces the fake launcher, for example with the real launcher and fake tools. */
   discovery?: MacDiscovery;
+  /** True for the start of a packaged app, which offers the released web products. False for a development start with `LUCIDIO_PRODUCTS=claude-webapp`. */
+  packaged = false;
+  macCatalog: readonly MacCatalogEntry[] = supportedMacApps;
   private menu: ReturnType<AppMenu["template"]> = [];
   discoveries = 0;
 
   async open(platform: NodeJS.Platform = "darwin", recordsTraffic = false): Promise<void> {
-    const settings = LaunchSettings.read(false, { LUCIDIO_PRODUCTS: "claude-webapp" }, [], ProductCatalog.ofTheApp());
+    const environment = this.packaged ? {} : { LUCIDIO_PRODUCTS: "claude-webapp" };
+    const settings = LaunchSettings.read(this.packaged, environment, [], ProductCatalog.ofTheApp());
     const capture = new AppCapture(this.output, (...args) => this.diagnostics.push(args));
     capture.holdQuit(this.app);
     await WindowStartup.open({
       platform,
       recordsTraffic,
       offered: settings.products,
-      discover: async (report) => {
+      development: settings.development,
+      macCatalog: this.macCatalog,
+      discover: async (apps, report) => {
         this.discoveries++;
         await this.discoveryWait;
         if (this.failure) throw this.failure;
-        return this.discovery ? this.discovery(report) : this.apps;
+        return this.discovery ? this.discovery(apps, report) : this.apps;
       },
       reportError: (...args) => this.diagnostics.push(args),
       newWindow: (products) => {

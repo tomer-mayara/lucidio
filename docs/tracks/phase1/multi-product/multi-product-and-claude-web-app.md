@@ -53,7 +53,7 @@ The owner decided M1 to M11 on 10 December 2026. The owner decided M12 on 11 Dec
 | M3 | The storage of the pages | One storage partition for each product. |
 | M4 | When a page loads | When the employee first selects its product. The app starts with the product that the employee used last. |
 | M5 | The product IDs | The web products are `chatgpt-webapp` and `claude-webapp`. The title menu uses `chatgpt-mac` and `claude-mac` only for launching separate Mac apps. |
-| M6 | Which products the app offers | Each released web product and each verified installation in the [Mac catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts). The policy file has no list of products. |
+| M6 | Which products the app offers | Each released web product, and each released entry of the [Mac catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts) that has a verified installation. Until the checks with the real vendor apps pass, each Mac entry is a development entry, so a packaged app offers no Mac app. The policy file has no list of products. |
 | M7 | The account for the traffic sample | The Claude account that the owner has in use, with test prompts and test files only. Until 12 December 2026, M7 was a new account for the test. The details are below the table. |
 | M8 | More than one window | The employee can open more than one window, to use more than one AI product at the same time. The details are below the table. |
 | M9 | The format version of the lines | `2`, because M5 changes a value that version 0.2.0 writes. |
@@ -217,7 +217,7 @@ its own product ID, policy checks and event log records.
 
 1. **One web catalog.** `shell/product-catalog.ts` defines web products in display order. Only this file can import a product folder from outside `capture/` in `src/`. Product folders cannot import each other. Tests can import product folders.
 2. **A product declares, and the shell acts.** A host, a path or a header name of a product is in its product folder, and nowhere else in `src/`. The product IDs are in the contract and in the one list of `capture-record.ts`.
-3. **Web eligibility.** The packaged app offers released web products. A development build can override the list with `LUCIDIO_PRODUCTS` (rule 10). Until T25, Claude Web is a development product. Mac app eligibility is independent.
+3. **Web eligibility.** The packaged app offers released web products. A development build can override the list with `LUCIDIO_PRODUCTS` (rule 10). Until T25, Claude Web is a development product. A Mac app is also `released` or `development`, apart from its web product. A packaged app offers only released Mac apps. Each Mac app is a development app until the checks with the real vendor apps pass (owner, 16 December 2026).
 4. **One storage partition for each product.** Each page of a product, in each window, uses the partition of its product. Thus the windows share the sign-in of a product, and the sign-in of one product does not sign in another product. An employee who uses Google sign-in for the two products signs in to Google two times.
 5. **A page starts when the employee first selects its product in a window.** Then it stays until its window closes. The first window, and each new window, shows the product that the employee selected last. At the first start, this is the first product that the app offers. Thus a product that the employee never uses gets no request.
 6. **One event log.** All pages use one event log, one seq counter and one policy. A page that is not visible keeps its capture.
@@ -988,8 +988,8 @@ Version 26 has the [title bar plan](title-bar-agent-switcher.md), from pull requ
 
 - **M2.** The title menu replaces the product bar row. The menu of the app keeps its product shortcuts, and gets "Switch Agent…".
 - **M5.** The web products keep their IDs. The title menu uses `chatgpt-mac` and `claude-mac` only to open separate Mac apps. These IDs are not in the contract, and they give no line.
-- **M6.** The app also offers each verified installation of the [Mac catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts). Lucidio records nothing in a Mac app.
-- **Rules 1, 3 and 7 have new words.** Rule 1 is for the web catalog. Rule 3 says that a Mac app does not wait for the release of its web product. Rule 7 says when a window has the bar: at least one web product and two or more choices, and no traffic recording.
+- **M6.** The app also offers each released entry of the [Mac catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts) that has a verified installation. Lucidio records nothing in a Mac app. On the same day, after the review of pull request 105, the owner decided that the real Mac apps stay hidden in a packaged app until the checks with the real vendor apps pass: a cold start of each app, VoiceOver and native dragging. Thus ChatGPT and Claude for Mac are development entries, and only a development build offers them.
+- **Rules 1, 3 and 7 have new words.** Rule 1 is for the web catalog. Rule 3 says that a Mac app has its own `released` or `development` mark, apart from its web product. Rule 7 says when a window has the bar: at least one web product and two or more choices, and no traffic recording.
 - **"Windows, the product bar and pages"** describes the title menu, and keeps the rules of the menu and of the windows. "Local apps" in the part about later work is now "Desktop capture".
 - **No contract changes.** The capture and policy contracts do not change. `app-state.json` keeps format version 1 and gets one optional field, `switcherPinned`. Only `AppState` reads and writes it.
 

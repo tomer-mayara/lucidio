@@ -1,11 +1,23 @@
 import type { BarProduct } from "./product-bar-page.ts";
 
+/** Trusted catalog entry. The requirement identifies the approved signer. */
+export interface MacAppIdentity {
+  readonly id: string;
+  readonly name: string;
+  readonly icon: string;
+  readonly bundleId: string;
+  readonly requirement: string;
+}
+
 export type MacLaunchResult = "opened" | "unavailable" | "failed";
 export type MacLaunchFailure = { readonly id: string; readonly reason: "unavailable" | "failed" };
 /** A Mac app whose check at startup gave no result. It is not offered in this run. */
 export type MacDiscoveryFailure = { readonly id: string; readonly reason: "discovery-failed" };
-/** Finds the Mac apps to offer. Reports each app that it could not check, and still offers the others. */
-export type MacDiscovery = (report: (failure: MacDiscoveryFailure) => void) => Promise<MacApps>;
+/** Finds which of `apps` to offer. Reports each app that it could not check, and still offers the others. */
+export type MacDiscovery = (
+  apps: readonly MacAppIdentity[],
+  report: (failure: MacDiscoveryFailure) => void,
+) => Promise<MacApps>;
 
 export interface MacApps {
   readonly offered: readonly BarProduct<string>[];

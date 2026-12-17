@@ -1,12 +1,17 @@
 import { AppMenu } from "./app-menu.ts";
 import type { WindowProducts } from "./app-window.ts";
 import { AppWindows, type WindowWithPages } from "./app-windows.ts";
+import type { MacCatalogEntry } from "./mac-app-catalog.ts";
 import type { MacApps, MacDiscovery, MacDiscoveryFailure } from "./mac-app-launch.ts";
 
 interface WindowStartupOptions {
   readonly platform: NodeJS.Platform;
   readonly offered: WindowProducts["offered"];
   readonly recordsTraffic: boolean;
+  /** True when the app is not packaged: the same signal that decides the web products. */
+  readonly development: boolean;
+  /** All Mac apps of the catalog. A packaged app looks only for the released ones. */
+  readonly macCatalog: readonly MacCatalogEntry[];
   readonly discover: MacDiscovery;
   /** Gets only the operation, the catalog ID of an app that failed, if any, and the reason. */
   readonly reportError: (operation: "mac-app", failure: MacDiscoveryFailure | { readonly reason: "discovery-failed" }) => void;
@@ -42,9 +47,12 @@ export class WindowStartup {
   }
 
   private static async discoverMacApps(options: WindowStartupOptions): Promise<MacApps | undefined> {
-    if (options.platform !== "darwin" || options.recordsTraffic) return undefined;
+    const { platform, recordsTraffic, development, macCatalog } = options;
+    // As for web products, a packaged app looks only for the released Mac apps. A development build looks for all of them.
+    const apps = macCatalog.filter(({ availability }) => development || availability === "released");
+    if (platform !== "darwin" || recordsTraffic || apps.length === 0) return undefined;
     try {
-      return await options.discover(({ id, reason }) => options.reportError("mac-app", { id, reason }));
+      return await options.discover(apps, ({ id, reason }) => options.reportError("mac-app", { id, reason }));
     } catch {
       options.reportError("mac-app", { reason: "discovery-failed" });
       return undefined;

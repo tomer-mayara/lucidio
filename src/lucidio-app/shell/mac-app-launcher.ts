@@ -2,16 +2,7 @@ import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import type { MacApps, MacDiscoveryFailure, MacLaunchResult } from "./mac-app-launch.ts";
-
-/** Trusted catalog entry. The requirement identifies the approved signer. */
-export interface MacAppIdentity {
-  readonly id: string;
-  readonly name: string;
-  readonly icon: string;
-  readonly bundleId: string;
-  readonly requirement: string;
-}
+import type { MacAppIdentity, MacApps, MacDiscoveryFailure, MacLaunchResult } from "./mac-app-launch.ts";
 
 interface Installation extends MacAppIdentity {
   readonly path: string;
