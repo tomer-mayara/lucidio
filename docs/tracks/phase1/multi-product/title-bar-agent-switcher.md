@@ -205,7 +205,7 @@ new policy settings and a floating palette are outside this change.
 | Constraint | Decision and check |
 | --- | --- |
 | Behavior | Update [product switching](../../../../test/acceptance/product-switch.feature) and [multiple windows](../../../../test/acceptance/app-windows.feature). Keep existing draft, sign-in, streamed response and shutdown coverage. Run `bun run test:acceptance` and `bun run test:electron`. |
-| Observability | Check the selected page and focused app. Verify shell diagnostics for recovery and failures use only operation, known ID and reason code. Menu actions add no [audit event](../../../spec/log-structure.md). Background responses still record normally. No service objective or OpenSLO change. |
+| Observability | Check the selected page and focused app. Verify shell diagnostics for recovery and failures use only operation, known ID and reason code. A failed save of the preferences can also give the system error code, such as `ENOSPC`, but never the message or the path. Menu actions add no [audit event](../../../spec/log-structure.md). Background responses still record normally. No service objective or OpenSLO change. |
 | Architecture | The [import rules](../../../../.dependency-cruiser.json) restrict product folder imports from outside capture to the web catalog. Only the Mac launcher can import `child_process` in the app. Verify with `bun run boundaries`. |
 | Interface | Only `AppState` owns the preference file. Cover old, new and invalid files in [its interface tests](../../../../test/interface/app-state.test.ts). No shared format changes. Keep the [capture](../../../../contracts/lucidio-app/capture-record.tsp) and [policy](../../../../contracts/lucidio-app/policy-file.tsp) TypeSpec contracts. Run `bun run contracts` and `bun run typecheck`. |
 
@@ -975,8 +975,9 @@ Claude page and closed title returned, but the shortcut list was empty.
   In [multiple windows](../../../../test/acceptance/app-windows.feature),
   select Claude in one window and pin ChatGPT in another. Restart with
   Claude pinned. With one destination, keep the native title.
-- **Observability.** Report one fixed `app-state` diagnostic with reason
-  `save-failed` per failed preference write. Exclude paths, file contents
+- **Observability.** Report one `app-state` diagnostic with reason
+  `save-failed` per failed preference write. Add the system error code,
+  such as `ENOSPC`, when the error has one. Exclude paths, file contents
   and raw exceptions. Keep the in-memory choices for later windows and
   the last successful file for restart. Test both failures in the
   [selection tests](../../../../test/unit/app-window-selection.test.ts)

@@ -270,6 +270,44 @@ test("a failed pin save keeps the choice for new windows and reports only the re
   assert.deepEqual(parts.errors, [["app-state", { reason: "save-failed" }]]);
 });
 
+/** The path of a new state file in a data folder, as a file error can give it. */
+const newStatePath = "/Users/employee/Library/Application Support/Lucidio/app-state.json.new";
+
+test("a failed save gives the system error code, and no part of the message or the path of the error", async () => {
+  const parts = new FakeProductPages();
+  parts.state.failure = Object.assign(new Error(`ENOSPC: no space left on device, open '${newStatePath}'`), {
+    code: "ENOSPC", errno: -28, syscall: "open", path: newStatePath,
+  });
+  const { pages } = windowPages(parts);
+
+  await pages.select("claude-webapp");
+  pages.setSwitcherPinned(true);
+
+  // The save of the product and the save of the pin give the same diagnostic.
+  const failure = ["app-state", { reason: "save-failed", code: "ENOSPC" }];
+  assert.deepEqual(parts.errors, [failure, failure]);
+  const text = JSON.stringify(parts.errors);
+  assert.ok(!text.includes("employee") && !text.includes("no space"), "The diagnostic has a part of the path or the message.");
+});
+
+test("a failed save gives only the reason when the error has no code of the system error form", () => {
+  const { parts, pages } = windowPages();
+  const errors = [
+    new Error(`EACCES: permission denied, open '${newStatePath}'`),
+    // The code of Node when the new file is a folder, as in the acceptance test.
+    Object.assign(new Error(`Path is a directory: rm returned EISDIR (is a directory) ${newStatePath}`), { code: "ERR_FS_EISDIR" }),
+    Object.assign(new Error("No space"), { code: `ENOSPC ${newStatePath}` }),
+    Object.assign(new Error("No space"), { code: 28 }),
+  ];
+
+  for (const error of errors) {
+    parts.state.failure = error;
+    pages.setSwitcherPinned(true);
+  }
+
+  assert.deepEqual(parts.errors, errors.map(() => ["app-state", { reason: "save-failed" }]));
+});
+
 test("when the app cannot save the product, a later selection only shows the page, and writes a console error again", async () => {
   const parts = new FakeProductPages();
   parts.state.failure = new Error("EACCES: permission denied");

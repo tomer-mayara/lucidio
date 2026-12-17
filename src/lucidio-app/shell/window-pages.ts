@@ -34,17 +34,27 @@ export interface PageCaptures<Page> {
 }
 
 /**
- * The product and pin defaults that all windows share. Each change keeps
- * both values in memory even if saving them for the next start throws.
+ * The product that the employee selected last, and the pin, in each window of
+ * the app. `AppState` is one, and also keeps both for the next start of the
+ * app. Each change keeps the new value in memory, also when the save for the
+ * next start throws.
  */
 export interface SelectionState {
   /** Whether a new window starts with the shortcuts pinned. */
   readonly switcherPinned: boolean;
-  /** Set the pin default and keep the last product. */
+  /**
+   * Keeps `pinned` for new windows, and keeps the last product. Throws when
+   * it cannot keep the pin for the next start. Then `switcherPinned` still
+   * gives `pinned`.
+   */
   setSwitcherPinned(pinned: boolean): void;
   /** The product that the employee selected last, or the first product that the app offers when the employee selected none. */
   readonly lastProduct: Product;
-  /** Set the last product and keep the pin default. */
+  /**
+   * Keeps `product` as the product that the employee selected last, and
+   * keeps the pin. Throws when it cannot keep the product for the next
+   * start. Then `lastProduct` still gives `product`.
+   */
   save(product: Product): void;
 }
 
@@ -54,9 +64,14 @@ export interface ProductPages<Page> {
   newPage(offered: OfferedProduct): Page;
   /** The capture of the app, which makes the session of each page. Undefined when the app does not capture. */
   readonly capture: PageCaptures<Page> | undefined;
-  /** Each window reads the defaults when it opens and reports the employee's choices. */
+  /** The product that the employee selected last, and the pin. A window starts with these values, and saves each choice of the employee in the state. */
   readonly state: SelectionState;
-  /** Report a page error or a fixed diagnostic for a preference or title bar failure. */
+  /**
+   * Writes a console error. For a page that does not load, `error` is the
+   * error of the load. For a preference, title bar or Mac app failure,
+   * `message` is the operation, and `error` is a diagnostic with no private
+   * details.
+   */
   readonly reportError: (message: string, error: unknown) => void;
 }
 
@@ -154,16 +169,37 @@ export class WindowPages<Page extends WindowPage> {
     return this.products.capture?.endPages([...this.pages.values()].map(({ page }) => page));
   }
 
-  /** The choice stays in memory if the write fails. File errors can contain private paths. */
+  /**
+   * Saves a choice of the employee with `write`. A selection shows the page,
+   * and starts the load of a new page, before the write. Thus a write to the
+   * disk does not make the page wait. If the write fails, the window reports a
+   * diagnostic. The choice stays in memory, and the selection or the pin
+   * change goes on. The diagnostic has the reason, and the system error code
+   * if the error has one, for example `ENOSPC`. The diagnostic has no message
+   * and no path, because file errors can contain private paths.
+   */
   private save(write: () => void): void {
     try {
       write();
-    } catch {
-      this.products.reportError("app-state", { reason: "save-failed" });
+    } catch (error) {
+      const code = WindowPages.systemErrorCode(error);
+      this.products.reportError("app-state", code === undefined ? { reason: "save-failed" } : { reason: "save-failed", code });
     }
   }
 
-  /** Show the page and return its first load, or undefined if the product is unavailable. */
+  /** The code of a Node system error: `E` and capital letters, such as `EACCES`. Undefined for any other code. */
+  private static systemErrorCode(error: unknown): string | undefined {
+    const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+    return typeof code === "string" && /^E[A-Z]+$/.test(code) ? code : undefined;
+  }
+
+  /**
+   * Shows the page of `product`. Gives the first load of the page: a promise
+   * that resolves when the first load ends. The first call for `product` makes
+   * the page, shows the page, opens the capture of the page, and loads the
+   * page. Gives undefined, and does nothing, when the app does not offer the
+   * product.
+   */
   private showProduct(product: Product): Promise<void> | undefined {
     const selected = this.pages.get(product);
     if (selected !== undefined) {
