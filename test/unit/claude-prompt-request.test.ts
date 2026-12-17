@@ -559,8 +559,8 @@ test("the class gives no text of 2.15.4", () => {
 });
 
 // Ticket T38, row 4: a field of 2.15 that the class cannot read makes a prompt request that the reader cannot read, as
-// each other field of a prompt (ticket T19). A file with a name and with no size gives the same, because its file-upload
-// line needs the size.
+// each other field of a prompt (ticket T19). A size that is too large for a line gives the same. A file with a name and
+// with no size has the size 0, because protobuf can leave out a number that is 0 (plan version 27).
 
 /** The conversation ID of `twoFilesSample`. Each cause of these tests has it: the class read field 1.2 first. */
 const conversationOfTwoFiles = twoFilesFacts.conversationId;
@@ -586,12 +586,11 @@ test("a field of the wrong type or with more than one value on the path 2.15, 2.
   }
 });
 
-test("a file of 2.15 with a name and with no size, or with a size that is too large for a line, gives the cause, with the conversation ID", () => {
+test("a file of 2.15 with a size that is too large for a line gives the cause, with the conversation ID", () => {
   const cases: readonly (readonly [unknown, string])[] = [
-    [{ 1: "notes.md", 3: "text/markdown", 4: "# Notes\n" }, "A file in field 2.15 has a name and no size in field 2.15.2."],
-    [[{ 1: "third.md", 2: 10 }, { 1: "notes.md" }], "A file in field 2.15 has a name and no size in field 2.15.2."],
     // The largest whole number that a line can have is 2 to the power 53, minus 1.
     [{ 1: "notes.md", 2: { varint: "9007199254740992" } }, "The size in field 2.15.2 is too large."],
+    [[{ 1: "third.md" }, { 1: "notes.md", 2: { varint: "18446744073709551615" } }], "The size in field 2.15.2 is too large."],
   ];
 
   for (const [files, expected] of cases) {
@@ -600,6 +599,17 @@ test("a file of 2.15 with a name and with no size, or with a size that is too la
   assert.deepEqual(facts(withFilesInside({ 1: "notes.md", 2: { varint: "9007199254740991" } })), {
     ...twoFilesFacts,
     files: [pdfFile, { name: "notes.md", sizeBytes: Number.MAX_SAFE_INTEGER }],
+  });
+});
+
+test("a file of 2.15 with a name and with no size gives the file with the size 0", () => {
+  assert.deepEqual(facts(withFilesInside({ 1: "notes.md", 3: "text/markdown" })), {
+    ...twoFilesFacts,
+    files: [pdfFile, { name: "notes.md", sizeBytes: 0, mediaType: "text/markdown" }],
+  });
+  assert.deepEqual(facts(withFilesInside([{ 1: "third.md", 2: 10 }, { 1: "notes.md" }])), {
+    ...twoFilesFacts,
+    files: [pdfFile, { name: "third.md", sizeBytes: 10 }, { name: "notes.md", sizeBytes: 0 }],
   });
 });
 

@@ -517,6 +517,8 @@ export class ClaudeReader implements NetworkReader {
    * of an upload. A program links it to the file of the attachment line
    * right before it by their place and their time. A prompt with no ID of
    * the prompt message still gives these lines, right after its prompt line.
+   * A file with no size in the request has the size 0 in its line: protobuf
+   * can leave out a number that is 0 (see `ClaudePromptRequest`).
    */
   private writePrompt(time: string, line: PromptLine): void {
     const { conversationId, messageId, text, model, files } = line;

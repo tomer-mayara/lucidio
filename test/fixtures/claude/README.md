@@ -155,7 +155,7 @@ The page can send a file inside the prompt, in `2.15`, with no upload (ticket T3
 | Field | What the reader does with it |
 |---|---|
 | `2.15.1` | The name. A file with no name, or with an empty name, is left out: it gets no line and no place in the attachment line, as a file of `2.4` with no name (ticket T23). The pasted text of the fifth sample has no name. |
-| `2.15.2` | The size in bytes. A file with a name must have a size, because its file-upload line needs the size. |
+| `2.15.2` | The size in bytes. An absent size is 0, because protobuf can leave out a number that is 0 (plan version 27). |
 | `2.15.3` | The media type. A media type that is absent or empty is not in the line. The reader does not check the word: the pasted text of the fifth sample has `txt`. |
 | `2.15.4` | All the text of the file. The reader never reads it, so no line has it. |
 
@@ -167,13 +167,13 @@ The lines of a prompt with such a file:
 - **A prompt with no ID of the prompt message** gets no attachment line (ticket T23). It still gets the file-upload line of each file of `2.15`, right after its prompt line.
 - **A prompt that the page sends again.** A try that gives no new prompt line gives no attachment line (ticket T18), and no file-upload line. The reader compares the name and the file ID of each file, and not the size or the media type.
 - **A conversation with a lost stream.** The `not-available` gap line of the lost stream comes after the file-upload lines of the prompt (ticket T19).
-- **A field that the reader cannot read.** A wrong type of `2.15`, or of `2.15.1`, `2.15.2` or `2.15.3` of a file, makes a prompt request that the reader cannot read. More than one value of one of these three fields does the same. This is also true for a file with no name. A file with a name and with no size, or with a size larger than 9,007,199,254,740,991 (the largest whole number of a line), also does the same. The log gets an `unreadable-request` gap line, and no prompt line, as for each other field of a prompt (ticket T19). A `2.15.4` of any type gives no gap line, because the reader does not read it.
+- **A field that the reader cannot read.** A wrong type of `2.15`, or of `2.15.1`, `2.15.2` or `2.15.3` of a file, makes a prompt request that the reader cannot read. More than one value of one of these three fields does the same. This is also true for a file with no name. A file with a name and with a size larger than 9,007,199,254,740,991 (the largest whole number of a line) also does the same. The log gets an `unreadable-request` gap line, and no prompt line, as for each other field of a prompt (ticket T19). A `2.15.4` of any type gives no gap line, because the reader does not read it. A file with a name and with no size gives no gap line: its size is 0.
 - **The pasted text** (`prompt-pasted-text`) gives only its prompt line, with the text that the person typed in `2.3`. A later ticket decides what the log gets for a pasted text.
 
 Not known:
 
 - **Which files the page sends inside the prompt.** The fourth sample has one markdown file in `2.15`. In the live run, a CSV file went to the upload address. The test site of Claude keeps a file whose name ends with `.md` for the prompt: that is a rule of the test site only.
-- **An empty file.** Protobuf can leave out a number that is 0. If the page does that for the size of an empty file, the file has a name and no size, and the prompt gives an `unreadable-request` gap line. No sample has an empty file.
+- **An empty file.** Protobuf can leave out a number that is 0. Thus the reader takes an absent size as 0, and an empty file with no size gets a file-upload line with the size 0. No sample has an empty file, so the plan does not know if the page leaves the size out.
 
 ## The request of StreamTimeline
 

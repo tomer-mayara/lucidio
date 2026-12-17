@@ -105,7 +105,8 @@ interface NotAPrompt {
  *   `2.4.2` its name;
  * - `2.15` is each file that the page sends inside the prompt (ticket T38):
  *   `2.15.1` its name, `2.15.2` its size in bytes, and `2.15.3` its media
- *   type. `2.15.4` is all the text of the file: the class never reads it.
+ *   type. An absent size is 0, because protobuf can leave out a number that
+ *   is 0. `2.15.4` is all the text of the file: the class never reads it.
  *
  * In a change of the model, `1.2` is the conversation ID, and `27.1.2` is
  * the model (see `ModelChange`). In a stop, `1.2` is the conversation ID,
@@ -129,8 +130,6 @@ export class ClaudePromptRequest {
   private static readonly noBody = new UnreadablePrompt("The request has no body.");
   private static readonly noConversation = new UnreadablePrompt("The body has no conversation ID in field 1.2.");
   private static readonly noText = new UnreadField("The prompt has no text in field 2.3.");
-  /** The cause of a file inside the prompt with a name and no size: its file-upload line needs the size (ticket T38). */
-  private static readonly noFileSize = new UnreadField("A file in field 2.15 has a name and no size in field 2.15.2.");
   /** The cause of a file inside the prompt whose size is larger than the largest whole number of a line. */
   private static readonly largeFileSize = new UnreadField("The size in field 2.15.2 is too large.");
   /** The cause of a change of the model with no model. It is a text, because the cause also has the conversation ID. */
@@ -164,9 +163,9 @@ export class ClaudePromptRequest {
    * or a body of 0 bytes, the body is not a protobuf message, the body has
    * only field 1, the prompt has no conversation ID or no text, the change of
    * the model has no model or no conversation ID, the stop has no ID of the
-   * answer message, a file inside the prompt has a name and no size or a
-   * size that is too large (ticket T38), or a field that the class reads has
-   * the wrong type or more than one value.
+   * answer message, a file inside the prompt has a size that is too large
+   * (ticket T38), or a field that the class reads has the wrong type or more
+   * than one value.
    *
    * The body has field 2: it is a prompt. Else the body has field 27: it is a
    * change of the model. A change of the model that the class cannot read
@@ -292,9 +291,10 @@ export class ClaudePromptRequest {
    * The files in `2.15`, in their order (ticket T38), or the cause. The class
    * reads the name, the size and the media type of each file, also of a file
    * with no name, and never the text in `2.15.4`. A file with no name is left
-   * out. A media type that is absent or empty is not in the file. A file with
-   * a name must have a size that a line can have: a whole number up to
-   * `Number.MAX_SAFE_INTEGER`.
+   * out. A media type that is absent or empty is not in the file. An absent
+   * size is 0, because protobuf can leave out a number that is 0: an empty
+   * file can come with no size. A file with a name must have a size that a
+   * line can have: a whole number up to `Number.MAX_SAFE_INTEGER`.
    */
   private static filesInside(body: ProtobufFields): FileInside[] | UnreadField {
     const messages = body.messages(2, 15);
@@ -308,10 +308,10 @@ export class ClaudePromptRequest {
       const mediaType = file.text(3);
       if (mediaType instanceof UnreadField) return mediaType;
       if (name === undefined || name === "") continue;
-      if (size === undefined) return ClaudePromptRequest.noFileSize;
-      if (size > BigInt(Number.MAX_SAFE_INTEGER)) return ClaudePromptRequest.largeFileSize;
+      const sizeBytes = size ?? 0n;
+      if (sizeBytes > BigInt(Number.MAX_SAFE_INTEGER)) return ClaudePromptRequest.largeFileSize;
       const type = ClaudePromptRequest.nonEmpty(mediaType);
-      files.push({ name, sizeBytes: Number(size), ...(type === undefined ? {} : { mediaType: type }) });
+      files.push({ name, sizeBytes: Number(sizeBytes), ...(type === undefined ? {} : { mediaType: type }) });
     }
     return files;
   }

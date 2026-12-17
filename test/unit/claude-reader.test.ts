@@ -3543,13 +3543,13 @@ test("a prompt with a file of 2.15 in a conversation with a lost stream gives it
   assert.deepEqual(sink.records[5], streamGap(sent, 6, "not-available", lostStreamMessage, conversationOfTwoFiles));
 });
 
-test("a field of 2.15 that the reader cannot read, or a file of 2.15 with a name and no size, gives one unreadable-request gap line with the cause, and no prompt line", () => {
+test("a field of 2.15 that the reader cannot read, or a size of 2.15 that is too large for a line, gives one unreadable-request gap line with the cause, and no prompt line", () => {
   const cases: readonly (readonly [unknown, string])[] = [
     [7, "Field 2.15 is not a message."],
     [{ 1: 7, 2: 10 }, "Field 2.15.1 is not a text."],
     [{ 1: "notes.md", 2: "ten" }, "Field 2.15.2 is not a number."],
     [{ 1: "notes.md", 2: 10, 3: 7 }, "Field 2.15.3 is not a text."],
-    [{ 1: "notes.md", 3: "text/markdown", 4: "# Notes\n" }, "A file in field 2.15 has a name and no size in field 2.15.2."],
+    [{ 1: "notes.md", 2: { varint: "9007199254740992" } }, "The size in field 2.15.2 is too large."],
   ];
 
   for (const [files, cause] of cases) {
@@ -3563,6 +3563,17 @@ test("a field of 2.15 that the reader cannot read, or a file of 2.15 with a name
 
     assert.deepEqual(sink.records, [actionGap(sent, 1, "unreadable-request", cause, conversationOfTwoFiles)], cause);
   }
+});
+
+test("a file of 2.15 with a name and with no size gives its prompt line, its attachment line and a file-upload line with the size 0, and no gap line", () => {
+  const { sink, feed } = claudeReader();
+
+  // Protobuf can leave out a number that is 0, so an empty file can come with no size.
+  const sent = sendTwoFilesWith(feed, (prompt) => {
+    prompt["15"] = { 1: "empty.md", 3: "text/markdown" };
+  });
+
+  assert.deepEqual(sink.records, [...promptAndAttachment(sent, [pdfFile, { name: "empty.md" }]), fileInsideLine(sent, 3, "empty.md", 0, "text/markdown")]);
 });
 
 // Ticket T38, row 5: guards. After the upload of the PDF file, the page loaded the small picture of the file three times
