@@ -28,8 +28,8 @@ export interface StreamSearch {
 
 /** What the answer of the test Claude has before its text: the thinking (ticket T21), and then a web search (ticket T20). */
 export interface BeforeText {
-  /** The text of the thinking, or undefined when the answer has no thinking. */
-  readonly thinking?: string | undefined;
+  /** The parts of the thinking, or undefined when the answer has no thinking. */
+  readonly thinking?: readonly string[] | undefined;
   readonly search?: StreamSearch | undefined;
 }
 
@@ -67,10 +67,10 @@ export interface StreamPrompt {
  *   answer-complete.response.events.json, from its fifth event. The text of
  *   the answer comes in parts, one for each word. An answer can also start
  *   with a first part, and end later with a last part (ticket T17).
- * - The thinking before the text of an answer (ticket T21): the first
- *   thinking block of answer-web-search.response.events.json, with the text
- *   of the test. The start of the block comes first, then one part for each
- *   word, and then the complete block with all its parts.
+ * - The thinking before the text of an answer (tickets T21 and T36): the
+ *   first thinking block of answer-web-search.response.events.json, with the
+ *   parts of the test. The start of the block comes first, then one part for
+ *   each part of the test, and then the complete block with all its parts.
  * - A web search before the text of an answer (ticket T20): the tool block
  *   of answer-web-search.response.events.json, with the input and the pages
  *   of the test. The tool block comes first, and its input comes in the next
@@ -201,19 +201,18 @@ export class ClaudeStreamEvents {
   }
 
   /**
-   * The events of the thinking `text` in the answer of a prompt (ticket
-   * T21), in the form of the first thinking block of
+   * The events of the thinking in the parts `parts` in the answer of a
+   * prompt (tickets T21 and T36), in the form of the first thinking block of
    * answer-web-search.response.events.json: the start of the block in a
    * compressed frame, with the answer message; one part in `1.2.6.1` for
-   * each word of `text`; and the complete block, with each part in
+   * each part of `parts`; and the complete block, with each part in
    * `1.1.5.12`. In the sample, the event that makes the block complete also
    * starts the tool block of the web search. The test leaves that tool block
    * and its group out.
    */
-  private static thinking(conversation: StreamConversation, prompt: StreamPrompt, text: string): string[] {
+  private static thinking(conversation: StreamConversation, prompt: StreamPrompt, parts: readonly string[]): string[] {
     const { searched, thinkingEvents, thinkingBlock } = ClaudeStreamEvents;
     const values = ClaudeStreamEvents.searchValues(conversation, prompt);
-    const parts = ClaudeStreamEvents.words(text);
     const partEvents = parts.map((part) => {
       const event = ClaudeStreamEvents.replaced(searched[thinkingEvents.part], values);
       ClaudeStreamEvents.record(event, ["1", "2", "6"])["1"] = part;

@@ -5,8 +5,12 @@ import type { BlockFact, PartFact } from "./claude-answer-stream.ts";
 interface ThinkingBlock {
   /** The time of the first event of the block. */
   readonly time: string;
-  /** The text of the block so far: the parts of its last `.12`, and each part `1.2.6.1` that came after it. */
-  text: string;
+  /**
+   * The parts of the block so far: the parts of its last `.12`, and each
+   * part `1.2.6.1` that came after it. No part is empty: the answer stream
+   * leaves out an empty part.
+   */
+  parts: string[];
   /** True after an event made the block complete (`.4` = 1). */
   complete: boolean;
   /** True after the reader wrote the line of the block, or found that the block has no text at its end. */
@@ -17,10 +21,12 @@ interface ThinkingBlock {
  * The thinking lines of one answer of Claude (ticket T21, and "The thinking
  * lines (T21)" in the rules of the reader of Claude). The page shows the
  * thinking blocks of the answer, and each thinking block with text gives one
- * thinking line, with the kind `thought`. The text is the parts of the block
- * in their order, with nothing between them: the parts of its last `.12`,
- * and each part `1.2.6.1` that came after it, as for the text of a text
- * block.
+ * thinking line, with the kind `thought`. The parts of the block are the
+ * parts of its last `.12`, and each part `1.2.6.1` that came after it, as
+ * for the text of a text block. An empty part is no part. The text of the
+ * line is the parts in their order, with one new line between two parts
+ * (ticket T36): none before the first part, and none after the last part.
+ * The text of an answer does not change: its parts are pieces of one text.
  *
  * The reader writes the line when the block is complete, and the line takes
  * its seq then (rules 6 and 10 of the browser capture plan). A block that is
@@ -36,6 +42,9 @@ interface ThinkingBlock {
  * stamps of the other lines of the event.
  */
 export class ClaudeThinkingLines {
+  /** The character between two parts of a thinking line: U+000A (ticket T36). */
+  private static readonly newLine = "\n";
+
   /** The thinking blocks of the answer, by their block ID, in the order of their first event. */
   private readonly blocks = new Map<string, ThinkingBlock>();
 
@@ -56,14 +65,13 @@ export class ClaudeThinkingLines {
       if (thinking === undefined) continue;
       let block = this.blocks.get(id);
       if (block === undefined) {
-        block = { time, text: "", complete: false, ended: false };
+        block = { time, parts: [], complete: false, ended: false };
         this.blocks.set(id, block);
       }
-      if (thinking.parts !== undefined) block.text = thinking.parts.join("");
+      if (thinking.parts !== undefined) block.parts = [...thinking.parts];
       if (thinking.complete) block.complete = true;
     }
-    const partBlock = part?.thinking === undefined ? undefined : this.blocks.get(part.blockId);
-    if (partBlock !== undefined) partBlock.text += part?.thinking ?? "";
+    if (part?.thinking !== undefined) this.blocks.get(part.blockId)?.parts.push(part.thinking);
     for (const block of this.blocks.values()) if (block.complete) this.write(block);
   }
 
@@ -75,7 +83,8 @@ export class ClaudeThinkingLines {
   private write(block: ThinkingBlock): void {
     if (block.ended) return;
     block.ended = true;
-    if (block.text === "") return;
-    this.lines.write({ ...this.lines.stamp(block.time), type: "thinking", threadId: this.threadId, kind: "thought", text: block.text });
+    if (block.parts.length === 0) return;
+    const text = block.parts.join(ClaudeThinkingLines.newLine);
+    this.lines.write({ ...this.lines.stamp(block.time), type: "thinking", threadId: this.threadId, kind: "thought", text });
   }
 }

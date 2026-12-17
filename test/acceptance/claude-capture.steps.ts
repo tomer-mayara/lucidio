@@ -10,7 +10,7 @@ import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts
 import { GapScenario } from "./browser-capture-gaps.steps.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
-// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31 and T32). The test site of Claude acts as
+// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31, T32 and T36). The test site of Claude acts as
 // Claude.
 
 /** The state of a scenario of Claude. */
@@ -19,6 +19,8 @@ interface ClaudeWorld extends BrowserCaptureWorld {
   claudeRuns?: Partial<Record<"on" | "off", readonly ReceivedRequest[]>>;
   /** The title of the conversation that the test Claude had before the page opened (ticket T15). */
   claudeConversation?: string;
+  /** The two parts of the thinking that the test Claude showed before its answer (ticket T36). */
+  thinkingParts?: readonly [string, string];
 }
 
 /** Only the test site of Claude acts as Claude. */
@@ -142,10 +144,34 @@ When(
   "{product} shows its thinking {string} and then answers {string}",
   async function (this: BrowserCaptureWorld, product: Product, thinking: string, answer: string) {
     assertClaude(product);
-    this.runningClaudeSite.showThinking(thinking);
+    this.runningClaudeSite.showThinking([thinking]);
     await this.runningClaudeSite.answer(answer);
   },
 );
+
+// The test Claude shows the thinking in two parts before the text of the answer of the last prompt (ticket T36): one part
+// 1.2.6.1 for each part, and then the complete block with the two parts in .12. The step ends when it has written the
+// answer.
+When(
+  "{product} shows its thinking in the parts {string} and {string}, and then answers {string}",
+  async function (this: ClaudeWorld, product: Product, first: string, second: string, answer: string) {
+    assertClaude(product);
+    this.thinkingParts = [first, second];
+    this.runningClaudeSite.showThinking(this.thinkingParts);
+    await this.runningClaudeSite.answer(answer);
+  },
+);
+
+// The thinking line that the last "the event log has" step found (ticket T36). The step also looks at all thinking lines of
+// the log, so that a thinking line for each part fails the step.
+Then("the text of the thinking line is the first part, one new line, and the second part", async function (this: ClaudeWorld) {
+  assert.ok(this.thinkingParts !== undefined, "No step before gave the parts of the thinking");
+  const [first, second] = this.thinkingParts;
+  const text = `${first}\n${second}`;
+  assert.equal(this.foundLine("thinking").text, text);
+  const texts = (await this.runningApp.eventLog.lines()).flatMap((line) => (line.type === "thinking" ? [line.text] : []));
+  assert.deepEqual(texts, [text], "The event log has one thinking line");
+});
 
 // The page of Claude sends a prompt with no field 2.3 (ticket T19). If no step before started the AI products and the
 // app, the start page starts them. The step ends when the test Claude answered the request of the prompt.
