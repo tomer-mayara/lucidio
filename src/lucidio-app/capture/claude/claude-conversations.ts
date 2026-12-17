@@ -6,8 +6,10 @@ import { ClaudeThinkingLines } from "./claude-thinking-lines.ts";
 import { ClaudeToolLines } from "./claude-tool-lines.ts";
 
 /**
- * How a try of a prompt ended (ticket ER10): its response came, it failed,
- * or its result is not known, after an abort by the page or a redirect.
+ * How a try of a prompt ended (ticket ER10): it finished after a status from
+ * 200 to 299, it failed, or its result is not known. The result is not known
+ * after an abort by the page, a redirect, or a finish after another status
+ * or with no status.
  */
 export type TryResult = "succeeded" | "failed" | "unknown";
 
@@ -189,9 +191,9 @@ export class ClaudeAnswer {
    * the answer ends with no line: no event of the answer message came, a try
    * failed, no try is pending, and no try succeeded. Thus a failed try ends
    * the answer only when no other try is pending and none succeeded. A try
-   * with no known result, after an abort by the page or a redirect, is not a
-   * failure: it ends the answer only as the last pending try after a failed
-   * try.
+   * with no known result (see `TryResult`) is not a failure: it ends the
+   * answer only as the last pending try after a failed try. A try that ends
+   * after the answer ended changes nothing.
    */
   tryEnded(result: TryResult): boolean {
     this.pendingTries -= 1;
@@ -212,12 +214,17 @@ export class ClaudeAnswer {
    * `2.2`. A stopped answer writes no gap line: its user-stopped error line
    * shows why it has no response line (version 21 of the plan). When each
    * stop request of the answer failed, the answer is not a stopped answer.
+   * After a failed try, the answer writes the gap line only when a try
+   * succeeded: an open try or a try with no known result does not show that
+   * Claude accepted the prompt (ticket ER10, the owner's decision of 17
+   * December 2026).
    */
   endAtNextPrompt(time: string): void {
     if (this.started) {
       this.end(false);
       return;
     }
+    if (this.failedTry && !this.succeededTry) return;
     if (this.streamEndpoint === undefined || this.streamFailed || this.stops > 0) return;
     const gap = this.answerId === undefined ? ClaudeAnswer.noId : ClaudeAnswer.unnamed;
     this.lines.write(gap.line(this.lines.stamp(time), this.streamEndpoint, { threadId: this.conversationId }));

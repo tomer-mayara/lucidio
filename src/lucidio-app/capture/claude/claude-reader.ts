@@ -46,6 +46,8 @@ interface OpenRequest {
   readonly stream?: ClaudeStreamRequest;
   /** The open answer of a prompt request. The request is a try of the answer, and its end can end the answer (tickets T15 and ER10). */
   readonly answer?: ClaudeAnswer;
+  /** True when the response of the request has a status from 200 to 299. Only then is the end of a prompt request a try that succeeded (ticket ER10). */
+  succeeded?: boolean;
   /** The open answer that a stop request stopped. A failure of the request no longer counts as a stop of the answer (ticket T17). */
   readonly stopped?: ClaudeAnswer;
 }
@@ -254,7 +256,7 @@ export class ClaudeReader implements NetworkReader {
         this.requests.get(event.requestId)?.stream?.bytes(event.time, event.bytes);
         return;
       case "finished":
-        this.end(event.requestId, "succeeded")?.exchange.finished(event.time);
+        this.finished(event.requestId, event.time);
         return;
       case "failed":
         this.failed(event.requestId, event.time, RequestFailure.ofErrorText(event.errorText));
@@ -295,14 +297,30 @@ export class ClaudeReader implements NetworkReader {
    * request at once, as `Exchange` says: the request gets no more events, and
    * the reader ignores the end of the request that comes next. An HTTP error
    * is a failure of the request (see `failed()`). Another response goes to
-   * the request, and its data and its end come next.
+   * the request, and its data and its end come next. The reader keeps the
+   * mark of a status from 200 to 299 for the end (see `finished()`).
    */
   private response({ requestId, time, status, contentType }: ResponseStarted): void {
     const head = new ResponseHead(status, contentType);
     const failure = RequestFailure.ofStatus(status);
+    const request = this.requests.get(requestId);
     if (head.isRedirect) this.end(requestId, "unknown")?.exchange.redirected(time);
     else if (failure !== undefined) this.failed(requestId, time, failure);
-    else this.requests.get(requestId)?.exchange.response(time, head);
+    else if (request !== undefined) {
+      request.succeeded = head.succeeded;
+      request.exchange.response(time, head);
+    }
+  }
+
+  /**
+   * The request finished at `time`. A prompt request is a try that
+   * succeeded only when its response had a status from 200 to 299. A finish
+   * after another status, or with no status, is a try with no known result,
+   * as an abort is (ticket ER10, the owner's decision of 17 December 2026).
+   */
+  private finished(requestId: string, time: string): void {
+    const result = this.requests.get(requestId)?.succeeded === true ? "succeeded" : "unknown";
+    this.end(requestId, result)?.exchange.finished(time);
   }
 
   /**

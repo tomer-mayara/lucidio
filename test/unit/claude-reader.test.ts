@@ -1887,6 +1887,137 @@ test("A failed try of a Claude prompt does not end the answer of another try: a 
   assert.deepEqual(sink.records[3], responseLine(firstText, 2, conversation1, helloText, true));
 });
 
+/**
+ * The page sends two tries of `firstPrompt`, `p1` and `p2`, and the stream gives the events before the answer message.
+ * The test gives the end of each try.
+ */
+function startTwoTries(feed: NetworkEventFeed): void {
+  const body = ClaudeFixtures.body(firstPrompt);
+  sendBody(feed, "p1", body);
+  sendBody(feed, "p2", body);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 14);
+}
+
+/** The sample of the next prompt of `conversation1`, with the answer message b0002. */
+const nextPrompt = "prompt-next.request.message.json";
+
+test("A failed try of a Claude prompt does not end the answer of another try: after a failed try, the next prompt gives the gap line of an answer that no event names only when another try finished with a status from 200 to 299", () => {
+  // How the second try ends, after the failure of the first try and before each event of the answer, and true when
+  // the end is a try that succeeded. Only such a try shows that Claude accepted the prompt (the owner's decision of 17
+  // December 2026).
+  const ends: readonly (readonly [string, (feed: NetworkEventFeed) => void, boolean])[] = [
+    [
+      "the status 200, and then the end",
+      (feed) => {
+        feed.response("p2", 200, "application/proto");
+        feed.finished("p2");
+      },
+      true,
+    ],
+    ["a redirect", (feed) => feed.redirect("p2", 307), false],
+    [
+      "the status 300, and then the end",
+      (feed) => {
+        feed.response("p2", 300, "application/proto");
+        feed.finished("p2");
+      },
+      false,
+    ],
+    ["the end with no status", (feed) => feed.finished("p2"), false],
+  ];
+
+  for (const [name, end, succeeded] of ends) {
+    const { sink, feed } = claudeReader();
+    startTwoTries(feed);
+    feed.failed("p1", "net::ERR_CONNECTION_RESET");
+
+    end(feed);
+    const next = sendAction(feed, "p3", nextPrompt);
+
+    assert.deepEqual(typesAndAnswers(sink), succeeded ? ["prompt", "error", "gap", "prompt"] : ["prompt", "error", "prompt"], name);
+    assert.deepEqual(
+      sink.records.filter((record) => record.type === "gap"),
+      succeeded ? [unreadableResponse(next, 3, unnamedMessage)] : [],
+      name,
+    );
+  }
+});
+
+test("A failed try of a Claude prompt does not end the answer of another try: after a failed try, an open try or an aborted try gives no gap line at the next prompt, in both orders of the abort and the next prompt", () => {
+  const orders: readonly (readonly [string, (feed: NetworkEventFeed) => void])[] = [
+    [
+      "the abort of the second try, and then the next prompt",
+      (feed) => {
+        feed.failed("p2", "net::ERR_ABORTED");
+        sendAction(feed, "p3", nextPrompt);
+      },
+    ],
+    [
+      "the next prompt, and then the abort of the second try",
+      (feed) => {
+        sendAction(feed, "p3", nextPrompt);
+        feed.failed("p2", "net::ERR_ABORTED");
+      },
+    ],
+  ];
+
+  for (const [name, end] of orders) {
+    const { sink, feed } = claudeReader();
+    startTwoTries(feed);
+    feed.failed("p1", "net::ERR_CONNECTION_RESET");
+
+    end(feed);
+
+    assert.deepEqual(typesAndAnswers(sink), ["prompt", "error", "prompt"], name);
+  }
+});
+
+test("A failed try of a Claude prompt does not end the answer of another try: a try that is still open when its answer ends at the next prompt gives no second line of that answer, and does not end the answer of the next prompt", () => {
+  // How the first try ends, and the lines that the end of the answer at the next prompt gives.
+  const firstTries: readonly (readonly [string, (feed: NetworkEventFeed) => void, readonly string[]])[] = [
+    ["the first try failed", (feed) => feed.failed("p1", "net::ERR_CONNECTION_RESET"), ["prompt", "error", "prompt"]],
+    [
+      "the first try succeeded",
+      (feed) => {
+        feed.response("p1", 200, "application/proto");
+        feed.finished("p1");
+      },
+      ["prompt", "gap", "prompt"],
+    ],
+  ];
+  // How the second try ends after the next prompt, and the lines that it gives: only a failure gives its error line.
+  const lateEnds: readonly (readonly [string, (feed: NetworkEventFeed) => void, readonly string[]])[] = [
+    [
+      "the second try succeeds",
+      (feed) => {
+        feed.response("p2", 200, "application/proto");
+        feed.finished("p2");
+      },
+      [],
+    ],
+    ["the page aborts the second try", (feed) => feed.failed("p2", "net::ERR_ABORTED"), []],
+    ["the second try fails", (feed) => feed.failed("p2", "net::ERR_CONNECTION_RESET"), ["error"]],
+  ];
+
+  for (const [firstName, endFirst, atNextPrompt] of firstTries) {
+    for (const [lateName, endLate, late] of lateEnds) {
+      const name = `${firstName}, ${lateName}`;
+      const { sink, feed } = claudeReader();
+      startTwoTries(feed);
+      endFirst(feed);
+      sendAction(feed, "p3", nextPrompt);
+
+      // The events of the first answer come after the next prompt, and then the second try ends.
+      sendEvents(feed, "s1", answerComplete, 14);
+      endLate(feed);
+      sendEventsOf(feed, "s1", answerCompleteFor("0002"));
+
+      assert.deepEqual(typesAndAnswers(sink), [...atNextPrompt, ...late, `response complete: ${helloText}`], name);
+    }
+  }
+});
+
 test("a prompt with no ID of its answer message, or with an empty one, gives its prompt line and ends the open answer of its conversation, and no event of the stream names its answer", () => {
   const changes: readonly (readonly [string, (prompt: Record<string, unknown>) => void])[] = [
     ["no 2.2", (prompt) => delete prompt["2"]],
