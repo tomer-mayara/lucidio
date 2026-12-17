@@ -412,6 +412,33 @@ test("an answer through a hand-off, from the fixtures, gives lines with no UUID 
   assert.ok(sink.lines.some((line) => line.kind === "frame" && line.data?.includes(String.raw`\"token\":\"<secret-1>\"`)));
 });
 
+test("A redaction removes all of the query and the fragment of a URL inside a body: a JSON key that names a secret only in its query or its fragment loses them, and its value becomes a secret placeholder, in a request, a response and a frame at each depth", () => {
+  // The key names a secret only in its query or its fragment. These values are fake.
+  const keys: [string, string][] = [
+    ["https://example.test/cb?token=privatequery", "https://example.test/cb?<query>"],
+    ["https://example.test/cb#password", "https://example.test/cb"],
+    ["https://example.test/cb?x-api-key=privatequery", "https://example.test/cb?<query>"],
+  ];
+  for (const [key, redactedKey] of keys) {
+    for (const depth of [0, 1, 2]) {
+      let body = JSON.stringify({ [key]: "demo-value" });
+      let expected = JSON.stringify({ [redactedKey]: "<secret-1>" });
+      for (let level = 0; level < depth; level += 1) [body, expected] = [JSON.stringify({ text: body }), JSON.stringify({ text: expected })];
+      const { sink, feed } = recording();
+
+      feed.request("r1", "POST", "/backend-api/x", body);
+      feed.response("r1", 200, "application/json");
+      feed.data("r1", body);
+      feed.finished("r1");
+      feed.frame("s1", body);
+
+      const texts = sink.lines.map((line) => (line.kind === "request" || line.kind === "response" ? line.body : line.kind === "frame" ? line.data : undefined));
+      assert.deepEqual(texts, [expected, expected, expected], `${key}, depth ${depth}`);
+      assert.doesNotMatch(JSON.stringify(sink.lines), /privatequery|password|demo-value/, `${key}, depth ${depth}`);
+    }
+  }
+});
+
 // A product that lists its paths with a body (plan of more AI products, rule 15, ticket T28). All values here are fake.
 
 const listedProduct = new URL("https://product.example");
@@ -700,8 +727,13 @@ test("a value with two readings keeps a reading only when the rules remove in it
  * line of the file. The text is valid JSON, and it gives the line again.
  */
 function recordedField7(...parts: readonly Uint8Array[]): string {
+  return recordedBody(ProtobufBytes.message(ProtobufBytes.length(7, ProtobufBytes.message(...parts))));
+}
+
+/** The request line of "/rpc/Send" for this body, from a new recorder, as the JSON text of a line of the file. The text is valid JSON, and it gives the line again. */
+function recordedBody(body: Uint8Array): string {
   const { sink, feed } = listedRecording();
-  feed.requestBytes("r1", "POST", "/rpc/Send", ProtobufBytes.message(ProtobufBytes.length(7, ProtobufBytes.message(...parts))));
+  feed.requestBytes("r1", "POST", "/rpc/Send", body);
   const [line] = sink.lines;
   assert.ok(line?.kind === "request");
   const recorded = JSON.stringify(line);
@@ -752,7 +784,47 @@ test("A redaction removes all of the query and the fragment of a URL inside a bo
   }
 });
 
-test("a value that has only the count of its bytes keeps the queries that its two readings remove, so the outer message can still stay", () => {
+test("A redaction removes all of the query and the fragment of a URL inside a body: a value with two readings keeps no reading that does not hide each byte that the rules remove in a query or a fragment in the other reading, also when another URL has the same query or fragment", () => {
+  // Field 1 has 77 bytes, with the length "M". In the text reading, the query or the fragment of its second URL goes on across
+  // the tag "*" and the length "(" of field 5, into "privatetwo". The first URL has the same query or fragment, so the message
+  // reading removes the same text, but at other bytes. The rest of field 5 is 40 bytes, with the length "(".
+  const rest = "privatetwo and more words".padEnd(40, ".");
+  for (const sign of ["?", "#"]) {
+    const start = `https://h.test/a${sign}privateone*(privatetwo https://h.test/a/b/c/d/e/f${sign}privateone`;
+    const message = ProtobufBytes.message(ProtobufBytes.length(7, ProtobufBytes.message(ProtobufBytes.text(1, start), ProtobufBytes.text(5, rest))));
+    const query = sign === "?" ? "?<query>" : "";
+    const tree = { "7": `\nMhttps://h.test/a${query} https://h.test/a/b/c/d/e/f${query}${rest.slice(10)}` };
+
+    // The message, a frame, and a compressed frame with each compression.
+    const bodies: [Uint8Array, unknown][] = [
+      [message, tree],
+      [ProtobufBytes.frame(0, message), tree],
+      ...ConnectCompressions.all.map(({ name, compress }): [Uint8Array, unknown] => [ProtobufBytes.frame(1, compress(message)), { compressed: name, message: tree }]),
+    ];
+
+    for (const [body, expected] of bodies) {
+      const recorded = recordedBody(body);
+
+      assert.deepEqual(["privateone", "privatetwo"].filter((part) => recorded.includes(part)), [], recorded);
+      assert.deepEqual((JSON.parse(recorded) as { protobuf: unknown }).protobuf, expected, sign);
+    }
+  }
+});
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: a value with two readings keeps the two readings when they hide the same bytes, also after characters of more than one byte, a quote, a backslash and a tab", () => {
+  // Field 1 has 36 bytes, with the length "$": "é" has 2 bytes, and the emoji has 4. The tag of field 4 is a quote, and field 4
+  // has 44 bytes, with the length ",". The two readings remove the query of field 4 at the same bytes of the value.
+  const first = 'café 😀 "quoted" and more words..';
+  const second = "back\\slash\ttab https://h.test/a?k=privateone";
+  const redactedSecond = "back\\slash\ttab https://h.test/a?<query>";
+
+  const recorded = recordedField7(ProtobufBytes.text(1, first), ProtobufBytes.text(4, second));
+
+  assert.equal(recorded.includes("privateone"), false, recorded);
+  assert.deepEqual((JSON.parse(recorded) as { protobuf: unknown }).protobuf, { "7": { text: `\n$${first}",${redactedSecond}`, message: { "1": first, "4": redactedSecond } } });
+});
+
+test("a value that has only the count of its bytes hides all of its bytes, so the outer message can still stay", () => {
   // 119 bytes. The text reading shows the UUID after "b0". In it, the address goes on across the tag "*" and the length "!" of
   // field 5, so it removes a query that the message reading does not remove.
   const inner = ProtobufBytes.message(ProtobufBytes.text(12, `${messageUuid} ${"x".repeat(11)}`), ProtobufBytes.text(13, "and then https://h.test/bb/cc/dd"), ProtobufBytes.text(5, lonelyQuery.slice(0, 33)));
@@ -1524,4 +1596,35 @@ test("a recorder does not start with two listed paths that can match the same pa
   assert.doesNotThrow(starts([{ path: "/api/*/x" }, { path: "/api//x", requestBody: "protobuf", requestFieldsLeftOut: ["1"] }]), "a * matches no empty part");
   const claude = new ClaudeProduct(compression);
   assert.doesNotThrow(() => new TrafficRecorder(claude.startPage, claude.signInHosts, claude.recordingRules, new RecordingTrafficSink(), compression));
+});
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: a value that holds a left-out field keeps no message reading that does not hide each byte that the rules remove in a query or a fragment in its rest, in the split cases under 2.15, with and without the left-out field, raw and in a gzip frame", () => {
+  // The split cases of ticket ER02 and of its review, in the place of 2.15. The rest of 2.15 is its bytes with no byte of a
+  // left-out value. In the rest as text, a query or a fragment of field 1 goes on across the tag "*" and the length "(" of
+  // field 5. The left-out field 4 comes last, so it does not end the query or the fragment in the rest.
+  const rest = "privatetwo and more words".padEnd(40, ".");
+  const cases: Uint8Array[][] = [[ProtobufBytes.text(1, "https://h.test/a?k=one https://h.test/b"), ProtobufBytes.text(5, lonelyFragment)]];
+  for (const sign of ["?", "#"]) {
+    const part = `${sign}k=privateone`;
+    cases.push(
+      [ProtobufBytes.text(1, `https://h.test/a/b/c/d/e/f${sign}privateone`), ProtobufBytes.text(5, rest)],
+      [ProtobufBytes.text(1, `https://h.test/a${sign}privateone*(privatetwo https://h.test/a/b/c/d/e/f${sign}privateone`), ProtobufBytes.text(5, rest)],
+      [ProtobufBytes.text(1, `https://h.test/a${part} https://h.test/b`), ProtobufBytes.text(5, `${part} and more words`.padEnd(40, "."))],
+    );
+  }
+
+  for (const fields of cases) assertOnlySizeOf215([ProtobufBytes.message(...fields), ProtobufBytes.message(...fields, ProtobufBytes.text(4, leftOutSentence))]);
+});
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: a value that holds a left-out field compares the bytes of its rest at their places in the value, after a left-out value and across a left-out value", () => {
+  // The rest has the tag "!" of a left-out 64-bit value, and not its 8 bytes. After it, the rest and the message reading remove
+  // the query of field 1 at the same bytes of 2.15, 8 bytes after its place in the rest. Field 1 has 38 bytes, with the length "&".
+  const after = ProtobufBytes.message(ProtobufBytes.fixed64(4, fakeFixed64), ProtobufBytes.text(1, "https://h.test/a?k=privateone and more"));
+  // In the rest as text, the query of field 1 goes on across the tag "!" of the left-out 64-bit value, the tag "*" and the length
+  // "(" of field 5. The message reading would show "privatetwo".
+  const across = ProtobufBytes.message(ProtobufBytes.text(1, "https://h.test/a/b/c/d/e/f?privateone"), ProtobufBytes.fixed64(4, fakeFixed64), ProtobufBytes.text(5, "privatetwo and more words".padEnd(40, ".")));
+
+  const trees = [after, across].map((value) => treeWithLeftOut(["2.15.4"], ProtobufBytes.message(ProtobufBytes.length(2, ProtobufBytes.message(ProtobufBytes.length(15, value))))));
+
+  assert.deepEqual(trees, [{ "2": { "15": { "4": { bytes: 8 }, "1": "https://h.test/a?<query> and more" } } }, { "2": { "15": { bytes: across.length } } }]);
 });

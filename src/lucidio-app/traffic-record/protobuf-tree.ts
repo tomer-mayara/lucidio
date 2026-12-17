@@ -9,6 +9,11 @@ import type { MessageTree, ProtobufTree, UnreadEvent, ValueTree } from "./traffi
  * of digits as a JSON number, which they do not replace.
  */
 class TreeText {
+  /** The JSON form of the text, which the rules get: a quote, the text with its escapes, and a quote. */
+  static form(text: string): string {
+    return JSON.stringify(text);
+  }
+
   /**
    * The text after the rules. The rules get the JSON form of the text, and
    * then the text comes back from its JSON form. A placeholder has no quote
@@ -16,7 +21,12 @@ class TreeText {
    * other than a replaced value stays.
    */
   static redacted(redaction: Redaction, text: string): string {
-    const redacted: unknown = JSON.parse(redaction.text(JSON.stringify(text)));
+    return TreeText.parsed(redaction.text(TreeText.form(text)));
+  }
+
+  /** The text of a JSON form after the rules. */
+  static parsed(form: string): string {
+    const redacted: unknown = JSON.parse(form);
     if (typeof redacted !== "string") throw new TypeError("The redaction of a JSON string gave no JSON string.");
     return redacted;
   }
@@ -69,62 +79,200 @@ class ShownText {
   }
 }
 
+/** A query or a fragment that the rules remove in the JSON form of a text, and the index of its first character in that form. */
+interface RemovedPart {
+  readonly part: string;
+  readonly offset: number;
+}
+
+/** Some bytes of a value, from the byte `start` up to the byte `end`, which is not one of them. */
+interface ByteRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The hidden bytes of a value in a message, and the offset of the value in the bytes of the message. */
+interface PlacedHiddenBytes {
+  readonly offset: number;
+  readonly hidden: HiddenBytes | undefined;
+}
+
+/**
+ * The bytes of a value that a reading of it hides (review of ER02), as their
+ * positions in the bytes of the value. A reading hides a byte when the rules
+ * remove the byte as a part of a query or a fragment, or when the reading
+ * shows nothing of a value that holds the byte, as for a value that has only
+ * the count of its bytes. The two readings of a value compare these
+ * positions, and not the text that the rules remove: the same query at
+ * another place of the value does not hide these bytes.
+ */
+class HiddenBytes {
+  static readonly none = new HiddenBytes([]);
+  private static readonly encoder = new TextEncoder();
+
+  /** The ranges of the hidden bytes, in their order. Two ranges do not touch. */
+  private constructor(private readonly ranges: readonly ByteRange[]) {}
+
+  /** All of the bytes of a value of this length. */
+  static all(length: number): HiddenBytes {
+    return length === 0 ? HiddenBytes.none : new HiddenBytes([{ start: 0, end: length }]);
+  }
+
+  /**
+   * The bytes of a text that the rules hide, from each query and each
+   * fragment that they remove in the JSON form of the text (see `TreeText`),
+   * in their order. The bytes of the text are its UTF-8 bytes. Undefined when
+   * a part does not give byte positions with certainty: when its start or
+   * its end is not between two characters of the text in the JSON form.
+   */
+  static ofText(form: string, parts: readonly RemovedPart[]): HiddenBytes | undefined {
+    const ranges: ByteRange[] = [];
+    // The JSON form starts with a quote.
+    let index = 1;
+    let position = 0;
+    for (const { part, offset } of parts) {
+      const before = HiddenBytes.byteLength(form, index, offset);
+      const removed = HiddenBytes.byteLength(form, offset, offset + part.length);
+      if (before === undefined || removed === undefined) return undefined;
+      HiddenBytes.add(ranges, position + before, position + before + removed);
+      position += before + removed;
+      index = offset + part.length;
+    }
+    return new HiddenBytes(ranges);
+  }
+
+  /**
+   * The hidden bytes of a message: the hidden bytes of each of its values,
+   * each at the offset of the value in the message, in the order of the
+   * message. Undefined when the hidden bytes of a value are not known.
+   */
+  static ofMessage(values: readonly PlacedHiddenBytes[]): HiddenBytes | undefined {
+    const ranges: ByteRange[] = [];
+    for (const { offset, hidden } of values) {
+      if (hidden === undefined) return undefined;
+      for (const { start, end } of hidden.ranges) HiddenBytes.add(ranges, offset + start, offset + end);
+    }
+    return new HiddenBytes(ranges);
+  }
+
+  /**
+   * True when these hidden bytes hold each byte of the other hidden bytes.
+   * The check reads each range of the two one time, in their order.
+   */
+  holds(other: HiddenBytes): boolean {
+    let index = 0;
+    for (const { start, end } of other.ranges) {
+      let range = this.ranges.at(index);
+      while (range !== undefined && range.end <= start) {
+        index += 1;
+        range = this.ranges.at(index);
+      }
+      if (range === undefined || range.start > start || range.end < end) return false;
+    }
+    return true;
+  }
+
+  /**
+   * These hidden bytes of a rest (ticket ER01), at their places in the value
+   * of the rest. `leftOut` is the ranges of the bytes of the value that the
+   * rest does not have, in their order. A range of the rest across a
+   * left-out range gives a range on each side of it.
+   */
+  inValue(leftOut: readonly ByteRange[]): HiddenBytes {
+    const ranges: ByteRange[] = [];
+    let next = 0;
+    // The count of the left-out bytes before the place of the byte `start` in the value.
+    let shift = 0;
+    for (const range of this.ranges) {
+      let start = range.start;
+      while (start < range.end) {
+        let gap = leftOut.at(next);
+        while (gap !== undefined && gap.start <= start + shift) {
+          shift += gap.end - gap.start;
+          next += 1;
+          gap = leftOut.at(next);
+        }
+        const end = gap === undefined ? range.end : Math.min(range.end, gap.start - shift);
+        HiddenBytes.add(ranges, start + shift, end + shift);
+        start = end;
+      }
+    }
+    return new HiddenBytes(ranges);
+  }
+
+  /** Adds a range after the last range, and joins the two when they touch. */
+  private static add(ranges: ByteRange[], start: number, end: number): void {
+    if (end <= start) return;
+    const last = ranges.at(-1);
+    if (last !== undefined && last.end >= start) ranges[ranges.length - 1] = { start: last.start, end: Math.max(last.end, end) };
+    else ranges.push({ start, end });
+  }
+
+  /**
+   * The count of the UTF-8 bytes of the characters of the text from the
+   * index `start` up to the index `end` of its JSON form. Undefined when
+   * these characters of the JSON form are not a part of a JSON string, for
+   * example when `end` cuts an escape.
+   */
+  private static byteLength(form: string, start: number, end: number): number | undefined {
+    if (end < start) return undefined;
+    let text: unknown;
+    try {
+      text = JSON.parse(`"${form.slice(start, end)}"`);
+    } catch {
+      return undefined;
+    }
+    return typeof text === "string" && text.isWellFormed() ? HiddenBytes.encoder.encode(text).length : undefined;
+  }
+}
+
 /** What the rules of the redaction do to one text of a tree. */
 interface TextFinding {
-  /**
-   * The values that the rules find in the text, and the queries and the
-   * fragments that they remove in it, each in its form.
-   */
+  /** The values that the rules find in the text, the tokens and the IDs, each in its form. */
   readonly found: ReadonlySet<string>;
-  /** The queries and the fragments that the rules remove in the text, each in its form. */
-  readonly removed: ReadonlySet<string>;
+  /** The bytes of the text that the rules remove in a query or a fragment, or undefined when they are not known with certainty. */
+  readonly hidden: HiddenBytes | undefined;
   /** The text after the rules, with the placeholders of the finder. */
   readonly redacted: string;
 }
 
 /**
  * The ports of the finder. It keeps each value that the rules of the
- * redaction find, and each query and each fragment that they remove (ticket
- * ER02), in its form (see `ShownText`), with no kind: the same value can
- * have one kind in a text and another kind in another text. It does not keep
- * an empty value: each text has the empty text, and an empty value shows
- * nothing. The rules give a secret of only backslashes as an empty value, for
- * example the escaped backslash in `{"token":"\\"}`.
+ * redaction find, in its form (see `ShownText`), with no kind: the same
+ * value can have one kind in a text and another kind in another text. It
+ * does not keep an empty value: each text has the empty text, and an empty
+ * value shows nothing. The rules give a secret of only backslashes as an
+ * empty value, for example the escaped backslash in `{"token":"\\"}`. It also
+ * keeps each query and each fragment that the rules remove, with its offset
+ * (ticket ER02).
  */
 class FoundValues implements PlaceholderNames, RemovedParts {
   private found = new Set<string>();
-  private removedParts = new Set<string>();
+  private removedParts: RemovedPart[] = [];
 
   name(kind: string, value: string, number: number): string {
-    this.add(value);
+    const form = ShownText.form(value);
+    if (form !== "") this.found.add(form);
     return `<${kind}-${number}>`;
   }
 
-  removed(part: string): void {
-    this.removedParts.add(this.add(part));
+  removed(part: string, offset: number): void {
+    this.removedParts.push({ part, offset });
   }
 
-  /** The values and the removed parts since the last call, and the text after the rules. */
-  take(redacted: string): TextFinding {
-    const finding = { found: this.found, removed: this.removedParts, redacted };
+  /** The values and the hidden bytes since the last call, from the JSON form that the rules got, and the text after the rules. */
+  take(form: string, redacted: string): TextFinding {
+    const finding = { found: this.found, hidden: HiddenBytes.ofText(form, this.removedParts), redacted };
     this.found = new Set();
-    this.removedParts = new Set();
+    this.removedParts = [];
     return finding;
-  }
-
-  /** Keeps the value as a found value, when its form is not empty. A removed part is never empty. Returns the form. */
-  private add(value: string): string {
-    const form = ShownText.form(value);
-    if (form !== "") this.found.add(form);
-    return form;
   }
 }
 
 /**
- * Finds the values that the rules of the redaction replace in a text: each
- * value that gets a placeholder, and each query and each fragment that the
- * rules remove. It has its own redaction, so it gives no number of the
- * placeholders of the line.
+ * Finds the values that the rules of the redaction replace in a text, and
+ * the bytes of each query and each fragment that the rules remove. It has
+ * its own redaction, so it gives no number of the placeholders of the line.
  */
 class ValueFinder {
   private readonly values = new FoundValues();
@@ -132,7 +280,8 @@ class ValueFinder {
 
   /** What the rules do to the text, which they see as a tree text. */
   in(text: string): TextFinding {
-    return this.values.take(TreeText.redacted(this.rules, text));
+    const form = TreeText.form(text);
+    return this.values.take(form, TreeText.parsed(this.rules.text(form)));
   }
 }
 
@@ -143,14 +292,16 @@ abstract class TreeNode {
 
   constructor(
     /**
-     * The values that the rules find in this value, and the queries and the
-     * fragments that they remove in it, each in its form: in each reading,
-     * also in a reading that does not stay. No reading of a value with two
-     * readings may show one of them.
+     * The values that the rules find in this value, the tokens and the IDs,
+     * each in its form: in each reading, also in a reading that does not
+     * stay. No reading of a value with two readings may show one of them.
      */
     readonly found: ReadonlySet<string>,
-    /** The queries and the fragments that the rules remove in what this value shows, each in its form. */
-    readonly removed: ReadonlySet<string>,
+    /**
+     * The bytes of this value that what it shows hides (see `HiddenBytes`),
+     * or undefined when they are not known with certainty.
+     */
+    readonly hidden: HiddenBytes | undefined,
   ) {}
 
   /** The tree of the value, with each text after the redaction. */
@@ -169,9 +320,14 @@ class PlainNode extends TreeNode {
   constructor(
     private readonly value: ValueTree,
     found: ReadonlySet<string> = new Set(),
-    removed: ReadonlySet<string> = new Set(),
+    hidden: HiddenBytes = HiddenBytes.none,
   ) {
-    super(found, removed);
+    super(found, hidden);
+  }
+
+  /** A value with a length that the tree writes as the count of its bytes. It hides all of its bytes. */
+  static count(bytes: number, found?: ReadonlySet<string>): PlainNode {
+    return new PlainNode({ bytes }, found, HiddenBytes.all(bytes));
   }
 
   tree(): ValueTree {
@@ -192,7 +348,7 @@ class TextNode extends TreeNode {
     private readonly text: string,
     readonly finding: TextFinding,
   ) {
-    super(finding.found, finding.removed);
+    super(finding.found, finding.hidden);
   }
 
   tree(redaction: Redaction): string {
@@ -220,7 +376,36 @@ interface MessageValue {
    * a left-out field (ticket ER01): no byte for a left-out value, and the
    * rest of a value that holds a left-out field. See `MessageNode.rest()`.
    */
-  readonly rest?: Uint8Array;
+  readonly rest?: RestBytes;
+}
+
+/**
+ * The rest of a value that holds a left-out field (ticket ER01): its bytes
+ * with no byte of a left-out value, at each level. It also has the places of
+ * the left-out bytes in the value. From them, the bytes that the rest as
+ * text hides map to their places in the value (review of ER02).
+ */
+class RestBytes {
+  constructor(
+    readonly bytes: Uint8Array,
+    /** The ranges of the bytes of the value that the rest does not have, in their order. */
+    private readonly leftOut: readonly ByteRange[],
+  ) {}
+
+  /** The rest of a value of this length that has no byte in the rest: a left-out value, or a value that the recorder cannot read. */
+  static leftOut(length: number): RestBytes {
+    return new RestBytes(new Uint8Array(0), [{ start: 0, end: length }]);
+  }
+
+  /** The left-out ranges of the value, at the offset of the value in its message. */
+  leftOutAt(offset: number): ByteRange[] {
+    return this.leftOut.map(({ start, end }) => ({ start: offset + start, end: offset + end }));
+  }
+
+  /** These hidden bytes of the rest, at their places in the value. Undefined when they are not known. */
+  inValue(hidden: HiddenBytes | undefined): HiddenBytes | undefined {
+    return hidden?.inValue(this.leftOut);
+  }
 }
 
 /** A message: the values of its fields, in the order of the message. */
@@ -231,7 +416,16 @@ class MessageNode extends TreeNode {
     private readonly bytes: Uint8Array,
     private readonly values: readonly MessageValue[],
   ) {
-    super(new Set(values.flatMap(({ node }) => [...node.found])), new Set(values.flatMap(({ node }) => [...node.removed])));
+    super(new Set(values.flatMap(({ node }) => [...node.found])), MessageNode.hiddenOf(bytes, values));
+  }
+
+  /**
+   * The bytes of the message that its message reading hides: the hidden
+   * bytes of each value that shows what its node shows (see `shown()`). The
+   * tags, the lengths and the other values with no length show their bytes.
+   */
+  private static hiddenOf(bytes: Uint8Array, values: readonly MessageValue[]): HiddenBytes | undefined {
+    return HiddenBytes.ofMessage(values.flatMap(({ node, place }) => (place === undefined ? [] : [{ offset: place.byteOffset - bytes.byteOffset, hidden: node.hidden }])));
   }
 
   tree(redaction: Redaction): MessageTree {
@@ -265,8 +459,9 @@ class MessageNode extends TreeNode {
    * that holds a left-out field has its own rest in its place, and a value on
    * the path that the recorder cannot read has no byte.
    */
-  rest(): Uint8Array {
-    return this.replaced((value) => value.rest);
+  rest(): RestBytes {
+    const leftOut = this.values.flatMap(({ place, rest }) => (place === undefined || rest === undefined ? [] : rest.leftOutAt(place.byteOffset - this.bytes.byteOffset)));
+    return new RestBytes(this.replaced((value) => value.rest?.bytes), leftOut);
   }
 
   /** The bytes of the message, with the place of each value replaced with the bytes that `replacement` gives. A value with no place, or with no replacement, stays. */
@@ -297,7 +492,7 @@ class OneReading extends TreeNode {
     private readonly reading: TreeNode,
     found: ReadonlySet<string>,
   ) {
-    super(found, reading.removed);
+    super(found, reading.hidden);
   }
 
   tree(redaction: Redaction): ValueTree {
@@ -314,57 +509,62 @@ class TwoReadings extends TreeNode {
   /** Decodes what a message reading shows. A byte that is not UTF-8 becomes U+FFFD, and the other bytes stay. */
   private static readonly utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
+  /** The two readings hide the same bytes, so the value hides the bytes that its text reading hides. */
   private constructor(
     private readonly text: TextNode,
     private readonly message: MessageNode,
     found: ReadonlySet<string>,
   ) {
-    super(found, text.removed);
+    super(found, text.hidden);
   }
 
   /**
    * The value with the readings that the line can have. The found values
-   * are the values that the rules find, and the queries and the fragments
-   * that they remove, in the text and in each text of the message at each
-   * level, also in a reading of a value that does not stay. A reading stays
-   * only when what it shows has none of the found values, and when each
-   * query and each fragment that the rules remove in the other reading is a
-   * part of a query or a fragment that they remove in this reading (ticket
-   * ER02). Thus a reading does not stay when it shows a part of a query or of
-   * a fragment that the rules remove in the other reading, for example when
-   * the query goes on across the bytes of a tag in the text reading.
+   * are the tokens and the IDs that the rules find in the text and in each
+   * text of the message at each level, also in a reading of a value that
+   * does not stay. A reading stays only when what it shows has none of the
+   * found values, and when it hides each byte of the value that the other
+   * reading hides: each byte that the rules remove in a query or a fragment
+   * of the other reading (review of ER02). The two readings compare the
+   * positions of these bytes in the bytes of the value. Thus a reading does
+   * not stay when it shows a part of a query or of a fragment that the rules
+   * remove in the other reading, for example when the query goes on across
+   * the bytes of a tag in the text reading, also when the same query occurs
+   * at another place of the value. When the hidden bytes of a reading are not
+   * known with certainty, no reading stays.
    *
    * The text reading shows its text after the redaction. The message reading
    * shows the bytes of the value, with each value with a length replaced with
    * what that value shows (see `shown()`). Thus a reading that stays shows no
    * found value at any place: not after the bytes of a tag, where the rules
    * do not find it, not in 64-bit values, and not across two fields. When no
-   * reading can stay, the line has the count of the bytes, and the value
-   * removes the queries and the fragments of the two readings.
+   * reading can stay, the line has the count of the bytes, which hides all
+   * of the bytes of the value.
    *
    * The time of this check grows with the size of the value times the count
-   * of its found values, and with the product of the counts of the queries
-   * and the fragments of the two readings. The code has no limit for it.
+   * of its found values. The check of the hidden bytes reads the ranges of
+   * the two readings one time, in their order. The code has no limit for it.
    *
-   * A value that holds a left-out field (ticket ER01) gives `textCanStay`
-   * false, because its text would show the bytes of that field. Then `text`
-   * is the rest of the value as text (see `MessageNode.rest()`). It only
-   * checks the message reading, and the line never has it.
+   * A value that holds a left-out field (ticket ER01) gives its `rest`,
+   * because its text would show the bytes of that field. Then `text` is the
+   * rest of the value as text (see `MessageNode.rest()`). It cannot stay,
+   * and the line never has it. It only checks the message reading: the bytes
+   * that the rest hides are compared at their places in the value.
    */
-  static of(text: TextNode, message: MessageNode, bytes: number, textCanStay = true): TreeNode {
+  static of(text: TextNode, message: MessageNode, bytes: number, rest?: RestBytes): TreeNode {
     const found = new Set([...text.found, ...message.found]);
-    const keepText = textCanStay && TwoReadings.removesEach(text.removed, message.removed) && new ShownText(text.finding.redacted).showsNone(found);
-    const keepMessage = TwoReadings.removesEach(message.removed, text.removed) && new ShownText(TwoReadings.utf8.decode(message.shown())).showsNone(found);
+    const textHidden = rest === undefined ? text.hidden : rest.inValue(text.hidden);
+    const keepText = rest === undefined && TwoReadings.hidesEach(text.hidden, message.hidden) && new ShownText(text.finding.redacted).showsNone(found);
+    const keepMessage = TwoReadings.hidesEach(message.hidden, textHidden) && new ShownText(TwoReadings.utf8.decode(message.shown())).showsNone(found);
     if (keepText && keepMessage) return new TwoReadings(text, message, found);
     if (keepText) return new OneReading(text, found);
     if (keepMessage) return new OneReading(message, found);
-    return new PlainNode({ bytes }, found, new Set([...text.removed, ...message.removed]));
+    return PlainNode.count(bytes, found);
   }
 
-  /** True when each part that the other reading removes is a part of a query or a fragment that this reading removes. */
-  private static removesEach(removed: ReadonlySet<string>, otherRemoved: ReadonlySet<string>): boolean {
-    for (const part of otherRemoved) if (![...removed].some((own) => own.includes(part))) return false;
-    return true;
+  /** True when the two are known, and a reading with the hidden bytes `own` hides each byte that the other reading hides. */
+  private static hidesEach(own: HiddenBytes | undefined, other: HiddenBytes | undefined): boolean {
+    return own !== undefined && other !== undefined && own.holds(other);
   }
 
   tree(redaction: Redaction): ValueTree {
@@ -453,9 +653,9 @@ export class LeftOutFields {
  * goes through the redaction of the recording as a JSON string (see
  * `TreeText`), so the same value gets the same placeholder in a tree and in
  * the other lines. A value with two readings keeps only the readings that
- * show no token and no ID that the rules find, and no part of a query or of
- * a fragment that they remove, in one of the two readings (see
- * `TwoReadings`). The message of a frame with the flag 1 is compressed: the
+ * show no token and no ID that the rules find in one of the two readings,
+ * and that hide each byte that the rules remove in a query or a fragment of
+ * the other reading (see `TwoReadings`). The message of a frame with the flag 1 is compressed: the
  * `MessageCompression` removes the compression, and the tree names it
  * (ticket T29). A frame comes in a body of one frame, as base64 in
  * an event of a stream, or as bytes in a response of the type
@@ -469,8 +669,6 @@ export class ProtobufTrees {
    */
   private static readonly maxLevels = 16;
   private static readonly encoder = new TextEncoder();
-  /** No byte: the rest of a value that the recorder leaves out. */
-  private static readonly noBytes = new Uint8Array(0);
 
   private readonly finder = new ValueFinder();
 
@@ -577,7 +775,7 @@ export class ProtobufTrees {
   private messageValue(field: ProtobufField, place: Uint8Array, level: number, leftOut: LeftOutFields): MessageValue {
     const { number } = field;
     if (!leftOut.onPath) return { number, node: this.valueNode(field, level), ...(field.wireType === "length" ? { place } : {}) };
-    if (leftOut.whole || field.wireType !== "length") return { number, node: new PlainNode({ bytes: place.length }), place, rest: ProtobufTrees.noBytes };
+    if (leftOut.whole || field.wireType !== "length") return { number, node: PlainNode.count(place.length), place, rest: RestBytes.leftOut(place.length) };
     return { number, place, ...this.parentValue(field.bytes, level, leftOut) };
   }
 
@@ -602,29 +800,29 @@ export class ProtobufTrees {
    * of a left-out value, at each level (see `MessageNode.rest()`). When the
    * rest is text, the message reading has the check of `TwoReadings` with
    * that text: it stays only when it shows no value that the rules find in
-   * the rest or in its own texts, and when the rules remove a query in it as
-   * many times as in the rest. When it does not stay, the value has only the
+   * the rest or in its own texts, and when it hides each byte that the rules
+   * remove in a query or a fragment of the rest, at the place of that byte in
+   * the value (review of ER02). When it does not stay, the value has only the
    * count of its bytes, and the outer values get its found values. A value
    * that is not a message has only the count of its bytes, and no rest: the
    * recorder cannot find the left-out field in it.
    */
   private parentValue(bytes: Uint8Array, level: number, leftOut: LeftOutFields): Pick<MessageValue, "node" | "rest"> {
     const read = bytes.length > 0 && level < ProtobufTrees.maxLevels ? ProtobufMessage.read(bytes) : undefined;
-    if (!(read instanceof ProtobufMessage)) return { node: new PlainNode({ bytes: bytes.length }), rest: ProtobufTrees.noBytes };
+    if (!(read instanceof ProtobufMessage)) return { node: PlainNode.count(bytes.length), rest: RestBytes.leftOut(bytes.length) };
     const message = this.messageNode(read, bytes, level + 1, leftOut);
     const rest = message.rest();
-    const text = ProtobufMessage.text(rest);
-    const textCanStay = false;
-    return { node: text === undefined ? message : TwoReadings.of(new TextNode(text, this.finder.in(text)), message, bytes.length, textCanStay), rest };
+    const text = ProtobufMessage.text(rest.bytes);
+    return { node: text === undefined ? message : TwoReadings.of(new TextNode(text, this.finder.in(text)), message, bytes.length, rest), rest };
   }
 
   /** The node of a value with a length: text, a message, the two, or the count of its bytes. */
   private lengthNode(bytes: Uint8Array, level: number): TreeNode {
-    if (bytes.length === 0) return new PlainNode({ bytes: 0 });
+    if (bytes.length === 0) return PlainNode.count(0);
     const read = level < ProtobufTrees.maxLevels ? ProtobufMessage.read(bytes) : undefined;
     const message = read instanceof ProtobufMessage ? this.messageNode(read, bytes, level + 1, LeftOutFields.none) : undefined;
     const text = ProtobufMessage.text(bytes);
-    if (text === undefined) return message ?? new PlainNode({ bytes: bytes.length });
+    if (text === undefined) return message ?? PlainNode.count(bytes.length);
     const textNode = new TextNode(text, this.finder.in(text));
     return message === undefined ? textNode : TwoReadings.of(textNode, message, bytes.length);
   }
