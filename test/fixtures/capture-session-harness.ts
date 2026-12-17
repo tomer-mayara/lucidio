@@ -116,6 +116,16 @@ export class CaptureSessionHarness extends TappedPageHarness {
     await loaded;
   }
 
+  /**
+   * Loads the page again, as the employee does, and waits until the browser
+   * stops to load. Use it when no page loads, for example after HTTP 204.
+   */
+  async reloadUntilStopped(): Promise<void> {
+    const stopped = once(this.page.webContents, "did-stop-loading");
+    await this.runInPage("location.reload()");
+    await stopped;
+  }
+
   /** Detaches the debugger of the page, as another tool can do. */
   detachDebugger(): void {
     this.page.webContents.debugger.detach();

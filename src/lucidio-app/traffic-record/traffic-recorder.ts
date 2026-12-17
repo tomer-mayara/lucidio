@@ -648,6 +648,9 @@ export class TrafficRecorder implements NetworkReader {
         return this.end(event.requestId, event.time, event.errorText);
       case "frame":
         return this.frame(event);
+      case "document-replaced":
+        // A recording keeps only the traffic, as before ticket ER11. The format of its lines does not change.
+        return;
     }
   }
 

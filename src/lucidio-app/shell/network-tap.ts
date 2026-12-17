@@ -226,6 +226,8 @@ type CommandResult = { readonly ok: true; readonly result: JsonObject | undefine
  *   for each body command. Until the stop has its turn in the queue, it also
  *   sends no new body command. Then it gives no `lost` event for these
  *   bodies: see `stop()`.
+ * - It gives the reader a `document-replaced` event when the page replaced
+ *   its document: see `documentReplaced()`.
  *
  * The tap handles the events one at a time, in their order, after the
  * browser has sent them, so it never delays a request of the page. It
@@ -255,6 +257,8 @@ export class NetworkTap {
    * command: see `stop()`.
    */
   private stopsInQueue = 0;
+  /** True after the stop for "quit": then the tap gives no more events. */
+  private quit = false;
   /** Puts each event of the debugger in the queue. */
   private readonly listener = (_event: unknown, method: string, params: unknown): void => this.enqueue(method, params);
 
@@ -331,6 +335,7 @@ export class NetworkTap {
    */
   stop(time: string, cause: CaptureStop): Promise<void> {
     if (cause === "quit") {
+      this.quit = true;
       this.session.removeListener("message", this.listener);
     } else {
       this.stopsInQueue += 1;
@@ -349,6 +354,22 @@ export class NetworkTap {
       })
       .catch((error: unknown) => this.reportError(error));
     return this.queue;
+  }
+
+  /**
+   * The page replaced its document at `time`, by the clock of the app, in
+   * UTC, with milliseconds (ticket ER11). The caller gives this when a
+   * navigation of the main frame to a new document commits. The event takes
+   * its place in the queue of the events, as a stop does. Thus the reader
+   * first gets each event that came before it. The tap does not change its
+   * requests or its WebSockets: their later events come as usual. After the
+   * stop for "quit", the tap ignores this.
+   */
+  documentReplaced(time: string): void {
+    if (this.quit) return;
+    this.queue = this.queue
+      .then(() => this.reader.receive({ kind: "document-replaced", time }))
+      .catch((error: unknown) => this.reportError(error));
   }
 
   private enqueue(method: string, params: unknown): void {

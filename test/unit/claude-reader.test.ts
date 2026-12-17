@@ -3922,3 +3922,27 @@ test("the upload response of the PDF file of the fourth sample gives a file-uplo
 
   assert.deepEqual(sink.records, [{ ...lineBase, time: sent, seq: 1, type: "file-upload", fileId: pdfFile.fileId, name: pdfFile.name, sizeBytes: 824000, mediaType: "application/pdf" }]);
 });
+
+test("A reload during a ChatGPT answer on the WebSocket gives the response line: the reader of Claude ignores a new document of the page, and its lines do not change, also after 60 seconds", () => {
+  /** A prompt and its answer, with a pause of more than 60 seconds in the answer. With `reload`, the page replaces its document before the pause. */
+  function answerWithPause(reload: boolean): RecordingRecordSink {
+    const { sink, feed } = claudeReader();
+    sendAction(feed, "p1", firstPrompt);
+    openStream(feed, "s1");
+    const paused = sendEvents(feed, "s1", answerComplete, 0, 11).at(-1) ?? "";
+    if (reload) feed.documentReplaced();
+    feed.waitUntil(new Date(Date.parse(paused) + 60_001).toISOString());
+    sendEvents(feed, "s1", answerComplete, 11);
+    sendAction(feed, "p2", promptAfterModelChange);
+    return sink;
+  }
+
+  const sink = answerWithPause(true);
+
+  assert.deepEqual(sink.records, answerWithPause(false).records);
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`, "prompt"]);
+  assert.deepEqual(
+    sink.records.map((line) => line.seq),
+    [1, 2, 3],
+  );
+});

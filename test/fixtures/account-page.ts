@@ -1,8 +1,6 @@
 import type { CaptureRecord } from "../../src/lucidio-app/audit-log/capture-record.ts";
-import { OtlpLogExporter } from "../../src/lucidio-app/audit-log/otlp-log-exporter.ts";
-import { FakeLogTransport } from "./fake-log-transport.ts";
+import { ExportedLines } from "./exported-lines.ts";
 import type { NetworkEventFeed } from "./network-event-feed.ts";
-import { OtlpLogsJson } from "./otlp-logs-json.ts";
 import type { RecordingRecordSink } from "./recording-record-sink.ts";
 
 /** An end of a response that does not change the user, as the tap gives it. */
@@ -16,10 +14,6 @@ type EndWithNoUser = (page: AccountPage, requestId: string) => void;
  * response and the prompt of its product.
  */
 export class AccountPage {
-  /** A fake run of the app, and a fake address of OTEL. */
-  private static readonly run = { id: "00000000-0000-4000-8000-0000000e0006", appVersion: "0.2.0" };
-  private static readonly otel = { logsEndpoint: "https://otel.example.com/v1/logs", headers: {} };
-
   constructor(
     protected readonly feed: NetworkEventFeed,
     private readonly sink: RecordingRecordSink,
@@ -86,12 +80,7 @@ export class AccountPage {
    * leaves it out for the user "unknown".
    */
   async promptEmails(): Promise<(string | undefined)[]> {
-    const transport = new FakeLogTransport();
-    const lines = this.prompts().map((record) => JSON.stringify(record));
-    await new OtlpLogExporter(transport, AccountPage.run.appVersion).export(AccountPage.otel, { run: AccountPage.run, lines }, new AbortController().signal);
-    const [request] = transport.requests;
-    if (request === undefined) throw new Error("The exporter sent no request");
-    return OtlpLogsJson.fromGzip(request.body).records.map((record) => record.attributes["user.email"]);
+    return (await ExportedLines.records(this.prompts())).map((record) => record.attributes["user.email"]);
   }
 
   /** The prompt lines, in their order. */

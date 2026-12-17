@@ -324,6 +324,19 @@ export class LucidioAppDriver {
   }
 
   /**
+   * Loads the page of the AI product again, as the item Reload of the View
+   * menu does: the main process reloads the page. Resolves when the new
+   * document has loaded. The capture does not stop.
+   */
+  async reloadPage(): Promise<void> {
+    await this.inProductPage(async (page) => {
+      const loaded = new Promise<void>((resolve) => page.once("did-finish-load", () => resolve()));
+      page.reload();
+      await loaded;
+    }, undefined);
+  }
+
+  /**
    * What the app did after `crashPage()`, for the message of a failed step:
    * the events of the page, the state of each page, and the last lines of
    * the error output of the app.
