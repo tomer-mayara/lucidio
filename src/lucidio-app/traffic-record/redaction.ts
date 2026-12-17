@@ -23,6 +23,53 @@ export class NumberedPlaceholderNames implements PlaceholderNames {
 }
 
 /**
+ * The port that gets each query and each fragment that rule 2 of a
+ * redaction removes, as the rule finds it in the text, for example
+ * `?code=abc#top`, or `#state=abc` (ticket ER02). `offset` is the index of
+ * the first character of the part in the text that the redaction gets, so
+ * the port knows which characters the rule removes (review of ER02). The
+ * rule gives no placeholder with the value, so the port `PlaceholderNames`
+ * does not get it.
+ */
+export interface RemovedParts {
+  removed(part: string, offset: number): void;
+}
+
+/**
+ * The changes of length that rule 1 makes in a text: it replaces each value
+ * of a key that names a secret with a placeholder. From them, an index in
+ * the text after rule 1 gives the index of the same character in the text
+ * before rule 1.
+ */
+class LengthChanges {
+  /** For each value that rule 1 replaces, in the order of the text: the index of its end after rule 1, and the change of length of the text up to that end. */
+  private readonly steps: { readonly end: number; readonly change: number }[] = [];
+  /** The count of the steps before the last index that `before()` got. */
+  private passed = 0;
+
+  /** Rule 1 replaced a value that ends at `end` of the text before rule 1. The text after rule 1 has `added` more characters there. */
+  replaced(end: number, added: number): void {
+    const change = this.changeAfter(this.steps.length) + added;
+    this.steps.push({ end: end + change, change });
+  }
+
+  /**
+   * The index in the text before rule 1 of the character at this index of
+   * the text after rule 1, which is not in a placeholder of rule 1. Give the
+   * indexes in their order.
+   */
+  before(index: number): number {
+    while (this.passed < this.steps.length && this.steps[this.passed].end <= index) this.passed += 1;
+    return index - this.changeAfter(this.passed);
+  }
+
+  /** The change of length of the text after this count of steps. */
+  private changeAfter(count: number): number {
+    return count === 0 ? 0 : this.steps[count - 1].change;
+  }
+}
+
+/**
  * Replaces the tokens and the IDs in a text of the traffic with placeholders
  * (plan, item 12, decision 4). The same value gets the same placeholder for
  * the life of the redaction, so that a person can follow an ID from one
@@ -40,12 +87,22 @@ export class NumberedPlaceholderNames implements PlaceholderNames {
  *    `password`, `authorization`, `cookie`, `credential`, `signature`, or
  *    `api`, `access` or `private` with `key`, also with `_` or `-` between
  *    them, as in `x-api-key`. In capital letters or not: `<secret-1>`. An
- *    empty string stays.
- * 2. A JSON web token: `eyJ`, and two dots or more: `<jwt-1>`.
- * 3. The value after `Bearer `, when it has 8 characters or more:
+ *    empty string stays. This rule is the first, so that it reads each key as
+ *    the original text shows it, also a key that names a secret only in its
+ *    query or its fragment, as in `{"https://example.test/cb?token=x":"…"}`
+ *    (review of ER02). Its placeholder fills all of a JSON string value, and
+ *    an address ends at a quote, so this placeholder ends no address.
+ * 2. All of the query and the fragment of an http, https, ws or wss address:
+ *    `?<query>`, and no fragment. A `?` or a `#` can also be escaped, as
+ *    `\u003f`, `\u003F` or `\u0023`, at each depth of JSON in a JSON
+ *    string. This rule comes before each rule that gives a placeholder in a
+ *    text (ticket ER02): a placeholder starts with `<`, which ends an address.
+ *    Thus a placeholder of an earlier rule, in the path or in the query, or in
+ *    the place of the scheme, would end the address before its query or its
+ *    fragment.
+ * 3. A JSON web token: `eyJ`, and two dots or more: `<jwt-1>`.
+ * 4. The value after `Bearer `, when it has 8 characters or more:
  *    `<secret-1>`. A short word, as in "Bearer tokens", stays.
- * 4. The query and the fragment of an http, https, ws or wss address:
- *    `?<query>`, and no fragment.
  * 5. An email address, also with `%40` in the place of `@`: `<email-1>`.
  * 6. A UUID: `<uuid-1>`.
  * 7. The random part of an ID with a prefix: letters, `_` or `-`, and then
@@ -80,9 +137,15 @@ export class Redaction {
   /** An escape in an address in JSON form: `\/`, or `\u0026` in the place of `&`. */
   private static readonly addressEscape = String.raw`\\+(?:\/|u[0-9A-Fa-f]{4})`;
 
+  /** An escape of `?` or `#` in JSON form, which ends the path of an address: `\u003f`, `\u003F` or `\u0023`, with one backslash or more. */
+  private static readonly escapedQueryOrFragment = String.raw`\\+u00(?:3[Ff]|23)`;
+
+  /** An escape in the path of an address: an escape in an address, but not of `?` or `#`. */
+  private static readonly pathEscape = String.raw`\\+(?:\/|u(?!00(?:3[Ff]|23))[0-9A-Fa-f]{4})`;
+
   /** An http, https, ws or wss address up to the end of its path, also in JSON form: `https:\/\/host\/path`. */
   private static readonly address =
-    String.raw`(?:[Hh][Tt][Tt][Pp][Ss]?|[Ww][Ss][Ss]?):(?:\\*\/){2}` + Redaction.run(String.raw`[^\s"'<>\x60\\?#]`, Redaction.addressEscape);
+    String.raw`(?:[Hh][Tt][Tt][Pp][Ss]?|[Ww][Ss][Ss]?):(?:\\*\/){2}` + Redaction.run(String.raw`[^\s"'<>\x60\\?#]`, Redaction.pathEscape);
 
   /**
    * Rule 1: a JSON key that names a secret, and its string value. Group 1 is
@@ -100,23 +163,26 @@ export class Redaction {
     "gi",
   );
 
-  /** Rule 2: a JSON web token: `eyJ`, and two dots or more. */
+  /** Rule 2: an address up to its path, and its query or its fragment, which is not empty. */
+  private static readonly query = new RegExp(
+    String.raw`(${Redaction.address})((?:[?#]|${Redaction.escapedQueryOrFragment})(?=[^\s"'<>\x60\\]|${Redaction.addressEscape})${Redaction.run(String.raw`[^\s"'<>\x60\\]`, Redaction.addressEscape)})`,
+    "g",
+  );
+
+  /** The start of a query, and not of a fragment: `?`, or its escape. */
+  private static readonly queryStart = new RegExp(String.raw`^(?:\?|\\+u003[Ff])`);
+
+  /** Rule 3: a JSON web token: `eyJ`, and two dots or more. */
   private static readonly jwt = new RegExp(String.raw`${Redaction.start(String.raw`\w-`)}eyJ[\w-]*\.[\w-]*\.[\w.-]*`, "g");
 
   /**
-   * Rule 3: `Bearer`, and the value after it, of 8 characters or more. A
+   * Rule 4: `Bearer`, and the value after it, of 8 characters or more. A
    * slash in it can be escaped. The pattern has no `i` flag, because the
    * flag would also apply to `start()`: then a value would not start after
    * an escaped backslash, as in `C:\\Bearer …`.
    */
   private static readonly bearer = new RegExp(
     String.raw`${Redaction.start("A-Za-z0-9")}([Bb][Ee][Aa][Rr][Ee][Rr]\s+)((?=(?:[\w.~+/-]|\\+\/){8})${Redaction.run(String.raw`[\w.~+/-]`, String.raw`\\+\/`)}=*)`,
-    "g",
-  );
-
-  /** Rule 4: an address up to its path, and its query or its fragment, which is not empty. */
-  private static readonly query = new RegExp(
-    String.raw`(${Redaction.address})([?#](?=[^\s"'<>\x60\\]|${Redaction.addressEscape})${Redaction.run(String.raw`[^\s"'<>\x60\\]`, Redaction.addressEscape)})`,
     "g",
   );
 
@@ -166,18 +232,32 @@ export class Redaction {
     hex: new Map(),
   };
 
-  /** `names` names each placeholder. The default gives the numbered names of item 12, for example `<uuid-1>`. */
-  constructor(private readonly names: PlaceholderNames = new NumberedPlaceholderNames()) {}
+  /**
+   * `names` names each placeholder. The default gives the numbered names of
+   * item 12, for example `<uuid-1>`. `removedParts`, when there is one, gets
+   * each query and each fragment that rule 2 removes.
+   */
+  constructor(
+    private readonly names: PlaceholderNames = new NumberedPlaceholderNames(),
+    private readonly removedParts?: RemovedParts,
+  ) {}
 
   /** The text with each token and each ID replaced with its placeholder. */
   text(value: string): string {
+    const changes = new LengthChanges();
     return value
-      .replaceAll(Redaction.secretKey, (match, quote: string, key: string, colon: string, secret: string) =>
-        secret === "" ? match : `${quote}"${key}${quote}"${colon}${quote}"${this.placeholder("secret", Redaction.unescaped(secret))}${quote}"`,
-      )
+      .replaceAll(Redaction.secretKey, (match, quote: string, key: string, colon: string, secret: string, _escape: string, _quote: string, offset: number) => {
+        if (secret === "") return match;
+        const replaced = `${quote}"${key}${quote}"${colon}${quote}"${this.placeholder("secret", Redaction.unescaped(secret))}${quote}"`;
+        changes.replaced(offset + match.length, replaced.length - match.length);
+        return replaced;
+      })
+      .replaceAll(Redaction.query, (_match, address: string, rest: string, offset: number) => {
+        this.removedParts?.removed(rest, changes.before(offset + address.length));
+        return Redaction.queryStart.test(rest) ? `${address}?<query>` : address;
+      })
       .replaceAll(Redaction.jwt, (token) => this.placeholder("jwt", token))
       .replaceAll(Redaction.bearer, (_match, bearer: string, token: string) => bearer + this.placeholder("secret", Redaction.unescaped(token)))
-      .replaceAll(Redaction.query, (_match, address: string, rest: string) => (rest.startsWith("?") ? `${address}?<query>` : address))
       .replaceAll(Redaction.email, (email) => this.placeholder("email", email.toLowerCase().replace("%40", "@")))
       .replaceAll(Redaction.uuid, (uuid) => this.placeholder("uuid", uuid.toLowerCase()))
       .replaceAll(Redaction.prefixedId, (_match, prefix: string, random: string) => prefix + this.placeholder("id", random))
