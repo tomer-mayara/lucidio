@@ -293,7 +293,7 @@ test("The console shows no private data of an error: a load error whose name, re
 
   await pages.start();
 
-  assert.deepEqual(parts.consoleLines, ["Lucidio could not open the AI product. product=chatgpt-webapp errno=-105"]);
+  assert.deepEqual(parts.consoleLines, ["Lucidio could not open the AI product. product=chatgpt-webapp"]);
   PrivateAddressError.assertNoPart(parts.consoleLines);
 });
 

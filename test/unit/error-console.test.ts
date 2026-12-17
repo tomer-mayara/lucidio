@@ -100,11 +100,29 @@ test("The console shows no private data of an error: a name, a reason and a code
     "Lucidio could not stop.",
     "Lucidio could not stop.",
     "Lucidio could not stop.",
-    "Lucidio could not stop. errno=-28",
     "Lucidio could not stop.",
-    "Lucidio could not stop. errno=105",
     "Lucidio could not stop.",
-    "Lucidio could not stop. errno=-105",
+    "Lucidio could not stop.",
+    "Lucidio could not stop.",
+    "Lucidio could not stop.",
+  ]);
+  PrivateAddressError.assertNoPart(lines);
+});
+
+test("The console shows no private data of an error: errno is printed only with a code, so that a number of an address gives no text alone", () => {
+  const { lines, errors } = errorConsole();
+  const systemError = Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC", errno: -28 });
+
+  errors.report("Lucidio could not open the AI product.", Object.assign(PrivateAddressError.load(), { name: "fake-thread", reason: "fake-secret", code: "fake-part" }), "chatgpt-webapp");
+  errors.report("Lucidio could not stop.", { errno: 12345 });
+  errors.report("Lucidio could not open the AI product.", PrivateAddressError.load(), "chatgpt-webapp");
+  errors.report("Lucidio could not close the event log.", systemError);
+
+  assert.deepEqual(lines, [
+    "Lucidio could not open the AI product. product=chatgpt-webapp",
+    "Lucidio could not stop.",
+    "Lucidio could not open the AI product. product=chatgpt-webapp name=Error code=ERR_NAME_NOT_RESOLVED errno=-105",
+    "Lucidio could not close the event log. name=Error code=ENOSPC errno=-28",
   ]);
   PrivateAddressError.assertNoPart(lines);
 });

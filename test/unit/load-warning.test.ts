@@ -27,9 +27,29 @@ test("The console shows no private data of an error: the warning of Electron for
 
   process.emitWarning(loadWarning, "electron", "");
 
-  assert.deepEqual(process.console, ["(node:1) electron: Electron could not load a page."]);
+  assert.deepEqual(process.console, ["(node:1) electron: Electron could not load a page. code=ERR_NAME_NOT_RESOLVED"]);
   assert.deepEqual([...before, ...after].map((each) => each.name), ["electron", "electron"]);
   PrivateAddressError.assertNoPart([...before, ...after].map((each) => `${each.message} ${each.stack ?? ""}`));
+});
+
+test("The console shows no private data of an error: the load warning keeps only the net error that Electron writes at its end, in the strict form", () => {
+  const process = new FakeWarningProcess({ warnings: true });
+  LoadWarning.hideAddress(process);
+  const address = PrivateAddressError.address;
+
+  process.emitWarning(`Failed to load URL: ${address} with error: ERR_CONNECTION_REFUSED`, "electron", "");
+  process.emitWarning(`Failed to load URL: ${address} with error: fake-secret`, "electron", "");
+  process.emitWarning(`Failed to load URL: ${address} with error: ERR_CONNECTION_REFUSED?q=fake-secret`, "electron", "");
+  process.emitWarning(`Failed to load URL: https://chatgpt.com/c/fake-thread?q= with error: ERR_FAKE_PART with error: ERR_NAME_NOT_RESOLVED`, "electron", "");
+
+  assert.deepEqual(process.console, [
+    "(node:1) electron: Electron could not load a page. code=ERR_CONNECTION_REFUSED",
+    "(node:1) electron: Electron could not load a page.",
+    "(node:1) electron: Electron could not load a page.",
+    "(node:1) electron: Electron could not load a page. code=ERR_NAME_NOT_RESOLVED",
+  ]);
+  PrivateAddressError.assertNoPart(process.console);
+  assert.equal(process.console.join("\n").includes("ERR_FAKE_PART"), false);
 });
 
 test("The console shows no private data of an error: each other process warning reaches each listener unchanged", () => {
@@ -78,5 +98,5 @@ test("The console shows no private data of an error: with no default writer, for
   process.emitWarning(loadWarning, "electron", "");
 
   assert.deepEqual(process.console, []);
-  assert.deepEqual(seen.map(fieldsOf), [{ name: "electron", message: "Electron could not load a page.", code: undefined }]);
+  assert.deepEqual(seen.map(fieldsOf), [{ name: "electron", message: "Electron could not load a page. code=ERR_NAME_NOT_RESOLVED", code: undefined }]);
 });

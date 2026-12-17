@@ -47,11 +47,12 @@ interface CauseValues {
  *   `ERR_NAME_NOT_RESOLVED`, only with its negative number in `errno`, as
  *   Electron gives a failed load;
  * - `errno`: a whole number, for example the number of that net error or
- *   system error.
+ *   system error, only when the line has the code.
  *
  * A page or the network can give a value with only letters, digits and
  * dashes, for example the ID of a conversation or a value of a query. Thus
- * the console prints no other name, reason or code. For example, a code of
+ * the console prints no other name, reason or code, and no `errno` without
+ * its code. For example, a code of
  * Node such as `ERR_STREAM_DESTROYED` has no number, so the line does not
  * show it. The line has no message, no stack, no cause and no other value of
  * the error: Electron and the network put the full address of a page, with
@@ -137,8 +138,11 @@ export class ErrorConsole {
     const cause: string[] = [];
     if (typeof name === "string" && ErrorConsole.names.has(name)) cause.push(`name=${name}`);
     if (typeof reason === "string" && Object.hasOwn(ErrorConsole.reasons, reason)) cause.push(`reason=${reason}`);
-    if (typeof code === "string" && ErrorConsole.isKnownCode(code, errno)) cause.push(`code=${code}`);
-    if (Number.isInteger(errno)) cause.push(`errno=${String(errno)}`);
+    // A number alone can be a part of an address, so errno goes with a known code only.
+    if (typeof code === "string" && ErrorConsole.isKnownCode(code, errno)) {
+      cause.push(`code=${code}`);
+      if (Number.isInteger(errno)) cause.push(`errno=${String(errno)}`);
+    }
     return cause;
   }
 

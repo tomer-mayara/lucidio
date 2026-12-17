@@ -49,10 +49,10 @@ async function startApp(t: TestContext, settings: (dataFolder: string) => Readon
 }
 
 const operation = "Lucidio could not open the AI product.";
-/** The line of the default writer of Node for the load warning: `(node:<pid>) electron: …`. */
-const warning = /^\(\w+:\d+\) electron: Electron could not load a page\.$/;
+/** The line of the default writer of Node for the load warning, with the net error: `(node:<pid>) electron: …`. */
+const warning = /^\(\w+:\d+\) electron: Electron could not load a page\. code=ERR_CONNECTION_REFUSED$/;
 
-test("The console shows no private data of an error: a page whose AI product does not load writes one console line with the operation, the product and the net error, Node writes the warning of Electron with no address, and no line has a part of the address", async (t) => {
+test("The console shows no private data of an error: a page whose AI product does not load writes one console line with the operation, the product and the net error, Node writes the warning of Electron with the net error and no address, and no line has a part of the address", async (t) => {
   const app = await startApp(t, () => ({ NODE_NO_WARNINGS: "0" }));
 
   const lines = await Poll.until(
