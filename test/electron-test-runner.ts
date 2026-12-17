@@ -1,8 +1,9 @@
+import { once } from "node:events";
 import { glob } from "node:fs/promises";
 import { join } from "node:path";
 import { run } from "node:test";
 import { spec } from "node:test/reporters";
-import { app } from "electron";
+import { app, BrowserWindow } from "electron";
 
 /**
  * Runs the `*.electron-test.js` files under its own folder with node:test, in
@@ -22,6 +23,7 @@ class ElectronTestRunner {
       console.error(`No file in ${this.folder} matches ${ElectronTestRunner.pattern}.`);
       return 1;
     }
+    await ElectronTestRunner.waitForFirstFrame();
     return new Promise((resolve) => {
       let success = false;
       let finishing = false;
@@ -43,6 +45,32 @@ class ElectronTestRunner {
       reporter.pipe(process.stdout);
       reporter.on("end", () => resolve(success ? 0 : 1));
     });
+  }
+
+  /**
+   * Waits until a hidden page draws its first frame. Electron draws frames
+   * only when its GPU process runs. On a new Linux machine of CI, the GPU
+   * process can start many seconds after Electron. Until then, a page does not
+   * focus its `autofocus` control, and on Linux a new window does not put its
+   * menu bar in place. Thus a test that starts in that time can time out, or
+   * click a point that moves later. This wait takes that time before the first
+   * test.
+   */
+  private static async waitForFirstFrame(): Promise<void> {
+    // A partition with no "persist:" keeps this page in memory and out of the default session.
+    const window = new BrowserWindow({ show: false, webPreferences: { partition: "electron-test-runner" } });
+    try {
+      // A hidden window sends "ready-to-show" after its first frame.
+      const drawn = once(window, "ready-to-show", { signal: AbortSignal.timeout(ElectronTestRunner.testTimeout) });
+      await Promise.all([window.loadURL("data:text/html,<p>First frame</p>"), drawn]);
+    } catch (error) {
+      throw new Error(`A hidden page drew no frame in ${ElectronTestRunner.testTimeout} ms.`, { cause: error });
+    } finally {
+      // A test can count the windows of the app. Thus this window must be gone first.
+      const closed = once(window, "closed");
+      window.destroy();
+      await closed;
+    }
   }
 
   private async testFiles(): Promise<string[]> {

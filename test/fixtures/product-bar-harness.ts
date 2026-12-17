@@ -147,7 +147,11 @@ export class ProductBarHarness {
     if (!(bar instanceof WebContentsView)) throw new Error("The window has no title bar.");
     await app.window.select(product.id);
     await ProductBarHarness.waitForTitle(bar.webContents, product.name, false);
-    return { page, window, bar, chat: new TestSitePage(page.webContents) };
+    // A test measures the page and clicks in it. Thus the page must have its final size first.
+    await ProductWindow.laidOut(page);
+    const chat = new TestSitePage(page.webContents);
+    await chat.waitForViewport(page.view.getBounds());
+    return { page, window, bar, chat };
   }
 
   /** The page of the bar. */

@@ -1,5 +1,6 @@
 import { once } from "node:events";
-import type { Point, WebContents } from "electron";
+import { isDeepStrictEqual } from "node:util";
+import type { Point, Size, WebContents } from "electron";
 import { Poll } from "./poll.ts";
 import { ChatPage } from "./test-site/chat-page.ts";
 
@@ -34,6 +35,19 @@ export class TestSitePage {
     const loaded = once(this.contents, "did-finish-load");
     await this.runInPage(`document.querySelector('form[action="/sign-in"]').submit()`);
     await loaded;
+  }
+
+  /**
+   * Waits until the document of the page has the size `size`. The view of
+   * the page gets a new size at once, but its document gets the size a short
+   * time later. Before that, a place in the document is not where a click on
+   * the view arrives.
+   */
+  async waitForViewport({ width, height }: Size): Promise<void> {
+    await Poll.until(`page document of ${width} by ${height}`, async () => {
+      const viewport = await this.runInPage("[innerWidth, innerHeight]");
+      return isDeepStrictEqual(viewport, [width, height]) ? true : undefined;
+    });
   }
 
   /** Place the click target beyond the picker. Return its center in window coordinates. */

@@ -5,6 +5,7 @@ import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import { ProductView, type ExternalLinkOpener } from "../../src/lucidio-app/shell/product-view.ts";
 import type { WindowPresentation } from "../../src/lucidio-app/shell/window-presentation.ts";
 import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
+import { Poll } from "./poll.ts";
 
 /** The facts of a page of a product, other than its storage. */
 export interface ProductPageOptions {
@@ -67,6 +68,22 @@ export class ProductWindow {
     const window = BaseWindow.getAllWindows().find((each) => each.contentView.children.includes(page.view));
     if (window === undefined) throw new Error("No window has the page.");
     return window;
+  }
+
+  /**
+   * Resolves when the Electron window that has `page` has laid out its menu
+   * bar. On Linux, the window lays out its content a short time after it is
+   * made: then the menu bar takes the top of the window, and the window makes
+   * the page shorter (see `AppWindow`). Before that, the bounds of the page
+   * are not final. When the menu bar is in place, the content of the window
+   * is shorter than the window. On macOS, the menu bar is not in the window.
+   */
+  static async laidOut(page: ProductView): Promise<void> {
+    const window = ProductWindow.electronWindowOf(page);
+    if (process.platform !== "linux" || !window.isMenuBarVisible()) return;
+    await Poll.until("menu bar at the top of the window", () =>
+      window.getContentBounds().height < window.getBounds().height ? true : undefined,
+    );
   }
 
   /** The bounds of the content of the Electron window that has `page`, relative to the window. */
