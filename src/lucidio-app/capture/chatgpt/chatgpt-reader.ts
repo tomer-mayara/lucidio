@@ -233,7 +233,9 @@ type AnswerEnding = "complete" | "incomplete" | "cut-off";
  * does not end the answer, because the AI product can send more of the
  * answer stream after the stop. A complete or cut-off answer gives no line
  * at a stop, so the latest answers forget it at its end. After an end with
- * no completion, they keep only its `UserStop` (ticket ER17).
+ * no completion, they keep only its `UserStop` (ticket ER17). An answer in a
+ * `new:` thread is never a latest answer, because a stop request names
+ * only a conversation ID of the AI product.
  *
  * An answer that the reader cannot read gives an unreadable-response gap
  * line (plan, rule 13). The answer has at most one gap line, and it waits
@@ -333,6 +335,17 @@ class ConversationExchange implements Exchange {
    */
   get failureLosesNoData(): boolean {
     return this.ending === "complete" || this.handedOff;
+  }
+
+  /**
+   * True when the answer got finish_details of the type "interrupted". The
+   * answer then ended (see `update()`). ChatGPT sends this in the last
+   * stream item of an answer that the employee stopped. After it, the page
+   * unsubscribes from the topic of the hand-off, so no `done` comes (see
+   * `AnswerTopics`).
+   */
+  get interrupted(): boolean {
+    return this.stream.interrupted;
   }
 
   /** The AI product's ID of the conversation, when the exchange knows it. A `new:` thread is not such an ID. */
@@ -551,12 +564,18 @@ class ConversationExchange implements Exchange {
    * known. From then on, the answer is the latest answer of the thread. The
    * answer can end before its thread ID comes: then the latest answers keep
    * it only when it ended with no completion (see `forgetStop()`).
+   *
+   * A `new:` thread is not a latest answer: a stop request names the AI
+   * product's conversation ID, so it can never name this thread (ticket
+   * ER17). The lines of the answer keep the `new:` thread.
    */
   private writePrompt(threadId: string): void {
     this.thread = threadId;
-    this.userStop = new UserStop(this.lines, threadId, this.request.endpoint);
-    this.answers.set(this.userStop);
-    this.forgetStop();
+    if (this.conversationId !== undefined) {
+      this.userStop = new UserStop(this.lines, threadId, this.request.endpoint);
+      this.answers.set(this.userStop);
+      this.forgetStop();
+    }
     const { messageId, model, text } = this.request;
     this.lines.write({
       ...this.promptStamp,
@@ -622,7 +641,11 @@ interface TopicWait {
  * test/fixtures/chatgpt/README.md gives the form of the frames. Each frame is
  * a JSON array of messages. A message of a topic in the map has a stream
  * item or `done`. A stream item continues the answer stream of the exchange,
- * and `done` ends the topic and the answer. The reply to a subscribe command
+ * and `done` ends the topic and the answer. The stream item that gives the
+ * answer finish_details of the type "interrupted" also ends the topic: after
+ * a stop, ChatGPT sends no more of the answer, the page unsubscribes, and no
+ * `done` comes (ticket ER17). The reader reads the topic until that item,
+ * also after the stop request. The reply to a subscribe command
  * has the messages that came before the subscription, in its `catchups`. The
  * topics ignore the other messages, for example heartbeats, presence replies
  * and the messages of other topics.
@@ -661,7 +684,7 @@ interface TopicWait {
  *   a WebSocket of the new page ends the wait, also an item that the
  *   exchange has already, for example in the catchups of a subscription.
  */
-class AnswerTopics {
+export class AnswerTopics {
   /** The time in which a stream item that the reader can read, or `done`, must come on a topic after its hand-off, in ms. */
   private static readonly limit = 60_000;
 
@@ -680,10 +703,16 @@ class AnswerTopics {
     return this.current;
   }
 
+  /** The number of topics whose answer the reader still reads (ticket ER17). */
+  get size(): number {
+    return this.exchanges.size;
+  }
+
   /**
    * The answer of the exchange continues on the topic, after the hand-off at
-   * `time`. The topic stays until its `done` message, also after the request
-   * ends. `document` is the number of the document of the page at the
+   * `time`. The topic stays until its `done` message, or until the stream
+   * item that interrupts the answer, also after the request ends.
+   * `document` is the number of the document of the page at the
    * request. If the page replaced that document, the topic waits as a topic
    * at the last new document (see `documentReplaced()`), from the time of
    * that document, or from `time` if it is later.
@@ -814,14 +843,20 @@ class AnswerTopics {
         if (id === undefined || text === undefined) return;
         this.itemCame(topic, document);
         exchange.streamItem(time, id, text);
+        if (exchange.interrupted) this.forget(topic);
         return;
       }
       case "done":
-        this.waiting.delete(topic);
-        this.exchanges.delete(topic);
+        this.forget(topic);
         exchange.topicDone(time);
         return;
     }
+  }
+
+  /** The topic ended: the topics forget it and its exchange. */
+  private forget(topic: string): void {
+    this.waiting.delete(topic);
+    this.exchanges.delete(topic);
   }
 }
 
@@ -911,7 +946,6 @@ export class ChatGptReader implements NetworkReader {
   private readonly requests = new Map<string, OpenRequest>();
   /** The request event with no body that waits for the next event: see `HeldRequest`. */
   private readonly held = new HeldRequest((event) => this.start(event));
-  private readonly topics = new AnswerTopics();
   private readonly uploads: ChatGptUploads;
   private readonly subagents: SubagentResponses;
 
@@ -929,7 +963,9 @@ export class ChatGptReader implements NetworkReader {
    * for example when `sink` cannot write the line of the result.
    *
    * `answers` keeps the latest answer of each thread for the stop requests
-   * (see `LatestAnswers`). A test can give its own, to read its size.
+   * (see `LatestAnswers`). `topics` keeps the answers that continue on a
+   * WebSocket topic after a hand-off (see `AnswerTopics`). A test can give
+   * its own, to read their sizes (ticket ER17).
    */
   constructor(
     id: Product,
@@ -939,6 +975,7 @@ export class ChatGptReader implements NetworkReader {
     requests: ProductRequests,
     reportError: (error: unknown) => void,
     private readonly answers = new LatestAnswers(),
+    private readonly topics = new AnswerTopics(),
   ) {
     this.conversationUrl = new URL("/backend-api/f/conversation", product.origin).href;
     this.stopUrl = new URL("/backend-api/stop_conversation", product.origin).href;

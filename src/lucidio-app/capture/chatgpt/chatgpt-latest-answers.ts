@@ -47,7 +47,9 @@ export class UserStop {
  * An answer that ended with no completion keeps its item, because the stop
  * can come after the end, as with ChatGPT's Stop button. The end of an
  * answer removes the item only when the item is still of that answer (ticket
- * ER17).
+ * ER17). An answer in a thread that the reader made, `new:` and the message
+ * ID, has no item: a stop request names only a conversation ID of the AI
+ * product.
  */
 export class LatestAnswers {
   private readonly stops = new Map<string, UserStop>();
