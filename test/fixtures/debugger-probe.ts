@@ -13,8 +13,10 @@ export interface CdpMessage {
  * Wraps the real debugger of a page for a test. The wrapper sends each
  * command to the real debugger, and the probe records it. The probe can hold
  * the commands of a method until the test lets them go, or make them fail.
- * It can also refuse an attach. It records the events and the detaches of
- * the real debugger. Neither changes what the page sends or receives.
+ * It can also hold the reply of the browser to a command that the browser
+ * got. It can also refuse an attach. It records the events and the detaches
+ * of the real debugger, and counts the reads of streamed data: see
+ * `dataReads()`. Neither changes what the page sends or receives.
  */
 export class DebuggerProbe {
   /** The commands that were sent, in their order. */
@@ -25,21 +27,27 @@ export class DebuggerProbe {
   readonly attaches: number[] = [];
   /** The commands that have their result or their error. */
   private readonly settled: CdpMessage[] = [];
+  /** The commands that the browser replied to, also when the probe holds the reply. */
+  private readonly replied: CdpMessage[] = [];
   /** The events of the debugger, in their order. */
   private readonly events: CdpMessage[] = [];
+  /** The number of reads of the data of the `Network.dataReceived` events, by request ID. See `dataReads()`. */
+  private readonly dataReadCounts = new Map<string, number>();
   /** Give this to the code under test instead of the real debugger. */
   readonly debugger: Debugger;
   /** The release of the held commands, by method. */
   private readonly held = new Map<string, Promise<void>>();
   /** The releases of the next held commands, by method, in their order. See `holdNext()`. */
   private readonly nextHeld = new Map<string, Promise<void>[]>();
+  /** The release of the replies of the browser, by method. See `holdReply()`. */
+  private readonly heldReplies = new Map<string, Promise<void>>();
   /** The number of next commands that fail, by method. */
   private readonly failures = new Map<string, number>();
   /** The number of next calls of `attach()` that the probe refuses. */
   private refusedAttaches = 0;
 
   constructor(private readonly target: Debugger) {
-    target.on("message", (_event, method: string, params: unknown) => this.events.push(DebuggerProbe.message(method, params)));
+    target.on("message", (_event, method: string, params: unknown) => this.events.push(this.received(method, params)));
     target.on("detach", (_event, reason: string) => this.detaches.push(reason));
     this.debugger = new Proxy(target, {
       get: (object, property) => {
@@ -54,6 +62,17 @@ export class DebuggerProbe {
   /** Holds each command with this method until `release` resolves. Then sends it. */
   hold(method: string, release: Promise<void>): void {
     this.held.set(method, release);
+  }
+
+  /**
+   * Sends each command with this method to the browser at once, but holds the
+   * reply of the browser, its result or its error, until `release` resolves,
+   * as a browser whose reply comes late. Thus the browser acts on the command
+   * before the code under test has its reply: for example, it streams a
+   * response body. `hold()` holds a command before the browser gets it.
+   */
+  holdReply(method: string, release: Promise<void>): void {
+    this.heldReplies.set(method, release);
   }
 
   /**
@@ -79,9 +98,12 @@ export class DebuggerProbe {
 
   /** Waits until the command with this method, for this request, has its result or its error. */
   waitForSettled(method: string, requestId: string): Promise<CdpMessage> {
-    return Poll.until(`settled ${method} command for request ${requestId}`, () =>
-      this.settled.find((command) => command.method === method && command.requestId === requestId),
-    );
+    return DebuggerProbe.waitFor(`settled ${method} command for request ${requestId}`, this.settled, method, requestId);
+  }
+
+  /** Waits until the browser has replied to the command with this method, for this request, also when the probe holds the reply. */
+  waitForReply(method: string, requestId: string): Promise<CdpMessage> {
+    return DebuggerProbe.waitFor(`reply to the ${method} command for request ${requestId}`, this.replied, method, requestId);
   }
 
   /** Waits until `count` commands with this method have their result or their error. */
@@ -94,6 +116,16 @@ export class DebuggerProbe {
   /** Waits for the first event that matches. */
   waitForEvent(what: string, matches: (event: CdpMessage) => boolean): Promise<CdpMessage> {
     return Poll.until(what, () => this.events.find(matches));
+  }
+
+  /**
+   * The number of reads of the field `data` of the `Network.dataReceived`
+   * events of this request, by the code under test. The browser gives this
+   * field, in base64, only while it streams the body. Code must read the
+   * field before it can decode it.
+   */
+  dataReads(requestId: string): number {
+    return this.dataReadCounts.get(requestId) ?? 0;
   }
 
   private attach(): void {
@@ -115,11 +147,43 @@ export class DebuggerProbe {
         this.failures.set(method, failures - 1);
         throw new Error(`The test made ${method} fail.`);
       }
-      const result: unknown = await this.target.sendCommand(method, params);
-      return result;
+      const reply: Promise<unknown> = this.target.sendCommand(method, params);
+      const release = (): Promise<void> | undefined => {
+        this.replied.push(command);
+        return this.heldReplies.get(method);
+      };
+      await reply.then(release, release);
+      return await reply;
     } finally {
       this.settled.push(command);
     }
+  }
+
+  /**
+   * The message of an event, as the probe records it. In a
+   * `Network.dataReceived` event with the field `data`, the probe makes the
+   * field count each read, and give the same data: see `dataReads()`. The
+   * code under test gets this event. The message has a copy of the event from
+   * before the change, so a read by the test does not count.
+   */
+  private received(method: string, params: unknown): CdpMessage {
+    const message = DebuggerProbe.message(method, params);
+    const { requestId } = message;
+    if (method !== "Network.dataReceived" || requestId === undefined || typeof params !== "object" || params === null || !("data" in params)) return message;
+    const { data } = params;
+    const copy = { ...params };
+    Object.defineProperty(params, "data", {
+      enumerable: true,
+      get: () => {
+        this.dataReadCounts.set(requestId, this.dataReads(requestId) + 1);
+        return data;
+      },
+    });
+    return { ...message, params: copy };
+  }
+
+  private static waitFor(what: string, commands: readonly CdpMessage[], method: string, requestId: string): Promise<CdpMessage> {
+    return Poll.until(what, () => commands.find((command) => command.method === method && command.requestId === requestId));
   }
 
   private static message(method: string, params: unknown): CdpMessage {
