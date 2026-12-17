@@ -1,4 +1,4 @@
-import type { Product, RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
+import type { CaptureRecord, Product, RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
 import { type Exchange, LinkedRequest, ResponseHead, UnknownRequest } from "../exchange.ts";
 import { RequestGap, StopGap } from "../gap-line.ts";
 import { HeldRequest } from "../held-request.ts";
@@ -14,6 +14,12 @@ import { ClaudeUserResponse } from "./claude-user-response.ts";
 
 /** The event of the HTTP status of a response. */
 type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
+
+/** One file of a prompt, as `ClaudePromptRequest` gives it. */
+type PromptFile = ClaudePromptRequest["files"][number];
+
+/** One file of an attachment line: its name, and its file ID when the request has one. */
+type AttachedFile = Extract<CaptureRecord, { type: "attachment" }>["files"][number];
 
 /**
  * A request that the reader reads: an action on a conversation, the stream
@@ -54,13 +60,17 @@ interface PromptLine {
   readonly text: string;
   /** The model of the request, or the last model of the conversation. Undefined when the line has no model. */
   readonly model: string | undefined;
-  /** The files of the prompt, as `ClaudePromptRequest` gives them: the name and the file ID of each file, in the order of the request. */
-  readonly files: ClaudePromptRequest["files"];
+  /**
+   * The files of the prompt, as `ClaudePromptRequest` gives them: each file
+   * of `2.4`, and then each file of `2.15` (ticket T38). The reader compares
+   * only the field, the name and the file ID of each file.
+   */
+  readonly files: readonly PromptFile[];
 }
 
 /**
  * The reader of Claude (plan of more AI products, tickets T07, T14, T15, T16,
- * T17, T18, T19, T22, T23, T31 and T32).
+ * T17, T18, T19, T22, T23, T31, T32 and T38).
  * The README of the fixtures of Claude gives the paths and the field numbers
  * that it reads. It reads these requests of the page, each with only the
  * body that it needs:
@@ -69,7 +79,8 @@ interface PromptLine {
  *   conversation. The reader reads the bytes of the request body (rule 14
  *   of the plan), and gives a prompt line for a prompt (see
  *   `ClaudePromptRequest`). A prompt with files gives an attachment line
- *   right after its prompt line (see `writePrompt()`). A failed prompt
+ *   right after its prompt line, and then a file-upload line for each file
+ *   that the page sends inside the prompt (see `writePrompt()`). A failed prompt
  *   request gives an error line (see
  *   `failed()`). The action of field 27 is a change of the model inside a
  *   conversation: the reader reads its model, and writes no line. Its
@@ -130,8 +141,9 @@ interface PromptLine {
  * when it fails. A try gives no new prompt line only when that line, and
  * its files, would say the same as the last prompt line (see `prompt()`).
  * Thus the reader never drops a line that says something new. The
- * attachment line comes only with its prompt line: a try that gives no new
- * prompt line gives no new attachment line.
+ * attachment line, and the file-upload line of a file inside the prompt,
+ * come only with their prompt line: a try that gives no new prompt line
+ * gives no new attachment line and no new file-upload line.
  *
  * A body that the tap could not get gives a not-available gap line in the
  * place of the lines that need it (see `bodyLost()` and `ClaudeUserResponse`).
@@ -414,20 +426,23 @@ export class ClaudeReader implements NetworkReader {
   /**
    * A prompt gives its prompt line at once, at the time of the request, with
    * the conversation ID as the thread ID, and then its attachment line, if it
-   * has one (see `writePrompt()`). A model in the request is from then on
+   * has one, and the file-upload line of each file inside the prompt (see
+   * `writePrompt()`). A model in the request is from then on
    * the last model of the conversation. The prompt opens its answer, and the
    * open answer of the conversation ends before the prompt line (see
    * `ClaudeConversations.prompt()`). In a conversation with a lost stream,
    * the prompt opens no answer, and a new prompt line comes with a
-   * not-available gap line right after it and its attachment line (ticket
-   * T19, see `ClaudeConversations.lostStreamGap()`).
+   * not-available gap line right after it, its attachment line and the
+   * file-upload lines of the files inside the prompt (ticket T19, see
+   * `ClaudeConversations.lostStreamGap()`).
    *
    * The page sends a prompt again after a try that failed, with the same IDs
    * (fact F9). Such a try gives no new prompt line only when the line would
    * say the same as the last prompt line, with the same files (see
-   * `isLastPrompt()`). Then it also gives no attachment line. Another text,
-   * another model or other files give a new prompt line, so that the log
-   * and the model rule see it, and then the attachment line of the files.
+   * `isLastPrompt()`). Then it also gives no attachment line and no
+   * file-upload line. Another text, another model or other files give a new
+   * prompt line, so that the log and the model rule see it, and then the
+   * lines of the files.
    * The reader compares the line after it sets the last model from the
    * request. It keeps the values of the last prompt line only. A prompt with
    * no ID of the prompt message always gives a prompt line.
@@ -487,11 +502,23 @@ export class ClaudeReader implements NetworkReader {
    * Writes the prompt line with these values, at the time of its request.
    * They are then the values of the last prompt line. Then it writes the
    * attachment line of the files (ticket T23, and rule 5 of the browser
-   * capture plan): the files of `2.4`, in the order of the request, each
-   * with its name, and with its file ID when the request has one. The line
-   * has the time, the thread ID and the ID of the prompt message of the
+   * capture plan): the files of `2.4`, and then the files of `2.15` (ticket
+   * T38), each list in the order of the request. Each file has its name, and
+   * its file ID when the request has one: a file of `2.15` has none. The
+   * line has the time, the thread ID and the ID of the prompt message of the
    * prompt line, and the next seq. A prompt with no file, or with no ID of
    * the prompt message, gives no attachment line: the line needs that ID.
+   *
+   * Then each file of `2.15` gives a file-upload line, in the order of the
+   * request (ticket T38): the page sent the file inside the prompt, with no
+   * upload. The line has the name, the size and the media type of the file,
+   * and the time of the prompt line, because the file went to Claude with
+   * the prompt. It has no file ID and no thread ID, as the file-upload line
+   * of an upload. A program links it to the file of the attachment line
+   * right before it by their place and their time. A prompt with no ID of
+   * the prompt message still gives these lines, right after its prompt line.
+   * A file with no size in the request has the size 0 in its line: protobuf
+   * can leave out a number that is 0 (see `ClaudePromptRequest`).
    */
   private writePrompt(time: string, line: PromptLine): void {
     const { conversationId, messageId, text, model, files } = line;
@@ -504,9 +531,16 @@ export class ClaudeReader implements NetworkReader {
       text,
     });
     this.lastPrompt = line;
-    const [first, ...others] = files;
-    if (messageId === undefined || first === undefined) return;
-    this.lines.write({ ...this.lines.stamp(time), type: "attachment", threadId: conversationId, messageId, files: [first, ...others] });
+    const [first, ...others] = files.map((file) => ClaudeReader.attached(file));
+    if (messageId !== undefined && first !== undefined) {
+      this.lines.write({ ...this.lines.stamp(time), type: "attachment", threadId: conversationId, messageId, files: [first, ...others] });
+    }
+    for (const file of files) if ("sizeBytes" in file) this.lines.write({ ...this.lines.stamp(time), type: "file-upload", ...file });
+  }
+
+  /** The file in the attachment line: its name, and its file ID when it has one. A file of `2.15` has no file ID. */
+  private static attached(file: PromptFile): AttachedFile {
+    return "sizeBytes" in file ? { name: file.name } : file;
   }
 
   /**
@@ -514,7 +548,8 @@ export class ClaudeReader implements NetworkReader {
    * values as the last prompt line: the conversation ID, the ID of the
    * prompt message, the text, the model and the files. A line with no model
    * and a line with no model have the same model. See `sameFiles()` for the
-   * files.
+   * files: a file that moved from `2.4` to `2.15`, or from `2.15` to `2.4`,
+   * makes a new prompt line.
    */
   private isLastPrompt(line: PromptLine): boolean {
     const last = this.lastPrompt;
@@ -530,12 +565,23 @@ export class ClaudeReader implements NetworkReader {
 
   /**
    * True when the two lists of files have the same count and the same order,
-   * and each file has the same name and the same file ID as the file in the
-   * same place. A file with no file ID and a file with no file ID have the
-   * same file ID.
+   * and each file has the same field, the same name and the same file ID as
+   * the file in the same place of the other list. The field is `2.4` or
+   * `2.15`: a file of `2.4` and a file of `2.15` are not the same file, also
+   * with the same name and no file ID, because only a file of `2.15` gives a
+   * file-upload line with the prompt (ticket T38). A file with no file ID and
+   * a file with no file ID have the same file ID. The reader does not compare
+   * the size or the media type of a file of `2.15`.
    */
   private static sameFiles(files: PromptLine["files"], others: PromptLine["files"]): boolean {
-    return files.length === others.length && files.every((file, index) => file.name === others[index]?.name && file.fileId === others[index]?.fileId);
+    return files.length === others.length && files.every((file, index) => ClaudeReader.sameFile(file, others[index]));
+  }
+
+  /** True when the two files are in the same field, `2.4` or `2.15`, and have the same name and the same file ID. */
+  private static sameFile(file: PromptFile, other: PromptFile | undefined): boolean {
+    if (other === undefined || ("sizeBytes" in file) !== ("sizeBytes" in other)) return false;
+    const [one, two] = [ClaudeReader.attached(file), ClaudeReader.attached(other)];
+    return one.name === two.name && one.fileId === two.fileId;
   }
 
   /** The open request with this ID, which ends now: the reader forgets it. */
