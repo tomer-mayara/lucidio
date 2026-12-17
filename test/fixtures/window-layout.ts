@@ -9,6 +9,12 @@ export interface WindowHeights {
   readonly content: number;
 }
 
+/** The top and the height of a page in the content of its window. */
+interface PageBounds {
+  readonly y: number;
+  readonly height: number;
+}
+
 /**
  * The layout of a window of the app on screen. On Linux, the menu bar takes
  * the top of a window only at the first frame of the window. Then the
@@ -20,13 +26,23 @@ export interface WindowHeights {
  * Thus a test that measures a window or a page waits for the last layout.
  */
 export class WindowLayout {
-  /** Return the page bounds and dimensions from the first measurement with the menu bar in place. */
-  static waitForPage<T>(measure: () => Promise<{ heights: WindowHeights; layout: T }>, timeout: number): Promise<T> {
+  /**
+   * Return the page bounds and dimensions from the first measurement with the
+   * menu bar in place and the page fitted to the content. The app fits its
+   * pages a short time after the content gets shorter. A measurement between
+   * the two has the new content height, but the bottom of the page is still
+   * below the content.
+   */
+  static waitForPage<T extends { readonly bounds: PageBounds }>(
+    measure: () => Promise<{ heights: WindowHeights; layout: T }>,
+    timeout: number,
+  ): Promise<T> {
     return Poll.until(
       "last layout of the window",
       async () => {
         const { heights, layout } = await measure();
-        return WindowLayout.isLast(heights) ? layout : undefined;
+        const fitted = layout.bounds.y + layout.bounds.height === heights.content;
+        return WindowLayout.isLast(heights) && fitted ? layout : undefined;
       },
       timeout,
     );
