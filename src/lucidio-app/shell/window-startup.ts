@@ -1,6 +1,7 @@
 import { AppMenu } from "./app-menu.ts";
 import type { WindowProducts } from "./app-window.ts";
 import { AppWindows, type ShutdownStart, type WindowWithPages } from "./app-windows.ts";
+import type { ConsoleReport } from "./error-console.ts";
 import type { MacCatalogEntry } from "./mac-app-catalog.ts";
 import type { MacApps, MacDiscovery } from "./mac-app-launch.ts";
 
@@ -14,12 +15,13 @@ interface WindowStartupOptions {
   readonly macCatalog: readonly MacCatalogEntry[];
   readonly discover: MacDiscovery;
   /**
-   * Writes a console error. For a Mac app, gets only the operation `mac-app`,
-   * and a failure with the catalog ID of an app that failed, if any, and the
-   * reason. For a window that cannot open, gets the message and the error of
-   * the window (ticket ER16).
+   * Writes a console error: `ErrorConsole` in the app (ticket ER24). For a
+   * Mac app, gets only the operation `mac-app`, a diagnostic with the reason,
+   * and the catalog ID of an app that failed, if any, as the product. For a
+   * window that cannot open, gets the message and the error of the window
+   * (ticket ER16).
    */
-  readonly reportError: (message: string, error: unknown) => void;
+  readonly reportError: ConsoleReport;
   readonly newWindow: (products: WindowProducts) => WindowWithPages;
   readonly setMenu: (menu: AppMenu) => void;
   /** The shutdown of the app. After its start, the app opens no window, and no command opens or changes a page (ticket ER15). */
@@ -64,7 +66,7 @@ export class WindowStartup {
     );
     if (platform !== "darwin" || recordsTraffic || apps.length === 0) return undefined;
     try {
-      return await options.discover(apps, ({ id, reason }) => options.reportError("mac-app", { id, reason }));
+      return await options.discover(apps, ({ id, reason }) => options.reportError("mac-app", { reason }, id));
     } catch {
       options.reportError("mac-app", { reason: "discovery-failed" });
       return undefined;

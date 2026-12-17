@@ -4,7 +4,8 @@ import { MacAppLaunch, type MacApps, type MacLaunchFailure } from "./mac-app-lau
 import { PageClose } from "./page-close.ts";
 import { ProductBarPage, type BarProduct } from "./product-bar-page.ts";
 
-type BarFailure = "renderer-gone" | "load-failed";
+/** Why the title bar failed: the reason of its diagnostic on the console (ticket ER24). */
+export type BarFailure = "renderer-gone" | "load-failed";
 
 export interface ProductBarOptions<Key extends string = Product> {
   /** The products that the app offers, in their order. */
@@ -27,7 +28,11 @@ export interface ProductBarOptions<Key extends string = Product> {
   readonly pageHasFocus?: () => boolean;
   /** Return focus to the conversation when the bar releases it. */
   readonly returnToPage?: () => void;
-  readonly reportError?: (...error: ["title-bar", { product: Key; reason: BarFailure }] | ["mac-app", MacLaunchFailure]) => void;
+  /**
+   * Report a failure to the console of the app (ticket ER24): the operation, a diagnostic with only the reason, and the
+   * ID of the web product or of the Mac app as the product.
+   */
+  readonly reportError?: (...error: ["title-bar", { reason: BarFailure }, Key] | ["mac-app", { reason: MacLaunchFailure["reason"] }, string]) => void;
   /** Window shutdown can start before the window closes its views. */
   readonly isClosing?: () => boolean;
 }
@@ -189,7 +194,7 @@ export class ProductBar<Key extends string = Product> {
       this.alertRequest = request;
     });
     if (!failure || this.isClosing) return;
-    this.options.reportError?.("mac-app", failure);
+    this.options.reportError?.("mac-app", { reason: failure.reason }, failure.id);
     if (this.alertRequest !== request) return;
     this.update(this.selected, failure);
     // A synchronous load failure can already have collapsed the title.
@@ -214,7 +219,7 @@ export class ProductBar<Key extends string = Product> {
     const wasOpen = this.isOpen;
     const pageHadFocus = !wasOpen && this.options.pageHasFocus?.();
     this.setOverlay(undefined);
-    this.options.reportError?.("title-bar", { product: this.selected, reason });
+    this.options.reportError?.("title-bar", { reason }, this.selected);
     const retry = this.render("recovery");
     // On macOS, starting the replacement renderer can take focus from the draft.
     if (wasOpen || (pageHadFocus && this.contents.isFocused())) this.options.returnToPage?.();

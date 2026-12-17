@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AppShutdown } from "../../src/lucidio-app/shell/app-shutdown.ts";
 import { AppWindows } from "../../src/lucidio-app/shell/app-windows.ts";
+import { type ConsoleReport, ErrorConsole } from "../../src/lucidio-app/shell/error-console.ts";
 import { FakeApp } from "../fixtures/fake-app.ts";
 import { FakeAppState } from "../fixtures/fake-app-state.ts";
 import { FakeWindowWithPages } from "../fixtures/fake-window-with-pages.ts";
+import { PrivateAddressError } from "../fixtures/private-address-error.ts";
 
 // The windows of the app, and the window in front (plan of more AI products,
 // "Windows, the product bar and pages", tickets T11 and T12). A product item
@@ -33,8 +35,10 @@ interface TestAppWindows {
  * state of the app `state`. `quits` counts the calls of the quit function.
  * The first quit of `app` starts the shutdown of the app, as in `main.ts`.
  * The stop after a failed start is the stop of the shutdown, with no capture.
+ * The console errors go to `reportError` when a test gives it, else to
+ * `errors`.
  */
-function appWindows(state = new FakeAppState("chatgpt-webapp")): TestAppWindows {
+function appWindows(state = new FakeAppState("chatgpt-webapp"), reportError?: ConsoleReport): TestAppWindows {
   const app = new FakeApp();
   const shutdown = AppShutdown.watch(app);
   const parts: Omit<TestAppWindows, "windows"> = { quits: { count: 0 }, app, errors: [], stops: [], nextWindowFailure: undefined };
@@ -47,7 +51,7 @@ function appWindows(state = new FakeAppState("chatgpt-webapp")): TestAppWindows 
     },
     quit: () => (parts.quits.count += 1),
     shutdown,
-    reportError: (message: string, error: unknown) => parts.errors.push([message, error]),
+    reportError: reportError ?? ((message: string, error: unknown) => parts.errors.push([message, error])),
     stopFailedStart: () => void parts.stops.push(shutdown.stopFailedStart(undefined)),
   });
   return Object.assign(parts, { windows });
@@ -262,6 +266,24 @@ test("A page that cannot be made does not change the selected product: when the 
   assert.deepEqual({ quits: app.quits.count, held: app.app.held, ends: app.app.ends }, { quits: 0, held: 0, ends: 0 });
   // While the process ends, New Window opens no window.
   assert.equal(app.windows.open(), undefined);
+});
+
+test("The console shows no private data of an error: when the first window cannot open with an error whose values cannot be read, the console line has only the operation, and the app still stops one time with code 1", async () => {
+  const lines: string[] = [];
+  const app = appWindows(undefined, new ErrorConsole({ error: (text) => lines.push(text) }).report);
+  app.nextWindowFailure = Object.defineProperty(PrivateAddressError.load(), "code", {
+    get: () => {
+      throw new Error(`The test cannot read the code of ${PrivateAddressError.address}.`);
+    },
+  });
+
+  const window = app.windows.open();
+  await Promise.all(app.stops);
+
+  assert.equal(window, undefined);
+  assert.deepEqual(lines, ["Lucidio could not open the AI product."]);
+  assert.equal(app.stops.length, 1);
+  assert.deepEqual(app.app.restartSteps, ["release lock", "exit 1"]);
 });
 
 test("A page that cannot be made does not change the selected product: when a later window cannot open, the app writes one console error, and the windows that exist go on", async () => {

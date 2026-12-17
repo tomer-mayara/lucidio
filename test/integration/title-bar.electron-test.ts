@@ -128,7 +128,7 @@ test("Try again after a Mac launch failure opens the same app and keeps the conv
   await assertWindow(window, chatGpt, false);
   assert.equal(await ProductBarHarness.launchAlertOf(bar), undefined);
   assert.deepEqual(macApps.opened, ["claude-mac", "claude-mac"]);
-  assert.deepEqual(diagnostics, [["mac-app", { id: "claude-mac", reason: "unavailable" }]]);
+  assert.deepEqual(diagnostics, [["mac-app", { reason: "unavailable" }, "claude-mac"]]);
   assert.equal(window.electronWindow().getTitle(), "ChatGPT");
   assert.deepEqual(chat.view.getBounds(), bounds);
   assert.equal(await page.draft(), "Hello");
@@ -160,7 +160,7 @@ for (const pinned of [false, true]) {
     await chooseClaudeForMac(window, pinned);
     await assertWindow(window, chatGpt, pinned);
     assert.deepEqual(macApps.opened, ["claude-mac", "claude-mac"]);
-    assert.deepEqual(diagnostics, [["mac-app", { id: "claude-mac", reason: "failed" }]]);
+    assert.deepEqual(diagnostics, [["mac-app", { reason: "failed" }, "claude-mac"]]);
     assert.deepEqual(window.pinChanges(), pinned ? [true] : []);
     assert.deepEqual(window.savedProducts(), []);
     assert.equal(await ProductBarHarness.launchAlertOf(bar), undefined);
@@ -234,7 +234,7 @@ test("one window changes the default without changing its neighbor", async (t) =
   assert.notEqual(third.page(claude.id), secondPage);
   assert.deepEqual(first.savedProducts(), [claude.id]);
   assert.deepEqual(first.pinChanges(), [true]);
-  assert.deepEqual(diagnostics, [["title-bar", { product: claude.id, reason: "renderer-gone" }]]);
+  assert.deepEqual(diagnostics, [["title-bar", { reason: "renderer-gone" }, claude.id]]);
 });
 
 test("failed saves keep the draft and pass the product and pin choices to new windows", async (t) => {
@@ -417,7 +417,7 @@ for (const result of ["success", "failure", "failed retry"]) {
     await nextTurn();
 
     assert.equal(loads.length, 0);
-    assert.deepEqual(diagnostics, result === "failed retry" ? [["title-bar", { product: chatGpt.id, reason: "load-failed" }]] : []);
+    assert.deepEqual(diagnostics, result === "failed retry" ? [["title-bar", { reason: "load-failed" }, chatGpt.id]] : []);
     assert.deepEqual(window.focusRequests(), []);
     assert.deepEqual(window.savedProducts(), [claude.id]);
     assert.deepEqual(window.shownProducts(), [claude.id]);
@@ -444,7 +444,7 @@ test("a late success cannot start a second recovery when the current retry fails
   await nextTurn();
 
   assert.equal(loads.length, 0);
-  assert.deepEqual(diagnostics, [["title-bar", { product: claude.id, reason: "load-failed" }]]);
+  assert.deepEqual(diagnostics, [["title-bar", { reason: "load-failed" }, claude.id]]);
   assert.deepEqual(window.focusRequests(), []);
 });
 
@@ -485,7 +485,7 @@ for (const state of ["active", "inactive", "background"]) {
     pending.reject(new Error("Private draft at https://example.test/private"));
     await nextTurn();
 
-    assert.deepEqual(diagnostics, [["title-bar", { product: claude.id, reason: "load-failed" }]]);
+    assert.deepEqual(diagnostics, [["title-bar", { reason: "load-failed" }, claude.id]]);
     assert.deepEqual(window.focusRequests(), state === "active" ? [claude.id] : []);
     assert.deepEqual(window.savedProducts(), [claude.id]);
     await ProductBarHarness.waitForTitle(bar, "Claude", false);
@@ -511,13 +511,13 @@ for (const overlay of ["picker", "launch alert"]) {
 
     await ProductBarHarness.waitForTitle(bar, "ChatGPT", false);
     assert.equal(barFocus.mock.callCount(), 0);
-    const titleError = ["title-bar", { product: chatGpt.id, reason: "load-failed" }];
+    const titleError = ["title-bar", { reason: "load-failed" }, chatGpt.id];
     if (overlay === "picker") {
       assert.deepEqual(window.focusRequests(), [chatGpt.id]);
       assert.deepEqual(diagnostics, [titleError]);
     } else {
       assert.equal(window.focusRequests().at(-1), chatGpt.id);
-      assert.deepEqual(diagnostics, [["mac-app", { id: "claude-mac", reason: "failed" }], titleError]);
+      assert.deepEqual(diagnostics, [["mac-app", { reason: "failed" }, "claude-mac"], titleError]);
     }
   });
 }
@@ -549,6 +549,6 @@ for (const [before, after, restore] of [
     await ProductBarHarness.waitForTitle(bar, "Claude", false);
     assert.deepEqual(window.focusRequests(), expected);
     assert.deepEqual(window.savedProducts(), [claude.id]);
-    assert.deepEqual(diagnostics, [["title-bar", { product: claude.id, reason: "renderer-gone" }]]);
+    assert.deepEqual(diagnostics, [["title-bar", { reason: "renderer-gone" }, claude.id]]);
   });
 }

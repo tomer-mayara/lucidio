@@ -48,7 +48,8 @@ Then("the app reported a preference save failure without private details", async
     (entry) => entry.startsWith("app-state ") || entry.startsWith("Lucidio could not save the AI product"),
     this.beforePreferenceSave,
   );
-  assert.ok(line === "app-state { reason: 'save-failed' }", "Expected only the app-state operation and save-failed reason");
+  // A line of the console of the errors: the operation and the reason, with no message, path or stack (ticket ER24).
+  assert.ok(line === "app-state reason=save-failed", "Expected only the app-state operation and save-failed reason");
   this.beforePreferenceSave = this.runningApp.consoleLineCount;
 });
 

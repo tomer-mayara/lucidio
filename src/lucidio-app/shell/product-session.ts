@@ -2,6 +2,7 @@ import type { NetworkReader } from "../capture/network-event.ts";
 import type { ProductRequests } from "../capture/product-request.ts";
 import type { WebProduct } from "../capture/web-product.ts";
 import { CaptureSession } from "./capture-session.ts";
+import type { ConsoleReport } from "./error-console.ts";
 import { NetworkTap } from "./network-tap.ts";
 import type { ProductView } from "./product-view.ts";
 import { type PageRequests, SignedInRequests } from "./signed-in-requests.ts";
@@ -37,15 +38,17 @@ export class ProductSession {
   /**
    * Starts to listen to the page and its debugger. `address` is the address
    * of `product` in this run: its start page, or the address of a
-   * development setting.
+   * development setting. Each console error of the tap and of the life of
+   * the capture names `product` (ticket ER24).
    */
-  constructor(page: ProductView, product: WebProduct, address: URL, readers: PageReaders, reportError: (message: string, error?: unknown) => void) {
+  constructor(page: ProductView, product: WebProduct, address: URL, readers: PageReaders, reportError: ConsoleReport) {
     const { debugger: pageDebugger, session } = page.webContents;
+    const report = (operation: string, error?: unknown): void => reportError(operation, error, product.id);
     this.requests = SignedInRequests.forPage(pageDebugger, session, { product: address, ownRequests: readers.sendOwnRequests ? product.ownRequests : undefined });
     const tap = new NetworkTap(pageDebugger, readers.reader(product, address, this.requests), (error) => {
-      reportError("Lucidio could not read the network traffic.", error);
+      report("Lucidio could not read the network traffic.", error);
     });
-    this.capture = new CaptureSession(page, tap, reportError);
+    this.capture = new CaptureSession(page, tap, report);
   }
 
   /**

@@ -137,6 +137,8 @@ export class TestWebProduct implements WebProduct {
   };
   /** The readers that the product made, in their order. */
   readonly readers: TestProductReader[] = [];
+  /** For each reader, in their order, the function that gets an error after the end of an own request of the reader. */
+  readonly readerErrors: ((error: unknown) => void)[] = [];
 
   constructor(
     readonly id: Product,
@@ -149,9 +151,10 @@ export class TestWebProduct implements WebProduct {
     this.startPage = new URL(startPage);
   }
 
-  reader(address: URL, sink: RecordSink, sequence: SeqCounter, requests: ProductRequests): NetworkReader {
+  reader(address: URL, sink: RecordSink, sequence: SeqCounter, requests: ProductRequests, reportError: (error: unknown) => void): NetworkReader {
     const reader = new TestProductReader(this.id, address, sink, sequence, requests);
     this.readers.push(reader);
+    this.readerErrors.push(reportError);
     return reader;
   }
 }
