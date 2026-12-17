@@ -222,9 +222,18 @@ export class StartupWithPages {
     return this.pageOf(product).navigations;
   }
 
-  /** The process of the page of `product` in the first window ends, as at a crash. The capture of the page loads it again. */
+  /**
+   * Kills the process of the page of `product` in the first window, as the
+   * system can do when it has no memory. The capture of the page loads it
+   * again. Not `forcefullyCrashRenderer()`: on Linux, the process crashes
+   * itself, and it can take more than 10 seconds to end. See
+   * `CaptureSessionHarness.crashPage()`.
+   */
   crash(product: Product): void {
-    this.pageOf(product).page.webContents.forcefullyCrashRenderer();
+    const pid = this.pageOf(product).page.webContents.getOSProcessId();
+    // On POSIX, the process ID 0 kills the process group, thus also the test runner. The ID -1 kills all processes of the user.
+    if (pid <= 0) throw new Error(`The page of ${product} has no process: its process ID is ${pid}.`);
+    process.kill(pid, "SIGKILL");
   }
 
   /** The page of `product` in the first window stops its load, as Chromium sometimes does before the page shows a document. */
