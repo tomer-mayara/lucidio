@@ -239,8 +239,9 @@ export class ProtobufFrame {
  * `ProtobufFrame` reads the flag and the message of each frame that the class
  * gives. The class keeps the bytes of one frame that is not complete, and at
  * most 4 MiB of its message. A frame with a longer length stops the class.
- * Thus a body cannot fill the memory. The class has no input or output, and
- * imports nothing.
+ * After each piece, it keeps these bytes in buffers of their size, and not
+ * the buffer of a piece with complete frames. Thus a body cannot fill the
+ * memory. The class has no input or output, and imports nothing.
  */
 export class ProtobufFrameCutter {
   /** The longest message of a frame that the class keeps: 4 MiB. */
@@ -264,6 +265,11 @@ export class ProtobufFrameCutter {
     return this.count;
   }
 
+  /** The size of the buffers that the class keeps for the bytes after the last complete frame. */
+  get bufferBytes(): number {
+    return this.pieces.reduce((bytes, piece) => bytes + piece.buffer.byteLength, 0);
+  }
+
   /**
    * The bytes of each frame that this piece completes, in their order. Each
    * has the 5 first bytes of the frame and its message, for
@@ -276,6 +282,7 @@ export class ProtobufFrameCutter {
     this.count += piece.length;
     const frames: Uint8Array[] = [];
     for (let frame = this.next(); frame !== undefined; frame = this.next()) frames.push(frame);
+    this.copyLastPiece();
     return frames;
   }
 
@@ -310,6 +317,18 @@ export class ProtobufFrameCutter {
     }
     this.pieces = [joined];
     return joined;
+  }
+
+  /**
+   * Copies the last piece into a buffer of its size, when it is a part of a
+   * larger buffer: the rest of a piece after its complete frames, or a part
+   * of a buffer of the caller. Thus the class does not keep the buffer of
+   * the complete frames (ticket ER25). The other pieces are already copies,
+   * or whole buffers.
+   */
+  private copyLastPiece(): void {
+    const last = this.pieces.at(-1);
+    if (last !== undefined && last.byteLength < last.buffer.byteLength) this.pieces[this.pieces.length - 1] = last.slice();
   }
 
   /** Keeps only these bytes, after the last complete frame. */

@@ -218,3 +218,28 @@ test("ProtobufFrameCutter keeps at most 4 MiB of the message of a frame that is 
   assert.deepEqual(cutter.push(hex("00 00 00 00 02 08 01")), [], "a correct frame after the stop");
   assert.equal(cutter.incompleteBytes, 0, "the cutter keeps no byte after the stop");
 });
+
+test("The recorder has a limit of memory: after each piece, ProtobufFrameCutter keeps only the bytes after the last complete frame, in buffers of their size, also when a piece is a part of a larger buffer", () => {
+  const mebibyte = 1_048_576;
+  // 32 frames of 1 MiB with a message of zeros, and the first byte of the next frame, in one buffer of 33,554,433 bytes.
+  const piece = new Uint8Array(32 * mebibyte + 1);
+  for (let start = 0; start < 32 * mebibyte; start += mebibyte) piece.set(hex("00 00 0f ff fb"), start);
+  const cutter = new ProtobufFrameCutter();
+
+  assert.equal(cutter.push(piece).length, 32);
+  assert.deepEqual({ incompleteBytes: cutter.incompleteBytes, bufferBytes: cutter.bufferBytes }, { incompleteBytes: 1, bufferBytes: 1 }, "1 byte of the next frame");
+
+  // The next 2 bytes of the frame, as a part of a buffer of 1 MiB.
+  const larger = new Uint8Array(mebibyte);
+  larger.set(hex("00 00 00 64"));
+  assert.deepEqual(cutter.push(larger.subarray(0, 2)), []);
+  assert.deepEqual({ incompleteBytes: cutter.incompleteBytes, bufferBytes: cutter.bufferBytes }, { incompleteBytes: 3, bufferBytes: 3 }, "3 bytes of the next frame");
+
+  // The rest of the first 5 bytes, and 50 bytes of the message of 100 bytes.
+  assert.deepEqual(cutter.push(larger.subarray(2, 54)), []);
+  assert.deepEqual({ incompleteBytes: cutter.incompleteBytes, bufferBytes: cutter.bufferBytes }, { incompleteBytes: 55, bufferBytes: 55 }, "55 bytes of the next frame");
+
+  const [frame] = cutter.push(larger.subarray(54, 104));
+  assert.deepEqual(frame, hex(`00 00 00 00 64 ${"00 ".repeat(100).trim()}`));
+  assert.deepEqual({ incompleteBytes: cutter.incompleteBytes, bufferBytes: cutter.bufferBytes }, { incompleteBytes: 0, bufferBytes: 0 }, "no byte after the frame");
+});
