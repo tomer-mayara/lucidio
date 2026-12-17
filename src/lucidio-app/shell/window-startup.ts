@@ -1,6 +1,6 @@
 import { AppMenu } from "./app-menu.ts";
 import type { WindowProducts } from "./app-window.ts";
-import { AppWindows, type WindowWithPages } from "./app-windows.ts";
+import { AppWindows, type ShutdownStart, type WindowWithPages } from "./app-windows.ts";
 import type { MacCatalogEntry } from "./mac-app-catalog.ts";
 import type { MacApps, MacDiscovery, MacDiscoveryFailure } from "./mac-app-launch.ts";
 
@@ -17,7 +17,8 @@ interface WindowStartupOptions {
   readonly reportError: (operation: "mac-app", failure: MacDiscoveryFailure | { readonly reason: "discovery-failed" }) => void;
   readonly newWindow: (products: WindowProducts) => WindowWithPages;
   readonly setMenu: (menu: AppMenu) => void;
-  readonly isQuitting: () => boolean;
+  /** The shutdown of the app. After its start, the app opens no window, and no command opens or changes a page (ticket ER15). */
+  readonly shutdown: ShutdownStart;
   readonly quit: () => void;
 }
 
@@ -26,11 +27,12 @@ export class WindowStartup {
   static async open(options: WindowStartupOptions): Promise<void> {
     const { platform, offered, recordsTraffic } = options;
     const macApps = await WindowStartup.discoverMacApps(options);
-    if (options.isQuitting()) return;
+    if (options.shutdown.hasStarted) return;
     const products = { offered, recordsTraffic, macApps };
     const windows = new AppWindows({
       newWindow: () => options.newWindow(products),
       quit: options.quit,
+      shutdown: options.shutdown,
     });
     options.setMenu(
       new AppMenu({

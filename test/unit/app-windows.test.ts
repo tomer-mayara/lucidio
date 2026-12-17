@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { AppShutdown } from "../../src/lucidio-app/shell/app-shutdown.ts";
 import { AppWindows } from "../../src/lucidio-app/shell/app-windows.ts";
+import { FakeApp } from "../fixtures/fake-app.ts";
 import { FakeAppState } from "../fixtures/fake-app-state.ts";
 import { FakeWindowWithPages } from "../fixtures/fake-window-with-pages.ts";
 
@@ -15,18 +17,27 @@ import { FakeWindowWithPages } from "../fixtures/fake-window-with-pages.ts";
  * The windows of an app, with no window open. Each window comes from one
  * function, as `main.ts` gives it: a fake window in the background, with the
  * state of the app `state`. `quits` counts the calls of the quit function.
+ * The first quit of `app` starts the shutdown of the app, as in `main.ts`.
  */
-function appWindows(state = new FakeAppState("chatgpt-webapp")): { windows: AppWindows<FakeWindowWithPages>; quits: { count: number } } {
+function appWindows(state = new FakeAppState("chatgpt-webapp")): { windows: AppWindows<FakeWindowWithPages>; quits: { count: number }; app: FakeApp } {
   const quits = { count: 0 };
-  const windows = new AppWindows({ newWindow: () => new FakeWindowWithPages(state, "background"), quit: () => (quits.count += 1) });
-  return { windows, quits };
+  const app = new FakeApp();
+  const windows = new AppWindows({ newWindow: () => new FakeWindowWithPages(state, "background"), quit: () => (quits.count += 1), shutdown: AppShutdown.watch(app) });
+  return { windows, quits, app };
+}
+
+/** Opens a new window of `windows`, as "New Window" does. Fails when no window opened. */
+function openWindow(windows: AppWindows<FakeWindowWithPages>): FakeWindowWithPages {
+  const window = windows.open();
+  assert.ok(window !== undefined, "No window opened.");
+  return window;
 }
 
 /** The windows of an app that opened `count` windows, in the order that they opened. */
-function appWithWindows(count: number): { windows: AppWindows<FakeWindowWithPages>; opened: FakeWindowWithPages[]; quits: { count: number } } {
-  const { windows, quits } = appWindows();
-  const opened = Array.from({ length: count }, () => windows.open());
-  return { windows, opened, quits };
+function appWithWindows(count: number): { windows: AppWindows<FakeWindowWithPages>; opened: FakeWindowWithPages[]; quits: { count: number }; app: FakeApp } {
+  const { windows, quits, app } = appWindows();
+  const opened = Array.from({ length: count }, () => openWindow(windows));
+  return { windows, opened, quits, app };
 }
 
 /** The products that each window selected, in the order that the windows opened. */
@@ -84,9 +95,9 @@ test("when no window had the focus, a selection goes to the newest window", asyn
 
 test("a new window that never had the focus is not the window in front when another window had the focus", async () => {
   const { windows } = appWindows();
-  const first = windows.open();
+  const first = openWindow(windows);
   first.focus();
-  const second = windows.open();
+  const second = openWindow(windows);
 
   await windows.select("claude-webapp");
 
@@ -159,10 +170,10 @@ test("after the last window closed, a selection does nothing", async () => {
 
 test("a new window shows the product that the employee selected last, in a window of the app", async () => {
   const { windows } = appWindows(new FakeAppState("chatgpt-webapp"));
-  const first = windows.open();
+  const first = openWindow(windows);
   await windows.select("claude-webapp");
 
-  const second = windows.open();
+  const second = openWindow(windows);
 
   assert.deepEqual([first.first, second.first], ["chatgpt-webapp", "claude-webapp"]);
   assert.deepEqual(selectionsOf([first, second]), [["claude-webapp"], []]);
@@ -171,7 +182,7 @@ test("a new window shows the product that the employee selected last, in a windo
 test("the first window and each new window open in the same way: with the one function that main.ts gives, here in the background", () => {
   const { windows } = appWindows();
 
-  const opened = [windows.open(), windows.open(), windows.open()];
+  const opened = [openWindow(windows), openWindow(windows), openWindow(windows)];
 
   assert.deepEqual(
     opened.map((window) => window.presentation),
@@ -193,14 +204,48 @@ test("when the last window closes, the windows call the quit function one time, 
 
 test("when the employee opens a new window after a window closed, the app does not quit until the last open window closes", () => {
   const { windows, quits } = appWindows();
-  const first = windows.open();
-  const second = windows.open();
+  const first = openWindow(windows);
+  const second = openWindow(windows);
   first.close();
-  const third = windows.open();
+  const third = openWindow(windows);
 
   second.close();
   assert.equal(quits.count, 0);
   third.close();
+
+  assert.equal(quits.count, 1);
+});
+
+// The shutdown of the app (ticket ER15). The first quit, or the start of a new version, starts it. While the quit waits
+// for the capture of the pages, no command opens or changes a page.
+
+test("after the start of the shutdown, each window goes out of view, New Window opens no window, and a product item and Switch Agent… do nothing and save no choice", async () => {
+  const state = new FakeAppState("chatgpt-webapp");
+  const { windows, app } = appWindows(state);
+  const opened = [openWindow(windows), openWindow(windows)];
+  opened[0]?.focus();
+
+  app.quit();
+  const late = windows.open();
+  await windows.select("claude-webapp");
+  windows.openPicker();
+
+  assert.equal(late, undefined);
+  assert.deepEqual(
+    opened.map(({ hiddenForQuit, selections, pickerOpens }) => ({ hiddenForQuit, selections, pickerOpens })),
+    [
+      { hiddenForQuit: true, selections: [], pickerOpens: 0 },
+      { hiddenForQuit: true, selections: [], pickerOpens: 0 },
+    ],
+  );
+  assert.deepEqual(state.saved, []);
+});
+
+test("a window that closes when the shutdown starts still closes, and the app quits after the last window closed", () => {
+  const { opened, quits, app } = appWithWindows(2);
+
+  app.quit();
+  for (const window of opened) window.close();
 
   assert.equal(quits.count, 1);
 });

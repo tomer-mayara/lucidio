@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Menu, type MenuItem } from "electron";
 import { AppMenu } from "../../src/lucidio-app/shell/app-menu.ts";
+import { AppShutdown } from "../../src/lucidio-app/shell/app-shutdown.ts";
 import type { AppWindow } from "../../src/lucidio-app/shell/app-window.ts";
 import { AppWindows } from "../../src/lucidio-app/shell/app-windows.ts";
 import { ApplicationMenu } from "../../src/lucidio-app/shell/application-menu.ts";
+import { FakeApp } from "../fixtures/fake-app.ts";
 import { ProductBarHarness } from "../fixtures/product-bar-harness.ts";
 import { SelectionWindow } from "../fixtures/selection-window.ts";
 import { SignInHost } from "../fixtures/sign-in-host.ts";
@@ -38,7 +40,7 @@ interface TestMenu {
  * quit function only counts its calls: a test does not quit the test run.
  */
 class TestWindows {
-  readonly windows = new AppWindows<AppWindow>({ newWindow: () => this.take(), quit: () => (this.quits += 1) });
+  readonly windows = new AppWindows<AppWindow>({ newWindow: () => this.take(), quit: () => (this.quits += 1), shutdown: AppShutdown.watch(new FakeApp()) });
   /** The number of calls of the quit function. */
   quits = 0;
   /** The window that the test opened, and that `windows` did not get yet. */

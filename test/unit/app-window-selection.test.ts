@@ -167,6 +167,37 @@ test("when the page closes before the AI product loads, the selection writes no 
   assert.deepEqual(parts.errors, []);
 });
 
+test("when the window starts to close, or the shutdown of the app starts, while the capture of a new page starts, the page does not load the AI product, keeps its capture, and the selection writes no console error", async () => {
+  const parts = new FakeProductPages();
+  const release = parts.holdCaptureStart();
+  const { pages } = windowPages(parts);
+
+  const selection = pages.select("claude-webapp");
+  // The quit of the app, the start of a new version, or the close of the window (ticket ER15).
+  parts.closing = true;
+  release();
+  await selection;
+
+  assert.deepEqual(parts.events.slice(3), [
+    "the capture opens the session of claude-webapp for claude-webapp at http://127.0.0.1:8002/",
+    "claude-webapp: the empty page loads",
+    "claude-webapp: the capture starts",
+  ]);
+  assert.equal(parts.pageOf("claude-webapp").isClosed, false);
+  assert.deepEqual(parts.errors, []);
+});
+
+test("with no capture, when the window starts to close while the empty page loads, the page does not load the AI product, and the selection writes no console error", async () => {
+  const { parts, pages } = windowPages(new FakeProductPages({ capture: false }));
+
+  const selection = pages.select("claude-webapp");
+  parts.closing = true;
+  await selection;
+
+  assert.deepEqual(parts.events.slice(3), ["claude-webapp: the empty page loads"]);
+  assert.deepEqual(parts.errors, []);
+});
+
 test("a selection of a product that the app does not offer changes nothing, and does not save the product", async () => {
   const { parts, pages } = windowPages(new FakeProductPages(), [chatGpt]);
 

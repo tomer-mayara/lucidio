@@ -21,6 +21,8 @@ export class FakeWindowWithPages implements WindowWithPages {
   readonly selections: Product[] = [];
   pickerOpens = 0;
   isClosing = false;
+  /** True after the start of the shutdown of the app: the window went out of view (ticket ER15). */
+  hiddenForQuit = false;
   private readonly focusListeners: (() => void)[] = [];
   private readonly closedListeners: (() => void)[] = [];
 
@@ -47,6 +49,12 @@ export class FakeWindowWithPages implements WindowWithPages {
 
   openPicker(): void {
     this.pickerOpens += 1;
+  }
+
+  /** The window goes out of view and takes no more commands, as at the start of the shutdown of the app (ticket ER15). */
+  hideForQuit(): void {
+    this.hiddenForQuit = true;
+    this.isClosing = true;
   }
 
   /** The window gets the focus, as after a click of the employee in it. */
