@@ -93,7 +93,16 @@ Plan: [The Lucidio app for macOS: installer, signed versions and download page](
 
 An extra step that is not in the brief: the [internal pre-MVP release](internal-pre-mvp/internal-pre-mvp-release.md) of the app of stage A to the owner's team, with personal ChatGPT accounts and a policy file with only the log sink. Planned on 9 December 2026. The owner decided R1 to R9 on the same day. It closes no item of this list.
 
-Another extra step that is not in the brief: the [Claude web app and more than one window](multi-product/multi-product-and-claude-web-app.md) in the Lucidio app, for the owner's team with personal Claude accounts. Planned on 10 December 2026. The owner decided M1 to M11 on the same day. It closes no item of this list.
+**Internal use of Claude Web and multiple windows, 16 December 2026.** The
+[multi-product plan](multi-product/multi-product-and-claude-web-app.md#current-status)
+covers the owner's team with personal Claude accounts. The owner approved
+M1 to M11 on 10 December and added sign-in windows (M12) on 11 December.
+Development now offers ChatGPT Web and Claude Web by default, with a
+[title menu and pinned shortcuts](multi-product/title-bar-agent-switcher.md#which-destinations-appear).
+The packaged app offers only ChatGPT Web. Both builds skip Mac apps.
+The remaining [live checks and release steps](multi-product/multi-product-and-claude-web-app.md#work)
+include reopened streams (T37) and inline files (T38). This internal work
+closes no item in the customer checklist.
 
 A stopped plan that is not in the brief: [Touch ID passkeys in the Lucidio app](touch-id-passkeys/touch-id-passkeys.md), for an employee who uses a passkey with Touch ID in the Google sign-in. The owner asked for it on 13 December 2026. On the same day, the owner gave a rule: the employee must use a passkey that exists. No way meets the rule today, so the owner stopped the plan. It closes no item of this list.
 

@@ -475,7 +475,14 @@ Thus the failure shows a fault of the relay, not only of the test: the relay cou
 
 ### Item 7: the live run
 
-**Status: waits for phase 2.** On 7 December 2026, the owner moved the MCP work to phase 2 of the [product brief](../../../brief/product-brief.md#phases), before step 1 of this run. The service on Render stays suspended. The steps below stay for phase 2.
+**Deferred to phase 2.** On 7 December 2026, the owner moved the MCP work
+to phase 2 of the [product brief](../../../brief/product-brief.md#phases),
+before step 1 of this run. The Render service stays suspended.
+
+**Before a future live run**, verify the fixes for inline file text and
+embedded URLs in the [traffic recorder](../../phase1/browser-capture/lucidio-app-browser-capture.md#item-12-the-traffic-recorder).
+Until then, use only synthetic data on local test sites. Keep recordings
+private and outside the repository.
 
 The owner signs in, and makes the admin changes in ChatGPT. Claude can use the app window, as in item 11, with the owner's approval. Agents never type a password or a one-time code.
 
@@ -483,7 +490,12 @@ The owner signs in, and makes the admin changes in ChatGPT. Claude can use the a
 
 1. In a terminal, make the run key (D6). Keep the link key only in the terminal and in the cloud host.
 2. Resume the service on Render. The Blueprint and the service use the branch `main`, since 7 December 2026. The service starts the relay. Start the laptop part with `LUCIDIO_CALL_RECORD` set to a folder outside the repository. In a second terminal, send a `GET /link` to the relay every 5 minutes until step 14. Without it, Render spins the service down, and the link closes (item 6, step 6).
-3. Start the app with `LUCIDIO_TRAFFIC_RECORD` set to a folder outside the repository, and a new data folder. The owner signs in to the test workspace (D1).
+3. Start the development app with `LUCIDIO_PRODUCTS=chatgpt-webapp`,
+   `LUCIDIO_CAPTURE=on` and a fresh `LUCIDIO_DATA_DIR`. Set
+   `LUCIDIO_TRAFFIC_RECORD` to a private folder outside the repository.
+   Use the same `LUCIDIO_PLACEHOLDER_KEY` as the laptop part (rule 10).
+   Recording requires exactly one product. The default list of two products
+   stops startup with exit code 1. The owner signs in to the test workspace (D1).
 4. As an admin, add the custom MCP server: the relay's address with `/mcp`, with no authentication. Check that ChatGPT shows the three tools. Write down what the page shows for the marks. Write down if "Use dynamic tools" is on.
 5. Set the plugin permission of the test app to "Allow read actions".
 
@@ -501,7 +513,10 @@ The owner signs in, and makes the admin changes in ChatGPT. Claude can use the a
 **After the calls**
 
 14. Quit the app. Stop the relay.
-15. Check the files. Each line parses. No `eyJ`, no `Bearer`, no link key, no run key, no location value and no email of the account.
+15. Check the traffic file and all call records locally. Each line must
+    parse. Verify that no line contains `eyJ`, `Bearer`, either key, location
+    values, the account email or private URL parameters or fragments.
+    Keep raw lines out of the result. Follow the cleanup in rule 8.
 16. Write the result (below).
 
 ### What the result must give
@@ -540,7 +555,7 @@ The owner accepted each recommendation on 6 December 2026. The other options sta
 | The names in ChatGPT's admin pages change. The docs changed in December 2026. | Write down the names that the page shows. |
 | The cloud host keeps its own access logs. | The addresses are only `/mcp` and `/link`, with no key and no ID (rule 2). Test data only. |
 | A person who knows the relay's address can call the test tools, because the connector has no sign-in (D3). | The tools change only memory. The relay runs only during the test. |
-| The traffic recorder of item 12 has had no live run on chatgpt.com. | Step 15 checks its file too. |
+| A recording can still contain private text or parts of an embedded URL. | Check the recorder limits before the live run. Inspect the files locally in step 15. |
 | The clocks of the relay and the laptop do not agree. | Each time difference uses one clock (rule 7). |
 | The laptop part stops when the link closes. It does not link again. | The person starts it again. Each start writes a new call record. The relay sends a WebSocket ping every 30 seconds on the link, so that a proxy of the cloud host does not close an idle link (item 4). Item 6 checks it on the cloud host. |
 | Render spins down the free service after 15 minutes with no inbound traffic (F20), or restarts it at any time. The link then closes, and the laptop part stops. | Item 6 showed that the pings do not keep the service up, but a `GET /link` every 5 minutes does. Item 7 sends it (step 2). Each start of the laptop part writes a new call record. |

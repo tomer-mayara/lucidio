@@ -1,5 +1,13 @@
 # Policy file and records to OTEL
 
+**Current builds · 16 December 2026.** Policy files still use format 1.
+The [event log](../../../spec/log-structure.md#changes-from-format-version-1)
+now uses format 2. The policy example and product checks below use the
+current web IDs. The dated results and original contract excerpts record
+the earlier build. For a new run, follow the [system policy check](live-check.md).
+For an update or rollback, check [product ID compatibility](../../../spec/policy-file.md#product-ids-and-earlier-versions-of-the-app)
+before starting the app.
+
 Plan · 7 December 2026 · Version 4 · The owner accepted the recommendations of P1 to P11 on 7 December 2026, and of P12 on 8 December 2026. Items 1 to 8 are done. The owner skipped step 9 of item 8 (the laptop offline). Version 3 has the changes from the review of PR 40: rules 2, 4, 9, 10, 11 and 13, scenario 5, and decision P10. Version 4 has decision P12 of 8 December 2026: the sender removes the text from the lines from before a policy that turns off the text. It changes rules 4, 5, 7 and 10, and P8. See [The text of the lines from before the policy](text-of-earlier-lines.md).
 
 This plan is the part of build item 3 that needs no ChatGPT workspace. See "Work for phase 1" in the [product brief](../../../brief/product-brief.md#work-for-phase-1), and section 6 of the [phase 1 checklist](../checklist.md#6-build-item-3-the-policy-file-the-checks-and-the-records).
@@ -140,7 +148,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
 1. **One file for each group.** The security admin writes one policy file for each group. MDM puts the file of the laptop's group on each laptop. In pilot mode, the person puts it there with admin rights. Each laptop has one file.
 
-2. **The fields.** The file is JSON in UTF-8 (P3). The contract is `contracts/lucidio-app/policy-file.tsp` (see "The changed contracts"). A new customer document, `docs/spec/policy-file.md`, tells the admin how to write it. An example:
+2. **The fields.** The file is JSON in UTF-8 (P3). The [policy guide](../../../spec/policy-file.md) describes the [contract](../../../../contracts/lucidio-app/policy-file.tsp). This example checks the model on ChatGPT Web.
 
    ```json
    {
@@ -157,7 +165,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
        }
      },
      "rules": [
-       { "id": "finance-chatgpt-models", "product": "chatgpt", "models": ["gpt-6-2"] }
+       { "id": "finance-chatgpt-models", "product": "chatgpt-webapp", "models": ["gpt-6-2"] }
      ]
    }
    ```
@@ -170,11 +178,11 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
    | `records.localLimitMiB` | Optional | The size limit of the send buffer, from 1 to 1024 MiB. The default is 100 (P6). |
    | `otel.logsEndpoint` | Always | The full address of the logs endpoint. The app uses it as it is, and adds no path (O8). It must be `https`. Only an address on the laptop itself (`localhost`, `127.0.0.1` or `[::1]`) can be `http`, for a collector that runs on the laptop. The app refuses an address with a user name or a password, because then a secret is in the address. |
    | `otel.headers` | Optional | The headers of each request, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`. The comparison ignores the case of the letters, as HTTP does. The app also refuses two names that differ only in case. It refuses a name that is not a valid HTTP header name. A value can have only tabs, spaces and visible ASCII characters (U+0009, and U+0020 to U+007E). |
-   | `rules` | Always | The rules of the group. Can be empty. In this plan, each rule is a model rule: an `id`, a `product` (`chatgpt`) and the `models` that the group can use. At most one model rule for each product. Each rule `id` is unique in the file. |
+   | `rules` | Always | An empty list disables model checks. A model rule names a unique `id`, a `product` (`chatgpt-webapp` or `claude-webapp`) and the permitted `models`. Use at most one rule per product. An unsupported product invalidates the file. |
 
    The key goes in a header. Each program on the laptop can read the file, so the key must only add records (brief, open decision 18). `docs/spec/policy-file.md` says this.
 
-   Later versions add the company's workspaces (after task 11), the action and approval rules (after tasks 2, 5 and 14) and the limits of the detections (phase 1.25). The file has no release, so these need no new `formatVersion`.
+   Future work covers workspaces, action and approval rules, and detection limits. Check compatibility with earlier releases before introducing new fields or values.
 
 3. **Only a file that the employee cannot change.** The path is `/Library/Application Support/Lucidio/policy.json` (P3). The app uses the file only when these conditions are true for the file and for each folder in its path, up to `/`: the owner is `root`, and no group and no other account can write to it. The app opens the file one time, and checks the owner and the mode of the open file. Thus the file cannot change between the check and the read. A symbolic link in the path is refused. The app reads no file that is larger than 1 MiB. With M1, a program that runs as the employee cannot change the file, also when the employee is in the group `admin` (M2). The app never writes to the file.
 
@@ -281,7 +289,7 @@ Chromium → `NetworkTap` → `ChatGptReader` → `ObserveModePolicy` → `Buffe
 
 ### The line contract
 
-`contracts/lucidio-app/capture-record.tsp` changes. `formatVersion` stays `1`: the log structure is a draft with no release (open decision 16).
+This excerpt describes the original format 1 work. T01 in the multi-product plan introduced format 2. Use the [current contract](../../../../contracts/lucidio-app/capture-record.tsp) for new integrations.
 
 ```tsp
 /** Where the app saw the event. */
@@ -439,7 +447,7 @@ All changes are in the component `lucidio-app`.
 |---|---|---|---|
 | Behavior | A new feature file with the seven scenarios in "Scenarios", each with the tag `@wip` until its work starts. The test site acts as ChatGPT, and the test receiver acts as the company's OTEL. The scenarios of the spike do not change, but each line that they check must now match the new schema, with `source`. The owner does the live check by hand (item 8). | `test/acceptance/policy-and-otel.feature`, written in item 1 from "Scenarios" | `bun run test:acceptance` |
 | Observability | The records in the log tool are the signal. For each `service.instance.id`, `seq` has no hole that a gap line does not explain (rule 10). `service.version` shows the app version of each laptop, and `policyId` shows its policy. Gap lines `log-full` and `refused-by-otel` count the lost lines. The console tells a developer why the app does not send. No service objective in this plan: the app has no metric store, and the log tool of the customer is not known before Phase 0 task 1. The spike plan names the first objective of build item 3: "the share of prompts that the app records with no gap". It comes with the first pilot, from its data, and so does an objective for the time until OTEL accepts a line. | Rules 9 to 11. The section "Records in OTEL" of the log structure | Scenarios 1, 2 and 6 check the records in the test receiver and the holes in `seq`. |
-| Architecture | `policy/` is new and has no input or output. It imports only its own files and `audit-log/capture-record.ts`. `audit-log/` does not import `policy/`: `main.ts` gives it the OTEL settings as values. `capture/` does not import `policy/` (its rule already says so). The network goes through the port `LogTransport`, so `audit-log/` uses no Electron, and its tests run in Node and Bun. No new package. | One new rule and one changed rule in [.dependency-cruiser.json](../../../../.dependency-cruiser.json): `lucidio-app-policy-is-pure` (`^src/lucidio-app/policy/` imports only `^src/lucidio-app/(policy/|audit-log/capture-record[.]ts$)`), and `lucidio-app-audit-log-uses-no-other-part-and-no-electron` also forbids `policy/`. The [component map](../../../../src/lucidio-app/component.yaml) gets this plan, the second feature file and the second contract. All written in item 1. | `bun run boundaries`. Break each new or changed rule once with a temporary import, and see it fail. `bun run unused`. |
+| Architecture | `policy/` imports only its own files and `audit-log/capture-record.ts`. Capture and the audit log remain independent of policy. The shell passes OTEL settings to the sender. `LogTransport` keeps Electron out of `audit-log/`. | The [dependency rules](../../../../.dependency-cruiser.json) include `lucidio-app-policy-is-pure` and `lucidio-app-audit-log-uses-no-other-part-and-no-electron`. The [component map](../../../../src/lucidio-app/component.yaml) lists the plan, scenarios and contracts. | Run `bun run boundaries` and `bun run unused`. Verify each changed rule rejects a prohibited import. |
 | Interface | The line contract changes (see "The changed contracts"). The policy file is a new boundary that the project owns, with its own contract and customer document. The OTLP/HTTP boundary belongs to OpenTelemetry: no TypeSpec. The log structure gives our part of it (rule 10). The development setting `LUCIDIO_POLICY_FILE` is new, and `LUCIDIO_EVENT_LOG` now names a folder. `NetworkReader` and the tap do not change. | `capture-record.tsp`, `policy-file.tsp`, `docs/spec/log-structure.md`, `docs/spec/policy-file.md` | `bun run contracts` compiles both contracts, with warnings as errors (item 1 adds the second file to the script). Interface tests: each line type and each example of the log structure against `CaptureRecord.json`; each example of `policy-file.md` and each file in `test/fixtures/policy/` against `PolicyFile.json` and against `Policy`, which must agree. The test receiver checks each request against O1 to O9. Unit tests of `LaunchSettings`. |
 
 ### What waits for build item 1 and Phase 0 task 1
@@ -453,7 +461,7 @@ All changes are in the component `lucidio-app`.
 
 ## Scenarios
 
-Item 1 writes these into `test/acceptance/policy-and-otel.feature`, with the tag `@wip`.
+The [acceptance scenarios](../../../../test/acceptance/policy-and-otel.feature) run with a local test site and receiver. An invalid replacement file keeps the last valid policy in this run. On a fresh start with an invalid file the app has no policy, keeps text locally and sends nothing.
 
 ```gherkin
 Feature: Policy file and records to OTEL
@@ -475,7 +483,7 @@ Feature: Policy file and records to OTEL
     When the employee "alex@example.com" sends the prompt "Hello", and the AI product answers
     Then the test receiver gets one record for the prompt line and one for the response line, in this order
     And the body of each record is the line as the app wrote it, with the source "browser"
-    And each record has the line type, the email "alex@example.com" and the AI product "chatgpt" as attributes
+    And each record has the line type, the email "alex@example.com" and the AI product "chatgpt-webapp" as attributes
     And each request has the test key in its header, and no record has the test key
     And the send buffer has no line
 
@@ -514,9 +522,10 @@ Feature: Policy file and records to OTEL
     Then the prompt line has the policy "finance-2026-12-07"
 
     Examples:
-      | problem                                |
-      | has a field that the app does not know |
-      | other accounts can change              |
+      | problem                                    |
+      | has a field that the app does not know     |
+      | other accounts can change                  |
+      | has a model rule for the product "chatgpt" |
 
   Scenario: The app keeps the earlier lines when the send buffer is full, and records the lines that it lost
     Given the policy file of the group sets a send buffer of 1 MiB
@@ -670,7 +679,7 @@ Decisions of the workers, which the manager accepted:
 - The limit counts the bytes of each line file of the folder, of each run, also the open file and a part of a line after a crash. Run files and `.new` files do not count. The log keeps the count in memory. It counts the folder again at the first line that does not fit, because the employee can delete a file. After the review of PR 40, it also counts again while the count is more than 0, at most each 5 seconds (rule 9).
 - A gap line `log-full` or `refused-by-otel` always goes to the buffer, also when it does not fit. It tells which lines went.
 - A `log-full` gap line takes its `seq` when the app writes it. Thus its `seq` can be higher than the `seq` of the line after it. The log structure says this.
-- The `refused-by-otel` gap line takes `user` from the last line of the refused request. It takes `product` and `source` as fixed values, because format version 1 has only `chatgpt` and `browser`. A new product or source must change this.
+- In format 1 the `refused-by-otel` gap used the last refused line's `user` and the fixed product `chatgpt`. In format 2 both `refused-by-otel` and `log-full` name the last product counted, even if the gap covers several products. See [the contract](../multi-product/multi-product-and-claude-web-app.md#the-contract).
 - A crash after OTEL accepted a half, but before the rename, can send that half again at the next start. This is the same as the quit during a request (rule 10).
 - The test receiver of the scenario of item 5 does not answer until the step has read the send buffer. Else the send buffer can be empty before the check, and the check proves nothing.
 
@@ -711,7 +720,7 @@ Done on 8 December 2026. The owner skipped step 9. The owner asked the manager t
 Differences from the steps:
 
 - The first policy, `live-check-a`, permitted `gpt-6-2` and not `model-to-replace`. Thus one policy gave `would-block` and `permit`, and step 5 needed no second policy file. Step 11 used the policy `live-check-c`.
-- The manager could not use the model menu of ChatGPT in a window in the background. Thus the app started again with `LUCIDIO_PRODUCT_URL=https://chatgpt.com/?model=gpt-6-2`. It also had `LUCIDIO_POLICY_CHECK_MS=5000`, thus the app read the policy file each 5 seconds. These settings do not change the path of the policy file or its check.
+- The background window could not open the model menu. The December 8 build used the former `LUCIDIO_PRODUCT_URL` setting to select `gpt-6-2` and `LUCIDIO_POLICY_CHECK_MS=5000` to check the file every five seconds. The URL setting is obsolete. Use the normal window and model menu for a new check.
 - One script did the `sudo` part of steps 7 and 11. It set the mode `666`, and waited until the manager sent a prompt. Then it set the mode `644`, and put the policy `live-check-c` in place with `install -S`, which writes a new file and renames it.
 - The manager did not do step 9, because Wi-Fi off also stops the connection of the manager. Then the owner skipped step 9.
 
