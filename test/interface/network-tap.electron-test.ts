@@ -1052,3 +1052,136 @@ test("gives a request body of 0 bytes as no body, also after the tap removes gzi
   );
   assert.deepEqual(harness.errors, []);
 });
+
+// Each byte of a response body reaches the reader one time (ticket ER18). The tap has one way to give the body of each
+// request: the data of the stream, or all of the body from Network.getResponseBody. These tests use a reader that reads
+// the bytes of the binary backend, so that they can compare each byte. The probe holds the reply of the browser to the
+// stream command after the browser got the command: thus the browser streams the body, but the tap gets the reply late.
+
+/** The time limit of each CDP command in the tests of a late stream reply, in ms: long enough for the steps of the test while the tap waits for a command. */
+const lateReplyLimit = 1000;
+
+/** A page whose reader reads the bytes of the binary backend, and whose probe holds the reply of the browser to each stream command. */
+interface LateStreamReply extends BytesPage {
+  /** Lets the held replies go to the tap. */
+  readonly reply: () => void;
+}
+
+/** Opens the start page as `openForBytes()` does, with this time limit, and holds the reply of the browser to each stream command until the test lets it go. */
+async function openWithLateStreamReply(t: TestContext, limit: number): Promise<LateStreamReply> {
+  const page = await openForBytes(t, { timeLimit: limit });
+  const replyToStream = Promise.withResolvers<void>();
+  page.harness.probe.holdReply("Network.streamResourceContent", replyToStream.promise);
+  return { ...page, reply: () => replyToStream.resolve() };
+}
+
+/** Sends one POST from the page to the binary backend. Resolves with the ID of the request when the page has the response. */
+async function postOneBinary(page: BytesPage): Promise<string> {
+  const [sent] = await postFromPage(page.harness, page.backend, [{ body: bytesInPage(Uint8Array.of(0x0a, 0x01, 0xff)) }]);
+  assert.ok(sent !== undefined, "The page sent no POST");
+  return sent.requestId;
+}
+
+/**
+ * Lets the binary backend send the rest of the answer in two writes, and
+ * waits until the browser has ended the request. The browser must stream the
+ * rest: a `Network.dataReceived` event of the request has data. The browser
+ * gives data in this event only while it streams the body, so it also
+ * streams each later piece. It can give the rest in one event or more.
+ */
+async function sendStreamedRest({ harness, backend }: BytesPage, requestId: string): Promise<void> {
+  backend.sendRestInTwoWrites();
+  await harness.probe.waitForEvent(
+    "streamed rest of the answer",
+    ({ method, params, requestId: id }) => method === "Network.dataReceived" && id === requestId && JsonObject.from(params)?.text("data") !== undefined,
+  );
+  await harness.probe.waitForEvent("end of the POST", ({ method, requestId: id }) => method === "Network.loadingFinished" && id === requestId);
+}
+
+/** Checks that the events of the request have these kinds, and that their bytes are the bytes of the answer, each one time, in order. */
+function assertEachByteOnce(events: readonly NetworkEvent[], expected: readonly NetworkEvent["kind"][]): void {
+  assert.deepEqual(kinds(events), expected);
+  assert.deepEqual(Buffer.concat(piecesOf(events)), Buffer.concat(BinaryBackend.answer));
+}
+
+test("Each byte of a response body reaches the reader one time: when the stream command replies after the time limit, and the browser streams the rest after the tap asked for all of the body, the reader gets all of the body, and the tap does not decode or give a streamed piece", async (t) => {
+  const page = await openWithLateStreamReply(t, lateReplyLimit);
+  const { harness } = page;
+  const askForBody = Promise.withResolvers<void>();
+  // The browser gets this command when the response is complete. Then it gives all of the body.
+  harness.probe.hold("Network.getResponseBody", askForBody.promise);
+  const requestId = await postOneBinary(page);
+
+  // After the time limit, the tap asks for all of the body. Then the reply to the stream command comes.
+  await Poll.until("command for all of the body", () => (commandsFor(harness, requestId).includes("Network.getResponseBody") ? true : undefined));
+  page.reply();
+  await harness.probe.waitForSettled("Network.streamResourceContent", requestId);
+  // The stream is on, so the browser streams the rest of the answer, and then ends the request.
+  await sendStreamedRest(page, requestId);
+  askForBody.resolve();
+
+  assertEachByteOnce(await harness.reader.waitForEnds(requestId, 1), ["request", "response", "bytes", "finished"]);
+  assert.equal(harness.probe.dataReads(requestId), 0, "The tap read the data of a streamed piece that it drops");
+  assert.deepEqual(harness.errors, []);
+});
+
+test("Each byte of a response body reaches the reader one time: when the stream command replies late, but in the time limit, the reader gets the data before the stream and then the streamed rest, as today", async (t) => {
+  // The default time limit, so that the late reply comes in time.
+  const page = await openWithLateStreamReply(t, NetworkTap.timeLimit);
+  const { harness } = page;
+  const requestId = await postOneBinary(page);
+
+  // While the tap waits for the reply, the browser streams the rest of the answer, and then ends the request.
+  await harness.probe.waitForReply("Network.streamResourceContent", requestId);
+  await sendStreamedRest(page, requestId);
+  page.reply();
+
+  const events = await harness.reader.waitForEnds(requestId, 1);
+  const pieces = piecesOf(events);
+  assertEachByteOnce(events, ["request", "response", ...pieces.map((): NetworkEvent["kind"] => "bytes"), "finished"]);
+  // The reader gets the data before the stream, the first piece of the backend, and then the rest in one streamed piece or more.
+  assert.deepEqual(pieces[0], BinaryBackend.answer[0]);
+  assert.ok(pieces.length >= 2, "The reader got no streamed piece");
+  // The tap reads the data of each streamed piece that it gives. Thus a count of 0 in the other tests is not a fault of the probe.
+  assert.ok(harness.probe.dataReads(requestId) > 0, "The probe counted no read of streamed data");
+  assert.deepEqual(commandsFor(harness, requestId), ["Network.getRequestPostData", "Network.streamResourceContent"]);
+  assert.deepEqual(harness.errors, []);
+});
+
+test("Each byte of a response body reaches the reader one time: when the response is already complete, the browser refuses the stream, and the reader gets all of the body", async (t) => {
+  const page = await openForBytes(t, { timeLimit: NetworkTap.timeLimit });
+  const { harness, backend } = page;
+  const askForStream = Promise.withResolvers<void>();
+  harness.probe.hold("Network.streamResourceContent", askForStream.promise);
+  backend.sendRest();
+  const requestId = await postOneBinary(page);
+
+  // The browser gets the stream command after the end of the request.
+  await harness.probe.waitForEvent("end of the POST", ({ method, requestId: id }) => method === "Network.loadingFinished" && id === requestId);
+  askForStream.resolve();
+
+  assertEachByteOnce(await harness.reader.waitForEnds(requestId, 1), ["request", "response", "bytes", "finished"]);
+  assert.deepEqual(commandsFor(harness, requestId), ["Network.getRequestPostData", "Network.streamResourceContent", "Network.getResponseBody"]);
+  assert.deepEqual(harness.errors, []);
+});
+
+test("Each byte of a response body reaches the reader one time: when the stream command replies after the time limit, and the response is not complete, the browser refuses all of the body, the reader gets a lost event, and the tap does not decode or give a streamed piece", async (t) => {
+  const page = await openWithLateStreamReply(t, timeLimit);
+  const { harness } = page;
+  const requestId = await postOneBinary(page);
+
+  // After the time limit, the tap asks for all of the body. The browser refuses it, because the response is not complete.
+  await harness.probe.waitForSettled("Network.getResponseBody", requestId);
+  page.reply();
+  await harness.probe.waitForSettled("Network.streamResourceContent", requestId);
+  await sendStreamedRest(page, requestId);
+
+  const events = await harness.reader.waitForEnds(requestId, 1);
+  assert.deepEqual(kinds(events), ["request", "response", "lost", "finished"]);
+  const [, response, lost] = events;
+  assert.deepEqual(lost, { kind: "lost", requestId, time: response?.time, body: "response" });
+  assert.equal(harness.probe.dataReads(requestId), 0, "The tap read the data of a streamed piece that it drops");
+  // The tap reports the error of the browser for all of the body: a refusal, not the time limit. A stream command that failed is not an error.
+  assert.equal(harness.errors.length, 1);
+  assert.doesNotMatch(String(harness.errors[0]), /did not end/);
+});

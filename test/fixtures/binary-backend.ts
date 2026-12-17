@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { LocalServer } from "./test-site/local-server.ts";
 
 /**
@@ -10,7 +11,7 @@ import { LocalServer } from "./test-site/local-server.ts";
  * - It answers each POST to `path` with HTTP 200, the media type
  *   `application/proto`, and the two pieces of `answer`. It sends the first
  *   piece at once. It sends the second piece, and ends the answer, when the
- *   test lets it: see `sendRest()`.
+ *   test lets it: see `sendRest()` and `sendRestInTwoWrites()`.
  * - It lets the page read the answer, and send a POST with the header
  *   `Content-Encoding`. Before such a POST, the browser sends a CORS
  *   `OPTIONS` request.
@@ -26,8 +27,11 @@ export class BinaryBackend {
   static readonly answer: readonly Uint8Array[] = [Uint8Array.of(0x0a, 0x04, 0xff, 0x00, 0x80, 0xc3), Uint8Array.of(0xa9, 0xfe, 0x01)];
   /** The page is on another origin. Without this header, the browser does not give the response to the page. */
   private static readonly allowPage = { "access-control-allow-origin": "*" };
+  /** The wait between two writes of the second piece, in ms: see `sendRestInTwoWrites()`. */
+  private static readonly writeGap = 50;
 
-  private readonly rest = Promise.withResolvers<void>();
+  /** The writes of the second piece of each answer, when the test lets the backend send it. */
+  private readonly rest = Promise.withResolvers<readonly Uint8Array[]>();
 
   private constructor(
     /** The address of `path`, for example `http://127.0.0.1:53213/rpc/Send`. */
@@ -44,9 +48,25 @@ export class BinaryBackend {
     return backend;
   }
 
-  /** Lets the backend send the second piece of each answer, also of each later answer. */
+  /** Lets the backend send the second piece of each answer, also of each later answer, in one write. */
   sendRest(): void {
-    this.rest.resolve();
+    this.rest.resolve([BinaryBackend.second]);
+  }
+
+  /**
+   * Lets the backend send the second piece of each answer, as `sendRest()`
+   * does, but in two writes: its first byte, and then, `writeGap` ms later,
+   * its other bytes. Thus the browser can get the second piece in two parts,
+   * each in its own `Network.dataReceived` event.
+   */
+  sendRestInTwoWrites(): void {
+    const second = BinaryBackend.second;
+    this.rest.resolve([second.subarray(0, 1), second.subarray(1)]);
+  }
+
+  /** The second piece of each answer. */
+  private static get second(): Uint8Array {
+    return BinaryBackend.answer[1] ?? new Uint8Array();
   }
 
   private respond(request: IncomingMessage, response: ServerResponse): void {
@@ -55,11 +75,17 @@ export class BinaryBackend {
       response.writeHead(204, { ...BinaryBackend.allowPage, "access-control-allow-methods": "POST", "access-control-allow-headers": "content-encoding" }).end();
       return;
     }
-    const [first, second] = BinaryBackend.answer;
+    const [first] = BinaryBackend.answer;
     response.writeHead(200, { ...BinaryBackend.allowPage, "content-type": "application/proto" }).write(first);
-    void this.rest.promise.then(() => {
-      // The test can end before it lets the backend send the rest. Then the server closed the connection.
-      if (!response.destroyed) response.end(second);
+    void this.rest.promise.then(async (writes) => {
+      for (const [index, piece] of writes.entries()) {
+        if (index > 0) await delay(BinaryBackend.writeGap);
+        // The test can end before it lets the backend send the rest. Then the server closed the connection.
+        if (response.destroyed) return;
+        // The last write ends the answer.
+        if (index < writes.length - 1) response.write(piece);
+        else response.end(piece);
+      }
     });
   }
 }
