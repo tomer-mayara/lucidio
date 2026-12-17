@@ -332,7 +332,9 @@ class TwoReadings extends TreeNode {
  * show no token and no ID that the rules find in one of the two readings
  * (see `TwoReadings`). The message of a frame with the flag 1 is
  * compressed: the `MessageCompression` removes the compression, and the tree
- * names it (ticket T29).
+ * names it (ticket T29). A frame comes in a body of one frame, as base64 in
+ * an event of a stream, or as bytes in a response of the type
+ * `application/connect+proto` (ticket T40).
  */
 export class ProtobufTrees {
   /**
@@ -374,6 +376,16 @@ export class ProtobufTrees {
   event(data: string): ProtobufTree | UnreadEvent {
     const bytes = ProtobufTrees.base64(data);
     if (bytes === undefined) return { unread: "not base64", bytes: ProtobufTrees.encoder.encode(data).length };
+    return this.frame(bytes);
+  }
+
+  /**
+   * The tree of the bytes of one frame: of an event of a stream, or of a
+   * response of the type `application/connect+proto` (ticket T40). For a
+   * frame that the recorder cannot read: the cause, and the count of the
+   * bytes that it did not read.
+   */
+  frame(bytes: Uint8Array): ProtobufTree | UnreadEvent {
     const frame = ProtobufFrame.read(bytes);
     return frame instanceof ProtobufFrame ? this.frameTree(frame) : { unread: frame.cause, bytes: bytes.length };
   }

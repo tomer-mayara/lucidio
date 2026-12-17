@@ -1,6 +1,6 @@
 import { EventStreamParser } from "../capture/event-stream-parser.ts";
 import type { CaptureStop, FrameReceived, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../capture/network-event.ts";
-import type { MessageCompression } from "../capture/protobuf-message.ts";
+import { type MessageCompression, ProtobufFrameCutter } from "../capture/protobuf-message.ts";
 import type { BodyForm, PathWithBody, RecordingRules } from "../capture/recording-rules.ts";
 import { ProtobufTrees } from "./protobuf-tree.ts";
 import { Redaction } from "./redaction.ts";
@@ -108,6 +108,11 @@ abstract class ResponseBody {
     return { bytes: this.size, ...this.kept() };
   }
 
+  /** The bytes of a piece: a text from a data event is UTF-8. */
+  protected static bytes(piece: string | Uint8Array): Uint8Array {
+    return typeof piece === "string" ? LineTexts.encoder.encode(piece) : piece;
+  }
+
   /** Keeps the piece, when the line has the body. */
   protected abstract keep(piece: string | Uint8Array): void;
 
@@ -151,7 +156,7 @@ class ProtobufBody extends ResponseBody {
   }
 
   protected keep(piece: string | Uint8Array): void {
-    this.pieces.push(typeof piece === "string" ? LineTexts.encoder.encode(piece) : piece);
+    this.pieces.push(ResponseBody.bytes(piece));
   }
 
   protected kept(): BodyFields {
@@ -166,6 +171,61 @@ class ProtobufBody extends ResponseBody {
 }
 
 /**
+ * The list of the trees of a protobuf body of more than one frame: of an event
+ * stream, or of a response of the type `application/connect+proto`. A line
+ * keeps at most 1 MiB of the list in JSON. When a tree does not fit, the list
+ * is truncated, and takes no later tree.
+ */
+class TreeList {
+  private readonly trees: (ProtobufTree | UnreadEvent)[] = [];
+  /** The size of the list in JSON, in UTF-8 bytes: `[]`, each tree, and a comma between two trees. */
+  private listBytes = 2;
+  private isTruncated = false;
+
+  /** True when a tree did not fit in 1 MiB, or when the body stopped the list. Then the list takes no later tree. */
+  get truncated(): boolean {
+    return this.isTruncated;
+  }
+
+  /** Adds the tree at the end of the list, when it fits in 1 MiB. */
+  add(tree: ProtobufTree | UnreadEvent): void {
+    if (this.isTruncated) return;
+    const listBytes = this.bytesWith(tree);
+    if (listBytes > LineTexts.maxBytes) {
+      this.isTruncated = true;
+      return;
+    }
+    this.trees.push(tree);
+    this.listBytes = listBytes;
+  }
+
+  /** Stops the list: it takes no later tree, and the line has `truncated`. */
+  stop(): void {
+    this.isTruncated = true;
+  }
+
+  /**
+   * The fields of the line for the list. `last` is an item after the trees,
+   * for example the bytes at the end of a body that are not a complete
+   * frame. The fields have it when it fits in 1 MiB. The list does not keep
+   * it.
+   */
+  fields(last?: UnreadEvent): BodyFields {
+    if (last === undefined || this.isTruncated) return this.listFields(this.isTruncated);
+    return this.bytesWith(last) <= LineTexts.maxBytes ? { protobuf: [...this.trees, last] } : this.listFields(true);
+  }
+
+  private listFields(truncated: boolean): BodyFields {
+    return { ...(truncated ? { truncated: true } : {}), protobuf: this.trees };
+  }
+
+  /** The size of the list in JSON with this tree at its end. */
+  private bytesWith(tree: ProtobufTree | UnreadEvent): number {
+    return this.listBytes + LineTexts.bytes(JSON.stringify(tree)) + (this.trees.length > 0 ? 1 : 0);
+  }
+}
+
+/**
  * A protobuf body of an event stream, in which each data is base64 of a
  * frame. The line keeps the list of the trees, in the order of the events.
  * It reads each event when the event is complete.
@@ -173,33 +233,54 @@ class ProtobufBody extends ResponseBody {
 class ProtobufStream extends ResponseBody {
   private readonly parser = new EventStreamParser();
   private readonly decoder = new TextDecoder();
-  private readonly trees: (ProtobufTree | UnreadEvent)[] = [];
-  /** The size of the list of the trees in JSON, in UTF-8 bytes: `[]`, each tree, and a comma between two trees. */
-  private listBytes = 2;
-  /** True when a tree did not fit in 1 MiB. Then the line keeps no later tree. */
-  private truncated = false;
+  private readonly trees = new TreeList();
 
   constructor(private readonly protobuf: ProtobufTrees) {
     super();
   }
 
   protected keep(piece: string | Uint8Array): void {
-    if (this.truncated) return;
+    if (this.trees.truncated) return;
     const text = typeof piece === "string" ? piece : this.decoder.decode(piece, { stream: true });
     for (const event of this.parser.push(text)) {
-      const tree = this.protobuf.event(event.data);
-      const listBytes = this.listBytes + LineTexts.bytes(JSON.stringify(tree)) + (this.trees.length > 0 ? 1 : 0);
-      if (listBytes > LineTexts.maxBytes) {
-        this.truncated = true;
-        return;
-      }
-      this.trees.push(tree);
-      this.listBytes = listBytes;
+      this.trees.add(this.protobuf.event(event.data));
+      if (this.trees.truncated) return;
     }
   }
 
   protected kept(): BodyFields {
-    return { ...(this.truncated ? { truncated: true } : {}), protobuf: this.trees };
+    return this.trees.fields();
+  }
+}
+
+/**
+ * A protobuf body of the type `application/connect+proto`: the frames of the
+ * Connect protocol, one after the other, with no base64 and no event (ticket
+ * T40). The line keeps the list of the trees, in the order of the frames. It
+ * reads each frame when the frame is complete. A frame with a message of more
+ * than 4 MiB stops the list, as a tree that does not fit in 1 MiB does.
+ */
+class ProtobufFrames extends ResponseBody {
+  private readonly cutter = new ProtobufFrameCutter();
+  private readonly trees = new TreeList();
+
+  constructor(private readonly protobuf: ProtobufTrees) {
+    super();
+  }
+
+  protected keep(piece: string | Uint8Array): void {
+    if (this.trees.truncated) return;
+    for (const frame of this.cutter.push(ResponseBody.bytes(piece))) {
+      this.trees.add(this.protobuf.frame(frame));
+      if (this.trees.truncated) return;
+    }
+    if (this.cutter.stopped) this.trees.stop();
+  }
+
+  /** The trees, and at the end the bytes after the last complete frame, for example of a request that the page aborted. */
+  protected kept(): BodyFields {
+    const incomplete = this.cutter.incompleteBytes;
+    return this.trees.fields(incomplete === 0 ? undefined : { unread: "frame not complete", bytes: incomplete });
   }
 }
 
@@ -250,14 +331,16 @@ class LineBodies {
   /**
    * The response body of a request whose body the recorder reads in this
    * form. On a path with protobuf bodies, a body of the media type
-   * `application/proto` is a tree, and an event stream is a list of trees.
-   * Another body is text, as before rule 15: the line keeps it only for a
-   * media type of `keeps()`.
+   * `application/proto` is a tree. An event stream is a list of trees, one
+   * for each event. A body of the type `application/connect+proto` is a list
+   * of trees, one for each frame (ticket T40). Another body is text, as
+   * before rule 15: the line keeps it only for a media type of `keeps()`.
    */
   response(form: BodyForm, contentType: string): ResponseBody {
     const type = contentType.toLowerCase();
     if (form === "protobuf" && type === "application/proto") return new ProtobufBody(this);
     if (form === "protobuf" && type === "text/event-stream") return new ProtobufStream(this.trees);
+    if (form === "protobuf" && type === "application/connect+proto") return new ProtobufFrames(this.trees);
     return LineBodies.keeps(type) ? new TextBody(this.texts) : new SizedBody();
   }
 }
@@ -327,12 +410,15 @@ class OpenRequest {
  *   text. When the product lists its paths with a body, it reads only the
  *   bodies that a listed path names, each as text or as protobuf. It writes
  *   a protobuf body as a tree in `protobuf`, or, when it cannot read the
- *   body, its size and the cause in `unread`. In a frame of the Connect
- *   protocol, it reads the message of the flag 0, and the message of the
- *   flag 1 after it removes the compression. The tree of a compressed
- *   message names the compression. It does not read the message of a frame
- *   that ends a stream (the flags 2 and 3). A listed path names no
- *   WebSocket, so the line of a frame then has only the size of the frame;
+ *   body, its size and the cause in `unread`. For an event stream, and for
+ *   a response of the type `application/connect+proto`, whose body is the
+ *   frames one after the other, `protobuf` is a list of trees. In a frame
+ *   of the Connect protocol, it reads the message of the flag 0, and the
+ *   message of the flag 1 after it removes the compression. The tree of a
+ *   compressed message names the compression. It does not read the message
+ *   of a frame that ends a stream (the flags 2 and 3). A listed path names
+ *   no WebSocket, so the line of a frame then has only the size of the
+ *   frame;
  * - another host, also the host name of the AI product on another port, for
  *   example the storage host of the uploads: each request and its response,
  *   with no body;
