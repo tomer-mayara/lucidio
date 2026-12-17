@@ -1,4 +1,5 @@
 import type { CaptureRecord, Product, RecordBase, RecordSink, SeqCounter, ThinkingKind } from "../../audit-log/capture-record.ts";
+import { AccountOrder, type UserChange } from "../account-order.ts";
 import { EventStreamParser } from "../event-stream-parser.ts";
 import { type Exchange, LinkedRequest, ResponseHead, UnknownRequest } from "../exchange.ts";
 import { RequestGap, StopGap } from "../gap-line.ts";
@@ -21,12 +22,23 @@ import { ChatGptUploads } from "./chatgpt-uploads.ts";
  * `email` field does not change the user. An empty email means that the
  * employee signed out. The reader does not read the body of an HTTP error.
  * A body that the tap could not get gives a not-available gap line, and does
- * not change the user (plan, rule 14, and `JsonResponse`).
+ * not change the user (plan, rule 14, and `JsonResponse`). A late response
+ * of an earlier request does not change the user after a newer request
+ * changed it (ticket ER06, see `AccountOrder`).
  */
 class AccountExchange extends JsonResponse {
+  constructor(
+    endpoint: string,
+    lines: LineWriter,
+    /** Sets the user, in the order of the requests. */
+    private readonly setUser: UserChange,
+  ) {
+    super(endpoint, lines);
+  }
+
   protected read(body: JsonObject): void {
     const email = body.string("email");
-    if (email !== undefined) this.lines.setUser(email);
+    if (email !== undefined) this.setUser(email);
   }
 }
 
@@ -656,7 +668,9 @@ interface OpenRequest {
  * gives, with no body, and the frames of the WebSockets to the host of the
  * AI product and its subdomains, for the answers after a hand-off. Each line
  * names the email of the account, or "unknown" until the account request
- * gives it. A failed request gives an error line (see `RequestFailure`),
+ * gives it. A late response of an earlier account request does not undo a
+ * sign-out or a change of account (ticket ER06, see `AccountOrder`). A
+ * failed request gives an error line (see `RequestFailure`),
  * unless the failure loses no data (see `failed()`). The reader also sends
  * its own requests for the final responses of the subagents (see
  * `SubagentResponses`).
@@ -689,6 +703,8 @@ export class ChatGptReader implements NetworkReader {
   private readonly productOrigin: string;
   private readonly productHost: string;
   private readonly lines: LineWriter;
+  /** The order of the account requests. */
+  private readonly accounts: AccountOrder;
   /** The requests that the reader reads and that have not ended, by the browser's request ID. */
   private readonly requests = new Map<string, OpenRequest>();
   /** The request event with no body that waits for the next event: see `HeldRequest`. */
@@ -719,6 +735,7 @@ export class ChatGptReader implements NetworkReader {
     this.productOrigin = product.origin;
     this.productHost = product.hostname;
     this.lines = new LineWriter(sink, sequence, id);
+    this.accounts = new AccountOrder(this.lines);
     this.uploads = new ChatGptUploads(product, this.lines);
     this.subagents = new SubagentResponses(product, requests, this.lines, reportError);
   }
@@ -882,7 +899,7 @@ export class ChatGptReader implements NetworkReader {
       case "conversation":
         return this.conversation(event, endpoint);
       case "account":
-        return new AccountExchange(endpoint, this.lines);
+        return new AccountExchange(endpoint, this.lines, this.accounts.request());
       case "stop":
         return this.stop(event);
       case "upload":
