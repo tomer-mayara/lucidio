@@ -186,12 +186,24 @@ export class ChatGptGapLines {
    * request, and more than 60 seconds pass with no stream item and no done
    * on the topic. Thus the next event finds the topic late. Gives the time
    * of the first text and of the hand-off.
+   *
+   * With `reload`, the page also replaces its document (ticket ER11):
+   * before the hand-off, which then comes on the request of the old
+   * document, or 30 seconds after the hand-off. Then the 60 seconds count
+   * from the later of the reload and the hand-off.
    */
-  static lateHandOff(harness: ChatGptReaderHarness): LateHandOff {
+  static lateHandOff(harness: ChatGptReaderHarness, reload?: "before-hand-off" | "after-hand-off"): LateHandOff {
     const handoff = data({ type: "stream_handoff", conversation_id: ChatGptGapLines.threadId, options: [{ type: "subscribe_ws_topic", topic_id: handoffTopic }] });
-    const [, firstText = "", handedOff = ""] = ChatGptGapLines.answer(harness, [ChatGptGapLines.encoding("v1"), ChatGptGapLines.answerMessage("O"), handoff]);
+    const [, firstText = ""] = ChatGptGapLines.answer(harness, [ChatGptGapLines.encoding("v1"), ChatGptGapLines.answerMessage("O")]);
+    if (reload === "before-hand-off") harness.feed.documentReplaced();
+    const handedOff = harness.feed.data("r1", handoff);
     harness.feed.failed("r1", "net::ERR_ABORTED");
-    harness.feed.waitUntil(ChatGptGapLines.after(handedOff, 60_001));
+    let start = handedOff;
+    if (reload === "after-hand-off") {
+      harness.feed.waitUntil(ChatGptGapLines.after(handedOff, 30_000));
+      start = harness.feed.documentReplaced();
+    }
+    harness.feed.waitUntil(ChatGptGapLines.after(start, 60_001));
     return { firstText, handedOff };
   }
 

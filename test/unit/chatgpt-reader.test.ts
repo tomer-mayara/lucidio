@@ -1357,7 +1357,7 @@ test("a prompt with no file that has a name, or with no message ID, gives no att
 // answer goes on as before.
 
 const reload = "A reload during a ChatGPT answer on the WebSocket gives the response line";
-const { after, gap, heartbeat, messages, stopLines } = ChatGptGapLines;
+const { after, gap, handOff, heartbeat, lateHandOff, lateHandOffLines, messages, stopLines } = ChatGptGapLines;
 /** The frames of the topic of conversation-handoff.frames.json up to the frame with the first text of the answer, "OK". */
 const framesToFirstText = handoffFrames.slice(0, firstTextFrame + 1);
 /** The frames of the topic after the frame with the first text: the end of the answer, and done. */
@@ -1530,4 +1530,77 @@ test(`${reload}: the response line of the cut-off answer names the user of its p
   assert.deepEqual(others, []);
   assert.deepEqual(record?.attributes, { "lucidio.type": "response", "user.email": "alex@example.com", "lucidio.product": "chatgpt-webapp" });
   assert.deepEqual(JSON.parse(record?.body ?? ""), response);
+});
+
+// Review of PR 210. The tap can give an event of the old document after the document-replaced event: data of an old
+// request, or a frame of an old WebSocket. Only the new page can continue an answer after the reload.
+
+test(`${reload}: a hand-off that comes on a request of the old document after the reload waits 60 seconds from the reload or the hand-off, and then the next event cuts the answer off`, () => {
+  const harness = new ChatGptReaderHarness();
+  const times = lateHandOff(harness, "before-hand-off");
+
+  receiveOnNewSocket(harness, [presenceReply]);
+
+  // The answer has text from HTTP, and its topic gave no item: the gap line of the late topic and the response line.
+  assert.deepEqual(harness.sink.records.slice(1), lateHandOffLines(times));
+  // The answer has ended: the topic later gives no line.
+  receiveOnNewSocket(harness, ChatGptReaderHarness.subscribeLate(handoffFrames, 0));
+  assert.deepEqual(harness.sink.types(), ["prompt", "gap", "response"]);
+});
+
+test(`${reload}: a request of the new page keeps the usual limit of its hand-off: the gap line of a late topic 60 seconds after the hand-off, and its topic can come later`, () => {
+  const harness = new ChatGptReaderHarness();
+  const replaced = harness.feed.documentReplaced();
+  harness.feed.waitUntil(after(replaced, 30_000));
+  const handedOff = handOff(harness);
+  harness.feed.waitUntil(after(replaced, 60_001));
+  receiveOnNewSocket(harness, [presenceReply]);
+  assert.deepEqual(harness.sink.types(), ["prompt"]);
+
+  harness.feed.waitUntil(after(handedOff, 60_001));
+  receiveOnNewSocket(harness, [presenceReply]);
+  assert.deepEqual(harness.sink.types(), ["prompt", "gap"]);
+
+  // The topic comes later, and the answer is complete.
+  const times = receiveOnNewSocket(harness, handoffFrames);
+  assert.deepEqual(harness.sink.records.slice(2), [
+    { ...handoffRecap, time: times[recapFrame], seq: 3 },
+    { ...handoffAnswer, time: times[firstTextFrame], seq: 4 },
+  ]);
+});
+
+test(`${reload}: a frame of the WebSocket of the old document after the reload does not stop the 60 seconds of the reload. The same frame on a WebSocket of the new page stops them, and the answer then ends as usual`, () => {
+  const replayed = handoffFrames[firstTextFrame] ?? "";
+  // The frames before the reload came on the WebSocket of the old document, socket-1.
+  const fromOld = new ChatGptReaderHarness();
+  const times = answerToFirstText(fromOld);
+  const replaced = fromOld.feed.documentReplaced();
+  fromOld.receiveFrames([replayed]);
+  fromOld.feed.waitUntil(after(replaced, 60_001));
+  fromOld.sendPrompt("r2", followUp);
+  assert.deepEqual(fromOld.sink.records.slice(1, 3), handoffLines(times, cutOffAnswer));
+  assert.deepEqual(typesAndSeqs(fromOld), [
+    ["prompt", 1],
+    ["thinking", 2],
+    ["response", 3],
+    ["prompt", 4],
+  ]);
+
+  const fromNew = new ChatGptReaderHarness();
+  const newTimes = answerToFirstText(fromNew);
+  const reloaded = fromNew.feed.documentReplaced();
+  receiveOnNewSocket(fromNew, [replayed]);
+  fromNew.feed.waitUntil(after(reloaded, 60_001));
+  receiveOnNewSocket(fromNew, framesAfterFirstText);
+  assert.deepEqual(fromNew.sink.records.slice(1), handoffLines(newTimes, handoffAnswer));
+});
+
+test(`${reload}: an answer with text from HTTP whose topic gave no item when the page reloads gets both lines at the end of the 60 seconds of the reload: the gap line of the late topic, and the response line with the text, not complete`, () => {
+  const harness = new ChatGptReaderHarness();
+  const times = lateHandOff(harness, "after-hand-off");
+
+  receiveOnNewSocket(harness, [presenceReply]);
+
+  // The gap line depends on the topic, and the response line on the text (owner's decision of 17 December 2026).
+  assert.deepEqual(harness.sink.records.slice(1), lateHandOffLines(times));
 });

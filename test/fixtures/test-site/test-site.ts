@@ -12,6 +12,14 @@ import { SiteSignIn } from "./site-sign-in.ts";
 import { SubagentBackend, type StartedSubagent, type Subagent, type SubagentRequest } from "./subagent-backend.ts";
 import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
 
+/**
+ * How the site answers a request for its start page: with the page, with no
+ * response, or with HTTP 204 and no content. With no response, the site
+ * closes the connection. Then the browser shows its own error page. After
+ * HTTP 204, the browser keeps the page that it shows.
+ */
+export type StartPageAnswer = "page" | "no-response" | "no-content";
+
 export interface TestSiteOptions {
   /** The email of the employee's account. The default is an empty email. */
   readonly account?: string;
@@ -70,6 +78,7 @@ export class TestSite {
   private readonly subagents = new SubagentBackend(this.session);
   private readonly form = new ChatForm();
   private readonly backend: ChatBackend;
+  private startPageAnswer: StartPageAnswer = "page";
 
   private constructor(
     private readonly server: Server,
@@ -151,6 +160,16 @@ export class TestSite {
   /** Drops the connection of each next prompt after the start of the answer stream, before the answer. */
   dropPrompts(): void {
     this.backend.dropPrompts();
+  }
+
+  /**
+   * Sets how the site answers each next request for its start page: see
+   * `StartPageAnswer`. The default is the page. With no response, the
+   * browser can send the request again, so the site answers each next
+   * request in the same way until the next call.
+   */
+  answerStartPage(answer: StartPageAnswer): void {
+    this.startPageAnswer = answer;
   }
 
   /** Sets how the page uploads files, from its next load. The default is the reservation flow. */
@@ -287,7 +306,7 @@ export class TestSite {
     if (this.uploads.handle(request, response, url.pathname) || SiteSignIn.handle(response, url.pathname)) return;
     switch (url.pathname) {
       case "/":
-        this.sendStartPage(request, response);
+        this.answerStartPageRequest(request, response);
         return;
       case TestSite.otherPath:
         SitePage.send(response, TestSite.otherPageTitle, TestSite.otherPageTitle);
@@ -307,6 +326,21 @@ export class TestSite {
       return;
     }
     response.writeHead(302, { location: new URL(to).href }).end();
+  }
+
+  /** Answers a request for the start page as `answerStartPage()` sets. */
+  private answerStartPageRequest(request: IncomingMessage, response: ServerResponse): void {
+    switch (this.startPageAnswer) {
+      case "page":
+        this.sendStartPage(request, response);
+        return;
+      case "no-response":
+        request.socket.destroy();
+        return;
+      case "no-content":
+        response.writeHead(204).end();
+        return;
+    }
   }
 
   /**

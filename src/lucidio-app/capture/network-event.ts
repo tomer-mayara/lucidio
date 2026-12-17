@@ -129,12 +129,13 @@ export interface FrameReceived extends RequestEvent {
 /**
  * The page replaced its document: a navigation of the main frame to a new
  * document committed, for example at a reload or at a click on a link to
- * another page. The scripts of the old document stopped. The new document
+ * another page. The error page of the browser, for example when no response
+ * came, is also a new document. The scripts of the old document stopped. The new document
  * has none of their state, for example the topics to which the old document
  * subscribed on a WebSocket. A change of the page inside the same document,
  * for example of the hash of the address or with the history API, is not a
  * replacement. A navigation that does not commit is not a replacement
- * either, for example a download. The event is of the page, so it has no
+ * either, for example a download or a response with HTTP 204. The event is of the page, so it has no
  * request ID. Its time is the time of the clock of the app at the commit,
  * because the browser gives no time for it.
  */

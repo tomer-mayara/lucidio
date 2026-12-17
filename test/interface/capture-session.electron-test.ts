@@ -186,6 +186,31 @@ test(`${reload}: a change of the page inside the same document gives no document
   assert.equal(await harness.runInPage("location.href"), harness.site.page("/c/conversation-TEST1#answer").href);
 });
 
+test(`${reload}: a reload that ends on the error page of the browser gives one document-replaced event, and the next reload one more. A reload that gets HTTP 204 keeps the document, and gives none`, async (t) => {
+  const harness = await CaptureSessionHarness.open(t);
+  await harness.reader.waitForEnd(account);
+  const earlier = harness.reader.replacements.length;
+
+  // The site closes the connection. The browser shows its error page, and Electron gives no did-navigate for it.
+  harness.site.answerStartPage("no-response");
+  await harness.reload();
+  await Poll.until("a document-replaced event for the error page", () => (harness.reader.replacements.length > earlier ? true : undefined));
+  harness.site.answerStartPage("page");
+  await harness.reload();
+  // The start page sends its account request when it loads. The reader then has each event that came before it.
+  await harness.reader.waitForRequests(account, 2);
+  assert.equal(harness.reader.replacements.length, earlier + 2);
+
+  await harness.runInPage("window.lucidioDocument = 'kept'");
+  harness.site.answerStartPage("no-content");
+  await harness.reloadUntilStopped();
+  assert.equal(await harness.runInPage("window.lucidioDocument"), "kept");
+  await readAccountRequest(harness, 3);
+  assert.equal(harness.reader.replacements.length, earlier + 2);
+  assert.deepEqual(harness.errors, []);
+  assert.deepEqual(harness.reader.stops, []);
+});
+
 test("SignedInRequests keeps the sign-in of the page's requests after the session attaches again", async (t) => {
   const harness = await CaptureSessionHarness.open(t, { keepReceived: true });
   await harness.reader.waitForEnd(account);

@@ -101,9 +101,13 @@ class CaptureTries {
  *   `AppCapture` does this for all pages.
  * - **A new document.** When a navigation of the main frame to a new
  *   document commits, for example at a reload, the reader gets a
- *   `document-replaced` event (ticket ER11). A change of the page inside the
- *   same document gives none, and a navigation that does not commit gives
- *   none. The capture does not stop.
+ *   `document-replaced` event (ticket ER11). When the navigation commits the
+ *   error page of the browser, for example because no response came,
+ *   Electron gives no `did-navigate`. Then the reader gets the event when
+ *   that error page has loaded (see `loadFailed()`). A change of the page
+ *   inside the same document gives none, and a navigation that does not
+ *   commit gives none, for example a response with HTTP 204 or a download.
+ *   The capture does not stop.
  *
  * Each stop and each new document has the time of the clock of the app,
  * because no browser event has it. They go through the queue of the tap, so
@@ -113,6 +117,8 @@ class CaptureTries {
 export class CaptureSession {
   /** The waits before the second and the third try, in ms. */
   static readonly waits: readonly number[] = [1000, 5000];
+  /** The browser's error code of a navigation that the browser or the page cancelled: `net::ERR_ABORTED`. */
+  private static readonly aborted = -3;
 
   /**
    * - `new`: the first try did not end.
@@ -124,6 +130,8 @@ export class CaptureSession {
   private readonly tries: CaptureTries;
   /** The result of the first `end()`. */
   private ending: Promise<void> | undefined;
+  /** True after a failed load of the main frame, until the next load of a page ends or the next navigation starts: see `loadFailed()`. */
+  private errorPage = false;
 
   /**
    * Starts to listen to the page and its debugger. Call `start()` on the
@@ -147,10 +155,15 @@ export class CaptureSession {
     contents.on("render-process-gone", (_event, details) => this.crashed(details));
     contents.debugger.on("detach", () => this.detached());
     contents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame && !details.isSameDocument) this.tries.pageLoads();
+      if (!details.isMainFrame || details.isSameDocument) return;
+      this.errorPage = false;
+      this.tries.pageLoads();
     });
-    // Only for the main frame, and not for a change inside the same document.
+    // Only for the main frame, and not for a change inside the same document or for an error page.
     contents.on("did-navigate", () => this.tap.documentReplaced(CaptureSession.now()));
+    contents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => this.loadFailed(code, isMainFrame));
+    // Only for the main frame.
+    contents.on("did-finish-load", () => this.pageLoaded());
     contents.once("destroyed", () => this.tries.stop());
   }
 
@@ -234,6 +247,27 @@ export class CaptureSession {
     if (this.state !== "reading" || this.page.isClosed) return;
     this.stop("detach");
     void this.tries.start();
+  }
+
+  /**
+   * A load failed with the browser's error `code`. When the browser commits
+   * its error page for a navigation of the main frame, Electron gives
+   * `did-fail-load`, but no `did-navigate`. Then the error page loads, and
+   * Electron gives `did-finish-load`. Thus a failure of the main frame that
+   * is not a cancel waits for the next end of a load: see `pageLoaded()`.
+   * The next navigation of the main frame forgets the failure. Thus a
+   * failure of a document that had its `did-navigate`, and that never ends
+   * its load, gives no second event.
+   */
+  private loadFailed(code: number, isMainFrame: boolean): void {
+    if (isMainFrame && code !== CaptureSession.aborted) this.errorPage = true;
+  }
+
+  /** A page loaded in the main frame. After a failure (see `loadFailed()`), the error page of the browser replaced the document. */
+  private pageLoaded(): void {
+    if (!this.errorPage) return;
+    this.errorPage = false;
+    this.tap.documentReplaced(CaptureSession.now());
   }
 
   /** True when the capture ended, or the page is closed. Then nothing starts the capture again. */
