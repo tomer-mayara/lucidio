@@ -240,6 +240,18 @@ export class StartupWithPages {
   }
 
   /**
+   * Puts a window of the app in front of the other windows, so that each
+   * window that opened after it does not cover it. `window` is as in
+   * `runInPage()`. On Linux Xvfb with no window manager, a new window opens
+   * on the windows before it, and the browser then makes their pages hidden.
+   */
+  bringToFront(window = 0): void {
+    const page = this.opened.at(window)?.pages.find((each) => !each.page.isClosed)?.page;
+    if (page === undefined) throw new Error(`The app has no open page in window ${window}.`);
+    this.electronWindowOf(page).moveTop();
+  }
+
+  /**
    * The employee closes the first window (ticket T13). Resolves when the
    * close has started. Gives `closed`, which resolves when the window is
    * closed and its pages are gone: after the end of the capture of its pages.
