@@ -10,6 +10,12 @@ export interface ProductRequests {
    * request can wait before it goes, for example while other requests are
    * open. Resolves with the result when the request ends. Never rejects, also
    * when the request waits.
+   *
+   * When the capture of the page ends for good, at the close of its window
+   * or at the quit (ticket ER14), a request that went ends as usual. The end
+   * of the capture waits for it, and for the code that the reader chains to
+   * its result when it asks. Thus the reader writes the line of the result
+   * before the end. After the start of the end, no request goes.
    */
   get(address: string): Promise<ProductResponse>;
 
@@ -48,7 +54,7 @@ export interface ProductRequests {
    * `capture-stopped`. A request that went is not changed. The reader calls
    * this before it ends the account checks of the page, so that no request
    * that waited goes after the stop. A request after this call goes as
-   * usual.
+   * usual, unless the capture of the page ended for good (see `get()`).
    */
   captureStopped(): void;
 }
@@ -86,7 +92,9 @@ interface ProductRequestNotSent extends ProductResult {
    * `account-changed`: the request waited when the account of the page
    * changed (see `ProductRequests.accountChanged()`).
    * `capture-stopped`: the request waited when the capture of the page
-   * stopped (see `ProductRequests.captureStopped()`).
+   * stopped (see `ProductRequests.captureStopped()`), or the capture of the
+   * page ended for good, at the close of its window or at the quit, before
+   * the request went (ticket ER14).
    */
   readonly reason: "no-sign-in" | "not-allowed" | "account-changed" | "capture-stopped";
 }

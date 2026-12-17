@@ -58,8 +58,10 @@ export interface PageCapture {
   start(): Promise<void>;
   /**
    * Ends the capture for good: the reader gets one stop with the cause
-   * `quit`, and writes the lines that it holds. Resolves when the reader has
-   * the stop. Never rejects. A second call gives the result of the first call.
+   * `quit`, and writes the lines that it holds. The page sends no own
+   * request again. Resolves when the reader has the stop, and each own
+   * request of the page that went has ended with its line (ticket ER14).
+   * Never rejects. A second call gives the result of the first call.
    */
   end(): Promise<void>;
 }

@@ -54,6 +54,18 @@ function withoutTime(result: ProductResponse): object {
   return rest;
 }
 
+/** The results with no time, or "still waiting" when a result does not come in 1 second. */
+async function soonResults(results: readonly Promise<ProductResponse>[]): Promise<object[] | "still waiting"> {
+  const settled = await Promise.race([Promise.all(results), delay(1_000, "still waiting" as const)]);
+  return settled === "still waiting" ? settled : settled.map(withoutTime);
+}
+
+/** The result of each of two requests that waited when the capture of the page stopped or ended. */
+const twoCaptureStopped = [
+  { kind: "not-sent", reason: "capture-stopped" },
+  { kind: "not-sent", reason: "capture-stopped" },
+];
+
 test("sends GET with the sign-in and the cookie of the page, and gives the status and the body", async (t) => {
   const harness = await SignedInRequestsHarness.open(t);
   const signIn = new FakeSignIn();
@@ -274,11 +286,7 @@ test("after the reader tells a stop of the capture, a waiting request does not g
   harness.requests.captureStopped();
   endCheck();
 
-  const cancelled = await Promise.race([Promise.all(waiting), delay(1_000, "still waiting" as const)]);
-  assert.deepEqual(cancelled === "still waiting" ? cancelled : cancelled.map(withoutTime), [
-    { kind: "not-sent", reason: "capture-stopped" },
-    { kind: "not-sent", reason: "capture-stopped" },
-  ]);
+  assert.deepEqual(await soonResults(waiting), twoCaptureStopped);
   held.release(turns);
   assert.equal((await one).kind, "response");
   // In this time, a request that waited would come.
@@ -287,6 +295,41 @@ test("after the reader tells a stop of the capture, a waiting request does not g
   harness.product.answer(turnsPath, turns);
   assert.equal((await harness.requests.get(harness.turnsAddress().href)).kind, "response");
   assert.deepEqual(harness.signInsOfRequests({ first }), ["first", "first"]);
+});
+
+// Ticket ER14, owner's decision 8 of 17 December 2026: the shell stops the own requests of a page when the capture of
+// the page ends for good, at the close of its window or at the quit. A request that went is not aborted.
+test("A closed window sends no more requests of its own: after the stop, a waiting request and each new request do not go, the app keeps no sign-in of the page, and the stop resolves after the requests that went and the code that the caller chained to their results", async (t) => {
+  const { harness, account, first, newer, held } = await holdTurns(t);
+  const chained: string[] = [];
+  const [one, two, waiting] = [1, 2, 3].map((call) => {
+    const result = harness.requests.get(harness.turnsAddress().href);
+    void result.then(() => chained.push(`result ${call}`));
+    return result;
+  });
+  await held.waitFor(2);
+
+  const stopped = harness.requests.stop().then(() => chained.push("stopped"));
+  const later = harness.requests.get(harness.turnsAddress().href);
+  // The page still sends requests until it closes.
+  await harness.sendFromPage(account, newer.headers());
+
+  assert.deepEqual(await soonResults([waiting, later]), twoCaptureStopped);
+  assert.equal(await Promise.race([stopped.then(() => "stopped"), delay(200, "open")]), "open");
+  assert.equal(harness.debuggerListeners, 0);
+  held.release(turns);
+  held.release(turns);
+  await stopped;
+  assert.deepEqual(
+    (await Promise.all([one, two])).map(({ kind }) => kind),
+    ["response", "response"],
+  );
+  assert.deepEqual([chained[0], chained.slice(1, 3).toSorted(), chained[3]], ["result 3", ["result 1", "result 2"], "stopped"]);
+  // In this time, a request that waited would come.
+  await delay(200);
+  assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["first", "first"]);
+  // A second stop resolves at once.
+  assert.equal(await Promise.race([harness.requests.stop().then(() => "stopped"), delay(200, "open")]), "stopped");
 });
 
 test("a product with no own requests: the app keeps no header of the page, and each request gives not-sent with the reason not-allowed", async (t) => {

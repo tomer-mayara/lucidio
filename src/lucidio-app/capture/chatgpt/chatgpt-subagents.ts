@@ -163,7 +163,11 @@ class SubagentThread {
  * - A request that waited when the capture of the page stopped does not go,
  *   and gives no line (owner's decision of 17 December 2026, see
  *   `ProductRequests.captureStopped()`). The capture-stopped gap line of the
- *   stop tells that the work of the page after the stop is missing.
+ *   stop tells that the work of the page after the stop is missing. This is
+ *   also true for a request that waited, or that the app asks for, after the
+ *   start of the close of the window of the page (ticket ER14). A request
+ *   that went then ends as usual, and gives its line before the end of the
+ *   capture of the page (see `ProductRequests.get()`).
  * - When the account of the page changed after the prompt of the turn, the
  *   app sends no request when the answer ends, and a not-available gap line
  *   tells why: the request would go with the sign-in of another account
