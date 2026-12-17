@@ -43,7 +43,10 @@ export interface MessageTree {
  *   after the redaction. The message reading shows the bytes of the value,
  *   with each text in it after the redaction. When only one reading stays,
  *   the tree has only that reading. When no reading stays, the tree has
- *   `{ "bytes": … }`.
+ *   `{ "bytes": … }`. So does a value whose size in bytes, times the count
+ *   of the tokens and the IDs that the redaction finds in its two readings,
+ *   is more than 64 Mi: the recorder does not check its readings (ticket
+ *   ER25).
  * - `{ "bytes": 32 }`: another value with a length, as the count of its
  *   bytes. A value of 0 bytes is `{ "bytes": 0 }`. A field that the product
  *   leaves out of a request body also has this form, with each wire type, and
@@ -106,15 +109,15 @@ export interface RequestLine {
   readonly method: string;
   /** The origin and the path of the address, with no query. */
   readonly url: string;
-  /** The body, when the recorder reads it as text. */
+  /** The body, when the recorder reads it as text. Empty, with `truncated`, for a body of more than 4 MiB in UTF-8 (ticket ER25). */
   readonly body?: string;
-  /** True when the recorder cut the body at 1 MiB. */
+  /** True when the recorder cut the body at 1 MiB, or kept no text of a body of more than 4 MiB. */
   readonly truncated?: true;
   /** The size of a protobuf body, in bytes. Only with `protobuf` or `unread`. */
   readonly bytes?: number;
   /** The tree of a protobuf body (plan of more AI products, rule 15). A body of one frame with the flag 1 has the form of a compressed message. */
   readonly protobuf?: ProtobufTree;
-  /** Why the recorder cannot read a protobuf body. Then the line has the size of the body, and no part of it. */
+  /** Why the recorder cannot read a protobuf body, for example `body larger than 4 MiB` (ticket ER25). Then the line has the size of the body, and no part of it. */
   readonly unread?: string;
 }
 
@@ -135,13 +138,20 @@ export interface ResponseLine {
    * text when it gets the body as text. Only when the recorder reads the body.
    */
   readonly bytes?: number;
-  /** The body, or the data so far, when the recorder reads the body as text and keeps its media type. */
+  /**
+   * The body, or the data so far, when the recorder reads the body as text
+   * and keeps its media type. Empty, with `truncated`, for a body of more
+   * than 4 MiB (ticket ER25).
+   */
   readonly body?: string;
   /**
-   * True when the recorder cut the body at 1 MiB, or kept only the trees of
-   * a list that fit in 1 MiB. In a response of the type
-   * `application/connect+proto`, a frame with a message of more than 4 MiB
-   * also stops the list: the line keeps the trees before it.
+   * True when the recorder cut the body at 1 MiB, kept no text of a body of
+   * more than 4 MiB, or kept only the trees of a list that fit in 1 MiB. In
+   * a response of the type `application/connect+proto`, a frame with a
+   * message of more than 4 MiB also stops the list: the line keeps the trees
+   * before it. In an event stream, an event whose lines have more than
+   * 4 Mi characters also stops the list, also when it does not end (ticket
+   * ER25).
    */
   readonly truncated?: true;
   /**
@@ -155,7 +165,11 @@ export interface ResponseLine {
    * compressed message (`CompressedTree`).
    */
   readonly protobuf?: ProtobufTree | readonly (ProtobufTree | UnreadEvent)[];
-  /** Why the recorder cannot read a protobuf body of one message or one frame. Then the line has the size of the body, and no part of it. */
+  /**
+   * Why the recorder cannot read a protobuf body of one message or one
+   * frame, for example `body larger than 4 MiB` (ticket ER25). Then the line
+   * has the size of the body, and no part of it.
+   */
   readonly unread?: string;
   /** The browser's error text when the request failed after its status, or `capture stopped`. */
   readonly errorText?: string;

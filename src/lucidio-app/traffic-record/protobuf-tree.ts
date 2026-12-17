@@ -508,6 +508,8 @@ class OneReading extends TreeNode {
 class TwoReadings extends TreeNode {
   /** Decodes what a message reading shows. A byte that is not UTF-8 becomes U+FFFD, and the other bytes stay. */
   private static readonly utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+  /** The largest size of a value in bytes, times the count of its found values, that the check reads: 64 Mi (ticket ER25). */
+  private static readonly maxCheck = 67_108_864;
 
   /** The two readings hide the same bytes, so the value hides the bytes that its text reading hides. */
   private constructor(
@@ -543,7 +545,9 @@ class TwoReadings extends TreeNode {
    *
    * The time of this check grows with the size of the value times the count
    * of its found values. The check of the hidden bytes reads the ranges of
-   * the two readings one time, in their order. The code has no limit for it.
+   * the two readings one time, in their order. When the size of the value in
+   * bytes, times the count of its found values, is more than 64 Mi, the
+   * recorder does not do the check: no reading stays (ticket ER25).
    *
    * A value that holds a left-out field (ticket ER01) gives its `rest`,
    * because its text would show the bytes of that field. Then `text` is the
@@ -553,6 +557,7 @@ class TwoReadings extends TreeNode {
    */
   static of(text: TextNode, message: MessageNode, bytes: number, rest?: RestBytes): TreeNode {
     const found = new Set([...text.found, ...message.found]);
+    if (bytes * found.size > TwoReadings.maxCheck) return PlainNode.count(bytes, found);
     const textHidden = rest === undefined ? text.hidden : rest.inValue(text.hidden);
     const keepText = rest === undefined && TwoReadings.hidesEach(text.hidden, message.hidden) && new ShownText(text.finding.redacted).showsNone(found);
     const keepMessage = TwoReadings.hidesEach(message.hidden, textHidden) && new ShownText(TwoReadings.utf8.decode(message.shown())).showsNone(found);
