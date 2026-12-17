@@ -1731,59 +1731,62 @@ test("The recorder has a limit of memory: a protobuf body of one message of more
   }
 });
 
-test("The recorder has a limit of memory: an event whose lines have more than 4 Mi characters stops the list, as a frame of more than 4 MiB does, also when it does not end: the line has truncated and the trees before it; an event of 4 Mi characters gives the list of before", () => {
-  const hello = ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "Hello"))));
-  const later = ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "later"))));
+/** The base64 of a frame whose message has this text in field 1, as the data of an event. */
+function eventWithText(text: string): string {
+  return ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, text))));
+}
+
+const helloEvent = eventWithText("Hello");
+const laterEvent = eventWithText("later");
+const helloTree = { "1": "Hello" };
+const laterTree = { "1": "later" };
+
+/** The `truncated` and `protobuf` fields of the response line of an event stream on "/rpc/Send", whose text comes in these pieces. */
+function streamList(...pieces: readonly string[]) {
   const encoder = new TextEncoder();
-  /** The list of the response line of a stream: the event "Hello", these pieces of a long event, its end, and the event "later". */
-  const listOf = (...longEvent: readonly string[]) => {
-    const { line } = streamLine([`data: ${hello}\n\n`, ...longEvent, "\n", `data: ${later}\n\n`].map((piece) => encoder.encode(piece)));
-    assert.ok(line?.kind === "response");
-    return { truncated: line.truncated, protobuf: line.protobuf };
-  };
-  const helloTree = { "1": "Hello" };
-  const laterTree = { "1": "later" };
+  const { line } = streamLine(pieces.map((piece) => encoder.encode(piece)));
+  assert.ok(line?.kind === "response");
+  return { truncated: line.truncated, protobuf: line.protobuf };
+}
+
+/** The fields of `streamList()` for the event "Hello", these pieces of a long event, its end, and the event "later". */
+function listAroundLongEvent(...longEvent: readonly string[]) {
+  return streamList(`data: ${helloEvent}\n\n`, ...longEvent, "\n", `data: ${laterEvent}\n\n`);
+}
+
+test("The recorder has a limit of memory: an event whose lines have more than 4 Mi characters stops the list, as a frame of more than 4 MiB does, also when it does not end: the line has truncated and the trees before it; an event of 4 Mi characters gives the list of before", () => {
   const stopped = { truncated: true, protobuf: [helloTree] };
 
   // One data line: "data:" and characters that are not base64. Its line end comes in a later piece.
   const oneLine = (characters: number): string => `data:${"!".repeat(characters - 5)}`;
-  assert.deepEqual(listOf(oneLine(fourMebibytes), "\n"), { truncated: undefined, protobuf: [helloTree, { unread: "not base64", bytes: fourMebibytes - 5 }, laterTree] });
-  assert.deepEqual(listOf(oneLine(fourMebibytes + 1), "\n"), stopped);
+  assert.deepEqual(listAroundLongEvent(oneLine(fourMebibytes), "\n"), { truncated: undefined, protobuf: [helloTree, { unread: "not base64", bytes: fourMebibytes - 5 }, laterTree] });
+  assert.deepEqual(listAroundLongEvent(oneLine(fourMebibytes + 1), "\n"), stopped);
 
   // Four data lines of 1 Mi characters, and no empty line. The line "d" after them stops the list before its line end.
   const dataLines = Array.from({ length: 4 }, () => `data:${"!".repeat(mebibyte - 5)}\n`);
-  assert.deepEqual(listOf(...dataLines), { truncated: undefined, protobuf: [helloTree, { unread: "not base64", bytes: fourMebibytes - 17 }, laterTree] });
-  assert.deepEqual(listOf(...dataLines, "d"), stopped);
+  assert.deepEqual(listAroundLongEvent(...dataLines), { truncated: undefined, protobuf: [helloTree, { unread: "not base64", bytes: fourMebibytes - 17 }, laterTree] });
+  assert.deepEqual(listAroundLongEvent(...dataLines, "d"), stopped);
 });
 
 test("The recorder has a limit of memory: many empty data lines of an event stop the list, because each line counts with its characters; a short event with empty data lines keeps its line breaks, as before", () => {
-  const encoder = new TextEncoder();
-  const hello = ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "Hello"))));
-  const later = ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "later"))));
-
   // 4,227,072 lines "data:" with no text, in 129 pieces of 32,768 lines.
   const emptyLines = Array.from({ length: 129 }, () => "data:\n".repeat(32_768));
-  const { line } = streamLine([`data: ${hello}\n\n`, ...emptyLines, "\n", `data: ${later}\n\n`].map((piece) => encoder.encode(piece)));
-  assert.ok(line?.kind === "response");
-  assert.deepEqual({ truncated: line.truncated, protobuf: line.protobuf }, { truncated: true, protobuf: [{ "1": "Hello" }] });
+  assert.deepEqual(listAroundLongEvent(...emptyLines), { truncated: true, protobuf: [helloTree] });
 
   // The data of the first event is "!", three line feeds and "!". The base64 of the second event has empty data lines in it.
-  const short = streamLine([encoder.encode(`data: !\ndata:\ndata:\ndata: !\n\ndata: ${hello.slice(0, 8)}\ndata:\ndata: ${hello.slice(8)}\n\n`)]);
-  assert.ok(short.line?.kind === "response");
-  assert.deepEqual({ truncated: short.line.truncated, protobuf: short.line.protobuf }, { truncated: undefined, protobuf: [{ unread: "not base64", bytes: 5 }, { "1": "Hello" }] });
+  const short = `data: !\ndata:\ndata:\ndata: !\n\ndata: ${helloEvent.slice(0, 8)}\ndata:\ndata: ${helloEvent.slice(8)}\n\n`;
+  assert.deepEqual(streamList(short), { truncated: undefined, protobuf: [{ unread: "not base64", bytes: 5 }, helloTree] });
 });
 
 test("The recorder has a limit of memory: an event of more than 4 Mi characters stops the list before the recorder decodes it, for each cut of the pieces: the line has truncated and the trees before it, and the redaction gets no part of the event", () => {
   const encoder = new TextEncoder();
-  const hello = ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "Hello"))));
-  const later = ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "later"))));
   // A frame of 4,194,315 bytes, whose base64 has 5,592,420 characters. Its message has `uuid` in field 1, and in field 2 bytes
   // that are not text and not a message, so its tree is small.
   const frame = ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, uuid), ProtobufBytes.length(2, new Uint8Array(4_194_267).fill(0xff))));
   const large = ProtobufBytes.base64(frame);
   assert.equal(large.length, 5_592_420);
-  const stream = `data: ${hello}\n\ndata: ${large}\n\ndata: ${later}\n\n`;
-  const end = stream.indexOf(`\n\ndata: ${later}`);
+  const stream = `data: ${helloEvent}\n\ndata: ${large}\n\ndata: ${laterEvent}\n\n`;
+  const end = stream.indexOf(`\n\ndata: ${laterEvent}`);
 
   for (const [cut, pieces] of [
     ["one piece", [stream]],
@@ -1799,7 +1802,7 @@ test("The recorder has a limit of memory: an event of more than 4 Mi characters 
 
     const [, response, laterRequest] = sink.lines;
     assert.ok(response?.kind === "response", cut);
-    assert.deepEqual({ truncated: response.truncated, protobuf: response.protobuf }, { truncated: true, protobuf: [{ "1": "Hello" }] }, cut);
+    assert.deepEqual({ truncated: response.truncated, protobuf: response.protobuf }, { truncated: true, protobuf: [helloTree] }, cut);
     assert.deepEqual(laterRequest, { kind: "request", time: laterSent, id: "r2", method: "POST", url: "https://product.example/rpc/Send", bytes: 38, protobuf: { "1": "<uuid-1>" } }, cut);
   }
 });
