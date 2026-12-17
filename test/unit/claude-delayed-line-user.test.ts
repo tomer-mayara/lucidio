@@ -282,6 +282,28 @@ test(`${scenario}: in Claude, the error line of a request that fails after a sig
   }
 });
 
+// The review of PR 124: the page sends a failed prompt again with the same IDs (fact F9). The reader writes no second
+// prompt line for a try that says the same, so the answer names the user of the prompt line. Each failed try names the
+// user who sent it.
+test(`${scenario}: in Claude, the answer of a prompt that the page sends again after a failed try and a change of the account names the user of the prompt line, and each error line names the user of its try`, () => {
+  const prompt = "prompt-new-conversation.request.message.json";
+  for (const [name, change] of changes) {
+    const page = new ClaudeTurns();
+    page.signIn("a1", alex);
+    page.harness.feed.requestBytes("p1", "POST", actionPath, ClaudeFixtures.body(prompt));
+    page.harness.feed.failed("p1", "net::ERR_CONNECTION_RESET");
+    const after = change(page);
+    page.harness.feed.requestBytes("p2", "POST", actionPath, ClaudeFixtures.body(prompt));
+    page.harness.feed.failed("p2", "net::ERR_CONNECTION_RESET");
+
+    page.act("p3", prompt);
+    page.openStream("s1");
+    page.send("s1", ClaudeFixtures.events("answer-complete.response.events.json"));
+
+    assert.deepEqual(page.lines(), [`prompt ${alex}`, `error ${alex}`, `error ${after}`, `response ${alex}`], name);
+  }
+});
+
 test(`${scenario}: in Claude, the gap line of an answer that no event names, at the next prompt, names the user of its own prompt`, () => {
   // The events before the answer message: the conversation, and the prompt in the stream. No event names the answer.
   const page = alexPrompt(14);

@@ -30,7 +30,7 @@ import { ClaudeToolLines } from "./claude-tool-lines.ts";
  * response line or the gap line that takes its place.
  *
  * The answer starts at its prompt request. Each line of the answer names the
- * user at that request, also when the reader writes the line after a change
+ * user of its prompt line, also when the reader writes the line after a change
  * of the account or a sign-out (ticket ER07): the response line, the
  * thinking lines, the tool lines, and the gap lines that end the answer. The
  * user-stopped error line names the user at the stop request.
@@ -66,8 +66,6 @@ export class ClaudeAnswer {
   private readonly tools: ClaudeToolLines;
   /** The thinking lines of the thinking blocks of the answer (ticket T21). */
   private readonly thinking: ClaudeThinkingLines;
-  /** The user at the prompt request of the answer. */
-  private readonly actor: Actor;
   /** The count of the stop requests of the answer that did not fail. The answer is a stopped answer when the count is not 0. */
   private stops = 0;
   /** The endpoint of the last stream of the conversation that gave an event after the prompt request, or undefined when no stream gave one. */
@@ -83,8 +81,9 @@ export class ClaudeAnswer {
     /** The method, the origin and the path of the prompt request: the endpoint of the user-stopped error line. */
     private readonly endpoint: string,
     private readonly lines: LineWriter,
+    /** The user of the prompt line of the answer: the user at the prompt request, or the user of the last prompt line when the page sent that prompt again (ticket ER07). */
+    private readonly actor: Actor,
   ) {
-    this.actor = lines.actor();
     this.tools = new ClaudeToolLines(conversationId, lines, this.actor);
     this.thinking = new ClaudeThinkingLines(conversationId, lines, this.actor);
   }
@@ -286,15 +285,16 @@ export class ClaudeConversations {
    * with no ID of its answer message opens an answer with no ID, and never
    * keeps an open answer (ticket T19). Gives the open answer of the prompt.
    * In a conversation with a lost stream, the prompt opens no answer, and
-   * the method gives undefined (see `lostStreamGap()`).
+   * the method gives undefined (see `lostStreamGap()`). Each line of a new
+   * answer names `actor` (ticket ER07).
    */
-  prompt(conversationId: string, answerId: string | undefined, endpoint: string, time: string): ClaudeAnswer | undefined {
+  prompt(conversationId: string, answerId: string | undefined, endpoint: string, time: string, actor: Actor): ClaudeAnswer | undefined {
     const conversation = this.of(conversationId);
     conversation.unreadable = false;
     const { answer } = conversation;
     if (answer !== undefined && answerId !== undefined && answer.answerId === answerId) return answer;
     answer?.endAtNextPrompt(time);
-    conversation.answer = conversation.lostStream === undefined ? new ClaudeAnswer(answerId, conversationId, endpoint, this.lines) : undefined;
+    conversation.answer = conversation.lostStream === undefined ? new ClaudeAnswer(answerId, conversationId, endpoint, this.lines, actor) : undefined;
     return conversation.answer;
   }
 
