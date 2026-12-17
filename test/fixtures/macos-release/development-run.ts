@@ -7,33 +7,31 @@ import { CleanUps } from "../clean-ups.ts";
 import { ClaudeTestSite } from "../claude-test-site/claude-test-site.ts";
 import { Poll } from "../poll.ts";
 import type { ProductAddresses } from "../product-settings.ts";
+import { RepositoryFolder } from "../repository-folder.ts";
 import { TestSite } from "../test-site/test-site.ts";
-import { CommandChildren } from "./command-children.ts";
+import { GroupHolder } from "./group-holder.ts";
 import { LaunchServices, type LaunchServicesApp } from "./launch-services.ts";
-import { SystemProcessTable, type ProcessTable } from "./process-table.ts";
 
 /** The test site of ChatGPT, as a development run uses it. */
 type RunSite = Pick<TestSite, "url" | "accountRequested" | "close">;
 /** The test site of Claude, as a development run uses it. The app does not offer Claude, but it gets this address in the place of the real Claude. */
 type RunClaudeSite = Pick<ClaudeTestSite, "url" | "close">;
-/** The process of the command `bun run app`, as a development run uses it. */
-export type RunCommand = Pick<AppProcess, "pid" | "running" | "report" | "terminate" | "kill" | "exit">;
+/** The command `bun run app` in a process group that the test holds, as a development run uses it. */
+export type RunCommand = Pick<GroupHolder, "running" | "report" | "children" | "terminate" | "exit" | "stopGroup">;
 
 /**
  * What a development run starts, makes and reads. The Mac test uses the
  * parts of this computer. A unit test gives fakes.
  */
 export interface DevelopmentRunParts {
-  /** The longest wait for the end of the command after SIGTERM at the end of the test, in ms. Then the command gets SIGKILL. */
+  /** The longest wait for the end of the command after SIGTERM at the end of the test, in ms. Then the group of the command gets SIGKILL. */
   readonly stopTimeout: number;
-  /** The processes of the system. */
-  readonly processes: ProcessTable;
   startSite(): Promise<RunSite>;
   startClaudeSite(): Promise<RunClaudeSite>;
   /** Makes a new data folder, and gives its path. */
   makeDataFolder(): string;
   removeDataFolder(path: string): void;
-  /** Starts the command `bun run app` with the test sites and the data folder. */
+  /** Starts the command `bun run app` with the test sites and the data folder, in a process group that the test holds until `stopGroup()`. */
   startCommand(addresses: ProductAddresses, dataFolder: string): RunCommand;
   /** What LaunchServices knows about the app of the process `pid`. */
   appOf(pid: number): Promise<LaunchServicesApp | undefined>;
@@ -42,7 +40,6 @@ export interface DevelopmentRunParts {
 /** The parts of this computer: the test sites, a data folder in the temporary folder, the command of `bun run app` and LaunchServices. */
 class SystemRunParts implements DevelopmentRunParts {
   readonly stopTimeout = 10_000;
-  readonly processes = new SystemProcessTable();
 
   startSite(): Promise<RunSite> {
     return TestSite.start();
@@ -61,8 +58,9 @@ class SystemRunParts implements DevelopmentRunParts {
     rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 
+  /** The runtime of the test runs the entry point of `bun run app` from dist/, with the settings of `AppProcess`. */
   startCommand(addresses: ProductAddresses, dataFolder: string): RunCommand {
-    return AppProcess.startWithCommand(addresses, dataFolder);
+    return GroupHolder.start(process.execPath, [RepositoryFolder.path("dist", "src", "macos-release", "development-app-main.js")], AppProcess.environment(addresses, dataFolder));
   }
 
   appOf(pid: number): Promise<LaunchServicesApp | undefined> {
@@ -72,37 +70,41 @@ class SystemRunParts implements DevelopmentRunParts {
 
 /**
  * A start of `bun run app` after the build, for the test of rule 25 of the
- * macOS plan. The runtime of the test runs the entry point of `bun run app`
- * (`AppProcess.startWithCommand`), and the entry point starts the app in a
- * child process. The app gets the test sites, a new data folder and the
- * window in the background. At the end of the test, the command and the app
- * stop first, then the test sites, and then the data folder goes.
+ * macOS plan. The runtime of the test runs the entry point of `bun run app`,
+ * and the entry point starts the app in a child process. The app gets the
+ * test sites, a new data folder and the window in the background. At the end
+ * of the test, the command and the app stop first, then the test sites, and
+ * then the data folder goes.
+ *
+ * The command starts in a process group that the test holds until the end of
+ * the clean-up (`GroupHolder`). The app and its helpers are in the group from
+ * their start, because the command starts the app as a child process, not
+ * through LaunchServices. Thus the clean-up stops them with one SIGKILL to
+ * the group, also when the command ended first, and when the test did not
+ * find the app. The clean-up reads no process ID, and it sends no signal to
+ * a process ID.
  */
 export class DevelopmentRun {
   /** The longest wait for a state of the app, in ms. */
   private static readonly timeout = 30_000;
-
-  /** The child processes of the command that the run saw. */
-  private readonly children: CommandChildren;
 
   private constructor(
     /** The test site of ChatGPT. */
     readonly site: RunSite,
     /** The new data folder of the app. */
     readonly dataFolder: string,
-    /** The process of the command: the entry point of `bun run app`. */
+    /** The command: the entry point of `bun run app`, in a process group that the test holds. */
     readonly command: RunCommand,
     private readonly parts: DevelopmentRunParts,
-  ) {
-    this.children = new CommandChildren(parts.processes, command);
-  }
+  ) {}
 
   /**
    * Makes a new data folder, starts the test sites, and starts `bun run app`
    * with them. At the end of the test, also after a failed step or a failed
    * start, it stops and deletes only what it started and made: the command
-   * and the app first, then the test sites, and then the data folder. It
-   * adds the clean-up of each thing when it makes the thing.
+   * and the app first, then the process group, then the test sites, and then
+   * the data folder. It adds the clean-up of each thing when it makes the
+   * thing.
    */
   static async start(t: Pick<TestContext, "after">, parts: DevelopmentRunParts = new SystemRunParts()): Promise<DevelopmentRun> {
     const cleanUps = new CleanUps();
@@ -113,8 +115,10 @@ export class DevelopmentRun {
     cleanUps.add(() => site.close());
     const claude = await parts.startClaudeSite();
     cleanUps.add(() => claude.close());
-    const run = new DevelopmentRun(site, dataFolder, parts.startCommand({ "chatgpt-webapp": site.url, "claude-webapp": claude.url }, dataFolder), parts);
-    cleanUps.add(() => run.stop());
+    const command = parts.startCommand({ "chatgpt-webapp": site.url, "claude-webapp": claude.url }, dataFolder);
+    cleanUps.add(() => command.stopGroup());
+    const run = new DevelopmentRun(site, dataFolder, command, parts);
+    cleanUps.add(() => run.endCommand());
     return run;
   }
 
@@ -135,12 +139,10 @@ export class DevelopmentRun {
     );
   }
 
-  /** Waits until LaunchServices knows the app: a child process of the command. Resolves with what LaunchServices gives for it. */
-  async app(): Promise<LaunchServicesApp> {
-    const { pid } = this.command;
-    if (pid === undefined) throw new Error(`bun run app did not start. ${this.command.report}`);
+  /** Waits until LaunchServices knows the app: a child process of the command in its process group. Resolves with what LaunchServices gives for it. */
+  app(): Promise<LaunchServicesApp> {
     return this.waitFor("app of bun run app in LaunchServices", async () => {
-      for (const child of await this.children.list()) {
+      for (const child of await this.command.children()) {
         const app = await this.parts.appOf(child);
         if (app !== undefined) return app;
       }
@@ -149,21 +151,16 @@ export class DevelopmentRun {
   }
 
   /**
-   * The command gets SIGTERM, and gives it to the app. When the command still
-   * runs after 10 seconds, it gets SIGKILL. Then each child of the command
-   * that still runs gets SIGKILL, for example an app that did not get the
-   * signal from the command. A child gets the signal only when
-   * `CommandChildren` shows that it is the same process that the run saw as a
-   * child of the command, in `app()` or right before the SIGTERM.
+   * The command gets SIGTERM, and gives it to the app. The run waits up to 10
+   * seconds for the end of the command. Then the clean-up step of the group
+   * sends SIGKILL to each process of the group that still runs: the command
+   * after the wait, and for example an app that did not get the signal from
+   * the command.
    */
-  private async stop(): Promise<void> {
+  private async endCommand(): Promise<void> {
     const { command, parts } = this;
-    if (command.running) {
-      await this.children.list();
-      command.terminate();
-      const ended = await Poll.until("end of bun run app", () => (command.running ? undefined : true), parts.stopTimeout).catch(() => false);
-      if (!ended) await command.kill();
-    }
-    await this.children.stop();
+    if (!command.running) return;
+    command.terminate();
+    await Poll.until("end of bun run app", () => (command.running ? undefined : true), parts.stopTimeout).catch(() => undefined);
   }
 }

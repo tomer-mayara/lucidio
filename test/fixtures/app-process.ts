@@ -9,10 +9,10 @@ import { RepositoryFolder } from "./repository-folder.ts";
 /**
  * The built Lucidio app in a process of its own, as the employee starts it,
  * with no Playwright. Thus a test can see how the process ends, also when it
- * ends before Playwright can connect. With `start()`, use it in an Electron
- * test: the process runs the Electron of the test, with the app of the
- * repository. With `startWithCommand()`, use it in a test in Node or Bun: the
- * process runs the entry point of `bun run app` (rule 25 of the macOS plan).
+ * ends before Playwright can connect. Use it in an Electron test: the process
+ * runs the Electron of the test, with the app of the repository. The test of
+ * `bun run app` (rule 25 of the macOS plan) starts its command in a process
+ * group of its own, with the same settings: see `environment()`.
  *
  * The app gets the development settings of the test, and no other `LUCIDIO_`
  * variable of the person who runs the tests: only ChatGPT, the address of
@@ -55,37 +55,25 @@ export class AppProcess {
    * can add a setting, or give another value to a setting of the class.
    */
   static start(addresses: ProductAddresses, dataFolder: string, settings: Readonly<Record<string, string>> = {}): AppProcess {
-    return AppProcess.run(RepositoryFolder.path(), addresses, dataFolder, settings);
+    const child = spawn(process.execPath, [RepositoryFolder.path()], { env: AppProcess.environment(addresses, dataFolder, settings), stdio: ["ignore", "ignore", "pipe"] });
+    return new AppProcess(child);
   }
 
   /**
-   * Starts the app as `bun run app` does after the build (rule 25 of the
-   * macOS plan). The runtime of the test runs the entry point
-   * `development-app-main.js`, and the entry point starts the app in a child
-   * process. Thus the process of the class is the process of the entry point.
-   * It ends with the exit code of the app. The app gets the settings of
-   * `start()`, and writes its error output to the error output of the entry
-   * point.
+   * The environment of the app of `start()`: the environment of the test with
+   * no `LUCIDIO_` variable, and then the development settings of the class
+   * and the settings in `settings`.
    */
-  static startWithCommand(addresses: ProductAddresses, dataFolder: string): AppProcess {
-    return AppProcess.run(RepositoryFolder.path("dist", "src", "macos-release", "development-app-main.js"), addresses, dataFolder, {});
-  }
-
-  /** Runs `path` with the runtime of the test, with the settings of `start()`. */
-  private static run(path: string, addresses: ProductAddresses, dataFolder: string, settings: Readonly<Record<string, string>>): AppProcess {
+  static environment(addresses: ProductAddresses, dataFolder: string, settings: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
     const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("LUCIDIO_"));
-    const child = spawn(process.execPath, [path], {
-      env: {
-        ...Object.fromEntries(inherited),
-        ...ProductSettings.of(addresses, ["chatgpt-webapp"]),
-        LUCIDIO_DATA_DIR: dataFolder,
-        LUCIDIO_WINDOW: "background",
-        LUCIDIO_POLICY_FILE: join(dataFolder, "policy.json"),
-        ...settings,
-      },
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    return new AppProcess(child);
+    return {
+      ...Object.fromEntries(inherited),
+      ...ProductSettings.of(addresses, ["chatgpt-webapp"]),
+      LUCIDIO_DATA_DIR: dataFolder,
+      LUCIDIO_WINDOW: "background",
+      LUCIDIO_POLICY_FILE: join(dataFolder, "policy.json"),
+      ...settings,
+    };
   }
 
   /** True while the process of the app runs. */

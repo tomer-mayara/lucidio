@@ -1,28 +1,34 @@
 import { CleanUps } from "../clean-ups.ts";
 import type { DevelopmentRunParts, RunCommand } from "./development-run.ts";
 import type { LaunchServicesApp } from "./launch-services.ts";
-import type { ProcessFacts, ProcessTable } from "./process-table.ts";
 
 /** A process of the fake process table. */
 interface FakeProcess {
+  /** The name of the process in the log, for example "the app". */
+  readonly name: string;
   /** The PID of its parent. 1 after the end of the parent, as on macOS. */
   parent: number;
-  /** The start time, as `ps` gives it. */
-  readonly started: string;
-  /** The program and its arguments. */
-  readonly command: string;
+  /** The ID of its process group. */
+  readonly group: number;
 }
+
+/** Does nothing: the default of each hook of the fakes. */
+const nothing = (): void => undefined;
 
 /**
  * The processes of a fake computer, for the unit tests of the Mac tests. It
  * sends no signal: it writes each signal to the log, and a SIGKILL ends the
- * process in the table.
+ * processes in the table.
  */
-export class FakeProcessTable implements ProcessTable {
+export class FakeProcessTable {
   /** True when a read of the table fails, as `pgrep` can fail. */
   failReads = false;
-  /** What happens after `children()` reads the table, and before the caller reads the facts of a child. */
-  afterChildren = (): void => undefined;
+  /** True when the SIGKILL to a group fails. */
+  failGroupSignal = false;
+  /** What happens after a read of the table, and before the caller uses what it read. */
+  afterScan = nothing;
+  /** What happens once, right before the next SIGKILL. */
+  beforeKill = nothing;
   private readonly processes = new Map<number, FakeProcess>();
 
   constructor(private readonly log: string[]) {}
@@ -38,75 +44,98 @@ export class FakeProcessTable implements ProcessTable {
     for (const process of this.processes.values()) if (process.parent === pid) process.parent = 1;
   }
 
-  children(pid: number): Promise<number[]> {
-    if (this.failReads) return Promise.reject(new Error("The fake pgrep failed."));
-    const children = [...this.processes].filter(([, process]) => process.parent === pid).map(([child]) => child);
-    this.afterChildren();
-    return Promise.resolve(children);
-  }
-
   /** True while the process `pid` is in the table. */
   runs(pid: number): boolean {
     return this.processes.has(pid);
   }
 
-  facts(pid: number): Promise<ProcessFacts | undefined> {
-    const process = this.processes.get(pid);
-    return Promise.resolve(process === undefined ? undefined : { ...process });
+  /** The name of the process `pid`. Undefined when no process has this PID. */
+  nameOf(pid: number): string | undefined {
+    return this.processes.get(pid)?.name;
   }
 
-  kill(pid: number): void {
-    this.log.push(`SIGKILL to ${pid}`);
-    this.end(pid);
+  /** The PID of each child of the process `parent` in the group `group`, as `pgrep -g <group> -P <parent>` gives it. */
+  children(parent: number, group: number): Promise<number[]> {
+    if (this.failReads) return Promise.reject(new Error("The fake pgrep failed."));
+    const children = [...this.processes].filter(([, process]) => process.parent === parent && process.group === group).map(([pid]) => pid);
+    this.afterScan();
+    return Promise.resolve(children);
+  }
+
+  /** SIGKILL to each process of the group `group`, in one step, as `kill(-group)` does. */
+  killGroup(group: number): void {
+    if (this.failGroupSignal) throw new Error("The fake SIGKILL to the group failed.");
+    const before = this.beforeKill;
+    this.beforeKill = nothing;
+    before();
+    const members = [...this.processes].filter(([, process]) => process.group === group);
+    this.log.push(`SIGKILL to the group: ${members.map(([, process]) => process.name).join(", ")}`);
+    for (const [pid] of members) this.end(pid);
+  }
+
+  /** Writes the SIGTERM to the process `pid` to the log. */
+  terminate(pid: number): void {
+    this.log.push(`SIGTERM to ${this.nameOf(pid) ?? String(pid)}`);
   }
 }
 
-/** The fake command `bun run app`: the process 100 of the fake table. */
+/**
+ * The fake command `bun run app` in a process group that the test holds: the
+ * holder is the process 90, and the ID of its group. The command is the
+ * process 100, a child of the holder.
+ */
 export class FakeCommand implements RunCommand {
+  /** The PID of the holder, and the ID of its group. */
+  static readonly holderPid = 90;
   static readonly pid = 100;
-  readonly pid = FakeCommand.pid;
   readonly report = "The fake command.";
 
   constructor(
     private readonly table: FakeProcessTable,
-    private readonly log: string[],
     /** What the command does at SIGTERM. */
     private readonly atSigterm: () => void,
   ) {}
 
   get running(): boolean {
-    return this.table.runs(this.pid);
+    return this.table.runs(FakeCommand.pid) && this.table.runs(FakeCommand.holderPid);
+  }
+
+  children(): Promise<number[]> {
+    return this.table.children(FakeCommand.pid, FakeCommand.holderPid);
   }
 
   terminate(): void {
-    this.log.push("SIGTERM to the command");
+    this.table.terminate(FakeCommand.pid);
     this.atSigterm();
-  }
-
-  kill(): Promise<void> {
-    if (this.running) {
-      this.log.push("SIGKILL to the command");
-      this.table.end(this.pid);
-    }
-    return Promise.resolve();
   }
 
   exit(): Promise<string> {
     return Promise.resolve("exit code 0");
   }
+
+  stopGroup(): Promise<void> {
+    if (!this.table.runs(FakeCommand.holderPid)) return Promise.reject(new Error("The fake holder ended before the clean-up."));
+    try {
+      this.table.killGroup(FakeCommand.holderPid);
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
 }
 
 /**
  * The parts of a development run on a fake computer, for the unit tests of
- * the Mac tests. The command is the process 100. It starts the app, the
- * process 200. By default, the command gives SIGTERM to the app, and ends
- * after the app. Each start, close and signal goes to `log`, in its order.
+ * the Mac tests. The command is the process 100, in the group of its holder,
+ * the process 90. The command starts the app, the process 200, in the same
+ * group. By default, the command gives SIGTERM to the app, and ends after
+ * the app. Each start, close and signal goes to `log`, in its order.
  */
 export class FakeRunParts implements DevelopmentRunParts {
   /** The PID of the app of the fake command. */
   static readonly appPid = 200;
-  /** The facts of the app of the fake command. */
-  private static readonly app = { started: "Thu Dec 17 10:00:00 2026", command: "/repo/node_modules/.cache/lucidio-development/45.5.0/Electron.app/Contents/MacOS/Electron /repo" };
+  /** The PID of a second child of the fake command. */
+  static readonly secondChildPid = 201;
 
   readonly stopTimeout = 50;
   /** Each start, close and signal, in its order. */
@@ -114,6 +143,8 @@ export class FakeRunParts implements DevelopmentRunParts {
   readonly processes = new FakeProcessTable(this.log);
   /** The part that does not start, if any. */
   failing: "claude site" | "command" | undefined;
+  /** True when the command does not start the app at its start. Then `startApp()` starts it. */
+  appStartsLater = false;
   /** What the command does at SIGTERM. */
   atSigterm = (): void => {
     this.processes.end(FakeRunParts.appPid);
@@ -147,13 +178,24 @@ export class FakeRunParts implements DevelopmentRunParts {
   startCommand(): RunCommand {
     if (this.failing === "command") throw new Error("The fake command did not start.");
     this.log.push("start the command");
-    this.processes.start(FakeCommand.pid, { parent: 1, started: "Thu Dec 17 09:59:59 2026", command: "node dist/src/macos-release/development-app-main.js" });
-    this.processes.start(FakeRunParts.appPid, { parent: FakeCommand.pid, ...FakeRunParts.app });
-    return new FakeCommand(this.processes, this.log, () => this.atSigterm());
+    this.processes.start(FakeCommand.holderPid, { name: "the holder", parent: 50, group: FakeCommand.holderPid });
+    this.processes.start(FakeCommand.pid, { name: "the command", parent: FakeCommand.holderPid, group: FakeCommand.holderPid });
+    if (!this.appStartsLater) this.startApp();
+    return new FakeCommand(this.processes, () => this.atSigterm());
+  }
+
+  /** The command starts the app, in its group. */
+  startApp(): void {
+    this.processes.start(FakeRunParts.appPid, { name: "the app", parent: FakeCommand.pid, group: FakeCommand.holderPid });
+  }
+
+  /** The command starts a second child, in its group. */
+  startSecondChild(): void {
+    this.processes.start(FakeRunParts.secondChildPid, { name: "a second child of the command", parent: FakeCommand.pid, group: FakeCommand.holderPid });
   }
 
   appOf(pid: number): Promise<LaunchServicesApp | undefined> {
-    const app = pid === FakeRunParts.appPid && this.processes.runs(pid) ? { pid, name: "Lucidio", bundlePath: "/repo/node_modules/.cache/lucidio-development/45.5.0/Electron.app" } : undefined;
+    const app = this.processes.nameOf(pid) === "the app" ? { pid, name: "Lucidio", bundlePath: "/repo/node_modules/.cache/lucidio-development/45.5.0/Electron.app" } : undefined;
     return Promise.resolve(app);
   }
 
