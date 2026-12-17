@@ -13,6 +13,7 @@ import type { ControlledMacApp } from "./controlled-mac-app.ts";
 import { EventLogFile } from "./event-log-file.ts";
 import { Poll } from "./poll.ts";
 import { ProductSettings, type ProductAddresses } from "./product-settings.ts";
+import { WindowLayout } from "./window-layout.ts";
 
 export function shortcutsWithCurrent(current: "ChatGPT" | "Claude") {
   return ["ChatGPT", "Claude"].map((name) => ({ name: `${name}, Web`, current: name === current }));
@@ -370,18 +371,31 @@ export class LucidioAppDriver {
     return { url, title, heading, loaded: state?.field("loaded") === true };
   }
 
-  /** The visible page and its position in the one window before or after opening the picker. */
+  /**
+   * The visible page and its position in the one window before or after
+   * opening the picker. First waits until the window has its last layout
+   * (see `WindowLayout`). Thus a step can read the layout before the first
+   * frame of the window, and a later step reads the same layout.
+   */
   async pageLayout() {
-    const layout = await this.application.evaluate(({ BaseWindow, WebContentsView }) => {
-      const [window, ...others] = BaseWindow.getAllWindows();
-      if (!window || others.length) throw new Error("Expected one app window.");
-      const [page, ...extra] = window.contentView.children.filter(
-        (view) => view instanceof WebContentsView && view.getVisible() && !view.webContents.getURL().startsWith("data:"),
-      );
-      if (!(page instanceof WebContentsView) || extra.length) throw new Error("Expected one visible product page.");
-      const { width, height } = window.contentView.getBounds();
-      return { id: page.webContents.id, bounds: page.getBounds(), width, height };
-    });
+    const layout = await Poll.until(
+      "last layout of the window",
+      async () => {
+        const { heights, ...layout } = await this.application.evaluate(({ BaseWindow, WebContentsView }) => {
+          const [window, ...others] = BaseWindow.getAllWindows();
+          if (!window || others.length) throw new Error("Expected one app window.");
+          const [page, ...extra] = window.contentView.children.filter(
+            (view) => view instanceof WebContentsView && view.getVisible() && !view.webContents.getURL().startsWith("data:"),
+          );
+          if (!(page instanceof WebContentsView) || extra.length) throw new Error("Expected one visible product page.");
+          const { width, height } = window.contentView.getBounds();
+          const heights = { menuBarVisible: window.isMenuBarVisible(), window: window.getBounds().height, content: height };
+          return { id: page.webContents.id, bounds: page.getBounds(), width, height, heights };
+        });
+        return WindowLayout.isLast(heights) ? layout : undefined;
+      },
+      LucidioAppDriver.startTimeout,
+    );
     // A reload keeps the same WebContents but starts a new document.
     const page = await this.startPage();
     return { ...layout, timeOrigin: await page.evaluate(() => performance.timeOrigin) };

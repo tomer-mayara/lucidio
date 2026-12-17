@@ -10,6 +10,7 @@ import { ProductWindow } from "./product-window.ts";
 import { TestSitePage } from "./test-site-page.ts";
 import { TestWebProduct } from "./test-web-product.ts";
 import { WindowInput } from "./window-input.ts";
+import { WindowLayout } from "./window-layout.ts";
 
 /** A link of the bar, as the employee sees it. */
 export interface BarLink {
@@ -155,16 +156,15 @@ export class ProductBarHarness {
 
   /**
    * Waits until the window and the page have their last size, so that a point
-   * that a test measures in the page stays on its target. On Linux the menu
-   * bar takes the top of the window only at the first frame of the window,
-   * which can come after the page has loaded. Then the page gets shorter. The
-   * document of the page gets each new size a short time after its view.
+   * that a test measures in the page stays on its target: the window has its
+   * last layout (see `WindowLayout`), and the document of the page has the
+   * size of its view. The document gets each new size a short time after its
+   * view.
    */
   private static async waitForLayout(window: BaseWindow, view: WebContentsView, page: TestSitePage): Promise<void> {
-    const menuBar = process.platform === "linux" && window.isMenuBarVisible();
     await Poll.until("last size of the window and the page", async () => {
-      // Before its first frame, the content of the window has the full height of the window, with no menu bar.
-      if (menuBar && window.contentView.getBounds().height >= window.getBounds().height) return undefined;
+      const heights = { menuBarVisible: window.isMenuBarVisible(), window: window.getBounds().height, content: window.contentView.getBounds().height };
+      if (!WindowLayout.isLast(heights)) return undefined;
       const { width, height } = view.getBounds();
       return isDeepStrictEqual(await page.runInPage("[innerWidth, innerHeight]"), [width, height]) ? true : undefined;
     });
