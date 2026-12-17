@@ -95,6 +95,18 @@ export class DebuggerProbe {
   }
 
   /**
+   * Makes only the next command with this method fail with `error`, as when
+   * the browser refuses it with this error: see `holdNext()`. The probe does
+   * not send it.
+   */
+  refuseNext(method: string, error: Error): void {
+    const refused = Promise.reject(error);
+    // The probe waits for the release only when the code under test sends the command.
+    refused.catch(() => {});
+    this.holdNext(method, refused);
+  }
+
+  /**
    * Gives `result` for each command with this method, as a browser whose
    * result has other fields, for example no body. The probe does not send
    * the commands.

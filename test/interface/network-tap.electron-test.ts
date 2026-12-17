@@ -1003,23 +1003,12 @@ for (const problem of bodyProblems) {
 // request body of PerformAction, and both bodies of the stream, as bytes. Only a real timeout names a time. No line of
 // the reader has data of the body, also when the error of the browser has it. The tap gives the error of the browser to
 // its error callback as it is: the tap does not promise that this error has no data of the body. The console of the app
-// must not print the message of an error (ticket ER24).
+// must not print the message of an error (ticket ER24): see `lost-body-console.electron-test.ts`.
 
 /** A text in each request body of these tests. No line of the reader has it. */
 const bodyText = "Expense note 7c2d9a";
 /** An error of the browser that has the text of the body. */
 const refusalWithBody = new Error(bodyText);
-
-/**
- * A release for `DebuggerProbe.holdNext()` that rejects with `error`: the
- * probe does not send the command, and the command fails with this error.
- * The probe waits for the release only when the page sends the request.
- */
-function refusedWith(error: Error): Promise<void> {
-  const refused = Promise.reject(error);
-  refused.catch(() => {});
-  return refused;
-}
 const performAction: BinaryPost = { path: `${ClaudeReader.conversationService}/PerformAction`, body: bytesInPage(new TextEncoder().encode(bodyText)) };
 /** The stream of a conversation, with the frame that opens it as the request body. The reader reads the conversation ID in it. */
 const streamTimeline: BinaryPost = { path: `${ClaudeReader.conversationService}/StreamTimeline`, body: bytesInPage(ClaudeFixtures.body("stream-open.request.frame.json")) };
@@ -1069,7 +1058,7 @@ const lostClaudeBodies: readonly LostClaudeBody[] = [
     body: "request",
     cause: "browser",
     post: performAction,
-    make: (probe) => probe.holdNext("Network.getRequestPostData", refusedWith(refusalWithBody)),
+    make: (probe) => probe.refuseNext("Network.getRequestPostData", refusalWithBody),
     browserError: refusalWithBody,
   },
   { name: "it has a content encoding that the tap cannot remove", body: "request", cause: "encoding", post: { ...performAction, headers: { "Content-Encoding": "br" } } },
