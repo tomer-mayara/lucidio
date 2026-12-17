@@ -322,6 +322,59 @@ class TwoReadings extends TreeNode {
 }
 
 /**
+ * The fields of a message that the recorder leaves out of a tree, from their
+ * field paths, for example `2.15.4` (ticket ER01). A field path is the field
+ * numbers from the message of the body, with a `.` between two numbers. Each
+ * value of a field gets the fields of the path in that value, also when the
+ * field occurs more than one time.
+ */
+export class LeftOutFields {
+  /** No field is left out. */
+  static readonly none = new LeftOutFields();
+  private static readonly fieldPath = /^[1-9]\d*(?:\.[1-9]\d*)*$/;
+
+  /** True when the recorder leaves out the value. */
+  private isWhole = false;
+  /** The fields that the recorder leaves out in the value of a field, by field number. */
+  private readonly inner = new Map<number, LeftOutFields>();
+
+  private constructor() {}
+
+  /** The fields of these field paths. A path that is not field numbers with a `.` between two numbers is an error. */
+  static of(paths: readonly string[]): LeftOutFields {
+    const fields = new LeftOutFields();
+    for (const path of paths) {
+      if (!LeftOutFields.fieldPath.test(path)) throw new TypeError(`The field path "${path}" is not field numbers with a "." between two numbers.`);
+      let value: LeftOutFields = fields;
+      for (const number of path.split(".").map(Number)) value = value.add(number);
+      value.isWhole = true;
+    }
+    return fields;
+  }
+
+  /** True when the recorder leaves out the value. */
+  get whole(): boolean {
+    return this.isWhole;
+  }
+
+  /** True when the recorder leaves out a field in the value: the bytes of the value hold the bytes of that field. */
+  get hasInnerFields(): boolean {
+    return this.inner.size > 0;
+  }
+
+  /** The fields that the recorder leaves out in the value of the field with this number. */
+  in(number: number): LeftOutFields {
+    return this.inner.get(number) ?? LeftOutFields.none;
+  }
+
+  private add(number: number): LeftOutFields {
+    const value = this.inner.get(number) ?? new LeftOutFields();
+    this.inner.set(number, value);
+    return value;
+  }
+}
+
+/**
  * Makes the tree of a protobuf body, which a person can read (plan of more
  * AI products, rule 15). The recorder has no schema, so it does not know the
  * type of a value with a length: it reads such a value as text and as a
@@ -356,15 +409,16 @@ export class ProtobufTrees {
    * The tree of a body of one message, or of one frame. The recorder reads
    * the body as a message first, and as a frame only when the body is not a
    * correct message: no field has the number 0, so a correct message never
-   * starts with a byte from 0 to 7, as a frame does. For a body that the
-   * recorder cannot read: the cause.
+   * starts with a byte from 0 to 7, as a frame does. The tree has no value of
+   * the fields that `leftOut` names, in a message or in a frame. For a body
+   * that the recorder cannot read: the cause.
    */
-  body(bytes: Uint8Array): { readonly protobuf: ProtobufTree } | { readonly unread: string } {
+  body(bytes: Uint8Array, leftOut: LeftOutFields): { readonly protobuf: ProtobufTree } | { readonly unread: string } {
     const message = ProtobufMessage.read(bytes);
-    if (message instanceof ProtobufMessage) return { protobuf: this.tree(message, bytes) };
+    if (message instanceof ProtobufMessage) return { protobuf: this.tree(message, bytes, leftOut) };
     const frame = ProtobufFrame.read(bytes);
     if (!(frame instanceof ProtobufFrame)) return { unread: `not a message (${message.cause}) and not a frame (${frame.cause})` };
-    const tree = this.frameTree(frame);
+    const tree = this.frameTree(frame, leftOut);
     return ProtobufTrees.isUnread(tree) ? { unread: tree.unread } : { protobuf: tree };
   }
 
@@ -387,7 +441,7 @@ export class ProtobufTrees {
    */
   frame(bytes: Uint8Array): ProtobufTree | UnreadEvent {
     const frame = ProtobufFrame.read(bytes);
-    return frame instanceof ProtobufFrame ? this.frameTree(frame) : { unread: frame.cause, bytes: bytes.length };
+    return frame instanceof ProtobufFrame ? this.frameTree(frame, LeftOutFields.none) : { unread: frame.cause, bytes: bytes.length };
   }
 
   /**
@@ -400,20 +454,20 @@ export class ProtobufTrees {
    * recorder cannot read: the cause, and the count of the bytes of the
    * message of the frame.
    */
-  private frameTree(frame: ProtobufFrame): ProtobufTree | UnreadEvent {
+  private frameTree(frame: ProtobufFrame, leftOut: LeftOutFields): ProtobufTree | UnreadEvent {
     const bytes = frame.message.length;
     if (frame.endsStream || frame.unknownFlag) return { unread: `frame flag ${frame.flag}`, bytes };
-    if (!frame.compressed) return this.messageTree(frame.message, "frame message", bytes);
+    if (!frame.compressed) return this.messageTree(frame.message, "frame message", bytes, leftOut);
     const removed = this.compression.remove(frame.message);
     if ("cause" in removed) return { unread: `compression: ${removed.cause}`, bytes };
-    const message = this.messageTree(removed.bytes, `${removed.compression} message`, bytes);
+    const message = this.messageTree(removed.bytes, `${removed.compression} message`, bytes, leftOut);
     return ProtobufTrees.isUnread(message) ? message : { compressed: removed.compression, message };
   }
 
   /** The tree of the message of a frame from these bytes, or the cause after `place`, and the count of the bytes of the message of the frame. */
-  private messageTree(bytes: Uint8Array, place: string, frameBytes: number): MessageTree | UnreadEvent {
+  private messageTree(bytes: Uint8Array, place: string, frameBytes: number, leftOut: LeftOutFields): MessageTree | UnreadEvent {
     const message = ProtobufMessage.read(bytes);
-    return message instanceof ProtobufMessage ? this.tree(message, bytes) : { unread: `${place}: ${message.cause}`, bytes: frameBytes };
+    return message instanceof ProtobufMessage ? this.tree(message, bytes, leftOut) : { unread: `${place}: ${message.cause}`, bytes: frameBytes };
   }
 
   /** True for an event that the recorder cannot read. A tree never has the key `unread`: each key of a message is a field number, and a compressed message has other keys. */
@@ -422,20 +476,24 @@ export class ProtobufTrees {
   }
 
   /** The tree of a message of a body, or of an event, from these bytes: the first level of the tree. */
-  private tree(message: ProtobufMessage, bytes: Uint8Array): MessageTree {
-    return this.messageNode(message, bytes, 1).tree(this.redaction);
+  private tree(message: ProtobufMessage, bytes: Uint8Array, leftOut: LeftOutFields): MessageTree {
+    return this.messageNode(message, bytes, 1, leftOut).tree(this.redaction);
   }
 
-  /** The node of a message from these bytes, at this level: the first level is the body. */
-  private messageNode(message: ProtobufMessage, bytes: Uint8Array, level: number): MessageNode {
+  /** The node of a message from these bytes, at this level, with no value of the fields that `leftOut` names: the first level is the body. */
+  private messageNode(message: ProtobufMessage, bytes: Uint8Array, level: number, leftOut: LeftOutFields): MessageNode {
     return new MessageNode(
       bytes,
-      message.fields.map((field) => ({ number: field.number, node: this.valueNode(field, level), ...(field.wireType === "length" ? { lengthBytes: field.bytes } : {}) })),
+      message.fields.map((field) => ({
+        number: field.number,
+        node: this.valueNode(field, level, leftOut.in(field.number)),
+        ...(field.wireType === "length" ? { lengthBytes: field.bytes } : {}),
+      })),
     );
   }
 
-  /** The node of the value of a field of a message at this level. */
-  private valueNode(field: ProtobufField, level: number): TreeNode {
+  /** The node of the value of a field of a message at this level. A value with no length has no text, so `leftOut` applies only to a value with a length. */
+  private valueNode(field: ProtobufField, level: number, leftOut: LeftOutFields): TreeNode {
     switch (field.wireType) {
       case "varint":
         return new PlainNode(field.varint <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(field.varint) : { varint: field.varint.toString() });
@@ -444,15 +502,23 @@ export class ProtobufTrees {
       case "fixed64":
         return new PlainNode({ fixed64: ProtobufTrees.hex(field.bytes) });
       case "length":
-        return this.lengthNode(field.bytes, level);
+        return this.lengthNode(field.bytes, level, leftOut);
     }
   }
 
-  /** The node of a value with a length: text, a message, the two, or the count of its bytes. */
-  private lengthNode(bytes: Uint8Array, level: number): TreeNode {
-    if (bytes.length === 0) return new PlainNode({ bytes: 0 });
+  /**
+   * The node of a value with a length: text, a message, the two, or the count
+   * of its bytes. A value that the recorder leaves out has only the count of
+   * its bytes: no reading of it is made. A value that holds a left-out field
+   * has only its message reading, because its text reading would show the
+   * bytes of that field. When it is not a message, the recorder cannot find
+   * that field in it, so it has only the count of its bytes.
+   */
+  private lengthNode(bytes: Uint8Array, level: number, leftOut: LeftOutFields): TreeNode {
+    if (bytes.length === 0 || leftOut.whole) return new PlainNode({ bytes: bytes.length });
     const read = level < ProtobufTrees.maxLevels ? ProtobufMessage.read(bytes) : undefined;
-    const message = read instanceof ProtobufMessage ? this.messageNode(read, bytes, level + 1) : undefined;
+    const message = read instanceof ProtobufMessage ? this.messageNode(read, bytes, level + 1, leftOut) : undefined;
+    if (leftOut.hasInnerFields) return message ?? new PlainNode({ bytes: bytes.length });
     const text = ProtobufMessage.text(bytes);
     if (text === undefined) return message ?? new PlainNode({ bytes: bytes.length });
     const textNode = new TextNode(text, this.finder.in(text));

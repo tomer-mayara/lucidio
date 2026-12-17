@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gzipSync, zstdCompressSync } from "node:zlib";
+import { ClaudeProduct } from "../../src/lucidio-app/capture/claude/claude-product.ts";
 import type { CaptureStop } from "../../src/lucidio-app/capture/network-event.ts";
 import type { RecordingRules } from "../../src/lucidio-app/capture/recording-rules.ts";
 import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 import { Redaction } from "../../src/lucidio-app/traffic-record/redaction.ts";
-import type { ResponseLine, TrafficLine } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
+import type { MessageTree, ProtobufTree, ResponseLine, TrafficLine } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { TrafficRecorder } from "../../src/lucidio-app/traffic-record/traffic-recorder.ts";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
+import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { ConnectCompressions } from "../fixtures/connect-compressions.ts";
+import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import { RecordingTrafficSink } from "../fixtures/recording-traffic-sink.ts";
@@ -1286,4 +1289,91 @@ test("a response of the type application/connect+proto on a path that the produc
     { kind: "response", time: status, endTime: end, id: "r1", status: 200, contentType: "application/connect+proto" },
     { kind: "response", time: uploadStatus, endTime: uploadEnd, id: "r2", status: 200, contentType: "application/connect+proto", bytes: body.length },
   ]);
+});
+
+// The fields of a protobuf request body that a product leaves out of a recording (ticket ER01). All values here are fake.
+
+/** The message of a tree: the tree itself, or the message of a compressed message. */
+function messageOf(tree: ProtobufTree | undefined): MessageTree {
+  assert.ok(tree !== undefined);
+  return "compressed" in tree ? (tree.message as MessageTree) : tree;
+}
+
+test("A Claude recording has no text of a file or of a pasted text: a prompt with the text in 2.15.4, raw or in a gzip frame, and sent two times, gives lines with only the size of 2.15.4, and with 2.15.1 to 2.15.3 and the prompt text in 2.3", () => {
+  // Given the recording rules of Claude
+  const claude = new ClaudeProduct(compression);
+  const sink = new RecordingTrafficSink();
+  const feed = new NetworkEventFeed(new TrafficRecorder(claude.startPage, claude.signInHosts, claude.recordingRules, sink, compression), claude.startPage.origin);
+  const sentence = "Seven quiet herons count the blue lanterns of this fake file.";
+  const text = `Line 1 of the fake text.\n${sentence}\n`;
+  const size = new TextEncoder().encode(text).length;
+
+  for (const sample of ["prompt-with-two-files.request.message.json", "prompt-pasted-text.request.message.json"]) {
+    // And a prompt of the sample with a fake sentence in the text of the file in 2.15.4
+    const tree = ClaudeFixtures.tree(sample);
+    const prompt = tree["2"] as MessageTree;
+    const file = { ...(prompt["15"] as MessageTree), "2": size, "4": text };
+    const message = MessageTreeBytes.message({ ...tree, "2": { ...prompt, "15": file } });
+
+    // When the page sends the prompt as a message and as a frame with gzip, each two times
+    sink.lines.length = 0;
+    for (const [index, body] of [message, ProtobufBytes.frame(1, gzipSync(message)), message, ProtobufBytes.frame(1, gzipSync(message))].entries()) {
+      feed.requestBytes(`r${index}`, "POST", "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction", body);
+    }
+
+    // Then each line is valid JSON, and has no part of the sentence, in no reading
+    // And the line has the size of the text of 2.15.4, and 2.15.1 to 2.15.3 and the prompt text in 2.3
+    assert.equal(sink.lines.length, 4, sample);
+    for (const line of sink.lines) {
+      const recorded = JSON.stringify(line);
+      assert.deepEqual(JSON.parse(recorded), line, sample);
+      assert.deepEqual(
+        [sentence, "herons", "lanterns"].filter((part) => recorded.includes(part)),
+        [],
+        sample,
+      );
+      assert.ok(line.kind === "request");
+      const recordedPrompt = messageOf(line.protobuf)["2"] as MessageTree;
+      assert.deepEqual(recordedPrompt["15"], { ...file, "4": { bytes: size } }, sample);
+      assert.equal(recordedPrompt["3"], prompt["3"], sample);
+    }
+  }
+});
+
+/** The tree that the request line of "/rpc/Send" has for this body, from a recorder that leaves out these fields of the request body. */
+function treeWithLeftOut(fields: readonly string[], body: Uint8Array): unknown {
+  const sendRules: RecordingRules = { pathsWithNoBody: [], pathsWithBody: [{ path: "/rpc/Send", requestBody: "protobuf", requestFieldsLeftOut: fields }] };
+  const { sink, feed } = listedRecording(sendRules);
+  feed.requestBytes("r1", "POST", "/rpc/Send", body);
+  const [line] = sink.lines;
+  assert.ok(line?.kind === "request");
+  return line.protobuf;
+}
+
+// 61 bytes of plain text: its length byte is "=", so a message with it in field 4 is also text.
+const leftOutSentence = "Seven quiet herons count the blue lanterns of this fake file.";
+
+test("a value that holds a left-out field has only its message reading, also when it is text, and each value of a field on the path leaves out the field", () => {
+  const inner = ProtobufBytes.message(ProtobufBytes.text(4, leftOutSentence));
+  const withSibling = ProtobufBytes.message(ProtobufBytes.text(2, "Kept words"), ProtobufBytes.text(4, leftOutSentence));
+  const body = ProtobufBytes.message(ProtobufBytes.length(1, inner), ProtobufBytes.length(1, withSibling));
+
+  assert.deepEqual(treeWithLeftOut(["1.4"], body), { "1": [{ "4": { bytes: 61 } }, { "2": "Kept words", "4": { bytes: 61 } }] });
+});
+
+test("a value on the path of a left-out field that is not a message has only the count of its bytes, and a value that is not on the path stays", () => {
+  // "S" is the tag of field 10 with the wire type 3, so the sentence is text and not a message.
+  const body = ProtobufBytes.message(ProtobufBytes.text(1, leftOutSentence), ProtobufBytes.text(2, leftOutSentence));
+
+  assert.deepEqual(treeWithLeftOut(["1.4"], body), { "1": { bytes: 61 }, "2": leftOutSentence });
+});
+
+test("a recorder does not start with a field path that is not field numbers with a dot between two numbers, or with left-out fields of a request body that is not protobuf", () => {
+  for (const path of ["", "2..4", "2.15.", ".2", "0.1", "2.a", " 2.15"]) {
+    assert.throws(() => treeWithLeftOut([path], ProtobufBytes.message()), TypeError, JSON.stringify(path));
+  }
+  for (const requestBody of ["text", undefined] as const) {
+    const rules: RecordingRules = { pathsWithNoBody: [], pathsWithBody: [{ path: "/rpc/Send", requestBody, responseBody: "protobuf", requestFieldsLeftOut: ["1"] }] };
+    assert.throws(() => listedRecording(rules), TypeError, String(requestBody));
+  }
 });

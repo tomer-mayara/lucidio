@@ -23,6 +23,15 @@ export interface PathWithBody {
   readonly requestBody?: BodyForm;
   /** The form of the response body. Absent when the recorder does not read the response body. */
   readonly responseBody?: BodyForm;
+  /**
+   * The fields of a protobuf request body that the recorder leaves out, for
+   * example a field with the text of a file (ticket ER01). A field path is
+   * the field numbers from the message of the body, with a `.` between two
+   * numbers, for example `2.15.4`. The line has only the count of the bytes
+   * of such a value, and no text reading of a value that holds it. Only with
+   * a protobuf request body.
+   */
+  readonly requestFieldsLeftOut?: readonly string[];
 }
 
 /** What the traffic recorder reads of a web app (development only). */

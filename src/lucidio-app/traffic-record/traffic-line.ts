@@ -43,7 +43,9 @@ export interface MessageTree {
  *   redaction. When only one reading stays, the tree has only that reading.
  *   When no reading stays, the tree has `{ "bytes": … }`.
  * - `{ "bytes": 32 }`: another value with a length, as the count of its
- *   bytes. A value of 0 bytes is `{ "bytes": 0 }`.
+ *   bytes. A value of 0 bytes is `{ "bytes": 0 }`. A field that the product
+ *   leaves out of a request body also has this form, and so does a value on
+ *   its path that is not a message (ticket ER01).
  */
 export type ValueTree =
   | number
