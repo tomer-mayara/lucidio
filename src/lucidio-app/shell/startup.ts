@@ -2,6 +2,7 @@ import { app } from "electron";
 import type { Product } from "../audit-log/capture-record.ts";
 import { AppCapture } from "./app-capture.ts";
 import { AppIcon } from "./app-icon.ts";
+import { AppShutdown } from "./app-shutdown.ts";
 import { AppState } from "./app-state.ts";
 import { AppWindow } from "./app-window.ts";
 import { ApplicationMenu } from "./application-menu.ts";
@@ -79,6 +80,9 @@ if (settings.backgroundWindow) app.dock?.hide();
 // rule 9). Without a listener of its own, Electron also quits when its last window closes, and it counts each window,
 // also a sign-in window (ticket T26). This listener stops that rule of Electron, so that AppWindows alone decides.
 app.on("window-all-closed", () => {});
+// The one flag of the shutdown of the app (ticket ER15). The first quit sets it, also before the app is ready, and so
+// does the start of a new version. Then the windows go out of view, and no command opens or changes a page.
+const shutdown = AppShutdown.watch(app);
 
 /** Only in development: the file of the traffic recording, or undefined when the app does not record the traffic. */
 const trafficFile = settings.trafficRecordFolder === undefined ? undefined : openTrafficFile(settings.trafficRecordFolder);
@@ -86,41 +90,19 @@ const trafficFile = settings.trafficRecordFolder === undefined ? undefined : ope
 /**
  * Only in a packaged app: watches the version of the bundle on the disk
  * (macOS plan, rule 8, decision I7). When IT installs a new version while the
- * app runs, the app starts the new version. The watch stops when the app
- * starts to quit. Thus a quit by the person, or by an installer, does not
- * start the app again.
+ * app runs, the app starts the new version: see
+ * `AppShutdown.startNewVersion()`. The watch stops when the app starts to
+ * quit. Thus a quit by the person, or by an installer, does not start the app
+ * again.
  */
 function watchBundle(capture: AppCapture<ProductView> | undefined): void {
   const watch = BundleWatch.start({ executable: process.execPath, version: app.getVersion() }, (version) => {
-    startNewVersion(version, capture).catch((error: unknown) => {
+    console.warn(`Lucidio ${version} is installed. Lucidio ${app.getVersion()} stops, and starts the new version.`);
+    shutdown.startNewVersion(capture).catch((error: unknown) => {
       console.error("Lucidio could not start the new version.", error);
     });
   });
   app.on("before-quit", () => watch.stop());
-}
-
-/**
- * Starts the new version that IT installed (macOS plan, rule 8). The steps
- * go in this order:
- *
- * 1. The capture stops, as at quit: the capture of each page ends, then the
- *    policy file source and the sender stop, and then the event log closes.
- *    `app.exit()` sends no `before-quit`, so `holdQuit()` does not do this
- *    step. With no capture (off in development, or a capture that could not
- *    open), this step does nothing.
- * 2. The app releases the single-instance lock, so that the new version gets
- *    it.
- * 3. Electron starts the new version when this process ends, with no
- *    argument (rule 4).
- * 4. This process ends at once. The page closes with no `beforeunload`
- *    prompt.
- */
-async function startNewVersion(version: string, capture: AppCapture<ProductView> | undefined): Promise<void> {
-  console.warn(`Lucidio ${version} is installed. Lucidio ${app.getVersion()} stops, and starts the new version.`);
-  await capture?.quit();
-  app.releaseSingleInstanceLock();
-  app.relaunch({ args: [] });
-  app.exit(0);
 }
 
 /** How the windows of the app appear on screen: the windows with pages, and the sign-in windows (ticket T26). */
@@ -191,7 +173,7 @@ export class AppStartup {
           reportError: pages.reportError,
           newWindow: (products) => new AppWindow({ icon: appIcon.windowIcon(), presentation, products, pages }),
           setMenu: ApplicationMenu.set,
-          isQuitting: () => capture?.isQuitting ?? false,
+          shutdown,
           quit: () => app.quit(),
         });
       })

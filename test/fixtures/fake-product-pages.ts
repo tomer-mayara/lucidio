@@ -65,6 +65,10 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
   refuseSessions = false;
   /** The page that `newPage()` makes next does not load: its load fails with this error. */
   nextLoadFailure: Error | undefined;
+  /** True when the window closes, or the shutdown of the app started (ticket ER15). */
+  closing = false;
+  /** The start of the capture of each page waits for this promise. See `holdCaptureStart()`. */
+  private captureStartWait: Promise<void> = Promise.resolve();
 
   constructor({ capture = true } = {}) {
     this.capture = capture ? { session: (page, product, address) => this.session(page, product, address), endPages: (pages) => this.endPages(pages) } : undefined;
@@ -91,6 +95,17 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
     this.events.push(`${page.product} gets the focus`);
   }
 
+  isClosing(): boolean {
+    return this.closing;
+  }
+
+  /** The start of the capture of each page ends only when the test calls the function that this method gives. */
+  holdCaptureStart(): () => void {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.captureStartWait = promise;
+    return () => resolve();
+  }
+
   /** The page of `product`. Throws when the maker made no page of it. */
   pageOf(product: Product): FakeProductPage {
     const page = this.pages.find((each) => each.product === product);
@@ -105,7 +120,7 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
     return {
       start: () => {
         this.events.push(`${page.product}: the capture starts`);
-        return Promise.resolve();
+        return this.captureStartWait;
       },
       end: () => Promise.resolve(),
     };

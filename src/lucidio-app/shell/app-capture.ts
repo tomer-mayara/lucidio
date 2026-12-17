@@ -143,7 +143,8 @@ export class AppCapture<Page> {
     }
   }
 
-  get isQuitting(): boolean {
+  /** True after the start of the quit of the capture. Then a page gets no new session. */
+  private get isQuitting(): boolean {
     return this.ending !== undefined;
   }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { FakeMacApps } from "../fixtures/fake-mac-apps.ts";
@@ -245,19 +245,28 @@ test("a sign-in window has no product bar even when the parent offers a Mac app"
   assert.equal(signIn.contentView.children.length, 0);
 });
 
-test("when the window of a page starts to close, the sign-in windows of its pages close at once, before the capture of the pages ends", async (t) => {
+/**
+ * A hidden window of the app with a page of a test product that has the capture `captures`, and an open sign-in
+ * window of that page. The sign-in host, the windows and the servers close when the test ends.
+ */
+async function windowWithSignIn(t: TestContext, captures: FakePageCaptures<ProductView>): Promise<{ window: SelectionWindow; signInWindow: BrowserWindow }> {
   const host = await SignInHost.start();
   t.after(() => host.close());
   const product = new TestWebProduct("chatgpt-webapp", "ChatGPT", "https://chatgpt.test.example/");
   product.signInHosts = [host.url.host];
-  const captures = new FakePageCaptures<ProductView>();
-  // Before the hook of the window: the window closes only after the ends of the sessions.
-  t.after(() => captures.releaseEnds());
   const window = await SelectionWindow.open(t, captures, [product], () => undefined, "hidden");
   const signInWindow = await SignInHost.openWindowFrom(window.page("chatgpt-webapp").webContents, host.signInPage);
   t.after(() => {
     if (!signInWindow.isDestroyed()) signInWindow.destroy();
   });
+  return { window, signInWindow };
+}
+
+test("when the window of a page starts to close, the sign-in windows of its pages close at once, before the capture of the pages ends", async (t) => {
+  const captures = new FakePageCaptures<ProductView>();
+  // Before the hook of the window: the window closes only after the ends of the sessions.
+  t.after(() => captures.releaseEnds());
+  const { window, signInWindow } = await windowWithSignIn(t, captures);
   captures.holdEnds();
 
   const stopped = window.requestClose();
@@ -265,6 +274,21 @@ test("when the window of a page starts to close, the sign-in windows of its page
   await waitForClose(signInWindow);
   assert.equal(stopped, true);
   assert.deepEqual({ ended: captures.ended(), pagesClosed: window.pagesClosed() }, { ended: [false], pagesClosed: false });
+});
+
+test("at the start of the shutdown of the app, the sign-in windows of the pages close at once, and the pages and their capture stay open", async (t) => {
+  const captures = new FakePageCaptures<ProductView>();
+  const { window, signInWindow } = await windowWithSignIn(t, captures);
+
+  // As the first quit, or the start of a new version, does (ticket ER15).
+  window.window.hideForQuit();
+
+  await waitForClose(signInWindow);
+  // The capture of the app, not the window, ends the capture of the pages at the shutdown.
+  assert.deepEqual(
+    { closing: window.window.isClosing, ends: captures.ends(), pagesClosed: window.pagesClosed(), destroyed: window.electronWindow().isDestroyed() },
+    { closing: true, ends: [0], pagesClosed: false, destroyed: false },
+  );
 });
 
 test("after the page closes its sign-in windows, it refuses a new sign-in window, and the default browser gets no address", async (t) => {

@@ -88,6 +88,8 @@ export interface PageWindow<Page> {
   show(page: Page): void;
   /** Gives the keyboard focus to `page`, when the window gives the focus to its pages. `AppWindow` does so only in a `normal` window. */
   focus(page: Page): void;
+  /** True when the window closes or is closed, and after the start of the shutdown of the app (ticket ER15). */
+  isClosing(): boolean;
 }
 
 /**
@@ -112,6 +114,8 @@ export class WindowPages<Page extends WindowPage> {
   readonly first: Product;
   /** The pin default when this window opened. */
   readonly initiallyPinned: boolean;
+  /** Stops the load of a page before its AI product loads, because the window closes: see `load()`. */
+  private static readonly stoppedLoad = new Error("The window closes. The page does not load the AI product.");
   /** The page of each product that the employee selected in the window. */
   private readonly pages = new Map<Product, SelectedPage<Page>>();
 
@@ -220,13 +224,22 @@ export class WindowPages<Page extends WindowPage> {
    * Opens the capture of `page`, and loads the page. Never rejects: when the
    * AI product does not load, it writes a console error. A page that closed,
    * for example with its window, also stops its load: then it writes nothing.
+   *
+   * When the window starts to close, or the shutdown of the app starts,
+   * before the AI product loads, the page stays on the empty page: no page
+   * loads after the start of the quit (ticket ER15). The page and its capture
+   * stay open, so that the capture can end as at quit. Then the load writes
+   * nothing.
    */
   private async load(page: Page, { product, address }: OfferedProduct): Promise<void> {
     const session = this.products.capture?.session(page, product, address);
     try {
-      await page.load(session === undefined ? undefined : () => session.start());
+      await page.load(async () => {
+        await session?.start();
+        if (this.window.isClosing()) throw WindowPages.stoppedLoad;
+      });
     } catch (error) {
-      if (!page.isClosed) this.products.reportError("Lucidio could not open the AI product.", error);
+      if (!page.isClosed && error !== WindowPages.stoppedLoad) this.products.reportError("Lucidio could not open the AI product.", error);
     }
   }
 

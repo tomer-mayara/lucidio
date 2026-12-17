@@ -45,7 +45,10 @@ export interface AppWindowOptions {
  * the capture of its pages, as at quit, and then closes each of its pages and
  * its bar (rule 9, ticket T13). The event log stays open for the other
  * windows. The sign-in windows of its pages close at the start of the close
- * (rule 13, ticket T26).
+ * (rule 13, ticket T26). From the start of the close, each of its pages keeps
+ * its document until it closes. At the start of the shutdown of the app, the
+ * window goes out of view in the same way, its pages keep their documents,
+ * and it takes no more commands (ticket ER15).
  *
  * The window makes the page of a product at the first selection of the
  * product, and then only shows it: see `WindowPages`. The title of the
@@ -78,6 +81,8 @@ export class AppWindow implements WindowWithPages {
   private readonly closed: Promise<void>;
   /** True after the first "close" event of the window. Then the window does not stop a close again. */
   private closeStarted = false;
+  /** True after the start of the shutdown of the app (ticket ER15). Then the window takes no more commands. */
+  private quitStarted = false;
   /** The end of the capture of the pages that the close started, or undefined when the close started no end. */
   private captureEnd: Promise<void> | undefined;
 
@@ -98,7 +103,11 @@ export class AppWindow implements WindowWithPages {
     this.selection =
       options.products === undefined || options.pages === undefined
         ? undefined
-        : new WindowPages(options.products.offered, options.pages, { show: (page) => this.show(page), focus: (page) => this.focus(page.webContents) });
+        : new WindowPages(options.products.offered, options.pages, {
+            show: (page) => this.show(page),
+            focus: (page) => this.focus(page.webContents),
+            isClosing: () => this.isClosing,
+          });
     if (hasBar) {
       const products = this.offered.map(({ product }) => product);
       this.bar = new ProductBar({
@@ -141,9 +150,13 @@ export class AppWindow implements WindowWithPages {
     this.started = this.selection?.start() ?? Promise.resolve();
   }
 
-  /** True from the start of the close of the window, also while the capture of its pages still ends (ticket T13). */
+  /**
+   * True from the start of the close of the window, also while the capture
+   * of its pages still ends (ticket T13), and from the start of the shutdown
+   * of the app (ticket ER15).
+   */
   get isClosing(): boolean {
-    return this.closeStarted || this.window.isDestroyed();
+    return this.closeStarted || this.quitStarted || this.window.isDestroyed();
   }
 
   /** Move focus on the View command. Waiting for the bar to load could take focus back after a selection. */
@@ -162,8 +175,9 @@ export class AppWindow implements WindowWithPages {
    * page. A later selection only shows the page. Each selection saves the
    * product as the product that the employee selected last (ticket T10).
    * Resolves when the first load of the page has ended. Never rejects. Does
-   * nothing when the window closes or is closed: then no page and no capture
-   * starts after the end of the capture of the window. A window with no
+   * nothing when the window closes or is closed, and after the start of the
+   * shutdown of the app: then no page and no capture starts after the end of
+   * the capture of the window, and no choice is saved. A window with no
    * `pages` option only marks the product.
    */
   async select(product: Product): Promise<void> {
@@ -217,6 +231,28 @@ export class AppWindow implements WindowWithPages {
   }
 
   /**
+   * The shutdown of the app started: the quit, or the start of a new version
+   * (ticket ER15). The window goes out of view, and the sign-in windows of
+   * its pages close, as at the start of a close (ticket T13). Then the window
+   * takes no more commands: a selection, the picker and each link of the bar
+   * do nothing, so no page starts and no choice is saved. A page whose first
+   * load started stays on the empty page: see `WindowPages`. Its pages stay
+   * open, so that the tap can still read their bodies while the capture of
+   * the app ends the capture of each page. Each page keeps its document: it
+   * does not navigate, open a window or a link, or load the AI product again
+   * (`ProductView.hold()`). Electron closes the window at the end of the
+   * quit. Does nothing when the close of the window started: its pages are
+   * held from the start of the close.
+   */
+  hideForQuit(): void {
+    if (this.isClosing) return;
+    // First, so that the "blur" of the hide does not load the bar again.
+    this.quitStarted = true;
+    this.holdPages();
+    this.window.hide();
+  }
+
+  /**
    * The start of the close of the window: the employee closes it, or
    * Electron closes it at a quit (plan of more AI products, rule 9, ticket
    * T13). While the capture of its pages still has to end, the window stops
@@ -233,12 +269,14 @@ export class AppWindow implements WindowWithPages {
    * still close only after the end of their capture.
    *
    * The sign-in windows of the pages close at once, before the capture of
-   * the pages ends (rule 13, ticket T26).
+   * the pages ends (rule 13, ticket T26). Each page keeps its document from
+   * the start of the close, as at the shutdown of the app: see `holdPages()`.
+   * The other windows of the app do not change.
    */
   private startClose(event: { preventDefault(): void }): void {
     if (this.closeStarted) return;
     this.closeStarted = true;
-    for (const page of this.pages) void page.closeSignInWindows();
+    this.holdPages();
     const ending = this.selection?.endCapture();
     if (ending === undefined) return;
     this.captureEnd = ending;
@@ -247,6 +285,18 @@ export class AppWindow implements WindowWithPages {
     void ending.then(() => {
       if (!this.window.isDestroyed()) this.window.close();
     });
+  }
+
+  /**
+   * Holds each page of the window (`ProductView.hold()`), at the start of its
+   * close or of the shutdown of the app (tickets T13 and ER15, owner decision
+   * of 17 December 2026). Until it closes, the page does not navigate, opens
+   * no window and no link, and does not load the AI product again. Its
+   * sign-in windows close. Call it before the window hides: a page can go to
+   * another page when it is hidden, and then the tap cannot read its bodies.
+   */
+  private holdPages(): void {
+    for (const page of this.pages) void page.hold();
   }
 
   /** On macOS and Linux, focusing either view also asks for window focus. */

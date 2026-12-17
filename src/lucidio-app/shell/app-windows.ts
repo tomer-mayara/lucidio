@@ -7,14 +7,29 @@ export interface WindowWithPages {
   /** Calls `listener` when the window has closed. */
   onClosed(listener: () => void): void;
   /**
-   * True from the start of the close of the window (ticket T13). The window
-   * can still be open then, while the capture of its pages ends.
+   * True from the start of the close of the window (ticket T13), and from
+   * the start of the shutdown of the app (ticket ER15). The window can still
+   * be open then, while the capture of its pages ends.
    */
   readonly isClosing: boolean;
   /** Opens the window's title picker without selecting a product. */
   openPicker(): void;
   /** Shows the page of `product`, as a selection of the employee in the product bar does. */
   select(product: Product): Promise<void>;
+  /**
+   * The shutdown of the app started (ticket ER15). The window goes out of
+   * view, and takes no more commands. Its pages stay open, so that the
+   * capture of each page can end.
+   */
+  hideForQuit(): void;
+}
+
+/** The start of the shutdown of the app, as the windows read it. `AppShutdown` is one. */
+export interface ShutdownStart {
+  /** True after the start of the shutdown. */
+  readonly hasStarted: boolean;
+  /** Calls `listener` one time, at the start of the shutdown. */
+  onStart(listener: () => void): void;
 }
 
 /** What the windows of the app need from `main.ts`. */
@@ -27,6 +42,8 @@ export interface AppWindowsOptions<Window extends WindowWithPages> {
   readonly newWindow: () => Window;
   /** Quits the app. The windows call it when the last window closes. */
   readonly quit: () => void;
+  /** The shutdown of the app: the quit, or the start of a new version. */
+  readonly shutdown: ShutdownStart;
 }
 
 /**
@@ -48,6 +65,11 @@ export interface AppWindowsOptions<Window extends WindowWithPages> {
  * time of a selection. A window that closes is not the window in front,
  * also while it is still open because the capture of its pages ends (ticket
  * T13).
+ *
+ * At the start of the shutdown of the app, each window goes out of view and
+ * takes no more commands (ticket ER15). Then no window is the window in
+ * front, and the windows open no new window. Thus no command opens or
+ * changes a page while the quit waits for the capture of the pages.
  */
 export class AppWindows<Window extends WindowWithPages = WindowWithPages> {
   /** The open windows, in the order that they opened. */
@@ -55,16 +77,22 @@ export class AppWindows<Window extends WindowWithPages = WindowWithPages> {
   /** The open windows that had the focus, in the order of their last focus: the last one had the focus last. */
   private readonly focused: Window[] = [];
 
-  constructor(private readonly options: AppWindowsOptions<Window>) {}
+  constructor(private readonly options: AppWindowsOptions<Window>) {
+    options.shutdown.onStart(() => {
+      for (const window of this.windows) window.hideForQuit();
+    });
+  }
 
   /**
    * Opens a new window, and keeps it until it closes. Gives the window. A
    * window that has the focus when it opens is the window in front at once:
    * a `normal` window gets the focus when it opens, before its "focus"
    * event. A window in the background gets no focus. While no window had the
-   * focus, the newest window is the window in front.
+   * focus, the newest window is the window in front. After the start of the
+   * shutdown, opens no window, and gives undefined.
    */
-  open(): Window {
+  open(): Window | undefined {
+    if (this.options.shutdown.hasStarted) return undefined;
     const window = this.options.newWindow();
     this.windows.push(window);
     window.onFocus(() => {

@@ -15,6 +15,8 @@ export class FakeApp implements AppQuit {
   held = 0;
   /** The number of quits that went through. */
   ends = 0;
+  /** The steps of the start of a new version, in their order: the release of the lock, the new start and the exit. */
+  readonly restartSteps: string[] = [];
   private readonly listeners: ((event: QuitEvent) => void)[] = [];
 
   /** True when a quit went through. */
@@ -38,6 +40,19 @@ export class FakeApp implements AppQuit {
     }
     if (held) this.held += 1;
     else this.ends += 1;
+  }
+
+  releaseSingleInstanceLock(): void {
+    this.restartSteps.push("release lock");
+  }
+
+  relaunch(options: { readonly args: string[] }): void {
+    this.restartSteps.push(`relaunch ${JSON.stringify(options.args)}`);
+  }
+
+  /** The process ends, with no `before-quit`, as `app.exit()` of Electron does. */
+  exit(code: number): void {
+    this.restartSteps.push(`exit ${code}`);
   }
 
   /** Waits until a quit went through. */
