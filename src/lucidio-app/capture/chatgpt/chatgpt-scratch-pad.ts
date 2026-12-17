@@ -69,8 +69,10 @@ class Thought implements ScratchPadEntry {
  * - A recap: a message whose content type is `reasoning_recap`. Its text is
  *   its `content.content`, for example "Worked for 27s".
  *
- * The page shows the entries only of an assistant message that is not
- * hidden from the conversation (`is_visually_hidden_from_conversation`).
+ * A message that is a tool message when it comes is never in the scratch
+ * pad: the answer stream gives it no `ScratchPadMessage`. The page shows the
+ * entries only of an assistant message that is not hidden from the
+ * conversation (`is_visually_hidden_from_conversation`).
  * Later events can change the author and the metadata of the message. Thus
  * the reader asks if the message is `visible` when the message ends, with
  * the last author and metadata that the message has then.

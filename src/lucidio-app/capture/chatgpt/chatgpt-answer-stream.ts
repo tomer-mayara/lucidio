@@ -9,10 +9,16 @@ import { SubagentMarker } from "./chatgpt-subagents.ts";
  * `author`, with its last value. The event that adds the message gives the
  * first value. A later event changes it in one of these forms:
  *
- * - an `append` of fields to the object, for example to `/message/metadata`,
- *   with this field;
- * - an `add` or a `replace` of the path of the field;
- * - a `remove` of the path of the field. Then the field has no value.
+ * - an `add` or a `replace` of the path of the field gives its value;
+ * - an `add` or a `replace` of all of the object, for example of
+ *   `/message/metadata`, gives the field of the new object. When the new
+ *   object does not have the field, the field has no value;
+ * - an `append` of fields to the object changes the field only when the
+ *   fields have it;
+ * - a `remove` of the path of the field, or of the object. Then the field
+ *   has no value.
+ *
+ * An `add` or a `replace` with no value has no effect.
  */
 class MessageField {
   /** The path of the object, for example `/message/author`. */
@@ -38,13 +44,19 @@ class MessageField {
     return this.current;
   }
 
-  /** Takes a change at a path of the message. A change of another path, or an append with no such field, has no effect. */
+  /** Takes a change at a path of the message. A change of another path has no effect. */
   change(path: string, op: string | undefined, value: unknown): void {
-    const fields = path === this.objectPath && op === "append" ? JsonObject.from(value) : undefined;
-    if (fields?.has(this.name) === true) this.current = fields.field(this.name);
-    if (path !== this.path) return;
-    if (op === "add" || op === "replace") this.current = value;
+    if (path !== this.path && path !== this.objectPath) return;
+    const sets = op === "add" || op === "replace";
+    if (sets && value === undefined) return;
     if (op === "remove") this.current = undefined;
+    if (path === this.path) {
+      if (sets) this.current = value;
+      return;
+    }
+    const fields = JsonObject.from(value);
+    if (sets) this.current = fields?.field(this.name);
+    if (op === "append" && fields?.has(this.name) === true) this.current = fields.field(this.name);
   }
 }
 
@@ -346,8 +358,8 @@ export class ChatGptAnswerStream {
         this.handoff(event);
         return;
     }
-    // A delta event has a value, and no type.
-    if (event.has("type") || !event.has("v")) return;
+    // A delta event has no type, and has a value. Only a remove has no value.
+    if (event.has("type") || !(event.has("v") || event.string("o") === "remove")) return;
     this.path = event.string("p") ?? this.path;
     this.op = event.string("o") ?? this.op;
     const message = event.object("v")?.object("message");
@@ -377,7 +389,8 @@ export class ChatGptAnswerStream {
     if (tool !== undefined) this.tools.push(tool);
     const subagent = SubagentMarker.of(fields);
     if (subagent !== undefined) this.subagents.push(subagent);
-    this.lastScratchPad = ScratchPadMessage.of(fields, message);
+    // The message gets its kind one time, when it comes: a tool message is never in the scratch pad (plan, rule 10).
+    this.lastScratchPad = tool === undefined ? ScratchPadMessage.of(fields, message) : undefined;
     if (this.lastScratchPad !== undefined) this.scratchPadMessages.push(this.lastScratchPad);
   }
 
@@ -385,7 +398,8 @@ export class ChatGptAnswerStream {
    * A change of the message that the stream added last. Only these changes
    * have an effect: an append to the text, an append to the metadata, a new
    * status, a change of the role of the author or of the field of the
-   * metadata that hides the message, and a change of the thoughts of a
+   * metadata that hides the message (also a change of all of the author or
+   * of the metadata, see `MessageField`), and a change of the thoughts of a
    * thoughts message.
    */
   private change(path: string | undefined, op: string | undefined, value: unknown): void {

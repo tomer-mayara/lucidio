@@ -85,14 +85,18 @@ Feature: Browser capture in the Lucidio app
       | in the conversation stream            |
       | through a WebSocket, after a hand-off |
 
+  # Ticket ER23, the ChatGPT reader writes only the summaries that the page shows: the hidden thought gives no line and
+  # uses no seq.
   Scenario Outline: The scratch pad of an answer is recorded
     Given the AI product sends its answers <how>
     And the employee sent the prompt "Write a 600-word story about a lighthouse keeper"
     When the AI product shows the note "I'll use the writing skill to draft the story."
     And the AI product shows the finished thought "Planned and selected a lighthouse mystery premise"
+    And the AI product sends the thought "Compared two endings", and a later patch hides it
     And the AI product answers "Once upon a time", and shows the recap "Worked for 27s"
     Then the event log has a prompt line, three thinking lines and a response line, in this order
     And the thinking lines have the kinds note, thought and recap, with the texts "I'll use the writing skill to draft the story.", "Planned and selected a lighthouse mystery premise" and "Worked for 27s"
+    And the seqs of these lines follow with no hole
     And the five lines have the same thread ID
 
     Examples:

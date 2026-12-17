@@ -8,6 +8,8 @@ interface ScratchPadWorld extends BrowserCaptureWorld {
   note?: string;
   /** The final summary of the thought that the AI product shows. */
   thought?: string;
+  /** The summary of a thought after `thought` that a later patch hides. */
+  hiddenThought?: string;
 }
 
 // The AI product sends the scratch pad and the answer in one answer stream, in the step that answers.
@@ -19,12 +21,16 @@ When("the AI product shows the finished thought {string}", function (this: Scrat
   this.thought = thought;
 });
 
+When("the AI product sends the thought {string}, and a later patch hides it", function (this: ScratchPadWorld, thought: string) {
+  this.hiddenThought = thought;
+});
+
 When(
   "the AI product answers {string}, and shows the recap {string}",
   async function (this: ScratchPadWorld, answer: string, recap: string) {
-    const { note, thought } = this;
+    const { note, thought, hiddenThought } = this;
     assert.ok(note !== undefined && thought !== undefined, "No step before gave the note and the thought");
-    await this.answer(answer, { scratchPad: { note, thought, recap } });
+    await this.answer(answer, { scratchPad: { note, thought, recap, ...(hiddenThought === undefined ? {} : { hiddenThought }) } });
   },
 );
 
