@@ -1,5 +1,8 @@
-/** The heights of a window of the app, in pixels, and if the window shows a menu bar. */
+import { Poll } from "./poll.ts";
+
+/** The heights of an app window in pixels. */
 export interface WindowHeights {
+  /** True only when the Linux menu bar is visible. */
   readonly menuBarVisible: boolean;
   readonly window: number;
   /** The height of the content of the window: the title bar and the pages of the app. */
@@ -17,12 +20,24 @@ export interface WindowHeights {
  * Thus a test that measures a window or a page waits for the last layout.
  */
 export class WindowLayout {
+  /** Return the page bounds and dimensions from the first measurement with the menu bar in place. */
+  static waitForPage<T>(measure: () => Promise<{ heights: WindowHeights; layout: T }>, timeout: number): Promise<T> {
+    return Poll.until(
+      "last layout of the window",
+      async () => {
+        const { heights, layout } = await measure();
+        return WindowLayout.isLast(heights) ? layout : undefined;
+      },
+      timeout,
+    );
+  }
+
   /**
    * True when a window with `heights` has its last layout: on Linux, a
    * visible menu bar has its place. Before the first frame, the content of
    * the window has the full height of the window.
    */
   static isLast({ menuBarVisible, window, content }: WindowHeights): boolean {
-    return process.platform !== "linux" || !menuBarVisible || content < window;
+    return !menuBarVisible || content < window;
   }
 }

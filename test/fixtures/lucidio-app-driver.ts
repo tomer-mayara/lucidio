@@ -373,15 +373,13 @@ export class LucidioAppDriver {
 
   /**
    * The visible page and its position in the one window before or after
-   * opening the picker. First waits until the window has its last layout
-   * (see `WindowLayout`). Thus a step can read the layout before the first
-   * frame of the window, and a later step reads the same layout.
+   * opening the picker. On Linux, a measurement started before the first
+   * frame waits for the visible menu bar to take its place.
    */
   async pageLayout() {
-    const layout = await Poll.until(
-      "last layout of the window",
-      async () => {
-        const { heights, ...layout } = await this.application.evaluate(({ BaseWindow, WebContentsView }) => {
+    const layout = await WindowLayout.waitForPage(
+      () =>
+        this.application.evaluate(({ BaseWindow, WebContentsView }) => {
           const [window, ...others] = BaseWindow.getAllWindows();
           if (!window || others.length) throw new Error("Expected one app window.");
           const [page, ...extra] = window.contentView.children.filter(
@@ -389,11 +387,13 @@ export class LucidioAppDriver {
           );
           if (!(page instanceof WebContentsView) || extra.length) throw new Error("Expected one visible product page.");
           const { width, height } = window.contentView.getBounds();
-          const heights = { menuBarVisible: window.isMenuBarVisible(), window: window.getBounds().height, content: height };
-          return { id: page.webContents.id, bounds: page.getBounds(), width, height, heights };
-        });
-        return WindowLayout.isLast(heights) ? layout : undefined;
-      },
+          const heights = {
+            menuBarVisible: process.platform === "linux" && window.isMenuBarVisible(),
+            window: window.getBounds().height,
+            content: height,
+          };
+          return { heights, layout: { id: page.webContents.id, bounds: page.getBounds(), width, height } };
+        }),
       LucidioAppDriver.startTimeout,
     );
     // A reload keeps the same WebContents but starts a new document.

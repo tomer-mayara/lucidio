@@ -163,7 +163,11 @@ export class ProductBarHarness {
    */
   private static async waitForLayout(window: BaseWindow, view: WebContentsView, page: TestSitePage): Promise<void> {
     await Poll.until("last size of the window and the page", async () => {
-      const heights = { menuBarVisible: window.isMenuBarVisible(), window: window.getBounds().height, content: window.contentView.getBounds().height };
+      const heights = {
+        menuBarVisible: process.platform === "linux" && window.isMenuBarVisible(),
+        window: window.getBounds().height,
+        content: window.contentView.getBounds().height,
+      };
       if (!WindowLayout.isLast(heights)) return undefined;
       const { width, height } = view.getBounds();
       return isDeepStrictEqual(await page.runInPage("[innerWidth, innerHeight]"), [width, height]) ? true : undefined;
