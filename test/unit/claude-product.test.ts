@@ -27,14 +27,15 @@ test("the sign-in hosts of Claude are the hosts of the Google sign-in", () => {
   assert.deepEqual(new ClaudeProduct(new ZlibMessageCompression()).signInHosts, ["accounts.google.com", "accounts.youtube.com"]);
 });
 
-test("Claude lists the seven paths whose bodies the traffic recorder reads, with the form of each body, and no other path", () => {
+test("Claude lists the seven paths whose bodies the traffic recorder reads, with the form of each body, and no other path, and the recorder leaves out 2.15.4 of the PerformAction request", () => {
   const rpc = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService";
 
   // The account request (fact F7) is not in the list: its response has the name of the account.
+  // 2.15.4 of a prompt has all the text of a file or of a pasted text (ticket ER01).
   assert.deepEqual(new ClaudeProduct(new ZlibMessageCompression()).recordingRules, {
     pathsWithNoBody: [],
     pathsWithBody: [
-      { path: `${rpc}/PerformAction`, requestBody: "protobuf", responseBody: "protobuf" },
+      { path: `${rpc}/PerformAction`, requestBody: "protobuf", responseBody: "protobuf", requestFieldsLeftOut: ["2.15.4"] },
       { path: `${rpc}/StreamTimeline`, requestBody: "protobuf", responseBody: "protobuf" },
       { path: `${rpc}/GetNewConversationDefaults`, requestBody: "protobuf", responseBody: "protobuf" },
       { path: `${rpc}/ReadConversation`, requestBody: "protobuf", responseBody: "protobuf" },

@@ -43,7 +43,13 @@ export interface MessageTree {
  *   redaction. When only one reading stays, the tree has only that reading.
  *   When no reading stays, the tree has `{ "bytes": … }`.
  * - `{ "bytes": 32 }`: another value with a length, as the count of its
- *   bytes. A value of 0 bytes is `{ "bytes": 0 }`.
+ *   bytes. A value of 0 bytes is `{ "bytes": 0 }`. A field that the product
+ *   leaves out of a request body also has this form, with each wire type, and
+ *   so does a value on its path that is not a message (ticket ER01). A value
+ *   that holds a left-out field has no text reading. It has its message
+ *   reading only when that reading passes the check of the two readings
+ *   against the rest of the value as text: its bytes with no byte of a
+ *   left-out value. Else it also has this form.
  */
 export type ValueTree =
   | number
