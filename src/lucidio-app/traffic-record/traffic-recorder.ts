@@ -2,7 +2,7 @@ import { EventStreamParser } from "../capture/event-stream-parser.ts";
 import type { CaptureStop, FrameReceived, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../capture/network-event.ts";
 import { type MessageCompression, ProtobufFrameCutter } from "../capture/protobuf-message.ts";
 import type { BodyForm, PathWithBody, RecordingRules } from "../capture/recording-rules.ts";
-import { ProtobufTrees } from "./protobuf-tree.ts";
+import { LeftOutFields, ProtobufTrees } from "./protobuf-tree.ts";
 import { Redaction } from "./redaction.ts";
 import type { CaptureStoppedLine, FailedLine, FrameLine, LostLine, ProtobufTree, RequestLine, ResponseLine, TrafficSink, UnreadEvent } from "./traffic-line.ts";
 
@@ -19,6 +19,8 @@ type HostKind = "product" | "sign-in" | "other";
 interface BodyForms {
   readonly request?: BodyForm;
   readonly response?: BodyForm;
+  /** The fields that the recorder leaves out of a protobuf request body (ticket ER01). Absent: none. */
+  readonly requestLeftOut?: LeftOutFields;
 }
 
 /**
@@ -27,15 +29,53 @@ interface BodyForms {
  * empty.
  */
 class ListedPath {
+  private readonly path: string;
   private readonly parts: readonly string[];
+  /** The fields that the recorder leaves out of the request body. */
+  private readonly leftOut: LeftOutFields;
+  /** The form of each body of the path, and the fields that the recorder leaves out of its request body. */
+  readonly forms: BodyForms;
 
-  constructor(readonly listed: PathWithBody) {
+  /** Left-out fields of a request body that is not protobuf are an error: the recorder would keep their text. */
+  private constructor(listed: PathWithBody) {
+    if (listed.requestFieldsLeftOut !== undefined && listed.requestBody !== "protobuf") {
+      throw new TypeError(`The path ${listed.path} has left-out fields, and its request body is not protobuf.`);
+    }
+    this.path = listed.path;
     this.parts = listed.path.split("/");
+    this.leftOut = LeftOutFields.of(listed.requestFieldsLeftOut ?? []);
+    this.forms = { request: listed.requestBody, response: listed.responseBody, requestLeftOut: this.leftOut };
+  }
+
+  /**
+   * The listed paths, in their order. The recorder uses the first listed
+   * path that matches a path. Thus two listed paths that can match the same
+   * path, and that leave out other fields, are an error (ticket ER01): the
+   * order of the list would decide which fields the recorder leaves out.
+   */
+  static all(listed: readonly PathWithBody[]): ListedPath[] {
+    const paths = listed.map((each) => new ListedPath(each));
+    for (const [index, path] of paths.entries()) {
+      const other = paths.slice(index + 1).find((each) => path.canMatchSamePathAs(each) && !path.leftOut.equals(each.leftOut));
+      if (other !== undefined) throw new TypeError(`The paths ${path.path} and ${other.path} can match the same path, and they leave out other fields.`);
+    }
+    return paths;
   }
 
   matches(path: string): boolean {
     const parts = path.split("/");
     return parts.length === this.parts.length && this.parts.every((part, index) => (part === "*" ? parts[index] !== "" : part === parts[index]));
+  }
+
+  /** True when a path can match this listed path and the other: at each place, the same part, or `*` and a part that is not empty. */
+  private canMatchSamePathAs(other: ListedPath): boolean {
+    return (
+      this.parts.length === other.parts.length &&
+      this.parts.every((part, index) => {
+        const otherPart = other.parts[index];
+        return part === otherPart || (part === "*" && otherPart !== "") || (otherPart === "*" && part !== "");
+      })
+    );
   }
 }
 
@@ -166,7 +206,7 @@ class ProtobufBody extends ResponseBody {
       bytes.set(piece, offset);
       offset += piece.length;
     }
-    return this.bodies.protobuf(bytes);
+    return this.bodies.protobuf(bytes, LeftOutFields.none);
   }
 }
 
@@ -302,9 +342,9 @@ class LineBodies {
     return type === "application/json" || type.endsWith("+json") || type === "text/event-stream" || type === "text/plain";
   }
 
-  /** The body fields of a request line for the body of the request event, in this form. */
-  request(form: BodyForm | undefined, event: RequestSent): Pick<RequestLine, "body" | "truncated" | "bytes" | "protobuf" | "unread"> {
-    switch (form) {
+  /** The body fields of a request line for the body of the request event, in the form of the request body. */
+  request(forms: BodyForms, event: RequestSent): Pick<RequestLine, "body" | "truncated" | "bytes" | "protobuf" | "unread"> {
+    switch (forms.request) {
       case undefined:
         return {};
       case "text": {
@@ -312,18 +352,19 @@ class LineBodies {
         return text === undefined ? {} : this.texts.body(text);
       }
       case "protobuf":
-        return event.bytes === undefined ? {} : this.protobuf(event.bytes);
+        return event.bytes === undefined ? {} : this.protobuf(event.bytes, forms.requestLeftOut ?? LeftOutFields.none);
     }
   }
 
   /**
    * The body fields of a line for a protobuf body of one message or one
-   * frame: the size of the body, and its tree. When the recorder cannot read
-   * the body, or its tree has more than 1 MiB in JSON, the line has the
-   * cause in `unread`, and no part of the body.
+   * frame: the size of the body, and its tree, with no value of the fields
+   * that `leftOut` names. When the recorder cannot read the body, or its
+   * tree has more than 1 MiB in JSON, the line has the cause in `unread`, and
+   * no part of the body.
    */
-  protobuf(bytes: Uint8Array): Pick<RequestLine, "bytes" | "protobuf" | "unread"> {
-    const read = this.trees.body(bytes);
+  protobuf(bytes: Uint8Array, leftOut: LeftOutFields): Pick<RequestLine, "bytes" | "protobuf" | "unread"> {
+    const read = this.trees.body(bytes, leftOut);
     const tooLarge = "protobuf" in read && LineTexts.bytes(JSON.stringify(read.protobuf)) > LineTexts.maxBytes;
     return { bytes: bytes.length, ...(tooLarge ? { unread: "tree larger than 1 MiB" } : read) };
   }
@@ -410,15 +451,17 @@ class OpenRequest {
  *   text. When the product lists its paths with a body, it reads only the
  *   bodies that a listed path names, each as text or as protobuf. It writes
  *   a protobuf body as a tree in `protobuf`, or, when it cannot read the
- *   body, its size and the cause in `unread`. For an event stream, and for
- *   a response of the type `application/connect+proto`, whose body is the
- *   frames one after the other, `protobuf` is a list of trees. In a frame
- *   of the Connect protocol, it reads the message of the flag 0, and the
- *   message of the flag 1 after it removes the compression. The tree of a
- *   compressed message names the compression. It does not read the message
- *   of a frame that ends a stream (the flags 2 and 3). A listed path names
- *   no WebSocket, so the line of a frame then has only the size of the
- *   frame;
+ *   body, its size and the cause in `unread`. In a protobuf request body, a
+ *   field that the listed path leaves out has only the count of its bytes,
+ *   and a value that holds it has no text reading (ticket ER01). For an
+ *   event stream, and for a response of the type `application/connect+proto`,
+ *   whose body is the frames one after the other, `protobuf` is a list of
+ *   trees. In a frame of the Connect protocol, it reads the message of the
+ *   flag 0, and the message of the flag 1 after it removes the compression.
+ *   The tree of a compressed message names the compression. It does not
+ *   read the message of a frame that ends a stream (the flags 2 and 3). A
+ *   listed path names no WebSocket, so the line of a frame then has only the
+ *   size of the frame;
  * - another host, also the host name of the AI product on another port, for
  *   example the storage host of the uploads: each request and its response,
  *   with no body;
@@ -464,7 +507,7 @@ export class TrafficRecorder implements NetworkReader {
   ) {
     this.signInHosts = new Set(signInHosts.map((host) => host.toLowerCase()));
     this.pathsWithNoBody = new Set(rules.pathsWithNoBody);
-    this.pathsWithBody = rules.pathsWithBody?.map((listed) => new ListedPath(listed));
+    this.pathsWithBody = rules.pathsWithBody === undefined ? undefined : ListedPath.all(rules.pathsWithBody);
     this.texts = new LineTexts(redaction);
     this.bodies = new LineBodies(this.texts, new ProtobufTrees(redaction, compression));
   }
@@ -546,8 +589,7 @@ export class TrafficRecorder implements NetworkReader {
   private productFormsOf(path: string): BodyForms {
     if (this.pathsWithNoBody.has(path)) return TrafficRecorder.noBody;
     if (this.pathsWithBody !== undefined) {
-      const listed = this.pathsWithBody.find((each) => each.matches(path))?.listed;
-      return listed === undefined ? TrafficRecorder.noBody : { request: listed.requestBody, response: listed.responseBody };
+      return this.pathsWithBody.find((each) => each.matches(path))?.forms ?? TrafficRecorder.noBody;
     }
     return TrafficRecorder.staticFile.test(path) ? TrafficRecorder.requestBodyOnly : TrafficRecorder.bothBodies;
   }
@@ -569,7 +611,7 @@ export class TrafficRecorder implements NetworkReader {
     this.open.delete(event.requestId);
     const forms = this.formsOf(event.url);
     if (forms === undefined) return;
-    const body = this.bodies.request(forms.request, event);
+    const body = this.bodies.request(forms, event);
     const line: RequestLine = { kind: "request", time: event.time, id: event.requestId, method: event.method, url: this.redaction.text(event.url), ...body };
     this.open.set(event.requestId, new OpenRequest(event.requestId, forms.response, this.bodies));
     this.sink.write(line);

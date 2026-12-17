@@ -18,6 +18,7 @@ export class TestFile {
   private static readonly defaultSize = 2048;
   private static readonly mediaTypes: ReadonlyMap<string, string> = new Map([
     ["csv", "text/csv"],
+    ["md", "text/markdown"],
     ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
   ]);
 

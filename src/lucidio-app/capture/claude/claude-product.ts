@@ -35,7 +35,9 @@ export class ClaudeProduct implements WebProduct {
    * the chat have protobuf bodies. Claude lists only the response body of
    * the upload: the request body has the bytes of the file. Claude does not
    * list the account request (fact F7): its response has the name of the
-   * account.
+   * account. In a prompt, `2.15.4` has all the text of a file that the page
+   * sends inside the prompt, or of a pasted text, so the recorder leaves it
+   * out (ticket ER01).
    */
   readonly recordingRules: RecordingRules = {
     pathsWithNoBody: [],
@@ -44,6 +46,7 @@ export class ClaudeProduct implements WebProduct {
         path: `${ClaudeReader.conversationService}/${method}`,
         requestBody: "protobuf" as const,
         responseBody: "protobuf" as const,
+        ...(method === "PerformAction" ? { requestFieldsLeftOut: ["2.15.4"] } : {}),
       })),
       { path: "/api/*/upload", responseBody: "text" },
       { path: "/api/organizations/*/model_selector_state/chat", requestBody: "text", responseBody: "text" },

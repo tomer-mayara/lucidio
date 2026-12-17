@@ -36,14 +36,23 @@ export interface MessageTree {
  * - A `MessageTree`: a value with a length that is a message.
  * - `{ "text": …, "message": … }`: a value with a length that has the two
  *   readings. A reading stays only when it shows no token and no ID that the
- *   redaction finds in one of the two readings, at any place, and when the
- *   redaction removes a query in it as many times as in the other reading, or
- *   more. The text reading shows its text after the redaction. The message
- *   reading shows the bytes of the value, with each text in it after the
- *   redaction. When only one reading stays, the tree has only that reading.
- *   When no reading stays, the tree has `{ "bytes": … }`.
+ *   redaction finds in one of the two readings, at any place, and when it
+ *   hides each byte of the value that the redaction removes in a query or a
+ *   fragment of the other reading, at the same place in the bytes of the
+ *   value (ticket ER02 and its review). The text reading shows its text
+ *   after the redaction. The message reading shows the bytes of the value,
+ *   with each text in it after the redaction. When only one reading stays,
+ *   the tree has only that reading. When no reading stays, the tree has
+ *   `{ "bytes": … }`.
  * - `{ "bytes": 32 }`: another value with a length, as the count of its
- *   bytes. A value of 0 bytes is `{ "bytes": 0 }`.
+ *   bytes. A value of 0 bytes is `{ "bytes": 0 }`. A field that the product
+ *   leaves out of a request body also has this form, with each wire type, and
+ *   so does a value on its path that is not a message (ticket ER01). A value
+ *   that holds a left-out field has no text reading. It has its message
+ *   reading only when that reading passes the check of the two readings
+ *   against the rest of the value as text: its bytes with no byte of a
+ *   left-out value. The bytes that the rest hides are compared at their
+ *   places in the value. Else it also has this form.
  */
 export type ValueTree =
   | number

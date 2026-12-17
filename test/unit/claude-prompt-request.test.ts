@@ -8,12 +8,14 @@ import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 
 // The prompt request of Claude (ticket T14 of the plan of more AI products, row 1, ticket T19, row 1, ticket T31, row 2,
-// ticket T17, row 2, and rule 12). The class gets a request of PerformAction with the bytes of its body, and gives the facts of the prompt.
+// ticket T17, row 2, ticket T38, rows 2 and 4, and rule 12). The class gets a request of PerformAction with the bytes of
+// its body, and gives the facts of the prompt.
 // The README of the fixtures of Claude gives the field numbers: 1.2 the conversation ID, 2.1 the ID of the prompt
-// message, 2.3 the text, 2.7.2 the model, and 2.4 each file, with its file ID in 2.4.1 and its name in 2.4.2. The field
-// after the head in field 1 tells the action: 2 a prompt, 3 a stop, 9 a setting of the conversation, 15 the settings of
-// the draft, and 27 a change of the model inside a conversation, with the model in 27.1.2. A stop names the answer message
-// in 3.1.
+// message, 2.3 the text, 2.7.2 the model, 2.4 each uploaded file, with its file ID in 2.4.1 and its name in 2.4.2, and
+// 2.15 each file that the page sends inside the prompt, with its name, its size and its media type in 2.15.1 to
+// 2.15.3. The field after the head in field 1 tells the action: 2 a prompt, 3 a stop, 9 a setting of the conversation,
+// 15 the settings of the draft, and 27 a change of the model inside a conversation, with the model in 27.1.2. A stop
+// names the answer message in 3.1.
 
 /** The request event of a PerformAction with these bytes, as the tap gives it to a reader that reads the body as bytes. */
 function performAction(bytes?: Uint8Array): RequestSent {
@@ -451,4 +453,171 @@ test("a body with field 2 and field 3 is a prompt, and a body with field 27 and 
 
   assert.ok(ClaudePromptRequest.read(prompt) instanceof ClaudePromptRequest);
   assert.ok(ClaudePromptRequest.read(change) instanceof ModelChange);
+});
+
+// Ticket T38, row 2: a file that the page sends inside the prompt, in 2.15 (the fourth sample). 2.15.1 is the name,
+// 2.15.2 the size in bytes of its UTF-8 text, 2.15.3 the media type, and 2.15.4 all the text of the file. It has no file
+// ID. The class gives the files of 2.4 first, and then the files of 2.15, each list in its order. A file of 2.15 with no
+// name is left out, as a file of 2.4 with no name is (ticket T23). The class never reads 2.15.4.
+
+/** The sample of the fourth sample with a PDF file in 2.4 and a markdown file in 2.15. */
+const twoFilesSample = "prompt-with-two-files.request.message.json";
+/** The sample of the fifth sample with a pasted text in 2.15, with no name. */
+const pastedTextSample = "prompt-pasted-text.request.message.json";
+/** The facts of `twoFilesSample` other than the files. */
+const twoFilesFacts = {
+  conversationId: "00000000-0000-4000-8000-0000000c0003",
+  messageId: "00000000-0000-4000-8000-0000000a0014",
+  answerId: "00000000-0000-4000-8000-0000000b0014",
+  text: "Compare the two files in two sentences.",
+} as const;
+/** The file of 2.4 of `twoFilesSample`. */
+const pdfFile = { name: "first.pdf", fileId: "00000000-0000-4000-8000-0000000f0003" } as const;
+
+/** The request event of `twoFilesSample` with `files` in 2.15. */
+function withFilesInside(files: unknown): RequestSent {
+  return changedSample(twoFilesSample, (tree) => {
+    tree["2"] = { ...tree["2"], 15: files };
+  });
+}
+
+/** The text of the file in 2.15.4 of the sample with this name. */
+function textInside(name: string): string {
+  const prompt = ClaudeFixtures.tree(name)["2"] as Record<string, Record<string, unknown>>;
+  const text = prompt["15"]?.["4"];
+  assert.ok(typeof text === "string" && text !== "", `${name} has no text in 2.15.4`);
+  return text;
+}
+
+test("the prompt with two files of the fourth sample gives the file of 2.4 with its name and its file ID, and then the file of 2.15 with its name, its size and its media type, and no file ID", () => {
+  assert.deepEqual(facts(sample(twoFilesSample)), { ...twoFilesFacts, files: [pdfFile, { name: "second.md", sizeBytes: 74, mediaType: "text/markdown" }] });
+});
+
+test("the files of 2.15 come after the files of 2.4, each list in its order, a file of 2.15 with no name or an empty name is left out, and an absent or empty media type is not in the file", () => {
+  const request = changedSample(twoFilesSample, (tree) => {
+    tree["2"] = {
+      ...tree["2"],
+      // The fields come in the order of their numbers, so 2.4 is before 2.15 in the bytes. The order of the files does
+      // not come from that order.
+      4: [{ 1: "file-1", 2: "first.csv" }, { 2: "second.png" }],
+      15: [
+        { 1: "third.md", 2: 10, 3: "text/markdown", 4: "# Third\n" },
+        { 2: 6, 3: "txt", 4: "Pasted" },
+        { 1: "", 2: 3, 3: "text/plain", 4: "Ten" },
+        { 1: "fourth.txt", 2: 0 },
+        { 1: "fifth.csv", 2: 4, 3: "", 4: "a,b\n" },
+      ],
+    };
+  });
+
+  assert.deepEqual(facts(request), {
+    ...twoFilesFacts,
+    files: [
+      { name: "first.csv", fileId: "file-1" },
+      { name: "second.png" },
+      { name: "third.md", sizeBytes: 10, mediaType: "text/markdown" },
+      { name: "fourth.txt", sizeBytes: 0 },
+      { name: "fifth.csv", sizeBytes: 4 },
+    ],
+  });
+});
+
+test("a prompt with files only in 2.15 gives them in their order", () => {
+  const request = changedSample(twoFilesSample, (tree) => {
+    delete tree["2"]?.["4"];
+    tree["2"] = { ...tree["2"], 15: [{ 1: "b.md", 2: 2, 3: "text/markdown", 4: "b\n" }, { 1: "a.md", 2: 2, 3: "text/markdown", 4: "a\n" }] };
+  });
+
+  assert.deepEqual(facts(request), {
+    ...twoFilesFacts,
+    files: [
+      { name: "b.md", sizeBytes: 2, mediaType: "text/markdown" },
+      { name: "a.md", sizeBytes: 2, mediaType: "text/markdown" },
+    ],
+  });
+});
+
+test("the pasted text of the fifth sample has no name in 2.15, so the prompt gives the text that the person typed and no file", () => {
+  assert.deepEqual(facts(sample(pastedTextSample)), {
+    conversationId: "00000000-0000-4000-8000-0000000c0005",
+    messageId: "00000000-0000-4000-8000-0000000a0027",
+    answerId: "00000000-0000-4000-8000-0000000b0027",
+    text: "Count the words of the pasted text.",
+    files: [],
+  });
+});
+
+test("the class gives no text of 2.15.4", () => {
+  for (const name of [twoFilesSample, pastedTextSample]) {
+    const read = JSON.stringify(ClaudePromptRequest.read(sample(name)));
+    const lines = textInside(name)
+      .split("\n")
+      .filter((line) => line.trim() !== "");
+    assert.ok(lines.length > 0, name);
+    for (const line of lines) assert.ok(!read.includes(JSON.stringify(line).slice(1, -1)), `${name}: the result has the line "${line}" of 2.15.4`);
+  }
+});
+
+// Ticket T38, row 4: a field of 2.15 that the class cannot read makes a prompt request that the reader cannot read, as
+// each other field of a prompt (ticket T19). A size that is too large for a line gives the same. A file with a name and
+// with no size has the size 0, because protobuf can leave out a number that is 0 (plan version 27).
+
+/** The conversation ID of `twoFilesSample`. Each cause of these tests has it: the class read field 1.2 first. */
+const conversationOfTwoFiles = twoFilesFacts.conversationId;
+
+test("a field of the wrong type or with more than one value on the path 2.15, 2.15.1, 2.15.2 or 2.15.3 gives the cause, with the conversation ID, also in a file with no name", () => {
+  const cases: readonly (readonly [unknown, string])[] = [
+    [7, "Field 2.15 is not a message."],
+    [[{ 1: "notes.md", 2: 10 }, 7], "Field 2.15 is not a message."],
+    [{ 1: 7, 2: 10 }, "Field 2.15.1 is not a text."],
+    [{ 1: { bytes: 3 }, 2: 10 }, "Field 2.15.1 is not a text."],
+    [{ 1: "notes.md", 2: "ten" }, "Field 2.15.2 is not a number."],
+    [{ 1: "notes.md", 2: 10, 3: 7 }, "Field 2.15.3 is not a text."],
+    // A file with no name is left out, but the class still reads its 2.15.2 and its 2.15.3.
+    [{ 2: "ten", 3: "txt" }, "Field 2.15.2 is not a number."],
+    [{ 2: 10, 3: 7 }, "Field 2.15.3 is not a text."],
+    [{ 1: ["notes.md", "other.md"], 2: 10 }, "Field 2.15.1 has more than one value."],
+    [{ 1: "notes.md", 2: [10, 20] }, "Field 2.15.2 has more than one value."],
+    [{ 1: "notes.md", 2: 10, 3: ["text/markdown", "text/plain"] }, "Field 2.15.3 has more than one value."],
+  ];
+
+  for (const [files, expected] of cases) {
+    assert.deepEqual(causeAndConversation(withFilesInside(files)), { cause: expected, conversationId: conversationOfTwoFiles }, JSON.stringify(files));
+  }
+});
+
+test("a file of 2.15 with a size that is too large for a line gives the cause, with the conversation ID", () => {
+  const cases: readonly (readonly [unknown, string])[] = [
+    // The largest whole number that a line can have is 2 to the power 53, minus 1.
+    [{ 1: "notes.md", 2: { varint: "9007199254740992" } }, "The size in field 2.15.2 is too large."],
+    [[{ 1: "third.md" }, { 1: "notes.md", 2: { varint: "18446744073709551615" } }], "The size in field 2.15.2 is too large."],
+  ];
+
+  for (const [files, expected] of cases) {
+    assert.deepEqual(causeAndConversation(withFilesInside(files)), { cause: expected, conversationId: conversationOfTwoFiles }, JSON.stringify(files));
+  }
+  assert.deepEqual(facts(withFilesInside({ 1: "notes.md", 2: { varint: "9007199254740991" } })), {
+    ...twoFilesFacts,
+    files: [pdfFile, { name: "notes.md", sizeBytes: Number.MAX_SAFE_INTEGER }],
+  });
+});
+
+test("a file of 2.15 with a name and with no size gives the file with the size 0", () => {
+  assert.deepEqual(facts(withFilesInside({ 1: "notes.md", 3: "text/markdown" })), {
+    ...twoFilesFacts,
+    files: [pdfFile, { name: "notes.md", sizeBytes: 0, mediaType: "text/markdown" }],
+  });
+  assert.deepEqual(facts(withFilesInside([{ 1: "third.md", 2: 10 }, { 1: "notes.md" }])), {
+    ...twoFilesFacts,
+    files: [pdfFile, { name: "third.md", sizeBytes: 10 }, { name: "notes.md", sizeBytes: 0 }],
+  });
+});
+
+test("the class does not read 2.15.4: a 2.15.4 of any type, or with more than one value, gives no cause", () => {
+  for (const text of [7, { bytes: 3 }, ["# One\n", "# Two\n"]]) {
+    assert.deepEqual(facts(withFilesInside({ 1: "notes.md", 2: 10, 3: "text/markdown", 4: text })), {
+      ...twoFilesFacts,
+      files: [pdfFile, { name: "notes.md", sizeBytes: 10, mediaType: "text/markdown" }],
+    });
+  }
 });
