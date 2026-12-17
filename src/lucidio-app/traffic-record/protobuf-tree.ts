@@ -205,11 +205,22 @@ class TextNode extends TreeNode {
   }
 }
 
-/** One value of a field of a message: the field number, the node, and for a value with a length, its bytes in the bytes of the message. */
+/** One value of a field of a message: the field number and the node. */
 interface MessageValue {
   readonly number: number;
   readonly node: TreeNode;
-  readonly lengthBytes?: Uint8Array;
+  /**
+   * The bytes of the value in the bytes of the message, when the message
+   * shows what the node shows in their place: for a value with a length, and
+   * for each value on the path of a left-out field (ticket ER01).
+   */
+  readonly place?: Uint8Array;
+  /**
+   * What the rest of the message has in the place of a value on the path of
+   * a left-out field (ticket ER01): no byte for a left-out value, and the
+   * rest of a value that holds a left-out field. See `MessageNode.rest()`.
+   */
+  readonly rest?: Uint8Array;
 }
 
 /** A message: the values of its fields, in the order of the message. */
@@ -238,22 +249,36 @@ class MessageNode extends TreeNode {
   /**
    * The bytes of the message, with each value with a length replaced with
    * what it shows. The tags, the lengths and the values with no length stay
-   * as their bytes. The bytes of a value with a length are a part of the
-   * bytes of the message, so their offset gives their place.
+   * as their bytes. A value on the path of a left-out field shows only what
+   * its node shows, also when it has no length (ticket ER01). The bytes of a
+   * value are a part of the bytes of the message, so their offset gives
+   * their place.
    */
   shown(): Uint8Array {
-    this.shownBytes ??= this.shownParts();
+    this.shownBytes ??= this.replaced((value) => value.node.shown());
     return this.shownBytes;
   }
 
-  private shownParts(): Uint8Array {
+  /**
+   * The rest of the message (ticket ER01): its bytes with no byte of a
+   * left-out value, at each level. The tags and the lengths stay. A value
+   * that holds a left-out field has its own rest in its place, and a value on
+   * the path that the recorder cannot read has no byte.
+   */
+  rest(): Uint8Array {
+    return this.replaced((value) => value.rest);
+  }
+
+  /** The bytes of the message, with the place of each value replaced with the bytes that `replacement` gives. A value with no place, or with no replacement, stays. */
+  private replaced(replacement: (value: MessageValue) => Uint8Array | undefined): Uint8Array {
     const parts: Uint8Array[] = [];
     let position = 0;
-    for (const { node, lengthBytes } of this.values) {
-      if (lengthBytes === undefined) continue;
-      const start = lengthBytes.byteOffset - this.bytes.byteOffset;
-      parts.push(this.bytes.subarray(position, start), node.shown());
-      position = start + lengthBytes.length;
+    for (const value of this.values) {
+      const bytes = value.place === undefined ? undefined : replacement(value);
+      if (value.place === undefined || bytes === undefined) continue;
+      const start = value.place.byteOffset - this.bytes.byteOffset;
+      parts.push(this.bytes.subarray(position, start), bytes);
+      position = start + value.place.length;
     }
     parts.push(this.bytes.subarray(position));
     const shown = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
@@ -320,10 +345,15 @@ class TwoReadings extends TreeNode {
    * The time of this check grows with the size of the value times the count
    * of its found values, and with the product of the counts of the queries
    * and the fragments of the two readings. The code has no limit for it.
+   *
+   * A value that holds a left-out field (ticket ER01) gives `textCanStay`
+   * false, because its text would show the bytes of that field. Then `text`
+   * is the rest of the value as text (see `MessageNode.rest()`). It only
+   * checks the message reading, and the line never has it.
    */
-  static of(text: TextNode, message: MessageNode, bytes: number): TreeNode {
+  static of(text: TextNode, message: MessageNode, bytes: number, textCanStay = true): TreeNode {
     const found = new Set([...text.found, ...message.found]);
-    const keepText = TwoReadings.removesEach(text.removed, message.removed) && new ShownText(text.finding.redacted).showsNone(found);
+    const keepText = textCanStay && TwoReadings.removesEach(text.removed, message.removed) && new ShownText(text.finding.redacted).showsNone(found);
     const keepMessage = TwoReadings.removesEach(message.removed, text.removed) && new ShownText(TwoReadings.utf8.decode(message.shown())).showsNone(found);
     if (keepText && keepMessage) return new TwoReadings(text, message, found);
     if (keepText) return new OneReading(text, found);
@@ -350,9 +380,9 @@ class TwoReadings extends TreeNode {
 /**
  * The fields of a message that the recorder leaves out of a tree, from their
  * field paths, for example `2.15.4` (ticket ER01). A field path is the field
- * numbers from the message of the body, with a `.` between two numbers. Each
- * value of a field gets the fields of the path in that value, also when the
- * field occurs more than one time.
+ * numbers from the message of the body, each from 1 to 536870911, with a `.`
+ * between two numbers. Each value of a field gets the fields of the path in
+ * that value, also when the field occurs more than one time.
  */
 export class LeftOutFields {
   /** No field is left out. */
@@ -366,13 +396,21 @@ export class LeftOutFields {
 
   private constructor() {}
 
-  /** The fields of these field paths. A path that is not field numbers with a `.` between two numbers is an error. */
+  /**
+   * The fields of these field paths. A path that is not field numbers with a
+   * `.` between two numbers is an error, and so is a field number that no
+   * message can have: more than 536870911. The check reads each number as a
+   * `bigint`, so a number with many digits cannot become a smaller number.
+   */
   static of(paths: readonly string[]): LeftOutFields {
     const fields = new LeftOutFields();
     for (const path of paths) {
-      if (!LeftOutFields.fieldPath.test(path)) throw new TypeError(`The field path "${path}" is not field numbers with a "." between two numbers.`);
+      const numbers = LeftOutFields.fieldPath.test(path) ? path.split(".") : [];
+      if (numbers.length === 0 || numbers.some((number) => BigInt(number) > ProtobufMessage.maxFieldNumber)) {
+        throw new TypeError(`The field path "${path}" is not field numbers from 1 to ${ProtobufMessage.maxFieldNumber} with a "." between two numbers.`);
+      }
       let value: LeftOutFields = fields;
-      for (const number of path.split(".").map(Number)) value = value.add(number);
+      for (const number of numbers) value = value.add(Number(number));
       value.isWhole = true;
     }
     return fields;
@@ -383,14 +421,21 @@ export class LeftOutFields {
     return this.isWhole;
   }
 
-  /** True when the recorder leaves out a field in the value: the bytes of the value hold the bytes of that field. */
-  get hasInnerFields(): boolean {
-    return this.inner.size > 0;
+  /** True when the value is on the path of a left-out field: the recorder leaves out the value, or a field in it. */
+  get onPath(): boolean {
+    return this.isWhole || this.inner.size > 0;
   }
 
   /** The fields that the recorder leaves out in the value of the field with this number. */
   in(number: number): LeftOutFields {
     return this.inner.get(number) ?? LeftOutFields.none;
+  }
+
+  /** True when these fields and the other fields are the same left-out fields, at each level. */
+  equals(other: LeftOutFields): boolean {
+    if (this.isWhole !== other.isWhole || this.inner.size !== other.inner.size) return false;
+    for (const [number, value] of this.inner) if (!(other.inner.get(number)?.equals(value) ?? false)) return false;
+    return true;
   }
 
   private add(number: number): LeftOutFields {
@@ -424,6 +469,8 @@ export class ProtobufTrees {
    */
   private static readonly maxLevels = 16;
   private static readonly encoder = new TextEncoder();
+  /** No byte: the rest of a value that the recorder leaves out. */
+  private static readonly noBytes = new Uint8Array(0);
 
   private readonly finder = new ValueFinder();
 
@@ -509,18 +556,33 @@ export class ProtobufTrees {
 
   /** The node of a message from these bytes, at this level, with no value of the fields that `leftOut` names: the first level is the body. */
   private messageNode(message: ProtobufMessage, bytes: Uint8Array, level: number, leftOut: LeftOutFields): MessageNode {
-    return new MessageNode(
-      bytes,
-      message.fields.map((field) => ({
-        number: field.number,
-        node: this.valueNode(field, level, leftOut.in(field.number)),
-        ...(field.wireType === "length" ? { lengthBytes: field.bytes } : {}),
-      })),
-    );
+    const values: MessageValue[] = [];
+    let end = 0;
+    for (const field of message.fields) {
+      const place = ProtobufTrees.place(field, bytes, end);
+      end = place.byteOffset - bytes.byteOffset + place.length;
+      values.push(this.messageValue(field, place, level, leftOut.in(field.number)));
+    }
+    return new MessageNode(bytes, values);
   }
 
-  /** The node of the value of a field of a message at this level. A value with no length has no text, so `leftOut` applies only to a value with a length. */
-  private valueNode(field: ProtobufField, level: number, leftOut: LeftOutFields): TreeNode {
+  /**
+   * One value of a field of a message at this level, whose bytes are
+   * `place`. A value on the path of a left-out field (ticket ER01) is made
+   * before any reading of it. A left-out value, of each wire type, and a
+   * value with no length on the path, have only the count of their bytes:
+   * they show nothing, and their rest has no byte. A value with a length that
+   * holds a left-out field: see `parentValue()`.
+   */
+  private messageValue(field: ProtobufField, place: Uint8Array, level: number, leftOut: LeftOutFields): MessageValue {
+    const { number } = field;
+    if (!leftOut.onPath) return { number, node: this.valueNode(field, level), ...(field.wireType === "length" ? { place } : {}) };
+    if (leftOut.whole || field.wireType !== "length") return { number, node: new PlainNode({ bytes: place.length }), place, rest: ProtobufTrees.noBytes };
+    return { number, place, ...this.parentValue(field.bytes, level, leftOut) };
+  }
+
+  /** The node of the value of a field of a message at this level. */
+  private valueNode(field: ProtobufField, level: number): TreeNode {
     switch (field.wireType) {
       case "varint":
         return new PlainNode(field.varint <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(field.varint) : { varint: field.varint.toString() });
@@ -529,23 +591,38 @@ export class ProtobufTrees {
       case "fixed64":
         return new PlainNode({ fixed64: ProtobufTrees.hex(field.bytes) });
       case "length":
-        return this.lengthNode(field.bytes, level, leftOut);
+        return this.lengthNode(field.bytes, level);
     }
   }
 
   /**
-   * The node of a value with a length: text, a message, the two, or the count
-   * of its bytes. A value that the recorder leaves out has only the count of
-   * its bytes: no reading of it is made. A value that holds a left-out field
-   * has only its message reading, because its text reading would show the
-   * bytes of that field. When it is not a message, the recorder cannot find
-   * that field in it, so it has only the count of its bytes.
+   * The node and the rest of a value with a length that holds a left-out
+   * field (ticket ER01). Its text reading would show the bytes of that field,
+   * so the line never has it. The rest of the value is its bytes with no byte
+   * of a left-out value, at each level (see `MessageNode.rest()`). When the
+   * rest is text, the message reading has the check of `TwoReadings` with
+   * that text: it stays only when it shows no value that the rules find in
+   * the rest or in its own texts, and when the rules remove a query in it as
+   * many times as in the rest. When it does not stay, the value has only the
+   * count of its bytes, and the outer values get its found values. A value
+   * that is not a message has only the count of its bytes, and no rest: the
+   * recorder cannot find the left-out field in it.
    */
-  private lengthNode(bytes: Uint8Array, level: number, leftOut: LeftOutFields): TreeNode {
-    if (bytes.length === 0 || leftOut.whole) return new PlainNode({ bytes: bytes.length });
+  private parentValue(bytes: Uint8Array, level: number, leftOut: LeftOutFields): Pick<MessageValue, "node" | "rest"> {
+    const read = bytes.length > 0 && level < ProtobufTrees.maxLevels ? ProtobufMessage.read(bytes) : undefined;
+    if (!(read instanceof ProtobufMessage)) return { node: new PlainNode({ bytes: bytes.length }), rest: ProtobufTrees.noBytes };
+    const message = this.messageNode(read, bytes, level + 1, leftOut);
+    const rest = message.rest();
+    const text = ProtobufMessage.text(rest);
+    const textCanStay = false;
+    return { node: text === undefined ? message : TwoReadings.of(new TextNode(text, this.finder.in(text)), message, bytes.length, textCanStay), rest };
+  }
+
+  /** The node of a value with a length: text, a message, the two, or the count of its bytes. */
+  private lengthNode(bytes: Uint8Array, level: number): TreeNode {
+    if (bytes.length === 0) return new PlainNode({ bytes: 0 });
     const read = level < ProtobufTrees.maxLevels ? ProtobufMessage.read(bytes) : undefined;
-    const message = read instanceof ProtobufMessage ? this.messageNode(read, bytes, level + 1, leftOut) : undefined;
-    if (leftOut.hasInnerFields) return message ?? new PlainNode({ bytes: bytes.length });
+    const message = read instanceof ProtobufMessage ? this.messageNode(read, bytes, level + 1, LeftOutFields.none) : undefined;
     const text = ProtobufMessage.text(bytes);
     if (text === undefined) return message ?? new PlainNode({ bytes: bytes.length });
     const textNode = new TextNode(text, this.finder.in(text));
@@ -563,6 +640,27 @@ export class ProtobufTrees {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * The bytes of the value of a field in the bytes of its message, when the
+   * field before it ends at `start` (ticket ER01). A 64-bit value, a 32-bit
+   * value and a value with a length have their bytes. A varint has only its
+   * number, so its bytes come after its tag. A varint ends at its first byte
+   * below 0x80, also when it is longer than it must be. The message is
+   * correct, so each varint ends.
+   */
+  private static place(field: ProtobufField, bytes: Uint8Array, start: number): Uint8Array {
+    if (field.wireType !== "varint") return field.bytes;
+    const value = ProtobufTrees.afterVarint(bytes, start);
+    return bytes.subarray(value, ProtobufTrees.afterVarint(bytes, value));
+  }
+
+  /** The offset after the varint that starts at this offset. */
+  private static afterVarint(bytes: Uint8Array, offset: number): number {
+    let end = offset;
+    while ((bytes[end] ?? 0) >= 0x80) end += 1;
+    return end + 1;
   }
 
   /** The bytes as hex digits, two for each byte, in their order. */

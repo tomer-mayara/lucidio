@@ -29,22 +29,53 @@ interface BodyForms {
  * empty.
  */
 class ListedPath {
+  private readonly path: string;
   private readonly parts: readonly string[];
+  /** The fields that the recorder leaves out of the request body. */
+  private readonly leftOut: LeftOutFields;
   /** The form of each body of the path, and the fields that the recorder leaves out of its request body. */
   readonly forms: BodyForms;
 
   /** Left-out fields of a request body that is not protobuf are an error: the recorder would keep their text. */
-  constructor(listed: PathWithBody) {
+  private constructor(listed: PathWithBody) {
     if (listed.requestFieldsLeftOut !== undefined && listed.requestBody !== "protobuf") {
       throw new TypeError(`The path ${listed.path} has left-out fields, and its request body is not protobuf.`);
     }
+    this.path = listed.path;
     this.parts = listed.path.split("/");
-    this.forms = { request: listed.requestBody, response: listed.responseBody, requestLeftOut: LeftOutFields.of(listed.requestFieldsLeftOut ?? []) };
+    this.leftOut = LeftOutFields.of(listed.requestFieldsLeftOut ?? []);
+    this.forms = { request: listed.requestBody, response: listed.responseBody, requestLeftOut: this.leftOut };
+  }
+
+  /**
+   * The listed paths, in their order. The recorder uses the first listed
+   * path that matches a path. Thus two listed paths that can match the same
+   * path, and that leave out other fields, are an error (ticket ER01): the
+   * order of the list would decide which fields the recorder leaves out.
+   */
+  static all(listed: readonly PathWithBody[]): ListedPath[] {
+    const paths = listed.map((each) => new ListedPath(each));
+    for (const [index, path] of paths.entries()) {
+      const other = paths.slice(index + 1).find((each) => path.canMatchSamePathAs(each) && !path.leftOut.equals(each.leftOut));
+      if (other !== undefined) throw new TypeError(`The paths ${path.path} and ${other.path} can match the same path, and they leave out other fields.`);
+    }
+    return paths;
   }
 
   matches(path: string): boolean {
     const parts = path.split("/");
     return parts.length === this.parts.length && this.parts.every((part, index) => (part === "*" ? parts[index] !== "" : part === parts[index]));
+  }
+
+  /** True when a path can match this listed path and the other: at each place, the same part, or `*` and a part that is not empty. */
+  private canMatchSamePathAs(other: ListedPath): boolean {
+    return (
+      this.parts.length === other.parts.length &&
+      this.parts.every((part, index) => {
+        const otherPart = other.parts[index];
+        return part === otherPart || (part === "*" && otherPart !== "") || (otherPart === "*" && part !== "");
+      })
+    );
   }
 }
 
@@ -476,7 +507,7 @@ export class TrafficRecorder implements NetworkReader {
   ) {
     this.signInHosts = new Set(signInHosts.map((host) => host.toLowerCase()));
     this.pathsWithNoBody = new Set(rules.pathsWithNoBody);
-    this.pathsWithBody = rules.pathsWithBody?.map((listed) => new ListedPath(listed));
+    this.pathsWithBody = rules.pathsWithBody === undefined ? undefined : ListedPath.all(rules.pathsWithBody);
     this.texts = new LineTexts(redaction);
     this.bodies = new LineBodies(this.texts, new ProtobufTrees(redaction, compression));
   }
