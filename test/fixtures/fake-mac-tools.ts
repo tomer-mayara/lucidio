@@ -5,7 +5,13 @@ import type { MacTools } from "../../src/lucidio-app/shell/mac-app-launcher.ts";
 
 /** What the system tools find in one test bundle. */
 interface FakeBundle {
-  /** The exit code of each signature check: 0 passes, 1 is invalid code, 3 is an unmet requirement. */
+  /** The ID of the bundle, as its signed identifier and in its Info.plist. */
+  readonly bundleId: string;
+  /**
+   * The exit code of each signature check, if not 0: 1 is invalid code and 3
+   * is an unmet requirement. With 0, the check passes when the requirement
+   * accepts `bundleId`.
+   */
   readonly signature: number;
   /** True when no tool ends for this bundle, as after a timeout. */
   readonly stalls: boolean;
@@ -21,11 +27,11 @@ export class FakeMacTools implements MacTools {
   readonly commands: (readonly string[])[] = [];
   readonly #bundles = new Map<string, FakeBundle>();
 
-  /** Makes `<folder>/<name>.app` for the app. Gives its path. */
-  install(folder: string, { name }: Pick<MacAppIdentity, "name">, bundle: Partial<FakeBundle> = {}): string {
+  /** Makes `<folder>/<name>.app` for the app, by default with its first approved ID. Gives its path. */
+  install(folder: string, { name, bundleIds }: Pick<MacAppIdentity, "name" | "bundleIds">, bundle: Partial<FakeBundle> = {}): string {
     const path = join(folder, name + ".app");
     mkdirSync(path);
-    this.#bundles.set(path, { signature: 0, stalls: false, ...bundle });
+    this.#bundles.set(path, { bundleId: bundleIds[0], signature: 0, stalls: false, ...bundle });
     return path;
   }
 
@@ -48,6 +54,18 @@ export class FakeMacTools implements MacTools {
     if (!bundle) return Promise.reject(new Error(`The fake tools have no bundle at ${path}.`));
     // The real runner rejects when a tool gives no exit code.
     if (bundle.stalls) return Promise.reject(new Error(`${basename(program)} gave no exit code.`));
-    return Promise.resolve(program === "/usr/bin/codesign" ? bundle.signature : 0);
+    if (program !== "/usr/bin/codesign") return Promise.resolve(0);
+    if (bundle.signature !== 0) return Promise.resolve(bundle.signature);
+    return Promise.resolve(FakeMacTools.accepts(args, bundle.bundleId) ? 0 : 3);
+  }
+
+  /**
+   * True when the requirement asks for `bundleId` as both the signed
+   * identifier and the Info.plist ID. The fake reads no other part of the
+   * requirement. The Mac tests check the whole requirement with codesign.
+   */
+  private static accepts(args: readonly string[], bundleId: string): boolean {
+    const ids = `identifier "${bundleId}" and info[CFBundleIdentifier] = "${bundleId}"`;
+    return args.some((arg) => arg.startsWith("-R=") && arg.includes(ids));
   }
 }

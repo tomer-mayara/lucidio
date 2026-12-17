@@ -862,7 +862,7 @@ export class LucidioAppDriver {
     const entry = process.platform === "darwin" ? fileURLToPath(new URL("./mac-app-entry.js", import.meta.url)) : LucidioAppDriver.appFolder;
     const agent = options.macApp;
     const application = await _electron.launch({
-      args: agent ? [entry, agent.path, agent.identity.bundleId, agent.identity.requirement] : [entry],
+      args: agent ? [entry, agent.path, agent.identity.bundleIds[0], agent.identity.requirement] : [entry],
       env: {
         ...LucidioAppDriver.inheritedEnvironment(),
         ...ProductSettings.of(addresses, options.products),

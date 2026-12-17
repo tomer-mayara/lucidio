@@ -161,9 +161,17 @@ for Mac apps. For each approved name, the
 `/Applications` and then the employee’s `Applications` folder. It uses
 the first matching bundle. The folder and the bundle must be real folders,
 not symbolic links. Both the signed app name and bundle identifier must
-match the catalog, along with the signing requirement. At startup, a fast
-`codesign` check verifies the signature, the `Info.plist` that it seals and
-the signer, but not the other files of the bundle. The launcher checks the
+match the catalog, along with the signing requirement. An entry can approve
+more than one bundle identifier. Then the identifier in the signature and
+the identifier in the `Info.plist` must be the same approved one. Thus a
+bundle that has one approved identifier in its signature and another in its
+`Info.plist` does not match. The entry keeps one Mac ID, and the picker
+shows the app once. ChatGPT approves `com.openai.codex` and
+`com.openai.chat`. The owner decided this on 16 December 2026. Earlier
+ChatGPT builds possibly use `com.openai.chat`, but no build with it was
+checked on a Mac yet. At startup, a fast `codesign` check verifies the
+signature, the `Info.plist` that it seals and the signer, but not the
+other files of the bundle. The launcher checks the
 apps at the same time, and each app gets its own result. If the check of an
 app gives no result, the launcher does not offer that app in this run. The
 launcher also skips the next folder for that app, because the first folder

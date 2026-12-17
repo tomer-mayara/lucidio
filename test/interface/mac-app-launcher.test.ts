@@ -20,17 +20,21 @@ async function discover(identities: readonly MacAppIdentity[], folders: readonly
   return { apps, failures };
 }
 
-/** The requirement of both checks: the signed ID and name of the catalog, and the approved signer. */
-const requirement = `identifier "${claude.bundleId}" and info[CFBundleIdentifier] = "${claude.bundleId}"` +
+/**
+ * The requirement of both checks for Claude: its one approved ID as both the
+ * signed identifier and the Info.plist ID, its signed name and its signer.
+ */
+const [claudeId] = claude.bundleIds;
+const requirement = `((identifier "${claudeId}" and info[CFBundleIdentifier] = "${claudeId}"))` +
   ` and info[CFBundleName] = "${claude.name}" and (${claude.requirement})`;
 
-/** Claude in a temporary folder, found by discovery with fake tools. */
-async function discoveredClaude(t: TestContext) {
+/** One app in a temporary folder, found by discovery with fake tools. */
+async function discovered(t: TestContext, app: MacAppIdentity, bundle?: Parameters<FakeMacTools["install"]>[2]) {
   const folder = TemporaryFolder.create(t);
   const tools = new FakeMacTools();
-  const path = tools.install(folder, claude);
-  const { apps } = await discover([claude], [folder], tools);
-  return { apps, tools, path };
+  const path = tools.install(folder, app, bundle);
+  const { apps, failures } = await discover([app], [folder], tools);
+  return { apps, failures, tools, path };
 }
 
 test("the tool runner gives the exit code of a tool that ends", async () => {
@@ -62,7 +66,7 @@ test("discovery offers an app when the check of another app does not end", async
 });
 
 test("discovery checks the signature and the signer but not the resources, and opening checks the whole bundle first", async (t) => {
-  const { apps, tools, path } = await discoveredClaude(t);
+  const { apps, tools, path } = await discovered(t, claude);
 
   assert.deepEqual(apps.offered.map(({ id }) => id), [claude.id]);
   assert.deepEqual(tools.commands, [["/usr/bin/codesign", "--verify", "--strict", "--ignore-resources", "-R=" + requirement, path]]);
@@ -73,6 +77,31 @@ test("discovery checks the signature and the signer but not the resources, and o
     ["/usr/bin/codesign", "--verify", "--strict", "-R=" + requirement, path],
     ["/usr/bin/open", path],
   ]);
+});
+
+test("discovery offers ChatGPT with its other approved ID, and both checks accept either ID", async (t) => {
+  const { apps, failures, tools, path } = await discovered(t, chatGpt, { bundleId: "com.openai.chat" });
+
+  assert.deepEqual(apps.offered.map(({ id }) => id), [chatGpt.id]);
+  assert.deepEqual(failures, []);
+  assert.equal(await apps.open(chatGpt.id), "opened");
+  // For each approved ID, the signed identifier and the Info.plist ID must both be that ID.
+  const either = '((identifier "com.openai.codex" and info[CFBundleIdentifier] = "com.openai.codex")' +
+    ' or (identifier "com.openai.chat" and info[CFBundleIdentifier] = "com.openai.chat"))';
+  const chatGptRequirement = `-R=${either} and info[CFBundleName] = "ChatGPT" and (${chatGpt.requirement})`;
+  assert.deepEqual(tools.commands, [
+    ["/usr/bin/codesign", "--verify", "--strict", "--ignore-resources", chatGptRequirement, path],
+    ["/usr/bin/codesign", "--verify", "--strict", chatGptRequirement, path],
+    ["/usr/bin/open", path],
+  ]);
+});
+
+test("discovery refuses a ChatGPT bundle whose ID the catalog does not approve", async (t) => {
+  const { apps, failures, tools } = await discovered(t, chatGpt, { bundleId: "com.openai.chatgpt" });
+
+  assert.deepEqual(apps.offered, []);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(tools.programs(), ["/usr/bin/codesign"]);
 });
 
 test("discovery offers no bundle that fails the requirement or has invalid code", async (t) => {
@@ -120,7 +149,7 @@ for (const [problem, change, result] of [
   ["gets no result from codesign", { stalls: true }, "failed"],
 ] as const) {
   test(`opening an app that ${problem} gives ${result} and does not open it`, async (t) => {
-    const { apps, tools, path } = await discoveredClaude(t);
+    const { apps, tools, path } = await discovered(t, claude);
 
     tools.change(path, change);
 

@@ -5,10 +5,10 @@ import { supportedMacApps } from "../../src/lucidio-app/shell/mac-app-catalog.ts
 test("the catalog approves only ChatGPT and Claude from their Developer ID teams", () => {
   const teams = ["2DC432GLL2", "Q6L2SF6YDW"];
   assert.deepEqual(
-    supportedMacApps.map(({ id, name, icon, bundleId }) => ({ id, name, icon, bundleId })),
+    supportedMacApps.map(({ id, name, icon, bundleIds }) => ({ id, name, icon, bundleIds })),
     [
-      { id: "chatgpt-mac", name: "ChatGPT", icon: "chatgpt-webapp", bundleId: "com.openai.codex" },
-      { id: "claude-mac", name: "Claude", icon: "claude-webapp", bundleId: "com.anthropic.claudefordesktop" },
+      { id: "chatgpt-mac", name: "ChatGPT", icon: "chatgpt-webapp", bundleIds: ["com.openai.codex", "com.openai.chat"] },
+      { id: "claude-mac", name: "Claude", icon: "claude-webapp", bundleIds: ["com.anthropic.claudefordesktop"] },
     ],
   );
   for (const [index, app] of supportedMacApps.entries()) {

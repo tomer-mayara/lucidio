@@ -108,19 +108,23 @@ export class MacAppLauncher implements MacApps {
    * catalog. False when it is not a real folder, or codesign finds invalid
    * code or an unmet requirement. Throws when the check gives no result.
    */
-  private static async verify(
-    { path, bundleId, name, requirement }: Installation,
-    tools: MacTools,
-    check: readonly string[],
-  ): Promise<boolean> {
-    if (!await MacAppLauncher.isBundle(path)) return false;
-    const match = `identifier "${bundleId}" and info[CFBundleIdentifier] = "${bundleId}"` +
-      ` and info[CFBundleName] = "${name}" and (${requirement})`;
-    const exitCode = await tools.run("/usr/bin/codesign", ["--verify", ...check, "-R=" + match, path]);
+  private static async verify(app: Installation, tools: MacTools, check: readonly string[]): Promise<boolean> {
+    if (!await MacAppLauncher.isBundle(app.path)) return false;
+    const exitCode = await tools.run("/usr/bin/codesign", ["--verify", ...check, "-R=" + MacAppLauncher.requirementOf(app), app.path]);
     // codesign returns 1 for invalid code and 3 for an unmet requirement.
     if (exitCode === 1 || exitCode === 3) return false;
     if (exitCode !== 0) throw new Error("Could not verify the Mac app.");
     return true;
+  }
+
+  /**
+   * The requirement of both checks. The signed identifier and the Info.plist
+   * ID must be the same approved ID. The signed name and the signer must be
+   * those of the catalog.
+   */
+  private static requirementOf({ bundleIds, name, requirement }: MacAppIdentity): string {
+    const approved = bundleIds.map((id) => `(identifier "${id}" and info[CFBundleIdentifier] = "${id}")`);
+    return `(${approved.join(" or ")}) and info[CFBundleName] = "${name}" and (${requirement})`;
   }
 
   /** True when the folder and the bundle are real folders, not symbolic links. */

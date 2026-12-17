@@ -23,7 +23,7 @@ export class ControlledMacApp {
   private static readonly notRegistered = ": -10814";
 
   static identity(bundleId: string, requirement: string) {
-    return { name: this.nameOfApp, bundleId, requirement, id: "test-mac", icon: "claude-webapp" };
+    return { name: this.nameOfApp, bundleIds: [bundleId] as const, requirement, id: "test-mac", icon: "claude-webapp" };
   }
 
   private constructor(
@@ -71,16 +71,30 @@ export class ControlledMacApp {
     copyFileSync(new URL("./controlled-mac-agent.js", import.meta.url), join(entry, "index.js"));
 
     execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", path], { stdio: "pipe" });
+    const requirement = `identifier "${bundleId}" and cdhash H"${this.codeHash(path)}"`;
+    return new ControlledMacApp(path, this.identity(bundleId, requirement), data, bundleId);
+  }
+
+  /** The code hash of the signature of the bundle at `path`. */
+  private static codeHash(path: string): string {
     const details = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=4", path], { encoding: "utf8" });
     const hash = /^CDHash=([0-9a-f]+)$/m.exec(details.stderr)?.[1];
     if (!hash) throw new Error("No code hash for the test app.");
-    const requirement = `identifier "${bundleId}" and cdhash H"${hash}"`;
-    return new ControlledMacApp(path, this.identity(bundleId, requirement), data, bundleId);
+    return hash;
   }
 
   /** The temporary folder that holds the bundle. */
   get folder(): string {
     return dirname(this.path);
+  }
+
+  /**
+   * Signs the bundle again, with `identifier` as its signed identifier. Its
+   * Info.plist keeps the ID of the app. Gives the requirement of the new code.
+   */
+  signAs(identifier: string): string {
+    execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", identifier, this.path], { stdio: "pipe" });
+    return `cdhash H"${ControlledMacApp.codeHash(this.path)}"`;
   }
 
   private pids(event: "focus" | "activate"): number[] {

@@ -5,7 +5,8 @@ export interface MacAppIdentity {
   readonly id: string;
   readonly name: string;
   readonly icon: string;
-  readonly bundleId: string;
+  /** The approved bundle IDs. A bundle must have one of them as both its signed identifier and its Info.plist ID. */
+  readonly bundleIds: readonly [string, ...string[]];
   readonly requirement: string;
 }
 
