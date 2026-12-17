@@ -212,14 +212,48 @@ export class StartupWithPages {
     return this.site(product).page(path);
   }
 
-  /** Runs `script` in the page of `product` in the first window, as if the employee started it. */
-  runInPage(product: Product, script: string): Promise<unknown> {
-    return this.pageOf(product).page.webContents.executeJavaScript(script, true);
+  /**
+   * Runs `script` in the page of `product` in a window, as if the employee
+   * started it. `window` is the number of the window in the order that the
+   * app opened them, from 0. The default is the first window.
+   */
+  runInPage(product: Product, script: string, window = 0): Promise<unknown> {
+    return this.pageOf(product, window).page.webContents.executeJavaScript(script, true);
   }
 
-  /** The address of each top-level navigation and redirect that the page of `product` in the first window started, also when the app stopped it. */
-  navigationsOf(product: Product): readonly string[] {
-    return this.pageOf(product).navigations;
+  /**
+   * The address of each top-level navigation and redirect that the page of
+   * `product` in a window started, also when the app stopped it. `window` is
+   * as in `runInPage()`.
+   */
+  navigationsOf(product: Product, window = 0): readonly string[] {
+    return this.pageOf(product, window).navigations;
+  }
+
+  /** The employee chooses New Window in the menu. Resolves when the new window shows its first product. */
+  async openNewWindow(): Promise<void> {
+    const before = this.opened.length;
+    this.startup.newWindow();
+    const opened = this.opened.at(before);
+    if (opened === undefined) throw new Error("The app opened no new window.");
+    await opened.window.started;
+  }
+
+  /**
+   * The employee closes the first window (ticket T13). Resolves when the
+   * close has started. Gives `closed`, which resolves when the window is
+   * closed and its pages are gone: after the end of the capture of its pages.
+   */
+  async closeFirstWindow(): Promise<{ readonly closed: Promise<void> }> {
+    const [{ window }] = this.opened;
+    const closed = window.close();
+    await Poll.until("start of the close of the first window", () => (window.isClosing ? true : undefined));
+    return { closed };
+  }
+
+  /** The address that the page of `product` in a window shows. `window` is as in `runInPage()`. */
+  addressOf(product: Product, window = 0): string {
+    return this.pageOf(product, window).page.webContents.getURL();
   }
 
   /**
@@ -316,11 +350,10 @@ export class StartupWithPages {
     return page;
   }
 
-  /** The page of `product` in the first window. */
-  private pageOf(product: Product): MadePage {
-    const [{ pages }] = this.opened;
-    const made = pages.find((each) => each.product === product);
-    if (made === undefined) throw new Error(`The first window has no page of ${product}.`);
+  /** The page of `product` in a window. `window` is as in `runInPage()`. */
+  private pageOf(product: Product, window = 0): MadePage {
+    const made = this.opened.at(window)?.pages.find((each) => each.product === product);
+    if (made === undefined) throw new Error(`The window ${window} has no page of ${product}.`);
     return made;
   }
 
