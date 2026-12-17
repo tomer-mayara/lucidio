@@ -1877,3 +1877,28 @@ test("The recorder has a limit of memory: a value with two readings whose size i
   const over = [...atLimit.slice(0, -1), ProtobufBytes.text(1, `k ${idOf(1023)} ${padding}x`)];
   assert.deepEqual(treeOfField7(...over), { "7": { bytes: 64 * 1024 + 1 } });
 });
+
+// A WebSocket text frame of a product that lists no path (ticket ER28): above the limit of a body of ER25, the line has
+// only the size of the frame, in the form of a text response body that is too large.
+
+test("An event with no end and a long WebSocket text frame have a limit of memory: a WebSocket text frame of more than 4 MiB in UTF-8 has only its size, with truncated and empty data, and the redaction gets no part of it; a frame of 4 MiB gives the line of before", () => {
+  // `uuid` and 2,097,134 characters "é" are 4 MiB in UTF-8, and fewer than 4 Mi characters.
+  const twoByteText = `${uuid}${"é".repeat((fourMebibytes - uuid.length) / 2)}`;
+  const cases = [
+    [textWithUuid(fourMebibytes), { truncated: true, data: `<uuid-1> ${"x".repeat(mebibyte - 9)}` }, "<uuid-2>"],
+    [textWithUuid(fourMebibytes + 1), { bytes: fourMebibytes + 1, truncated: true, data: "" }, "<uuid-1>"],
+    [twoByteText, { truncated: true, data: `<uuid-1>${"é".repeat((mebibyte - 8) / 2)}` }, "<uuid-2>"],
+    [`${twoByteText}a`, { bytes: fourMebibytes + 1, truncated: true, data: "" }, "<uuid-1>"],
+  ] as const;
+
+  for (const [text, fields, laterUuid] of cases) {
+    const { sink, feed } = recording();
+    const received = feed.frame("s1", text);
+    const sent = feed.request("r1", "POST", "/backend-api/x", JSON.stringify({ id: otherUuid }));
+
+    assert.deepEqual(sink.lines, [
+      { kind: "frame", time: received, id: "s1", ...fields },
+      { kind: "request", time: sent, id: "r1", method: "POST", url: "https://chatgpt.com/backend-api/x", body: `{"id":"${laterUuid}"}` },
+    ]);
+  }
+});

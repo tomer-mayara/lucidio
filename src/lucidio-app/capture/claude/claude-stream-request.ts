@@ -3,7 +3,7 @@ import { RequestGap } from "../gap-line.ts";
 import type { Actor, LineWriter } from "../line-writer.ts";
 import type { RequestSent } from "../network-event.ts";
 import type { MessageCompression, NotRead } from "../protobuf-message.ts";
-import { AnswerEvent, ClaudeAnswerStream, StreamEnd, UnreadableEvent } from "./claude-answer-stream.ts";
+import { AnswerEvent, ClaudeAnswerStream, StreamEnd, TooLargeEvent, UnreadableEvent } from "./claude-answer-stream.ts";
 import type { ClaudeConversations } from "./claude-conversations.ts";
 import { UnreadField } from "./protobuf-fields.ts";
 
@@ -14,7 +14,9 @@ import { UnreadField } from "./protobuf-fields.ts";
  * is the answer stream (see `ClaudeAnswerStream`). The reader reads the
  * bytes of the two bodies. Each event of the stream goes to the conversation
  * (see `ClaudeConversations`), also an event that the class cannot read:
- * the conversation writes its gap line (ticket T19).
+ * the conversation writes its gap line (ticket T19). So does an event whose
+ * lines pass the limit of the app: then the class reads no later event of
+ * the stream (ticket ER28).
  *
  * The conversation ID is the thread ID of the error line of a failed stream
  * request (rule 11). The reader makes the exchange at the request event. A
@@ -80,13 +82,16 @@ export class ClaudeStreamRequest implements Exchange {
    * Takes the next piece of the response body, as bytes. Each event that the
    * piece completes goes to the conversation, with the cause of an event
    * that the class cannot read. The class does not read the bytes of the
-   * frame that ends the stream.
+   * frame that ends the stream. An event over the limit of the app goes to
+   * the conversation at the time of the piece in which its lines passed the
+   * limit (ticket ER28).
    */
   bytes(time: string, piece: Uint8Array): void {
     for (const event of this.stream.push(piece)) {
       this.gaveEvent = true;
       if (event instanceof AnswerEvent) this.conversations.streamEvent(this.threadId, this.endpoint, time, event);
       if (event instanceof UnreadableEvent) this.conversations.unreadableEvent(this.threadId, this.endpoint, time, event.cause, this.actor);
+      if (event instanceof TooLargeEvent) this.conversations.tooLargeEvent(this.threadId, this.endpoint, time, this.actor);
     }
   }
 

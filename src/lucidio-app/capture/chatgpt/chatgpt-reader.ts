@@ -253,7 +253,10 @@ type AnswerEnding = "complete" | "incomplete" | "cut-off";
  * When the capture stops, an answer that has not ended is cut off, and the
  * exchange writes the lines that wait (see `cutOff()`). After a hand-off, a
  * new document of the page also cuts the answer off, when the new page does
- * not subscribe to the topic again in 60 seconds (see `AnswerTopics`).
+ * not subscribe to the topic again in 60 seconds (see `AnswerTopics`). An
+ * event of the answer stream over the limit of the app also cuts the answer
+ * off, with a gap line, and the exchange reads no later event of the answer
+ * (see `eventTooLarge()`, ticket ER28).
  *
  * The turn starts at the request event. Each line of the turn names the user
  * at that event, also when the reader writes the line after a change of the
@@ -274,7 +277,8 @@ class ConversationExchange implements Exchange {
     "No stream item that the app can read and no done came on the WebSocket topic of the stream_handoff in 60 seconds.",
   );
 
-  private readonly parser = new EventStreamParser();
+  /** The parser of the answer stream, with the limit of the app for one event (ticket ER28). */
+  private readonly parser = new EventStreamParser(EventStreamParser.appLimit);
   private readonly stream = new ChatGptAnswerStream();
   /** The IDs of the stream items that the exchange has from the topic of the hand-off. */
   private readonly streamItems = new Set<string>();
@@ -358,11 +362,14 @@ class ConversationExchange implements Exchange {
     return this.userStop?.written === true;
   }
 
+  /** Takes the next piece of the answer stream, at `time`. After an event over the limit, the exchange reads no more of the stream (see `eventTooLarge()`). */
   data(time: string, text: string): void {
+    if (this.parser.stopped) return;
     for (const event of this.parser.push(text)) {
       this.stream.apply(event);
       this.update(time);
     }
+    if (this.parser.stopped) this.eventTooLarge(time);
   }
 
   /**
@@ -427,6 +434,29 @@ class ConversationExchange implements Exchange {
 
   /** The capture stopped at `time`: the answer is cut off (see `cutOff()`). */
   captureStopped(time: string): void {
+    this.cutOff(time);
+  }
+
+  /**
+   * The lines of an event of the answer stream passed the limit of the app
+   * at `time`, before the event ended (ticket ER28, owner's decision of 17
+   * December 2026). The parser holds nothing and gives no later event, so
+   * the exchange reads no more of the answer: also no stream item of the
+   * topic after a hand-off, because the items go through the same parser. A
+   * later event can depend on the event that the parser dropped, so the
+   * exchange does not read on. An answer that has not ended is cut off (see
+   * `cutOff()`): its response line has the text so far and is not complete.
+   * It also gets an unreadable-response gap line with this time, if it has no
+   * gap line. As the gap line of a late topic, the line takes its seq when it
+   * is written, and it does not take the place of the response line. An
+   * answer that ended gets no line.
+   */
+  private eventTooLarge(time: string): void {
+    if (this.ending !== undefined) return;
+    if (this.gap === undefined) {
+      const line = (threadId: string) => RequestGap.tooLargeEvent.line(this.lines.stamp(time, this.actor), this.request.endpoint, { threadId });
+      this.gap = { line, replacesResponse: false };
+    }
     this.cutOff(time);
   }
 

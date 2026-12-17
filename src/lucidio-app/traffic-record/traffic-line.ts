@@ -193,10 +193,11 @@ export interface LostLine {
 
 /**
  * The page received a text frame on a WebSocket. For a product that lists
- * no path with a body, the line has the text of the frame. For a product
- * that lists its paths, the line has only the size of the frame: a listed
- * path names the bodies of a request, and no WebSocket (plan of more AI
- * products, rule 15).
+ * no path with a body, the line has the text of the frame, or only its size
+ * for a frame of more than 4 MiB in UTF-8 (ticket ER28). For a product that
+ * lists its paths, the line has only the size of the frame: a listed path
+ * names the bodies of a request, and no WebSocket (plan of more AI products,
+ * rule 15).
  */
 export type FrameLine = FrameTextLine | FrameSizeLine;
 
@@ -209,11 +210,12 @@ interface FrameLineHead {
 
 /** The frame line of a product that lists no path with a body. */
 interface FrameTextLine extends FrameLineHead {
-  /** The text of the frame, with its tokens and its IDs replaced. */
+  /** The text of the frame, with its tokens and its IDs replaced. Empty, with `truncated` and `bytes`, for a frame of more than 4 MiB in UTF-8 (ticket ER28). */
   readonly data: string;
-  /** True when the recorder cut the frame at 1 MiB. */
+  /** True when the recorder cut the frame at 1 MiB, or kept no text of a frame of more than 4 MiB. */
   readonly truncated?: true;
-  readonly bytes?: never;
+  /** The size of the text of a frame of more than 4 MiB, in UTF-8 bytes. Only with `truncated` and empty `data`. */
+  readonly bytes?: number;
 }
 
 /** The frame line of a product that lists its paths. */

@@ -36,6 +36,14 @@ export class RequestGap {
       ...(fileId === undefined ? {} : { fileId }),
     };
   }
+
+  /**
+   * The gap line of an answer stream with an event whose lines have more
+   * characters than the limit of the app, `EventStreamParser.appLimit`
+   * (ticket ER28, owner's decision of 17 December 2026). The reader stops
+   * reading the response, and reads no later event of it.
+   */
+  static readonly tooLargeEvent = new RequestGap("unreadable-response", "An event of the answer stream is larger than 4 MiB.");
 }
 
 /**

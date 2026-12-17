@@ -105,6 +105,9 @@ export class UnreadableEvent {
   constructor(readonly cause: string) {}
 }
 
+/** An event whose lines passed the limit of the app before the event ended (ticket ER28). The class reads no later piece of the stream. */
+export class TooLargeEvent {}
+
 /**
  * Reads the answer stream of Claude: the response of `StreamTimeline`
  * (ticket T15, and rule 15 of the plan of more AI products). The response is
@@ -141,11 +144,17 @@ export class UnreadableEvent {
  * a protobuf message, or a field that the class reads has the wrong type or
  * more than one value. The class keeps the state of one stream: the pieces
  * of the response come in their order. It has no input or output.
+ *
+ * The parser has the limit of the app for one event (ticket ER28). When the
+ * lines of an event pass the limit, the class gives a `TooLargeEvent` after
+ * the events before it, and reads no later piece of the stream: it holds no
+ * part of the event.
  */
 export class ClaudeAnswerStream {
   private static readonly notBase64 = new UnreadableEvent("The data of the event is not base64.");
   private static readonly unknownFlag: NotRead = { cause: "The frame has a flag that the Connect protocol does not name." };
   private static readonly streamEnd = new StreamEnd();
+  private static readonly tooLarge = new TooLargeEvent();
   private static readonly answerKind = 2n;
   private static readonly promptKind = 1n;
   /** `.8` of a tool block that is done. */
@@ -157,13 +166,20 @@ export class ClaudeAnswerStream {
 
   /** The text of the stream: the data of each event is base64, so the class keeps a character of UTF-8 that two pieces split. */
   private readonly decoder = new TextDecoder();
-  private readonly parser = new EventStreamParser();
+  private readonly parser = new EventStreamParser(EventStreamParser.appLimit);
 
   constructor(private readonly compression: MessageCompression) {}
 
-  /** Takes the next piece of the response body. Gives the result of each event that the piece completes, in their order. */
-  push(piece: Uint8Array): (AnswerEvent | StreamEnd | UnreadableEvent)[] {
-    return this.parser.push(this.decoder.decode(piece, { stream: true })).map((event) => this.event(event.data));
+  /**
+   * Takes the next piece of the response body. Gives the result of each
+   * event that the piece completes, in their order. When the lines of an
+   * event pass the limit, the last result is the `TooLargeEvent`, and a later
+   * piece gives no result (ticket ER28).
+   */
+  push(piece: Uint8Array): (AnswerEvent | StreamEnd | UnreadableEvent | TooLargeEvent)[] {
+    if (this.parser.stopped) return [];
+    const results = this.parser.push(this.decoder.decode(piece, { stream: true })).map((event) => this.event(event.data));
+    return this.parser.stopped ? [...results, ClaudeAnswerStream.tooLarge] : results;
   }
 
   /**
