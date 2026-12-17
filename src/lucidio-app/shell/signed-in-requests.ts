@@ -21,16 +21,29 @@ type SignIn = Readonly<Record<string, string>>;
 /** Why the app sent no request. */
 type NotSentReason = Extract<ProductResponse, { kind: "not-sent" }>["reason"];
 
+/** A request in the queue. */
+interface QueuedRequest {
+  /** Starts the request now. */
+  readonly go: () => void;
+  /** Ends the request with no start. */
+  readonly cancel: () => void;
+}
+
 /**
  * Lets only a set number of requests be open at the same time. The other
  * requests wait in a queue. When a request ends, the first request in the
  * queue goes. The requests that wait can be cancelled.
+ *
+ * A request leaves the queue only when it starts, in the same call (review
+ * of PR 124). Thus a request that waits stays in the queue until the moment
+ * that it starts, and `cancelWaiting()` cancels it at each time before that
+ * moment.
  */
 class RequestQueue {
-  /** The number of open requests. A request that leaves the queue is open at once. */
+  /** The number of open requests. */
   private open = 0;
-  /** The requests that wait, first in, first out. A call of a function with true lets its request go, and with false cancels it. */
-  private readonly waiting: ((goes: boolean) => void)[] = [];
+  /** The requests that wait, first in, first out. */
+  private readonly waiting: QueuedRequest[] = [];
 
   /** `most` is the number of requests that can be open at the same time. */
   constructor(private readonly most: number) {}
@@ -41,22 +54,35 @@ class RequestQueue {
    * cancelled (see `cancelWaiting()`) does not go: it resolves with the
    * result of `cancelled`.
    */
-  async send<T>(request: () => Promise<T>, cancelled: () => T): Promise<T> {
-    if (this.open < this.most) this.open += 1;
-    else if (!(await new Promise<boolean>((go) => this.waiting.push(go)))) return cancelled();
-    try {
-      return await request();
-    } finally {
-      // The first request in the queue takes the place of this request. Then the number of open requests stays the same.
-      const next = this.waiting.shift();
-      if (next === undefined) this.open -= 1;
-      else next(true);
-    }
+  send<T>(request: () => Promise<T>, cancelled: () => T): Promise<T> {
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    const go = (): void => {
+      this.open += 1;
+      // The executor calls `request` at once, and makes an error that it throws a rejection.
+      new Promise<T>((start) => start(request()))
+        .finally(() => {
+          this.open -= 1;
+          this.startNext();
+        })
+        .then(resolve, reject);
+    };
+    this.waiting.push({ go, cancel: () => resolve(cancelled()) });
+    this.startNext();
+    return promise;
   }
 
   /** Cancels each request that waits. An open request is not changed. */
   cancelWaiting(): void {
-    for (const go of this.waiting.splice(0)) go(false);
+    for (const { cancel } of this.waiting.splice(0)) cancel();
+  }
+
+  /** Starts the requests that wait, in their order, while fewer than `most` requests are open. */
+  private startNext(): void {
+    while (this.open < this.most) {
+      const next = this.waiting.shift();
+      if (next === undefined) return;
+      next.go();
+    }
   }
 }
 
@@ -97,9 +123,9 @@ class RequestQueue {
  * - At most two own requests are open at the same time. The other requests
  *   wait in a queue, first in, first out. An address that the app may not
  *   request gets its result immediately. A waiting request reads the kept
- *   headers only when it goes. When the reader tells that the account of
- *   the page changed, each waiting request does not go (see
- *   `accountChanged()`).
+ *   headers only when it goes, and it leaves the queue only then. When the
+ *   reader tells that the account of the page changed, each waiting request
+ *   does not go (see `accountChanged()`).
  * - Each request has a time limit, which starts when the request goes. The
  *   timer of the time limit does not keep the event loop of Node.js open.
  * - The request has the cookies and the user agent of the session of the
