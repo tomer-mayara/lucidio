@@ -1,10 +1,13 @@
 import type { CaptureStop, FrameReceived, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
 import { Poll } from "./poll.ts";
 
+/** An event of a request or of a WebSocket. The reader keeps the new documents of the page apart. */
+export type RecordedEvent = Exclude<NetworkEvent, { kind: "document-replaced" }>;
+
 /** The events of one request, in their order. */
 export interface RecordedRequest {
   readonly requestId: string;
-  readonly events: readonly NetworkEvent[];
+  readonly events: readonly RecordedEvent[];
 }
 
 /** A stop of the capture that the reader got. */
@@ -15,13 +18,27 @@ export interface RecordedStop {
   readonly eventsBefore: number;
 }
 
-/** A reader that reads the requests and the WebSockets that it names, and keeps their events and the stops of the capture. */
+/** A new document of the page that the reader got (ticket ER11). */
+interface RecordedReplacement {
+  readonly time: string;
+  /** The number of events that the reader got before the new document. */
+  readonly eventsBefore: number;
+}
+
+/**
+ * A reader that reads the requests and the WebSockets that it names, and
+ * keeps their events, the stops of the capture and the new documents of the
+ * page.
+ */
 export class RecordingNetworkReader implements NetworkReader {
   private static readonly bothBodies: ReadBodies = { requestBody: true, responseBody: true };
 
-  readonly events: NetworkEvent[] = [];
+  /** The events of the requests and the WebSockets, in their order. */
+  readonly events: RecordedEvent[] = [];
   /** The stops of the capture, in their order. */
   readonly stops: RecordedStop[] = [];
+  /** The new documents of the page, in their order. */
+  readonly replacements: RecordedReplacement[] = [];
   /** The bodies that the reader reads of each request that it names, by the method and the address. */
   private readonly named: ReadonlyMap<string, ReadBodies>;
   private readonly namedSockets: ReadonlySet<string>;
@@ -62,7 +79,8 @@ export class RecordingNetworkReader implements NetworkReader {
   }
 
   receive(event: NetworkEvent): void {
-    this.events.push(event);
+    if (event.kind === "document-replaced") this.replacements.push({ time: event.time, eventsBefore: this.events.length });
+    else this.events.push(event);
   }
 
   captureStopped(time: string, cause: CaptureStop): void {
@@ -75,7 +93,7 @@ export class RecordingNetworkReader implements NetworkReader {
   }
 
   /** The events that the reader got after the stop with this index. */
-  eventsAfterStop(index: number): NetworkEvent[] {
+  eventsAfterStop(index: number): RecordedEvent[] {
     return this.events.slice(this.stops[index]?.eventsBefore ?? this.events.length);
   }
 
@@ -89,12 +107,12 @@ export class RecordingNetworkReader implements NetworkReader {
    * request, and the request to the new address has the same ID. Thus the
    * events can be the events of more than one request.
    */
-  eventsOf(requestId: string): NetworkEvent[] {
+  eventsOf(requestId: string): RecordedEvent[] {
     return this.events.filter((event) => event.requestId === requestId);
   }
 
   /** Waits until the requests with this ID have ended `count` times. Resolves with their events. */
-  waitForEnds(requestId: string, count: number): Promise<NetworkEvent[]> {
+  waitForEnds(requestId: string, count: number): Promise<RecordedEvent[]> {
     return Poll.until(`${count} ends of request ${requestId}`, () => {
       const events = this.eventsOf(requestId);
       return events.filter((event) => RecordingNetworkReader.isEnd(event)).length >= count ? events : undefined;

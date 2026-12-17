@@ -99,11 +99,16 @@ class CaptureTries {
  *   capture again. A detach because the page closes is part of the end. It
  *   does not close the event log, and it does not hold the quit of the app:
  *   `AppCapture` does this for all pages.
+ * - **A new document.** When a navigation of the main frame to a new
+ *   document commits, for example at a reload, the reader gets a
+ *   `document-replaced` event (ticket ER11). A change of the page inside the
+ *   same document gives none, and a navigation that does not commit gives
+ *   none. The capture does not stop.
  *
- * Each stop has the time of the clock of the app, because no browser event
- * has it. The stop goes through the queue of the tap, so the reader first
- * gets the events that came before it. The page loads and works also when
- * the capture fails (rule 14).
+ * Each stop and each new document has the time of the clock of the app,
+ * because no browser event has it. They go through the queue of the tap, so
+ * the reader first gets the events that came before them. The page loads and
+ * works also when the capture fails (rule 14).
  */
 export class CaptureSession {
   /** The waits before the second and the third try, in ms. */
@@ -144,6 +149,8 @@ export class CaptureSession {
     contents.on("did-start-navigation", (details) => {
       if (details.isMainFrame && !details.isSameDocument) this.tries.pageLoads();
     });
+    // Only for the main frame, and not for a change inside the same document.
+    contents.on("did-navigate", () => this.tap.documentReplaced(CaptureSession.now()));
     contents.once("destroyed", () => this.tries.stop());
   }
 

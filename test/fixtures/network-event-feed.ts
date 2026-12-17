@@ -116,6 +116,17 @@ export class NetworkEventFeed {
     return time;
   }
 
+  /**
+   * The page replaced its document, for example at a reload. The shell
+   * gives the time of its own clock, because the browser gives no time for
+   * it. Here the time comes from the clock of the feed.
+   */
+  documentReplaced(): string {
+    const time = this.tick();
+    this.reader.receive({ kind: "document-replaced", time });
+    return time;
+  }
+
   /** Lets time pass with no event: the next event has the time `time`. */
   waitUntil(time: string): void {
     this.now = Date.parse(time) - NetworkEventFeed.step;

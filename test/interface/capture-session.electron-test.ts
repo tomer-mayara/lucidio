@@ -142,6 +142,50 @@ test("after a detach, reads the answer of a hand-off on the WebSocket that the p
   assert.deepEqual(harness.consoleErrors, []);
 });
 
+// Ticket ER11: at a new document of the page, the session gives the reader a document-replaced event through the queue of
+// the tap. The reader of ChatGPT then waits for the topic of an answer after a hand-off again.
+
+const reload = "A reload during a ChatGPT answer on the WebSocket gives the response line";
+
+test(`${reload}: a reload gives the reader one document-replaced event with the time of the app, after the request of the new document and before the requests of the new page`, async (t) => {
+  // The reader reads the request of the document of the start page, with no body.
+  const harness = await CaptureSessionHarness.open(t, { requests: ["GET /"], bodies: { "GET /": { requestBody: false, responseBody: false } } });
+  await harness.reader.waitForEnd(account);
+  const earlier = harness.reader.replacements.length;
+  const before = new Date().toISOString();
+
+  await harness.reload();
+  // The start page sends its account request when it loads.
+  const [, accountRequest] = await harness.reader.waitForRequests(account, 2);
+  const after = new Date().toISOString();
+
+  const [replaced, ...others] = harness.reader.replacements.slice(earlier);
+  assert.ok(replaced !== undefined, "The reader got no document-replaced event");
+  assert.deepEqual(others, []);
+  assert.ok(replaced.time >= before && replaced.time <= after, `${replaced.time} is not the time of the reload`);
+  const [, documentRequest] = await harness.reader.waitForRequests("/", 2);
+  assert.ok(documentRequest !== undefined && accountRequest !== undefined);
+  const { events } = harness.reader;
+  assert.ok(events.indexOf(documentRequest) < replaced.eventsBefore, "The request of the new document came after the event");
+  assert.ok(events.indexOf(accountRequest) >= replaced.eventsBefore, "The account request of the new page came before the event");
+  assert.deepEqual(harness.errors, []);
+  assert.deepEqual(harness.reader.stops, []);
+});
+
+test(`${reload}: a change of the page inside the same document gives no document-replaced event`, async (t) => {
+  const harness = await CaptureSessionHarness.open(t);
+  await harness.reader.waitForEnd(account);
+  const earlier = harness.reader.replacements.length;
+
+  // A change of the address with the history API, and a change of the hash, as a page of a chat does.
+  await harness.runInPage(`history.pushState({}, "", "/c/conversation-TEST1"); location.hash = "answer"; location.href`);
+  // The account request after the changes: the reader then has each event that came before it.
+  await readAccountRequest(harness, 2);
+
+  assert.equal(harness.reader.replacements.length, earlier);
+  assert.equal(await harness.runInPage("location.href"), harness.site.page("/c/conversation-TEST1#answer").href);
+});
+
 test("SignedInRequests keeps the sign-in of the page's requests after the session attaches again", async (t) => {
   const harness = await CaptureSessionHarness.open(t, { keepReceived: true });
   await harness.reader.waitForEnd(account);
@@ -337,10 +381,13 @@ test("when its window closes, the session ends while the page is open: the reade
   assert.deepEqual(causes(harness.reader.stops), ["quit"]);
   assert.equal(harness.reader.stops[0]?.eventsBefore, harness.reader.events.length, "The reader got an event after the stop");
   // Nothing starts the capture again: not a detach of the debugger, and not a new load of the page.
+  const replacements = harness.reader.replacements.length;
   harness.detachDebugger();
   await harness.reload();
   assert.equal(harness.probe.attaches.length, 1);
   assert.equal(harness.sentEnables, 1);
+  // After the quit stop, the new document gives the reader no event (ticket ER11).
+  assert.equal(harness.reader.replacements.length, replacements);
   // Then the window closes the page.
   await harness.closeWindow();
   assert.deepEqual(causes(harness.reader.stops), ["quit"]);

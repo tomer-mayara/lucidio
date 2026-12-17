@@ -1,10 +1,10 @@
 /**
- * What the network tap tells a reader about one request or one WebSocket.
- * Each event has the browser's ID of the request or of the WebSocket. It also
- * has the time when the event occurred in the browser, in UTC, with
- * milliseconds: `YYYY-MM-DDTHH:mm:ss.sssZ`. The tap keeps only what a reader
- * needs. An event never has a header or a cookie, or a frame that the page
- * sent.
+ * What the network tap tells a reader about one request or one WebSocket, or
+ * about the page (`document-replaced`). Each event of a request or a
+ * WebSocket has the browser's ID of the request or of the WebSocket. Each
+ * event has the time when the event occurred, in UTC, with milliseconds:
+ * `YYYY-MM-DDTHH:mm:ss.sssZ`. The tap keeps only what a reader needs. An
+ * event never has a header or a cookie, or a frame that the page sent.
  *
  * The events of a request come in this order: the request, the response, the
  * pieces of the response body, and then the end: `finished` or `failed`.
@@ -19,8 +19,12 @@
  * tap cannot get a body that the reader names, `lost` comes in the place of
  * that body. When the capture stops for a cause other than "quit" before the
  * tap has a body, no `lost` comes: see `NetworkReader.captureStopped()`.
+ *
+ * The `document-replaced` event comes in the order of the events: after the
+ * events that the browser gave before the page replaced its document. It
+ * does not end a request or a WebSocket: their events can come after it.
  */
-export type NetworkEvent = RequestSent | ResponseStarted | ResponseData | ResponseBytes | ResponseFinished | RequestFailed | BodyLost | FrameReceived;
+export type NetworkEvent = RequestSent | ResponseStarted | ResponseData | ResponseBytes | ResponseFinished | RequestFailed | BodyLost | FrameReceived | DocumentReplaced;
 
 interface RequestEvent {
   /** The browser's ID of the request, or of the WebSocket for a frame. */
@@ -123,6 +127,24 @@ export interface FrameReceived extends RequestEvent {
 }
 
 /**
+ * The page replaced its document: a navigation of the main frame to a new
+ * document committed, for example at a reload or at a click on a link to
+ * another page. The scripts of the old document stopped. The new document
+ * has none of their state, for example the topics to which the old document
+ * subscribed on a WebSocket. A change of the page inside the same document,
+ * for example of the hash of the address or with the history API, is not a
+ * replacement. A navigation that does not commit is not a replacement
+ * either, for example a download. The event is of the page, so it has no
+ * request ID. Its time is the time of the clock of the app at the commit,
+ * because the browser gives no time for it.
+ */
+interface DocumentReplaced {
+  readonly kind: "document-replaced";
+  /** When the new document committed, by the clock of the app, in UTC, with milliseconds. */
+  readonly time: string;
+}
+
+/**
  * The bodies of one request that the reader reads. A reader can name a
  * request with no body. Then it gets the request, the response and the end
  * of the request, with no body and no data, for example to know the status
@@ -180,8 +202,9 @@ export interface NetworkReader {
   readsSocket(url: string): boolean;
 
   /**
-   * Takes the next event of a request or a WebSocket that the reader reads.
-   * The events come in the order in which they occurred.
+   * Takes the next event of a request or a WebSocket that the reader reads,
+   * or of the page. The events come in the order in which they occurred. A
+   * reader that does not need an event of the page ignores it.
    */
   receive(event: NetworkEvent): void;
 

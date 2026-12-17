@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { After, Given, Then, When, World, defineParameterType, setDefaultTimeout, setWorldConstructor } from "@cucumber/cucumber";
 import type { Page } from "playwright";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
@@ -79,6 +80,8 @@ defineParameterType({
 export class BrowserCaptureWorld extends World {
   /** The AI product of the test site that has the chat: the test site of ChatGPT. Only this site answers a prompt. */
   static readonly chatProduct: Product = "chatgpt-webapp";
+  /** A wait that is more than the 60 seconds in which the reader of ChatGPT waits for the topic of a hand-off, in ms. */
+  static readonly topicWait = 60_500;
   /** The title and the first heading of the start page of the test site of each AI product. */
   static readonly startPages: Readonly<Record<Product, { readonly title: string; readonly heading: string }>> = {
     "chatgpt-webapp": { title: TestSite.startPageTitle, heading: TestSite.startPageText },
@@ -475,6 +478,26 @@ When("the employee stops the answer", async function (this: BrowserCaptureWorld)
 
 When("the page sends the stop request for that answer", async function (this: BrowserCaptureWorld) {
   await this.clickStop();
+});
+
+// Ticket ER11: the page of the AI product loads a new document. The capture does not stop.
+When("the employee reloads the page", async function (this: BrowserCaptureWorld) {
+  await this.runningApp.reloadPage();
+});
+
+// The page of the test site does not know the topic after a reload, so it does not subscribe again. The reader waits 60
+// seconds for the topic after the reload, and the next event after that time ends the answer.
+When("the page does not subscribe to the topic of the answer again in 60 seconds", { timeout: 90_000 }, async function () {
+  await delay(BrowserCaptureWorld.topicWait);
+});
+
+Then("the seqs of these lines follow with no hole", function (this: BrowserCaptureWorld) {
+  const seqs = (this.lines ?? []).map((line) => line.seq);
+  const [first = 0] = seqs;
+  assert.deepEqual(
+    seqs,
+    seqs.map((_, index) => first + index),
+  );
 });
 
 Then(

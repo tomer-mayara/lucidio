@@ -228,6 +228,21 @@ Feature: Browser capture in the Lucidio app
       | in the conversation stream            |
       | through a WebSocket, after a hand-off |
 
+  # Ticket ER11. The page of the test site does not subscribe to the topic again after a reload. It is not known if
+  # ChatGPT does: a live check of the owner tells. The scenario waits more than 60 seconds.
+  Scenario: A reload during a ChatGPT answer on the WebSocket gives the response line
+    Given the AI product sends its answers through a WebSocket, after a hand-off
+    And the AI product started to answer the prompt "Write a long story"
+    And the AI product sent the first part "Once upon a time"
+    When the employee reloads the page
+    And the page does not subscribe to the topic of the answer again in 60 seconds
+    And the employee sends the prompt "Write a short poem"
+    Then the event log has a prompt line, a response line and a prompt line, in this order
+    And the response line has the text "Once upon a time" and is not complete
+    And the seqs of these lines follow with no hole
+    And the event log has no gap line
+    And the event log has no error line
+
   Scenario: The test build records the traffic with no token and no ID
     Given the test build of the app records the traffic
     And the employee "alex@example.com" is signed in to the AI product

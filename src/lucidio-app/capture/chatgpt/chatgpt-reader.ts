@@ -244,7 +244,9 @@ type AnswerEnding = "complete" | "incomplete" | "cut-off";
  * line.
  *
  * When the capture stops, an answer that has not ended is cut off, and the
- * exchange writes the lines that wait (see `captureStopped()`).
+ * exchange writes the lines that wait (see `cutOff()`). After a hand-off, a
+ * new document of the page also cuts the answer off, when the new page does
+ * not subscribe to the topic again in 60 seconds (see `AnswerTopics`).
  *
  * The turn starts at the request event. Each line of the turn names the user
  * at that event, also when the reader writes the line after a change of the
@@ -381,18 +383,25 @@ class ConversationExchange implements Exchange {
   }
 
   /**
-   * The capture stopped at `time`, so no more events come for the answer.
-   * The exchange writes the lines that wait, in the thread `new:` and the
-   * message ID if the conversation ID did not come. An answer that has not
-   * ended is cut off: its response line has the text so far, and is not
-   * complete. If the answer has no text, its response line gets the time of
-   * the stop. A cut-off answer gets no gap line for no content, and the app
-   * requests no final response of a subagent.
+   * No more events come for the answer after `time`: the capture stopped,
+   * or the page replaced its document and did not subscribe to the topic of
+   * the hand-off again (see `AnswerTopics`, ticket ER11). The exchange
+   * writes the lines that wait, in the thread `new:` and the message ID if
+   * the conversation ID did not come. An answer that has not ended is cut
+   * off: its response line has the text so far, and is not complete. If the
+   * answer has no text, its response line gets this time. A cut-off answer
+   * gets no gap line for no content, and the app requests no final response
+   * of a subagent.
    */
-  captureStopped(time: string): void {
+  cutOff(time: string): void {
     this.useNewThread();
     this.close(time, "cut-off");
     this.writeLines();
+  }
+
+  /** The capture stopped at `time`: the answer is cut off (see `cutOff()`). */
+  captureStopped(time: string): void {
+    this.cutOff(time);
   }
 
   /** The topic of the hand-off sent `done` at `time`. The answer ends here, if it did not end before. */
@@ -582,6 +591,20 @@ class LatestAnswers {
   }
 }
 
+/** The wait of a topic for a stream item that the reader can read, or for `done`. */
+interface TopicWait {
+  /** The time from which the topic has 60 seconds: of its hand-off, or of the last new document of the page. */
+  readonly since: string;
+  /**
+   * The time of the hand-off, while no stream item that the reader can read
+   * and no `done` came on the topic since then, and the topic has no gap
+   * line. Then the end of the wait gives the gap line of a late topic.
+   */
+  readonly handoff: string | undefined;
+  /** True when the wait started at a new document of the page. Then the end of the wait cuts the answer off. */
+  readonly newDocument: boolean;
+}
+
 /**
  * The WebSocket topics of the answers after a hand-off, and the exchange of
  * each topic. The section "The answer hand-off" of
@@ -597,14 +620,27 @@ class LatestAnswers {
  * 60 seconds after its hand-off (plan, rule 13). The reader can read a stream
  * item that has a `stream_item_id` and an `encoded_item`. The topics check this limit at each event that
  * the reader gets (see `checkLimit()`), so the capture needs no timer.
+ *
+ * When the page replaces its document, for example at a reload, the new
+ * document does not have the subscriptions of the old one. If ChatGPT's new
+ * page subscribes to a topic again, the reply has the items so far in its
+ * catchups, and then the rest of the answer comes. Thus the topics then
+ * start the 60 seconds again for each topic that has not ended, also for a
+ * topic that had items (ticket ER11). A stream item that the reader can
+ * read, or `done`, in that time continues the answer as before. If none
+ * comes, the answer is cut off at the time of the new document, and the
+ * topic is forgotten (see `ConversationExchange.cutOff()`). The cut-off
+ * gives no gap line. Only a topic on which nothing that the reader can read
+ * came since its hand-off first gets the gap line of a late topic, with the
+ * time of the hand-off, as with no new document.
  */
 class AnswerTopics {
   /** The time in which a stream item that the reader can read, or `done`, must come on a topic after its hand-off, in ms. */
   private static readonly limit = 60_000;
 
   private readonly exchanges = new Map<string, ConversationExchange>();
-  /** The time of the hand-off of each topic on which no stream item that the reader can read and no `done` came yet. */
-  private readonly waiting = new Map<string, string>();
+  /** The wait of each topic on which no stream item that the reader can read and no `done` came since its hand-off, or since the last new document of the page. */
+  private readonly waiting = new Map<string, TopicWait>();
 
   /**
    * The answer of the exchange continues on the topic, after the hand-off at
@@ -613,33 +649,54 @@ class AnswerTopics {
    */
   add(topic: string, exchange: ConversationExchange, time: string): void {
     this.exchanges.set(topic, exchange);
-    this.waiting.set(topic, time);
+    this.waiting.set(topic, { since: time, handoff: time, newDocument: false });
+  }
+
+  /**
+   * The page replaced its document at `time`. Each topic that has not ended
+   * waits 60 seconds from `time`, for a stream item that the reader can read
+   * or for `done`. A topic that still waits since its hand-off keeps the
+   * time of its hand-off for its gap line.
+   */
+  documentReplaced(time: string): void {
+    for (const topic of this.exchanges.keys()) {
+      const handoff = this.waiting.get(topic)?.handoff;
+      this.waiting.set(topic, { since: time, handoff, newDocument: true });
+    }
   }
 
   /**
    * An event came at `time`. When no stream item that the reader can read
-   * and no `done` came on a topic in more than 60 seconds after its
-   * hand-off, the exchange of the topic gets its gap line. The topic stays,
-   * so the exchange still reads it if it comes later.
+   * and no `done` came on a topic in more than 60 seconds, its wait ends.
+   * If nothing that the reader can read came since the hand-off, the
+   * exchange of the topic gets its gap line, with the time of the hand-off.
+   * When the wait started at the hand-off, the topic stays, so the exchange
+   * still reads it if it comes later. When the wait started at a new
+   * document of the page, the exchange then cuts its answer off at the time
+   * of that document, and the topics forget the topic.
    */
   checkLimit(time: string): void {
     const now = Date.parse(time);
-    for (const [topic, handoff] of this.waiting) {
-      const late = now - Date.parse(handoff) > AnswerTopics.limit;
+    for (const [topic, { since, handoff, newDocument }] of this.waiting) {
+      const late = now - Date.parse(since) > AnswerTopics.limit;
       if (!late) continue;
       this.waiting.delete(topic);
-      this.exchanges.get(topic)?.topicLate(handoff);
+      const exchange = this.exchanges.get(topic);
+      if (handoff !== undefined) exchange?.topicLate(handoff);
+      if (!newDocument) continue;
+      this.exchanges.delete(topic);
+      exchange?.cutOff(since);
     }
   }
 
   /**
    * The capture stopped at `time`. Cuts off the answer of each topic (see
-   * `ConversationExchange.captureStopped()`), and forgets the topics. The
+   * `ConversationExchange.cutOff()`), and forgets the topics. The
    * reader checks the limit first, so that the gap line of each topic that
    * is late comes before.
    */
   captureStopped(time: string): void {
-    for (const exchange of this.exchanges.values()) exchange.captureStopped(time);
+    for (const exchange of this.exchanges.values()) exchange.cutOff(time);
     this.exchanges.clear();
     this.waiting.clear();
   }
@@ -735,7 +792,10 @@ interface OpenRequest {
  *
  * A body that the tap could not get gives a not-available gap line (plan,
  * rule 14). When the capture stops, the reader writes the lines that it
- * holds, and forgets the open requests (see `captureStopped()`).
+ * holds, and forgets the open requests (see `captureStopped()`). When the
+ * page replaces its document, the reader waits 60 seconds again for the
+ * topic of each answer after a hand-off, and then cuts the answer off (see
+ * `AnswerTopics`, ticket ER11).
  */
 export class ChatGptReader implements NetworkReader {
   /** The bodies that the reader reads of each request, apart from the upload requests. The stop request and the account request need only one body. */
@@ -821,6 +881,10 @@ export class ChatGptReader implements NetworkReader {
     }
     if (event.kind === "frame") {
       this.topics.receive(event.time, event.data);
+      return;
+    }
+    if (event.kind === "document-replaced") {
+      this.topics.documentReplaced(event.time);
       return;
     }
     const request = this.requests.get(event.requestId);

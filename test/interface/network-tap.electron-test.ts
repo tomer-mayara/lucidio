@@ -9,7 +9,7 @@ import { BinaryBackend } from "../fixtures/binary-backend.ts";
 import type { DebuggerProbe } from "../fixtures/debugger-probe.ts";
 import { NetworkTapHarness } from "../fixtures/network-tap-harness.ts";
 import { Poll } from "../fixtures/poll.ts";
-import { RecordingNetworkReader } from "../fixtures/recording-network-reader.ts";
+import { type RecordedEvent, RecordingNetworkReader } from "../fixtures/recording-network-reader.ts";
 import type { TappedPageOptions } from "../fixtures/tapped-page-harness.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
@@ -31,6 +31,7 @@ const fieldsOf: Readonly<Record<NetworkEvent["kind"], readonly string[]>> = {
   failed: ["kind", "requestId", "time", "errorText"],
   lost: ["kind", "requestId", "time", "body"],
   frame: ["kind", "requestId", "time", "data"],
+  "document-replaced": ["kind", "time"],
 };
 /** The format of the time of each event: UTC, with milliseconds. */
 const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -111,7 +112,7 @@ async function startAnswer(harness: NetworkTapHarness, kind: NetworkEvent["kind"
 }
 
 /** Sends a second account request from the page. Resolves with the events of the second request when it has ended. */
-async function secondAccountRequest(harness: NetworkTapHarness): Promise<NetworkEvent[]> {
+async function secondAccountRequest(harness: NetworkTapHarness): Promise<RecordedEvent[]> {
   await harness.requestAccount();
   const [, second] = await harness.reader.waitForRequests(account, 2);
   assert.ok(second !== undefined, "The page sent no second account request");

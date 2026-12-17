@@ -60,6 +60,8 @@ export class TestProductReader implements NetworkReader {
   }
 
   receive(event: NetworkEvent): void {
+    // The test product has no answer that a new document of the page ends.
+    if (event.kind === "document-replaced") return;
     if (event.kind !== "request") {
       this.receiveAnswer(event);
       return;
@@ -85,7 +87,7 @@ export class TestProductReader implements NetworkReader {
   }
 
   /** Keeps an event of the response of an answer request that has not ended, and its data. No event of a request comes after its end. */
-  private receiveAnswer(event: Exclude<NetworkEvent, { kind: "request" }>): void {
+  private receiveAnswer(event: Exclude<NetworkEvent, { kind: "request" | "document-replaced" }>): void {
     const text = this.answers.get(event.requestId);
     if (text === undefined) return;
     this.answerEvents.push(event);
