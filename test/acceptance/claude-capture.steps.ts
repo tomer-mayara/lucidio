@@ -7,6 +7,7 @@ import type { LogLine } from "../fixtures/event-log-file.ts";
 import { RequestText } from "../fixtures/request-text.ts";
 import { TestFile } from "../fixtures/test-file.ts";
 import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts";
+import { SiteSignIn } from "../fixtures/test-site/site-sign-in.ts";
 import { GapScenario } from "./browser-capture-gaps.steps.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
@@ -284,6 +285,37 @@ Then("the prompt line has the decision {string}", async function (this: BrowserC
 Then("the prompt line names the user {string}", async function (this: BrowserCaptureWorld, email: string) {
   assert.equal((await lastPromptLine(this)).user, email);
 });
+
+// The test Claude fails the account request of the page after the sign-out. Thus only the response of the sign-out
+// can tell the app that the employee signed out (review of ticket ER06).
+Given("{product} fails the account request after the sign-out", function (this: BrowserCaptureWorld, product: Product) {
+  assertClaude(product);
+  this.runningClaudeSite.failAccountAfterSignOut();
+});
+
+// The page of Claude sends the sign-out, and opens the start page again as soon as the response starts, as Claude does.
+// The browser then has no body of the sign-out for the app: the body is lost when the page starts to open the new
+// document, before the app can ask for it. This does not depend on the time of the server: the body was also lost when
+// the site sent the new document 1.5 s later, or held the body of the sign-out until then. A page that does not open a
+// new document gives the body. The step ends when the page shows that the employee is signed out.
+When("the employee signs out of {product}", async function (this: BrowserCaptureWorld, product: Product) {
+  assertClaude(product);
+  const page = await this.startPage(product);
+  await page.getByRole("button", { name: ClaudeTestSite.signOutButton }).click();
+  await page.getByText(SiteSignIn.signedOutText, { exact: true }).waitFor();
+});
+
+Then(
+  "the gap line is the only gap line, for the sign-out of {product}, and names the user {string}",
+  async function (this: BrowserCaptureWorld, product: Product, email: string) {
+    assertClaude(product);
+    const gap = this.foundLine("gap");
+    assert.equal(new URL(String(gap.endpoint).replace(/^POST /, "")).pathname, ClaudeTestSite.logoutPath);
+    assert.equal(gap.user, email);
+    const gaps = (await this.runningApp.eventLog.lines()).filter((line) => line.type === "gap");
+    assert.equal(gaps.length, 1, `The event log has ${gaps.length} gap lines`);
+  },
+);
 
 /**
  * The employee sends a prompt in `product`, and `answering` fails the prompt

@@ -62,11 +62,16 @@ export class AccountPage {
     this.feed.failed(requestId, "net::ERR_CONNECTION_RESET");
   }
 
-  /** The tap could not get the response body. */
-  loseBody(requestId: string): void {
-    this.feed.response(requestId, 200, "application/json");
+  /** The response starts with `status`, and the tap could not get its body. */
+  loseBody(requestId: string, status = 200): void {
+    this.feed.response(requestId, status, "application/json");
     this.feed.lost(requestId, "response");
     this.feed.finished(requestId);
+  }
+
+  /** The type and the user of each line, in their order. */
+  lineUsers(): [string, string][] {
+    return this.sink.records.map((record) => [record.type, record.user]);
   }
 
   /** The user of each prompt line, in their order. */

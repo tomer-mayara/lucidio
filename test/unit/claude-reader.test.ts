@@ -1003,7 +1003,7 @@ test("a later failure of a request of PerformAction whose body is lost still giv
   assert.deepEqual(sink.records[3], { ...errorFields(undefined), time: closed, seq: 4, category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" });
 });
 
-test("a lost response body of the account request or of the sign-out gives one not-available gap line, at the time of the lost event, with the endpoint, and does not change the user", () => {
+test("a lost response body of the account request or of the sign-out gives one not-available gap line, at the time of the lost event, with the endpoint and the user before it. Only the lost body of the sign-out changes the user: to unknown", () => {
   const { sink, feed } = claudeReader();
   answerJson(feed, "a0", "GET", appStartPath, [appStart]);
   const gaps: object[] = [];
@@ -1022,7 +1022,7 @@ test("a lost response body of the account request or of the sign-out gives one n
   sendAction(feed, "p1", firstPrompt);
 
   assert.deepEqual(sink.records.slice(0, 3), gaps);
-  assert.deepEqual(users(sink), [email, email, email, email]);
+  assert.deepEqual(users(sink), [email, email, email, "unknown"]);
 });
 
 test("a lost event of a request that the reader does not have open, or of a request body that the request event had, gives no line", () => {

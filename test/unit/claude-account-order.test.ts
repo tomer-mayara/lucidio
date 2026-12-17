@@ -8,8 +8,9 @@ import { ClaudeReaderHarness } from "../fixtures/claude-reader-harness.ts";
 // The scenario "A late account response does not undo a sign-out or a change of account" (ticket ER06), for the reader
 // of Claude. Each account request takes a number at its request event. The body of its response sets the user only when
 // the reader set no user from a newer account request before, and no successful sign-out came after the request. A
-// successful sign-out always sets "unknown". A body that does not change the user today still changes nothing. The
-// README of the fixtures of Claude gives the paths.
+// successful sign-out always sets "unknown". A sign-out whose body the tap could not get, after a status from 200 to
+// 299, is a successful sign-out too. A body that does not change the user today still changes nothing. The README of
+// the fixtures of Claude gives the paths.
 
 const scenario = "A late account response does not undo a sign-out or a change of account";
 /** The path of the account request, with a fake organization ID. */
@@ -23,6 +24,15 @@ const alex = "alex@example.org";
 const sam = "sam@example.org";
 /** The ends of a response that do not change the user. `{}` has no account and no `success`. */
 const endsWithNoUser = AccountPage.endsWithNoUser("{}");
+/**
+ * The ends of a failed sign-out, which do not change the user. A lost body after a status from 200 to 299 is not here:
+ * it is a sign-out.
+ */
+const failedSignOuts = {
+  ...Object.fromEntries(Object.entries(endsWithNoUser).filter(([name]) => name !== "a lost body")),
+  "a body with success false": (page: AccountPage, requestId: string) => page.answer(requestId, '{"success": false}'),
+  "a lost body after the status 304": (page: AccountPage, requestId: string) => page.loseBody(requestId, 304),
+};
 
 /** The page of Claude, as the reader of Claude sees it. */
 class ClaudePage extends AccountPage {
@@ -90,8 +100,11 @@ test(`${scenario}: in Claude, a late account response that does not change the u
 });
 
 test(`${scenario}: in Claude, a newer response that does not change the user does not stop a late account response`, () => {
-  for (const [name, end] of Object.entries(endsWithNoUser)) {
-    for (const newer of [logout, signedOutAccount]) {
+  for (const [newer, ends] of [
+    [logout, failedSignOuts],
+    [signedOutAccount, endsWithNoUser],
+  ] as const) {
+    for (const [name, end] of Object.entries(ends)) {
       const page = new ClaudePage();
       page.askAccount("a1");
       page.send("s1", newer.method, newer.path);
@@ -134,9 +147,8 @@ test(`${scenario}: in Claude, an account response of A that started while the si
   }
 });
 
-test(`${scenario}: in Claude, a failed sign-out does not stop an account response that started while it waited`, () => {
-  const failures = { ...endsWithNoUser, "a body with success false": (page: AccountPage, requestId: string) => page.answer(requestId, '{"success": false}') };
-  for (const [name, fail] of Object.entries(failures)) {
+test(`${scenario}: in Claude, a failed sign-out does not stop an account response that started while it waited, and a lost body after a status from 200 to 299 is not a failed sign-out`, () => {
+  for (const [name, fail] of Object.entries(failedSignOuts)) {
     for (const accountEndsFirst of [true, false]) {
       const page = new ClaudePage();
       page.send("s1", logout.method, logout.path);
@@ -149,6 +161,25 @@ test(`${scenario}: in Claude, a failed sign-out does not stop an account respons
 
       assert.deepEqual(page.promptUsers(), [alex], `${name}, the account response ends first: ${accountEndsFirst}`);
     }
+  }
+});
+
+test(`${scenario}: in Claude, a sign-out whose body the tap could not get is a sign-out, and its gap line names the user before it`, async () => {
+  for (const accountEndsFirst of [true, false]) {
+    const page = refreshWhileSignOutWaits();
+
+    if (accountEndsFirst) page.answerAccount("a1", alex);
+    page.loseBody("s1");
+    if (!accountEndsFirst) page.answerAccount("a1", alex);
+    page.prompt("p1", "prompt-next.request.message.json");
+
+    const lines = [
+      ["prompt", alex],
+      ["gap", alex],
+      ["prompt", "unknown"],
+    ];
+    assert.deepEqual(page.lineUsers(), lines, `the account response ends first: ${accountEndsFirst}`);
+    assert.deepEqual(await page.promptEmails(), [alex, undefined], `the account response ends first: ${accountEndsFirst}`);
   }
 });
 

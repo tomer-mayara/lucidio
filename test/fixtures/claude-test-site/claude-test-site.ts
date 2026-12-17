@@ -102,11 +102,11 @@ export class ClaudeTestSite {
   /** The path of the account request of a page with no sign-in. Claude sent it after the sign-out. */
   private static readonly bootstrapPath = "/edge-api/bootstrap";
   /** The path of the sign-out. */
-  private static readonly logoutPath = "/api/auth/logout";
+  static readonly logoutPath = "/api/auth/logout";
   /** The path of a request of the page to a connector, with a fake ID of a connector (ticket T32). */
   private static readonly connectorPath = "/v1/toolbox/shttp/mcp/00000000-0000-4000-8000-0000000c0001";
   /** The name of the sign-out button on the start page. */
-  private static readonly signOutButton = "Sign out";
+  static readonly signOutButton = "Sign out";
   /** The events of the stream: each one is the data of one event. */
   private static readonly streamEvents = ['{"text":"Hello"}', '{"text":" from the test Claude."}', "[DONE]"];
 
@@ -118,6 +118,8 @@ export class ClaudeTestSite {
   private readonly receivedWithBodies = new ReceivedRequests(true);
   /** The email of the account. The default is the email of app-start.response.json. */
   private account = ClaudeTestSite.appStartAccount().email_address;
+  /** True when the site fails the account request of a page with no sign-in: see `failAccountAfterSignOut()`. */
+  private failSignedOutAccount = false;
   /** How the site fails each next prompt request, or undefined when it answers each prompt request. */
   private promptFailure: PromptFailure | undefined;
   /** The conversations, and the answer stream of each. A new conversation has the first model of the page until the first `PATCH` of the model. */
@@ -230,6 +232,15 @@ export class ClaudeTestSite {
   }
 
   /**
+   * Fails each next account request of a page with no sign-in, as after a
+   * sign-out: the site answers it with the HTTP status 500, with no body.
+   * Thus only the response of the sign-out tells who is signed in.
+   */
+  failAccountAfterSignOut(): void {
+    this.failSignedOutAccount = true;
+  }
+
+  /**
    * Fails each next prompt request: an action of `PerformAction` with a
    * prompt in field 2. The site answers it with the HTTP status of
    * `failure`, with no body, or closes the connection before the response.
@@ -322,9 +333,14 @@ export class ClaudeTestSite {
    * Answers the account request. With the sign-in, the response has the
    * account, with the email of `useAccount()`, as app-start.response.json.
    * With no sign-in, it has no account, as
-   * bootstrap-signed-out.response.json.
+   * bootstrap-signed-out.response.json, or the HTTP status 500 after
+   * `failAccountAfterSignOut()`.
    */
   private answerAccount(request: IncomingMessage, response: ServerResponse): void {
+    if (this.failSignedOutAccount && !SiteSignIn.signedIn(request)) {
+      response.writeHead(500).end();
+      return;
+    }
     const body = SiteSignIn.signedIn(request)
       ? JSON.stringify({ account: { ...ClaudeTestSite.appStartAccount(), email_address: this.account } })
       : ClaudeFixtures.text("bootstrap-signed-out.response.json");
