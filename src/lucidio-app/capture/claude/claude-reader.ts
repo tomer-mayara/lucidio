@@ -7,7 +7,7 @@ import { LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import type { MessageCompression } from "../protobuf-message.ts";
 import { RequestFailure } from "../request-failure.ts";
-import { type ClaudeAnswer, ClaudeConversations } from "./claude-conversations.ts";
+import { type ClaudeAnswer, ClaudeConversations, type TryResult } from "./claude-conversations.ts";
 import { ClaudePromptRequest, ModelChange, Stop, UnknownAction, UnreadablePrompt } from "./claude-prompt-request.ts";
 import { ClaudeStreamRequest } from "./claude-stream-request.ts";
 import { ClaudeUploadResponse } from "./claude-upload-response.ts";
@@ -44,7 +44,7 @@ interface OpenRequest {
   readonly errorEndpoint?: string;
   /** The stream of a conversation, which reads the bytes of the response (ticket T15). */
   readonly stream?: ClaudeStreamRequest;
-  /** The open answer of a prompt request. A failure of the request ends it (ticket T15). */
+  /** The open answer of a prompt request. The request is a try of the answer, and its end can end the answer (tickets T15 and ER10). */
   readonly answer?: ClaudeAnswer;
   /** The open answer that a stop request stopped. A failure of the request no longer counts as a stop of the answer (ticket T17). */
   readonly stopped?: ClaudeAnswer;
@@ -143,7 +143,9 @@ interface PromptLine {
  *
  * The page sends a prompt again, with the same IDs, after a try that failed
  * (fact F9 of the README of the fixtures). Each try gives its own error line
- * when it fails. A try gives no new prompt line only when that line, and
+ * when it fails. The tries share one answer: a failed try ends an answer
+ * that did not start only when no other try is pending and none succeeded
+ * (ticket ER10). A try gives no new prompt line only when that line, and
  * its files, would say the same as the last prompt line (see `prompt()`).
  * Thus the reader never drops a line that says something new. The
  * attachment line, and the file-upload line of a file inside the prompt,
@@ -252,7 +254,7 @@ export class ClaudeReader implements NetworkReader {
         this.requests.get(event.requestId)?.stream?.bytes(event.time, event.bytes);
         return;
       case "finished":
-        this.end(event.requestId)?.exchange.finished(event.time);
+        this.end(event.requestId, "succeeded")?.exchange.finished(event.time);
         return;
       case "failed":
         this.failed(event.requestId, event.time, RequestFailure.ofErrorText(event.errorText));
@@ -298,7 +300,7 @@ export class ClaudeReader implements NetworkReader {
   private response({ requestId, time, status, contentType }: ResponseStarted): void {
     const head = new ResponseHead(status, contentType);
     const failure = RequestFailure.ofStatus(status);
-    if (head.isRedirect) this.end(requestId)?.exchange.redirected(time);
+    if (head.isRedirect) this.end(requestId, "unknown")?.exchange.redirected(time);
     else if (failure !== undefined) this.failed(requestId, time, failure);
     else this.requests.get(requestId)?.exchange.response(time, head);
   }
@@ -307,16 +309,18 @@ export class ClaudeReader implements NetworkReader {
    * The request ended at `time` with no complete response. The exchange ends
    * first: the end of a stream can end an answer, with its response line. A
    * failed prompt request ends its open answer when no event of the answer
-   * message came: that answer gives no response line. An answer that started
-   * stays open, and ends as each other answer does (ticket T15, see
-   * `ClaudeConversations.promptFailed()`). A failed stop request no longer
+   * message came, no other try of the prompt is pending and no try
+   * succeeded: that answer gives no response line (ticket ER10). An answer
+   * that started stays open, and ends as each other answer does (ticket T15,
+   * see `ClaudeConversations.tryEnded()`). A failed stop request no longer
    * counts as a stop of its answer (ticket T17, see
    * `ClaudeAnswer.stopFailed()`). After a failed stream request, an answer
    * of its conversation that no event named gives no gap line at the next
    * prompt: the error line covers it (ticket T19, see
    * `ClaudeConversations.streamFailed()`). An abort by the page is not a
-   * failure. An abort of a prompt request or of a stop request does not end
-   * the answer or the stop. An abort of a stream request ends the stream
+   * failure. An abort of a stop request does not end the stop. An abort of a
+   * prompt request ends its answer only as the last pending try after a
+   * failed try (ticket ER10). An abort of a stream request ends the stream
    * request, but it is not a failure of the stream: the answer still gets
    * its gap line on the two conditions. Then a request
    * with an error endpoint gives the error line of `failure`, with the
@@ -331,11 +335,10 @@ export class ClaudeReader implements NetworkReader {
    * exchange, read before the exchange ends), and for each other request.
    */
   private failed(requestId: string, time: string, failure: RequestFailure | undefined): void {
-    const request = this.end(requestId);
+    const request = this.end(requestId, failure === undefined ? "unknown" : "failed");
     const losesNoData = request?.exchange.failureLosesNoData === true;
     request?.exchange.failed(time);
     if (failure === undefined || request === undefined) return;
-    if (request.answer !== undefined) this.conversations.promptFailed(request.answer);
     if (request.stream !== undefined) this.conversations.streamFailed(request.stream.threadId);
     request.stopped?.stopFailed();
     if (request.errorEndpoint === undefined || losesNoData) return;
@@ -456,9 +459,9 @@ export class ClaudeReader implements NetworkReader {
    * no ID of the prompt message always gives a prompt line.
    *
    * Each try of a prompt gives an open request, so that its failure gives an
-   * error line, and ends the answer of the try when no event of its answer
-   * message came. A try with the same ID of the answer message keeps the
-   * open answer.
+   * error line, and its end can end the answer of the try (ticket ER10, see
+   * `ClaudeConversations.tryEnded()`). A try with the same ID of the answer
+   * message keeps the open answer, and is one more try of it.
    */
   private prompt(event: RequestSent, prompt: ClaudePromptRequest, endpoint: string): OpenRequest {
     const { conversationId, messageId, text, files } = prompt;
@@ -592,10 +595,15 @@ export class ClaudeReader implements NetworkReader {
     return one.name === two.name && one.fileId === two.fileId;
   }
 
-  /** The open request with this ID, which ends now: the reader forgets it. */
-  private end(requestId: string): OpenRequest | undefined {
+  /**
+   * The open request with this ID, which ends now with `result`: the reader
+   * forgets it. A prompt request is a try of its answer, and its end can end
+   * the answer (ticket ER10, see `ClaudeConversations.tryEnded()`).
+   */
+  private end(requestId: string, result: TryResult): OpenRequest | undefined {
     const request = this.requests.get(requestId);
     this.requests.delete(requestId);
+    if (request?.answer !== undefined) this.conversations.tryEnded(request.answer, result);
     return request;
   }
 

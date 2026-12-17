@@ -6,6 +6,12 @@ import { ClaudeThinkingLines } from "./claude-thinking-lines.ts";
 import { ClaudeToolLines } from "./claude-tool-lines.ts";
 
 /**
+ * How a try of a prompt ended (ticket ER10): its response came, it failed,
+ * or its result is not known, after an abort by the page or a redirect.
+ */
+export type TryResult = "succeeded" | "failed" | "unknown";
+
+/**
  * One answer of Claude, from its prompt request to its end (ticket T15, and
  * "The answer of a prompt" in the plan of more AI products). The prompt
  * names its answer message in `2.2`. The events of the answer are in a
@@ -37,6 +43,12 @@ import { ClaudeToolLines } from "./claude-tool-lines.ts";
  * (ticket T19). No event can name such an answer. An answer that no event
  * names gives an unreadable-response gap line at the next prompt of its
  * conversation, unless it is a stopped answer: see `endAtNextPrompt()`.
+ *
+ * The page can send the prompt again with the same IDs (F9). Each prompt
+ * request with the ID of the answer message is a try of the answer, and the
+ * tries share the answer. A failed try ends an answer that did not start
+ * only when no other try is pending and none succeeded (ticket ER10): see
+ * `tryEnded()`.
  */
 export class ClaudeAnswer {
   /** The gap lines of an answer that the stream does not name, and of an answer with no ID (ticket T19). */
@@ -66,6 +78,12 @@ export class ClaudeAnswer {
   private streamEndpoint: string | undefined;
   /** True when a stream of the conversation failed after the prompt request. */
   private streamFailed = false;
+  /** The count of the tries of the prompt that did not end. The prompt request that opens the answer is its first try (ticket ER10). */
+  private pendingTries = 1;
+  /** True when a try of the prompt succeeded (ticket ER10). */
+  private succeededTry = false;
+  /** True when a try of the prompt failed (ticket ER10). */
+  private failedTry = false;
 
   constructor(
     /** The ID of the answer message, in `2.2` of the prompt, or undefined when the prompt has no `2.2` or an empty one (ticket T19). */
@@ -159,6 +177,27 @@ export class ClaudeAnswer {
   /** A stream of the conversation failed after the prompt request: its error line covers the answer (ticket T19). */
   failedStream(): void {
     this.streamFailed = true;
+  }
+
+  /** The page sent the prompt again with the same ID of the answer message (fact F9): one more try is pending (ticket ER10). */
+  triedAgain(): void {
+    this.pendingTries += 1;
+  }
+
+  /**
+   * A try of the prompt ended with `result` (ticket ER10). Gives true when
+   * the answer ends with no line: no event of the answer message came, a try
+   * failed, no try is pending, and no try succeeded. Thus a failed try ends
+   * the answer only when no other try is pending and none succeeded. A try
+   * with no known result, after an abort by the page or a redirect, is not a
+   * failure: it ends the answer only as the last pending try after a failed
+   * try.
+   */
+  tryEnded(result: TryResult): boolean {
+    this.pendingTries -= 1;
+    if (result === "succeeded") this.succeededTry = true;
+    if (result === "failed") this.failedTry = true;
+    return !this.started && this.failedTry && this.pendingTries === 0 && !this.succeededTry;
   }
 
   /**
@@ -270,7 +309,8 @@ export class ClaudeConversations {
    * A prompt of the conversation at `time`, with the ID of its answer
    * message, sent to `endpoint`. The open answer of the conversation ends
    * with no completion, unless it has the same ID: the page sends a prompt
-   * again with the same IDs (see `ClaudeAnswer.endAtNextPrompt()`). Such a
+   * again with the same IDs (see `ClaudeAnswer.endAtNextPrompt()`). Then the
+   * prompt is one more try of the open answer (ticket ER10). Such a
    * prompt after the end of its answer opens a new answer with the same ID,
    * so that the reader records an answer that Claude sends again (version 21
    * of the plan). A prompt
@@ -283,7 +323,10 @@ export class ClaudeConversations {
     const conversation = this.of(conversationId);
     conversation.unreadable = false;
     const { answer } = conversation;
-    if (answer !== undefined && answerId !== undefined && answer.answerId === answerId) return answer;
+    if (answer !== undefined && answerId !== undefined && answer.answerId === answerId) {
+      answer.triedAgain();
+      return answer;
+    }
     answer?.endAtNextPrompt(time);
     conversation.answer = conversation.lostStream === undefined ? new ClaudeAnswer(answerId, conversationId, endpoint, this.lines) : undefined;
     return conversation.answer;
@@ -322,15 +365,17 @@ export class ClaudeConversations {
   }
 
   /**
-   * The prompt request of the answer failed. When no event of its answer
-   * message came, the answer ends and gives no response line. An answer that
-   * started stays open: its events come in the stream, and it ends as each
-   * other answer does, with its response line (ticket T15, version 18 of
-   * the plan). An abort of the request by the page is not a failure.
+   * A try of the prompt of the answer ended with `result` (ticket ER10). A
+   * failed try ends an answer with no event of its answer message only when
+   * no other try is pending and none succeeded: then the answer gives no
+   * response line (see `ClaudeAnswer.tryEnded()`). An answer that started
+   * stays open: its events come in the stream, and it ends as each other
+   * answer does, with its response line (ticket T15, version 18 of the
+   * plan). An abort of the request by the page is not a failure.
    */
-  promptFailed(answer: ClaudeAnswer): void {
+  tryEnded(answer: ClaudeAnswer, result: TryResult): void {
     const conversation = this.conversations.get(answer.conversationId);
-    if (conversation?.answer === answer && !answer.started) conversation.answer = undefined;
+    if (answer.tryEnded(result) && conversation?.answer === answer) conversation.answer = undefined;
   }
 
   /** True when the conversation has an open answer. */
