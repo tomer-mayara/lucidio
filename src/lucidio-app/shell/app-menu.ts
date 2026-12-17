@@ -1,14 +1,18 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { Product } from "../audit-log/capture-record.ts";
-import type { BarProduct } from "./product-bar-page.ts";
+import { ProductBarPage, type BarProduct } from "./product-bar-page.ts";
 
 export interface AppMenuOptions {
   /** The system of the app, as `process.platform` gives it. On macOS, the menu of the app comes first. */
   readonly platform: NodeJS.Platform;
-  /** The products that the app offers, in their order. The menu has an item for each, when it offers more than one. */
+  /** Web products in menu order. */
   readonly products: readonly BarProduct[];
+  /** Mac apps are available only through the picker. */
+  readonly macApps?: readonly BarProduct<string>[];
   /** Gets the ID of the product of each click on a product item. */
   readonly select: (product: Product) => void;
+  /** Opens the picker in the front window. */
+  readonly openPicker: () => void;
   /** Opens a new window, at each click on "New Window" (ticket T12). */
   readonly openWindow: () => void;
   /**
@@ -28,13 +32,10 @@ export interface AppMenuOptions {
  * a window with its own product bar and its own pages (M8). With the traffic
  * recorder on, the menu has no "New Window" (rule 10).
  *
- * When the app offers more than one product, the View menu starts with one
- * item for each product, in their order, with the shortcuts
- * `CommandOrControl+1`, `CommandOrControl+2` and so on: Cmd on macOS, and
- * Ctrl on Linux. The name of an item is the name of its product in the bar.
- * A click on an item, or its shortcut, gives a selection with the ID of its
- * product. The item does not read the window or the page of the click: the
- * app selects the product in the window in front (`AppWindows`).
+ * When the title has a picker, the View menu starts with "Switch Agent…"
+ * and one item for each web product in offer order. The first nine web products
+ * have shortcuts from `CommandOrControl+1` to `CommandOrControl+9`.
+ * `AppWindows` routes these commands to the window in front.
  *
  * The app had the default menu of Electron. The menu keeps the items that the
  * employee uses there: Quit, Close Window, the Edit items, Reload, the zoom
@@ -74,15 +75,15 @@ export class AppMenu {
     return [{ label: "New Window", accelerator: "CommandOrControl+N", click: () => openWindow() }, { type: "separator" }];
   }
 
-  /** One item for each product, and a separator after them. None when the app offers only one product. */
+  /** The picker and direct choices share a section of the View menu. */
   private productItems(): MenuItemConstructorOptions[] {
-    const { products, select } = this.options;
-    if (products.length < 2) return [];
+    const { products, macApps, select, openPicker, recordsTraffic } = this.options;
+    if (!ProductBarPage.hasPicker(products.length, macApps?.length, recordsTraffic)) return [];
     const items = products.map(({ id, name }, index): MenuItemConstructorOptions => ({
-      label: name,
-      accelerator: `CommandOrControl+${index + 1}`,
+      label: macApps?.length ? `${name} (Web)` : name,
+      accelerator: index < 9 ? `CommandOrControl+${index + 1}` : undefined,
       click: () => select(id),
     }));
-    return [...items, { type: "separator" }];
+    return [{ label: "Switch Agent…", click: () => openPicker() }, ...items, { type: "separator" }];
   }
 }

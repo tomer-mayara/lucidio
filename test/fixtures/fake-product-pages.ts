@@ -56,8 +56,7 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
   readonly events: string[] = [];
   /** The pages that the maker made, in their order. */
   readonly pages: FakeProductPage[] = [];
-  /** The console errors, each with the message of its error. */
-  readonly errors: string[] = [];
+  readonly errors: [string, unknown][] = [];
   /** The product of each session that the capture opened, in their order. */
   readonly sessionProducts: WebProduct[] = [];
   readonly capture: PageCaptures<FakeProductPage> | undefined;
@@ -72,7 +71,7 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
   }
 
   readonly reportError = (message: string, error: unknown): void => {
-    this.errors.push(error instanceof Error ? `${message} ${error.message}` : message);
+    this.errors.push([message, error]);
   };
 
   newPage({ product, address }: OfferedProduct): FakeProductPage {

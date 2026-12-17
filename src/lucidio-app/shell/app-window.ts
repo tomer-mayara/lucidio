@@ -1,16 +1,20 @@
-import { BaseWindow, type NativeImage } from "electron";
+import { BaseWindow, type NativeImage, type WebContents } from "electron";
 import type { Product } from "../audit-log/capture-record.ts";
 import type { WindowWithPages } from "./app-windows.ts";
 import type { OfferedProduct } from "./launch-settings.ts";
+import type { MacApps } from "./mac-app-launch.ts";
 import { ProductBar } from "./product-bar.ts";
+import { ProductBarPage } from "./product-bar-page.ts";
 import type { ProductView } from "./product-view.ts";
 import { type ProductPages, WindowPages } from "./window-pages.ts";
 import { ScreenPresentation, type WindowPresentation } from "./window-presentation.ts";
 
-/** The AI products that the app offers, in their order. */
+/** The choices available in the title bar. */
 export interface WindowProducts {
-  /** The products that the app offers, in their order, each with the address of its page in this run. */
+  /** Web products in display order, each with the address of its page in this run. */
   readonly offered: readonly OfferedProduct[];
+  readonly macApps?: MacApps;
+  readonly recordsTraffic?: boolean;
 }
 
 export interface AppWindowOptions {
@@ -18,11 +22,7 @@ export interface AppWindowOptions {
   readonly icon?: NativeImage;
   /** How the window appears on screen. The default is `"normal"`. */
   readonly presentation?: WindowPresentation;
-  /**
-   * The products that the app offers. With more than one, the window has a
-   * product bar (plan of more AI products, rule 7). The default is none: the
-   * window has no bar.
-   */
+  /** The default is no products and no bar. */
   readonly products?: WindowProducts;
   /**
    * Makes the page of a product, and its capture, and keeps the product that
@@ -39,10 +39,9 @@ export interface AppWindowOptions {
  * One window of the app (plan of more AI products, "Windows, the product bar
  * and pages"). It wraps the window APIs of Electron. It has its pages, and
  * shows one of them. A page that is not visible keeps its document and its
- * capture. When the app offers more than one product, the window has a
- * product bar at the top, and the visible page fills the rest of the window.
- * Else the visible page fills the window. The views keep these places after
- * a change of the size of the window. When the window closes, it first ends
+ * capture. The page fills the window or the space below the title row.
+ * Opening the picker extends the title view over the page without moving it.
+ * Resizing the window preserves this layout. When the window closes, it first ends
  * the capture of its pages, as at quit, and then closes each of its pages and
  * its bar (rule 9, ticket T13). The event log stays open for the other
  * windows. The sign-in windows of its pages close at the start of the close
@@ -72,7 +71,6 @@ export class AppWindow implements WindowWithPages {
   private readonly offered: readonly OfferedProduct[];
   /** The pages of the window, in the order of their first `show()`. */
   private readonly pages: ProductView[] = [];
-  /** The product bar, or undefined when the app offers only one product. */
   private readonly bar: ProductBar | undefined;
   /** The page of each product that the employee selected, or undefined when the window has no `pages` option. */
   private readonly selection: WindowPages<ProductView> | undefined;
@@ -87,24 +85,42 @@ export class AppWindow implements WindowWithPages {
     const presentation = new ScreenPresentation(options.presentation ?? "normal");
     this.presentation = presentation;
     this.offered = options.products?.offered ?? [];
+    const macApps = options.products?.macApps;
+    const hasBar = ProductBarPage.hasPicker(this.offered.length, macApps?.offered.length, options.products?.recordsTraffic);
     this.window = new BaseWindow({
       width: 1280,
       height: 860,
       title: "Lucidio",
+      ...(hasBar && process.platform === "darwin" ? { titleBarStyle: "hidden", trafficLightPosition: { x: 13, y: 12 } } : {}),
       ...(options.icon === undefined ? {} : { icon: options.icon }),
       ...presentation.windowOptions(),
     });
     this.selection =
       options.products === undefined || options.pages === undefined
         ? undefined
-        : new WindowPages(options.products.offered, options.pages, { show: (page) => this.show(page), focus: (page) => this.focus(page) });
-    this.bar = AppWindow.barFor(options.products, this.selection?.first, (product) => void this.select(product));
-    if (this.bar !== undefined) {
+        : new WindowPages(options.products.offered, options.pages, { show: (page) => this.show(page), focus: (page) => this.focus(page.webContents) });
+    if (hasBar) {
+      const products = this.offered.map(({ product }) => product);
+      this.bar = new ProductBar({
+        products,
+        macApps,
+        selected: this.selection?.first ?? products[0].id,
+        initiallyPinned: this.selection?.initiallyPinned,
+        onPinChange: (pinned) => this.selection?.setSwitcherPinned(pinned),
+        select: (product) => void this.select(product),
+        onOpenChange: () => this.fitBar(),
+        focusAlert: () => {
+          if (this.bar && this.window.isFocused()) this.focus(this.bar.view.webContents);
+        },
+        pageHasFocus: () => this.visiblePage?.webContents.isFocused() === true,
+        returnToPage: () => this.returnToPage(),
+        reportError: options.pages?.reportError,
+        isClosing: () => this.isClosing,
+      });
       this.window.contentView.addChildView(this.bar.view);
-      this.fitBar(this.bar);
-      // The page of the bar is in its address, so its load does not wait for the network. The load stops only when
-      // the bar closes, or loads its page again, before the end of the load. Then no other step needs the page.
-      this.bar.load().catch(() => undefined);
+      this.fitBar();
+      this.window.on("blur", () => this.bar?.dismissOverlay());
+      void this.bar.load();
     }
     // The content view has the bar and the pages. It changes its bounds when the window lays it out: after a
     // change of the size of the window, and on Linux also a short time after the window is made, when the menu
@@ -128,6 +144,13 @@ export class AppWindow implements WindowWithPages {
   /** True from the start of the close of the window, also while the capture of its pages still ends (ticket T13). */
   get isClosing(): boolean {
     return this.closeStarted || this.window.isDestroyed();
+  }
+
+  /** Move focus on the View command. Waiting for the bar to load could take focus back after a selection. */
+  openPicker(): void {
+    if (this.isClosing || this.bar === undefined) return;
+    this.bar.openPicker();
+    if (this.bar.isOpen) this.focus(this.bar.view.webContents);
   }
 
   /**
@@ -175,8 +198,9 @@ export class AppWindow implements WindowWithPages {
    */
   show(page: ProductView): void {
     if (!this.pages.includes(page)) {
+      // Insert each new page after the other pages and below the picker.
+      this.window.contentView.addChildView(page.view, this.pages.length);
       this.pages.push(page);
-      this.window.contentView.addChildView(page.view);
       this.fit(page);
     }
     for (const each of this.pages) each.view.setVisible(each === page);
@@ -225,14 +249,20 @@ export class AppWindow implements WindowWithPages {
     });
   }
 
-  /**
-   * Gives the keyboard focus to `page` in a `normal` window. A click in the
-   * bar takes the focus to the bar, and a show of the page does not move it.
-   * On macOS and Linux the focus of a page also asks for the focus of its
-   * window, so a window in the `background` or `hidden` does nothing.
-   */
-  private focus(page: ProductView): void {
-    if (this.presentation.givesFocus) page.webContents.focus();
+  /** On macOS and Linux, focusing either view also asks for window focus. */
+  private focus(contents: WebContents): void {
+    if (this.presentation.givesFocus) contents.focus();
+  }
+
+  private get visiblePage(): ProductView | undefined {
+    return this.pages.find((page) => page.view.getVisible());
+  }
+
+  /** Neither Escape nor recovery should bring an inactive window forward. */
+  private returnToPage(): void {
+    if (this.isClosing || !this.window.isFocused()) return;
+    const page = this.visiblePage;
+    if (page !== undefined) this.focus(page.webContents);
   }
 
   /**
@@ -253,14 +283,15 @@ export class AppWindow implements WindowWithPages {
 
   private fitViews(): void {
     if (this.window.isDestroyed()) return;
-    if (this.bar !== undefined) this.fitBar(this.bar);
+    this.fitBar();
     for (const page of this.pages) this.fit(page);
   }
 
-  /** Puts the bar at the top of the content view, with the width of the content view. */
-  private fitBar(bar: ProductBar): void {
-    const { width } = this.window.contentView.getBounds();
-    bar.view.setBounds({ x: 0, y: 0, width, height: ProductBar.height });
+  /** Only the title view expands for the picker or a launch alert. */
+  private fitBar(): void {
+    if (this.bar === undefined || this.window.isDestroyed()) return;
+    const { width, height } = this.window.contentView.getBounds();
+    this.bar.view.setBounds({ x: 0, y: 0, width, height: this.bar.isOpen ? height : ProductBar.height });
   }
 
   /**
@@ -273,17 +304,5 @@ export class AppWindow implements WindowWithPages {
     const { width, height } = this.window.contentView.getBounds();
     const top = this.bar === undefined ? 0 : ProductBar.height;
     page.view.setBounds({ x: 0, y: top, width, height: Math.max(height - top, 0) });
-  }
-
-  /**
-   * The product bar of a window, when the app offers more than one product.
-   * It marks `first`, the product that the window shows first, or the first
-   * product that the app offers when the window shows no product. The bar
-   * gives each selection to `select`.
-   */
-  private static barFor(products: WindowProducts | undefined, first: Product | undefined, select: (product: Product) => void): ProductBar | undefined {
-    if (products === undefined || products.offered.length < 2) return undefined;
-    const offered = products.offered.map(({ product }) => product);
-    return new ProductBar({ products: offered, selected: first ?? offered[0].id, select });
   }
 }

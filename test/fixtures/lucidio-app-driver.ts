@@ -1,17 +1,22 @@
-import { chmod, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import type { WebContents } from "electron";
-import { _electron, type ElectronApplication, type Page } from "playwright";
+import { _electron, type ElectronApplication, type Locator, type Page } from "playwright";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { ProductCatalog } from "../../src/lucidio-app/shell/product-catalog.ts";
+import type { ControlledMacApp } from "./controlled-mac-app.ts";
 import { EventLogFile } from "./event-log-file.ts";
 import { Poll } from "./poll.ts";
 import { ProductSettings, type ProductAddresses } from "./product-settings.ts";
+
+export function shortcutsWithCurrent(current: "ChatGPT" | "Claude") {
+  return ["ChatGPT", "Claude"].map((name) => ({ name: `${name}, Web`, current: name === current }));
+}
 
 /** The state of the page of the AI product, as a script in the page reads it. */
 export interface PageState {
@@ -32,6 +37,8 @@ export type AppWindowName = "first window" | "second window" | "new window";
 
 /** How the driver starts the app. A restart uses the same options. */
 export interface AppOptions {
+  /** The only Mac app this test can offer. Show a normal window to test keyboard focus on return. */
+  readonly macApp?: ControlledMacApp;
   /**
    * The AI products that the app offers, in their order, with
    * `LUCIDIO_PRODUCTS`. The app shows the first one (plan of more AI
@@ -199,6 +206,11 @@ export class LucidioAppDriver {
     await LucidioAppDriver.writePolicy(this.dataFolder, document, mode);
   }
 
+  /** A directory at the temporary file path blocks each preference write. */
+  async blockPreferenceWrites(): Promise<void> {
+    await mkdir(join(this.dataFolder, "app-state.json.new"));
+  }
+
   /** The path of the policy file of the app. */
   get policyFilePath(): string {
     return LucidioAppDriver.policyPath(this.dataFolder);
@@ -246,7 +258,7 @@ export class LucidioAppDriver {
    */
   async openNewWindow(): Promise<void> {
     const before = [...(await this.knownWindowIds())];
-    await this.clickMenuItem(LucidioAppDriver.newWindowItem);
+    await this.clickMenuItem("File", LucidioAppDriver.newWindowItem);
     const opened = await Poll.until("new window", async () => (await this.appWindowIds()).find((id) => !before.includes(id)));
     this.windowIds.push(opened);
     await this.waitForShownProduct(this.lastProduct, "new window");
@@ -363,16 +375,21 @@ export class LucidioAppDriver {
     return { url, title, heading, loaded: state?.field("loaded") === true };
   }
 
-  /**
-   * The names of the links of the product bar, in their order (plan of more
-   * AI products, rule 7). Waits until the app shows the bar, and rejects
-   * when it shows none. The bar has no script, but Playwright can read it:
-   * it reads a page in a world of its own.
-   */
-  async productBarNames(): Promise<string[]> {
-    const bar = await Poll.until("product bar", () => this.productBarPage());
-    await bar.waitForLoadState("load");
-    return bar.getByRole("link").allTextContents();
+  /** The visible page and its position in the one window before or after opening the picker. */
+  async pageLayout() {
+    const layout = await this.application.evaluate(({ BaseWindow, WebContentsView }) => {
+      const [window, ...others] = BaseWindow.getAllWindows();
+      if (!window || others.length) throw new Error("Expected one app window.");
+      const [page, ...extra] = window.contentView.children.filter(
+        (view) => view instanceof WebContentsView && view.getVisible() && !view.webContents.getURL().startsWith("data:"),
+      );
+      if (!(page instanceof WebContentsView) || extra.length) throw new Error("Expected one visible product page.");
+      const { width, height } = window.contentView.getBounds();
+      return { id: page.webContents.id, bounds: page.getBounds(), width, height };
+    });
+    // A reload keeps the same WebContents but starts a new document.
+    const page = await this.startPage();
+    return { ...layout, timeOrigin: await page.evaluate(() => performance.timeOrigin) };
   }
 
   /** True when the one window of the app shows a product bar now. */
@@ -380,21 +397,97 @@ export class LucidioAppDriver {
     return (await this.productBarPage()) !== undefined;
   }
 
-  /**
-   * Clicks the name of `product` in the product bar of `window`, as the
-   * employee does, and waits until the window shows the page of the product
-   * (plan of more AI products, rule 5). With no `window`, the bar of the one
-   * window of the app. Rejects when the window does not show the product.
-   * The bar has no script, but Playwright can click it. The click waits for
-   * the navigation that the bar stops. It ends because the bar loads its
-   * page again after a selection.
-   */
-  async selectInProductBar(product: Product, window?: AppWindowName): Promise<void> {
-    const name = LucidioAppDriver.nameOf(product);
-    const bar = await Poll.until("product bar", () => this.productBarPage(window));
-    await bar.waitForLoadState("load");
-    await bar.getByRole("link", { name, exact: true }).click();
+  private async webGroup(window?: AppWindowName): Promise<Locator> {
+    const bar = await Poll.until("window title", () => this.productBarPage(window));
+    return bar.getByRole("navigation", { name: "Web", exact: true });
+  }
+
+  async openTitleMenu(window?: AppWindowName): Promise<Locator> {
+    const group = await this.webGroup(window);
+    const bar = group.page();
+    await bar.locator('header a.title[aria-expanded="false"]').click();
+    await this.waitForOpenTitle(group);
+    return group;
+  }
+
+  private async waitForOpenTitle(group: Locator): Promise<void> {
+    await group.page().locator('header a.title[aria-expanded="true"]').waitFor();
+    await group.waitFor();
+  }
+
+  async waitForPicker(window: AppWindowName): Promise<void> {
+    await this.waitForOpenTitle(await this.webGroup(window));
+  }
+
+  async webChoices(window?: AppWindowName) {
+    const links = await (await this.webGroup(window)).getByRole("link").all();
+    return Promise.all(links.map(async (link) => {
+      const label = link.locator(".name");
+      return {
+        name: await label.isVisible() ? await label.textContent() : null,
+        accessibleName: await link.getAttribute("aria-label"),
+        current: await link.getAttribute("aria-current") === "page",
+        checked: await link.getByText("✓", { exact: true }).isVisible(),
+      };
+    }));
+  }
+
+  async pinTitleMenu(window?: AppWindowName): Promise<void> {
+    const group = await this.openTitleMenu(window);
+    await group.page().locator("section").getByRole("link", { name: "Pin menu", exact: true }).click();
+  }
+
+  private async titleRow(window?: AppWindowName): Promise<Locator> {
+    const bar = await Poll.until("window title", () => this.productBarPage(window));
+    return bar.locator("header");
+  }
+
+  private async pinnedGroup(window?: AppWindowName): Promise<Locator> {
+    return (await this.titleRow(window)).getByRole("group", { name: "Pinned Web", exact: true });
+  }
+
+  async unpinFromTitleRow(window?: AppWindowName): Promise<void> {
+    const group = await this.pinnedGroup(window);
+    await group.waitFor();
+    const header = await this.titleRow(window);
+    await header.getByRole("link", { name: "Unpin menu", exact: true }).click();
+    await group.waitFor({ state: "hidden" });
+  }
+
+  async hasCompactTitle(window?: AppWindowName): Promise<boolean> {
+    const header = await this.titleRow(window);
+    const web = header.locator("a.title").getByText("Web", { exact: true });
+    return await web.isVisible() && (await (await this.pinnedGroup(window)).count()) === 0;
+  }
+
+  async pinnedShortcuts(window?: AppWindowName) {
+    const links = await (await this.pinnedGroup(window)).getByRole("link").all();
+    return Promise.all(links.map(async (link) => ({
+      name: await link.isVisible() ? await link.getAttribute("aria-label") : null,
+      current: await link.getAttribute("aria-current") === "page",
+    })));
+  }
+
+  async shortcutBounds() {
+    const links = await (await this.pinnedGroup()).getByRole("link").all();
+    return Promise.all(links.map(async (link) => {
+      const box = await link.boundingBox();
+      if (!box) throw new Error("A pinned shortcut has no visible bounds.");
+      return box;
+    }));
+  }
+
+  async selectShortcut(product: Product): Promise<void> {
+    const group = await this.pinnedGroup();
+    await group.getByRole("link", { name: LucidioAppDriver.webNameOf(product), exact: true }).click();
+    await this.waitForShownProduct(product, "first window");
+  }
+
+  async selectInTitleMenu(product: Product, window?: AppWindowName): Promise<void> {
+    const group = await this.openTitleMenu(window);
+    await group.getByRole("link", { name: LucidioAppDriver.webNameOf(product), exact: true }).click();
     await this.waitForShownProduct(product, window);
+    await this.waitForClosedTitle(product, window);
   }
 
   /**
@@ -405,7 +498,7 @@ export class LucidioAppDriver {
    * item: see `clickMenuItem()`.
    */
   async selectInMenu(product: Product): Promise<void> {
-    await this.clickMenuItem(LucidioAppDriver.nameOf(product));
+    await this.clickMenuItem("View", LucidioAppDriver.nameOf(product));
     await this.waitForShownProduct(product);
   }
 
@@ -414,25 +507,11 @@ export class LucidioAppDriver {
     return (this.options.products ?? ProductSettings.onlyChatGpt).length > 1;
   }
 
-  /**
-   * Waits until the product bar of `window` marks only `product`, as the
-   * employee sees it. With no `window`, the bar of the one window of the app.
-   * The bar loads its page again after each selection, so the mark comes a
-   * short time after the window shows the product. Rejects with the names
-   * that the bar marks when it does not mark `product` in 10 seconds.
-   */
-  async waitForProductBarMark(product: Product, window?: AppWindowName): Promise<void> {
-    const name = LucidioAppDriver.nameOf(product);
-    // While the bar loads its page again, Playwright cannot read the page. Then the poll reads again.
-    const marked = async (): Promise<string[] | undefined> =>
-      (await this.productBarPage(window))
-        ?.locator('a[aria-current="page"]')
-        .allTextContents()
-        .catch(() => undefined);
-    // A timeout is not the result: the check below names the marked products.
-    await Poll.until(`product bar that marks ${name}`, async () => (isDeepStrictEqual(await marked(), [name]) ? true : undefined)).catch(() => undefined);
-    const last = await marked();
-    if (!isDeepStrictEqual(last, [name])) throw new Error(`The product bar marks ${JSON.stringify(last)}, not ${name}.`);
+  async waitForClosedTitle(product: Product, window?: AppWindowName): Promise<void> {
+    const bar = await Poll.until("window title", () => this.productBarPage(window));
+    const name = LucidioAppDriver.webNameOf(product);
+    await bar.locator('header a.title[aria-expanded="false"]').and(bar.getByRole("link", { name, exact: true })).waitFor();
+    await bar.getByRole("navigation", { name: "Web", exact: true }).waitFor({ state: "hidden" });
   }
 
   /**
@@ -594,7 +673,7 @@ export class LucidioAppDriver {
    * employee.
    */
   private async waitForShownProduct(product: Product, window?: AppWindowName): Promise<void> {
-    await Poll.until(`window that shows ${product}`, async () => (isDeepStrictEqual(await this.shownProducts(window), [product]) ? true : undefined));
+    await Poll.until(`${window ?? "window"} that shows ${product}`, async () => (isDeepStrictEqual(await this.shownProducts(window), [product]) ? true : undefined));
     this.lastProduct = product;
   }
 
@@ -605,14 +684,33 @@ export class LucidioAppDriver {
    * main process of the app clicks the item, as the menu does after a click
    * of the employee: Electron calls the click function of the item.
    */
-  private async clickMenuItem(label: string): Promise<void> {
-    const clicked = await this.application.evaluate(({ Menu }, label) => {
-      const items = (Menu.getApplicationMenu()?.items ?? []).flatMap((menu) => menu.submenu?.items ?? []);
-      const item = items.find((each) => each.label === label);
-      item?.click();
-      return item !== undefined;
-    }, label);
-    if (!clicked) throw new Error(`The menu of the app has no item ${label}.`);
+  async clickMenuItem(menu: "File" | "View", label: string): Promise<void> {
+    await this.application.evaluate(({ Menu }, { menu, label }) => {
+      const parent = Menu.getApplicationMenu()?.items.find((item) => item.role?.toLowerCase() === menu.toLowerCase() + "menu");
+      if (!parent?.submenu) throw new Error(`The app has no ${menu} menu.`);
+      const item = parent.submenu.items.find((each) => each.label === label && each.visible && each.enabled);
+      if (!item) throw new Error(`The ${menu} menu has no available item ${label}.`);
+      item.click();
+    }, { menu, label });
+  }
+
+  async openedLast(window: AppWindowName): Promise<boolean> {
+    return (await this.windowId(window)) === (await this.windowId("new window"));
+  }
+
+  hasFocusedWindow(): Promise<boolean> {
+    return this.application.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().some((window) => window.isFocused()));
+  }
+
+  async waitForWindowFocus(focused: boolean): Promise<void> {
+    await Poll.until(focused ? "focused Lucidio window" : "loss of Lucidio focus", async () => (await this.hasFocusedWindow()) === focused || undefined);
+  }
+
+  /** Activate Lucidio without clicking the draft or focusing a view on the employee's behalf. */
+  async returnToWebPage(): Promise<void> {
+    await this.application.evaluate(({ app }) => app.focus({ steal: true }));
+    await this.waitForWindowFocus(true);
+    await Poll.until("keyboard focus in the web product", () => this.inProductPage((page) => page.isFocused() || undefined, undefined));
   }
 
   /**
@@ -717,6 +815,10 @@ export class LucidioAppDriver {
     return name;
   }
 
+  private static webNameOf(product: Product): string {
+    return `${LucidioAppDriver.nameOf(product)}, Web`;
+  }
+
   /** The AI product that the window shows at the first start of the app, with a new data folder: the first product that the app offers. */
   private get firstProduct(): Product {
     return (this.options.products ?? ProductSettings.onlyChatGpt)[0];
@@ -757,13 +859,15 @@ export class LucidioAppDriver {
 
   /** Starts the app. Quits it again if it does not use `dataFolder`. */
   private static async launch(addresses: ProductAddresses, dataFolder: string, options: AppOptions): Promise<ElectronApplication> {
+    const entry = process.platform === "darwin" ? fileURLToPath(new URL("./mac-app-entry.js", import.meta.url)) : LucidioAppDriver.appFolder;
+    const agent = options.macApp;
     const application = await _electron.launch({
-      args: [LucidioAppDriver.appFolder],
+      args: agent ? [entry, agent.path, agent.identity.bundleId, agent.identity.requirement] : [entry],
       env: {
         ...LucidioAppDriver.inheritedEnvironment(),
         ...ProductSettings.of(addresses, options.products),
         LUCIDIO_DATA_DIR: dataFolder,
-        LUCIDIO_WINDOW: process.env.LUCIDIO_WINDOW || "background",
+        LUCIDIO_WINDOW: agent ? "normal" : process.env.LUCIDIO_WINDOW || "background",
         ...(options.capture === false ? { LUCIDIO_CAPTURE: "off" } : {}),
         ...(options.trafficRecord === undefined ? {} : { LUCIDIO_TRAFFIC_RECORD: options.trafficRecord }),
         ...(options.placeholderKey === undefined ? {} : { LUCIDIO_PLACEHOLDER_KEY: options.placeholderKey }),

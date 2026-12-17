@@ -49,11 +49,11 @@ The owner decided M1 to M11 on 10 December 2026. The owner decided M12 on 11 Dec
 | # | Topic | Decision |
 |---|---|---|
 | M1 | The place of this work | An extra step for the owner's team, with personal Claude accounts. The brief does not change. |
-| M2 | How the employee selects a product | A product bar in the window, and a menu with shortcuts. |
+| M2 | How the employee selects a product | The [title menu](title-bar-agent-switcher.md#tb01-switch-web-agents-from-the-window-title) replaces the separate row. The application menu keeps its shortcuts. |
 | M3 | The storage of the pages | One storage partition for each product. |
 | M4 | When a page loads | When the employee first selects its product. The app starts with the product that the employee used last. |
-| M5 | The product IDs | The ID of a web app ends in `-webapp`: `chatgpt-webapp` and `claude-webapp`. The value `chatgpt` is gone. A later local app gets an ID of its own. |
-| M6 | Which products the app offers | Each released product of the catalog. The policy file has no list of products. |
+| M5 | The product IDs | The web products are `chatgpt-webapp` and `claude-webapp`. The title menu uses `chatgpt-mac` and `claude-mac` only for launching separate Mac apps. |
+| M6 | Which products the app offers | Each released web product and each verified installation in the [Mac catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts). The policy file has no list of products. |
 | M7 | The account for the traffic sample | The Claude account that the owner has in use, with test prompts and test files only. Until 12 December 2026, M7 was a new account for the test. The details are below the table. |
 | M8 | More than one window | The employee can open more than one window, to use more than one AI product at the same time. The details are below the table. |
 | M9 | The format version of the lines | `2`, because M5 changes a value that version 0.2.0 writes. |
@@ -131,20 +131,14 @@ Each reader has its own code for the traffic of its product. The readers share c
 
 ### Windows, the product bar and pages
 
-```text
-┌──────────────────────────────────────────────┐
-│ [ ChatGPT ]  [ Claude ]                      │  ← the product bar
-├──────────────────────────────────────────────┤
-│                                              │
-│   the page of the selected product           │  ← one page for each product that the
-│                                              │     employee selected in this window.
-└──────────────────────────────────────────────┘     Only one page is visible.
-```
+The [title menu](title-bar-agent-switcher.md#what-the-employee-sees)
+opens over the page. Pinning adds shortcuts in the same row. Opening the
+picker, pinning and unpinning preserve the page bounds.
 
-- **A page** is one product in one window. It has its own debugger. It uses the storage partition of its product.
-- **The product bar** is a page of Lucidio with one link for each product. It has no script, and it has a session of its own, which the app keeps in memory only. Each link has an address of its own. The shell reads a click on a link as a navigation, stops the navigation, and shows the product. A click with Cmd or with the middle button asks for a new window: the shell stops it, and shows the product in the same way. After each selection, the app loads the bar again, to mark the selected product. Thus the bar needs no message channel to the main process. A test in Electron must show that this works (T08). If it does not, the bar gets a preload with one message.
-- **The menu** has "New Window" (Cmd+N), and one item for each product (Cmd+1, Cmd+2 and so on). A product item changes the window in front: the window that had the focus last. A window that closes is not the window in front (T13). The app has the default menu of Electron today. The new menu keeps the items that the employee uses there: Quit, Close Window (Cmd+W), the Edit items, Reload, the zoom items and the Window items. It has no item for developer tools. In the code, each shortcut is `CommandOrControl`: Cmd on macOS, and Ctrl on Linux, where CI runs the tests in Electron.
-- **More than one window (M8).** Each window has its own bar and its own pages. Two windows can show the same product, as two tabs of a browser do: they share its sign-in. The title of a window names its product.
+- **A page** belongs to one web product in one window. It has its own debugger and uses the product’s storage partition.
+- **The product bar** uses an isolated, script-free page. Lucidio intercepts its links, including Cmd-click and middle click. A Web choice selects a page. A Mac choice opens a separate app and keeps the current web selection.
+- **The menu** routes Switch Agent and the first nine web shortcuts to the last focused window that is still open. Use Cmd on macOS and Ctrl on Linux. The usual File, Edit, View and Window commands remain available without developer tools.
+- **Each window** has its own pages and pin choice. Windows share sign-in for the same web product. A new window inherits the last explicit Web and pin choices.
 - **A sign-in window (M12).** The Google sign-in of Claude asks for a new window. G1 showed that a sign-in in the default browser does not sign in the page in the app. Thus the app allows one kind of new window: a small window on a sign-in host of the product of the page. The window uses the storage of the product. It shows only the sign-in hosts, and it has no bar and no capture. Rule 13 has the details.
 - **An app that offers one product shows no bar.** Then a window is as it is today.
 
@@ -215,17 +209,19 @@ This plan builds none of this. It only keeps the place for it.
 2. `WebProduct` gets one optional member. It names the requests to hold, reads a held request into facts, and tells how to refuse it. Rule 12 keeps the code that reads a request in a class with no state, so that this member can use it.
 3. The product bar is the place for the message to the employee.
 
-**Local apps.** A local app is not a page. It has no page and no link in the bar. It is another source of lines: it writes to the same policy check and event log, with a product ID of its own. `AppCapture` ends each source at quit, so a local source needs only an end.
+**Desktop capture.** The [Mac app action](title-bar-agent-switcher.md#3-launch-mac-apps-separately)
+only opens or activates an app. A later desktop capture source would need
+its own product ID, policy checks and event log records.
 
 ## Rules
 
-1. **One catalog.** `shell/product-catalog.ts` lists the products, in the order of the bar. In `src/`, only this file imports a product folder from outside `capture/`. A product folder imports no other product folder. A test can import a product folder.
+1. **One web catalog.** `shell/product-catalog.ts` defines web products in display order. Only this file can import a product folder from outside `capture/` in `src/`. Product folders cannot import each other. Tests can import product folders.
 2. **A product declares, and the shell acts.** A host, a path or a header name of a product is in its product folder, and nowhere else in `src/`. The product IDs are in the contract and in the one list of `capture-record.ts`.
-3. **The offered products.** A product is `released` or `development`. The app offers the released products. Only a development build can offer another list, with `LUCIDIO_PRODUCTS` (rule 10). Claude is `development` until T25. Thus a release from `main` offers only ChatGPT until then.
+3. **Web eligibility.** The packaged app offers released web products. A development build can override the list with `LUCIDIO_PRODUCTS` (rule 10). Until T25, Claude Web is a development product. Mac app eligibility is independent.
 4. **One storage partition for each product.** Each page of a product, in each window, uses the partition of its product. Thus the windows share the sign-in of a product, and the sign-in of one product does not sign in another product. An employee who uses Google sign-in for the two products signs in to Google two times.
 5. **A page starts when the employee first selects its product in a window.** Then it stays until its window closes. The first window, and each new window, shows the product that the employee selected last. At the first start, this is the first product that the app offers. Thus a product that the employee never uses gets no request.
 6. **One event log.** All pages use one event log, one seq counter and one policy. A page that is not visible keeps its capture.
-7. **The product bar.** Each window has one, when the app offers more than one product. It is a page of Lucidio with no script and no preload. It has a session of its own, in memory only. It loads nothing from the network, gets no permission, opens no window, and has no developer tools. If its page stops, the app loads it again. The page of a product cannot open it or change it.
+7. **The product bar.** Show it in a window with at least one web product and two or more destinations. A Web page and its separate Mac app count as two. Omit it during traffic recording and in sign-in windows. The bar has an in-memory session, no script or preload, no network access or permissions and no developer tools. It cannot create windows. If its page stops, Lucidio reloads it. Product pages cannot open or change the bar.
 8. **The window rules apply to each page.** Rule 15 of the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md) applies to each page, with the hosts of its product. It has one exception: a sign-in window (rule 13). A link from the page of one product to another product opens in the default browser, as each other link does.
 9. **A closed window, quit, and a new version.**
    - When the employee closes a window, the app first ends the capture of its pages, as at quit. Then it closes the pages. The event log stays open.

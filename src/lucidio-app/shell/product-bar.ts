@@ -1,57 +1,78 @@
 import { WebContentsView, session, type Session, type WebContents } from "electron";
 import type { Product } from "../audit-log/capture-record.ts";
+import { MacAppLaunch, type MacApps, type MacLaunchFailure } from "./mac-app-launch.ts";
 import { PageClose } from "./page-close.ts";
 import { ProductBarPage, type BarProduct } from "./product-bar-page.ts";
 
-export interface ProductBarOptions {
+type BarFailure = "renderer-gone" | "load-failed";
+
+export interface ProductBarOptions<Key extends string = Product> {
   /** The products that the app offers, in their order. */
-  readonly products: readonly BarProduct[];
+  readonly products: readonly BarProduct<Key>[];
+  /** Mac apps open separately and never change the web selection. */
+  readonly macApps?: MacApps;
   /** The product that the bar marks first. */
-  readonly selected: Product;
-  /** Gets the ID of the product of each click on a link of the bar, also on the link of the selected product. */
-  readonly select: (product: Product) => void;
+  readonly selected: Key;
+  /** Whether this window starts with shortcuts pinned. */
+  readonly initiallyPinned?: boolean;
+  /** Report only the employee's pin and unpin actions. */
+  readonly onPinChange?: (pinned: boolean) => void;
+  /** The window selects the product and calls mark(), including on reselect. */
+  readonly select: (product: Key) => void;
+  /** Refit the title view when the picker or launch alert changes. */
+  readonly onOpenChange?: () => void;
+  /** Let an active window give keyboard focus to the alert. */
+  readonly focusAlert?: () => void;
+  /** Whether the visible conversation has focus before the title reloads. */
+  readonly pageHasFocus?: () => boolean;
+  /** Return focus to the conversation when the bar releases it. */
+  readonly returnToPage?: () => void;
+  readonly reportError?: (...error: ["title-bar", { product: Key; reason: BarFailure }] | ["mac-app", MacLaunchFailure]) => void;
+  /** Window shutdown can start before the window closes its views. */
+  readonly isClosing?: () => boolean;
 }
 
+type PickerOpener = "title" | "overflow" | "page";
+type Overlay = PickerOpener | MacLaunchFailure;
+
 /**
- * The product bar of a window (plan of more AI products, rule 7). It wraps
- * the page APIs of Electron for the page of `ProductBarPage`:
- *
- * - The page has no script and no preload, and has no developer tools.
- * - It uses a session of its own, in memory only, which refuses each
- *   permission. The page of a product does not use this session.
- * - A click on a link is a navigation. The bar stops it, and gives a
- *   selection with the ID of the product of the link. A click with Cmd or
- *   with the middle button asks for a new window. The bar refuses the
- *   window, and gives a selection in the same way. The bar stops each other
- *   navigation, for example to a file that the employee drops on the bar.
- * - After each selection, the bar loads its page again, with the selected
- *   product marked. Thus the bar needs no message channel to the main
- *   process. A selection in another place, for example in the menu of the
- *   app, marks the product in the same way: see `mark()`.
- * - When the page stops, for example after a crash of its process, the bar
- *   loads it again.
+ * The isolated title view of one window. Its document has no script, preload
+ * or message channel. The bar blocks navigation and new windows, then acts
+ * only on links offered by its current document.
  */
-export class ProductBar {
+export class ProductBar<Key extends string = Product> {
   /** The height of the bar at the top of a window, in pixels. */
-  static readonly height = 40;
+  static readonly height = ProductBarPage.height;
   /** The partition of the session of the bars. With no `persist:`, the session is only in memory. */
   private static readonly partition = "lucidio-product-bar";
 
-  private readonly page: ProductBarPage;
+  private readonly page: ProductBarPage<Key>;
   private readonly contentsView: WebContentsView;
   /** The page of the bar. A destroyed view has no page, so the bar keeps it. */
   private readonly contents: WebContents;
   /** The product that the page of the bar marks. */
-  private selected: Product;
+  private selected: Key;
+  private overlay: Overlay | undefined;
+  private pinned: boolean;
+  /** A newer choice can supersede a launch without reloading the pinned row. */
+  private alertRequest?: symbol;
+  /** Only the latest load can recover or clear the recovery guard. */
+  private loadNumber = 0;
+  /** A failed retry leaves the page accessible until the next explicit action. */
+  private recovering = false;
   /** True after the first call of `close()`. */
   private closing = false;
 
-  constructor(private readonly options: ProductBarOptions) {
-    this.page = new ProductBarPage(options.products);
+  constructor(private readonly options: ProductBarOptions<Key>) {
+    this.page = new ProductBarPage(options.products, process.platform === "darwin", options.macApps?.offered);
     this.selected = options.selected;
+    this.pinned = options.initiallyPinned ?? false;
     this.contentsView = new WebContentsView({
       webPreferences: {
         session: ProductBar.session(),
+        // Only AppWindow moves keyboard focus. Reloading the title must leave the page focused.
+        focusOnNavigation: false,
+        zoomMode: "disabled",
         javascript: false,
         devTools: false,
         contextIsolation: true,
@@ -59,17 +80,23 @@ export class ProductBar {
         nodeIntegration: false,
       },
     });
+    this.contentsView.setBackgroundColor("#00000000");
     const contents = this.contentsView.webContents;
     this.contents = contents;
     contents.on("will-navigate", (navigation) => {
       navigation.preventDefault();
-      this.selectLink(navigation.url);
+      this.activate(navigation.url);
     });
     contents.setWindowOpenHandler(({ url }) => {
-      this.selectLink(url);
+      this.activate(url);
       return { action: "deny" };
     });
-    contents.on("render-process-gone", () => this.loadAgain());
+    contents.on("before-input-event", (event, input) => {
+      if (!this.isOpen || this.isClosing || input.type !== "keyDown" || input.key !== "Escape" || !contents.isFocused()) return;
+      event.preventDefault();
+      this.dismiss(this.opener ?? "page");
+    });
+    contents.on("render-process-gone", () => void this.recover("renderer-gone"));
   }
 
   /** The view of the bar, which a window shows. Only the window changes its place. */
@@ -77,23 +104,53 @@ export class ProductBar {
     return this.contentsView;
   }
 
-  /** Loads the page of the bar, with the selected product marked. */
-  async load(): Promise<void> {
-    await this.contents.loadURL(this.page.address(this.selected));
+  /** Either overlay expands the title view over the page. */
+  get isOpen(): boolean {
+    return this.overlay !== undefined;
   }
 
-  /**
-   * Marks `product` after a selection in another place than the bar, for
-   * example in the menu of the app, and loads the page of the bar again. It
-   * changes only which link the bar marks. Does nothing when the bar marks
-   * the product already, for example after a click on its link: then the
-   * bar has loaded its page again at the click. Does nothing for a product
-   * that the bar does not have.
-   */
-  mark(product: Product): void {
-    if (product === this.selected || !this.options.products.some(({ id }) => id === product)) return;
-    this.selected = product;
-    this.loadAgain();
+  private get opener(): PickerOpener | undefined {
+    return typeof this.overlay === "string" ? this.overlay : undefined;
+  }
+
+  private get failure(): MacLaunchFailure | undefined {
+    return typeof this.overlay === "object" ? this.overlay : undefined;
+  }
+
+  /** Accept only actions offered by the current layout. */
+  private get pageState() {
+    return {
+      open: this.opener !== undefined,
+      failure: this.failure,
+      pinned: this.pinned,
+      width: this.view.getBounds().width,
+    };
+  }
+
+  private get isClosing(): boolean {
+    return this.closing || this.contents.isDestroyed() || this.options.isClosing?.() === true;
+  }
+
+  /** Load the first title and wait for its recovery attempt if needed. */
+  load(): Promise<void> {
+    return this.render();
+  }
+
+  /** Show the current choice without toggling the picker. */
+  openPicker(): void {
+    if (!this.isClosing && !this.opener) this.update(this.selected, "page");
+  }
+
+  /** Close without changing the selection or requesting keyboard focus. */
+  dismissOverlay(): void {
+    if (!this.isClosing) this.dismiss();
+  }
+
+  /** A selection in the picker or the app menu closes the picker, even on reselect. */
+  mark(product: Key): void {
+    if (!this.options.products.some(({ id }) => id === product)) return;
+    this.alertRequest = undefined;
+    this.update(product);
   }
 
   /** Closes the page of the bar, and resolves when the page is gone. */
@@ -102,20 +159,96 @@ export class ProductBar {
     await PageClose.close(this.contents);
   }
 
-  /** Gives a selection when `address` is a link of the bar, and then loads the page again with the product marked. */
-  private selectLink(address: string): void {
-    const product = this.page.productOf(address);
-    if (product === undefined) return;
-    this.selected = product;
-    this.loadAgain();
-    this.options.select(product);
+  /** Cmd-click and middle click arrive as requests for a new window. */
+  private activate(address: string): void {
+    if (this.isClosing) return;
+    const action = this.page.actionOf(address, this.pageState);
+    switch (action?.kind) {
+      case "web":
+        return this.options.select(action.id);
+      case "mac":
+        return void this.launch(action.id);
+      case "toggle":
+      case "overflow": {
+        const opener = action.kind === "toggle" ? "title" : "overflow";
+        return this.opener ? this.dismiss(opener) : this.update(this.selected, opener);
+      }
+      case "pin":
+        return this.setPinned(action.pinned);
+      case "dismiss":
+        return this.dismiss(this.failure ? "page" : undefined);
+    }
   }
 
-  /** Loads the page of the bar again, if the bar is not closed. */
-  private loadAgain(): void {
-    if (this.closing || this.contents.isDestroyed()) return;
-    // A load stops when a next load starts, for example after two quick clicks. The next load shows the page.
-    this.load().catch(() => undefined);
+  private async launch(id: string): Promise<void> {
+    const apps = this.options.macApps;
+    if (!apps) return;
+    const request = Symbol();
+    const failure = await MacAppLaunch.request(apps, id, () => {
+      this.dismiss("page");
+      this.alertRequest = request;
+    });
+    if (!failure || this.isClosing) return;
+    this.options.reportError?.("mac-app", failure);
+    if (this.alertRequest !== request) return;
+    this.update(this.selected, failure);
+    // A synchronous load failure can already have collapsed the title.
+    if (this.failure) this.options.focusAlert?.();
+  }
+
+  private setPinned(pinned: boolean): void {
+    this.pinned = pinned;
+    this.options.onPinChange?.(pinned);
+    this.setOverlay(undefined);
+    void this.render();
+    this.options.returnToPage?.();
+  }
+
+  private dismiss(restore?: PickerOpener): void {
+    this.update(this.selected, undefined, restore);
+    if (restore === "page") this.options.returnToPage?.();
+  }
+
+  private async recover(reason: BarFailure): Promise<void> {
+    if (this.isClosing || this.recovering) return;
+    const wasOpen = this.isOpen;
+    const pageHadFocus = !wasOpen && this.options.pageHasFocus?.();
+    this.setOverlay(undefined);
+    this.options.reportError?.("title-bar", { product: this.selected, reason });
+    const retry = this.render("recovery");
+    // On macOS, starting the replacement renderer can take focus from the draft.
+    if (wasOpen || (pageHadFocus && this.contents.isFocused())) this.options.returnToPage?.();
+    await retry;
+  }
+
+  private update(product: Key, overlay?: Overlay, restore?: PickerOpener): void {
+    if (product === this.selected && overlay === this.overlay) return;
+    this.selected = product;
+    this.setOverlay(overlay);
+    void this.render(restore);
+  }
+
+  private setOverlay(overlay: Overlay | undefined): void {
+    if (overlay === this.overlay) return;
+    this.overlay = overlay;
+    this.options.onOpenChange?.();
+  }
+
+  private async render(restore?: PickerOpener | "recovery"): Promise<void> {
+    if (this.isClosing) return;
+    this.alertRequest = undefined;
+    const load = ++this.loadNumber;
+    this.recovering = restore === "recovery";
+    try {
+      await this.contents.loadURL(this.page.address(this.selected, {
+        ...this.pageState,
+        focusTitle: restore === "title",
+        focusOverflow: restore === "overflow",
+      }));
+      if (load === this.loadNumber) this.recovering = false;
+    } catch {
+      if (load === this.loadNumber) await this.recover("load-failed");
+    }
   }
 
   /** The session of the bars, with no permission. Electron keeps the permission rule on the session. */

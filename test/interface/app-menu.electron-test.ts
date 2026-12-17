@@ -71,6 +71,7 @@ function useAppMenu(t: TestContext, windows: AppWindows<AppWindow>): TestMenu {
     new AppMenu({
       platform: process.platform,
       products: [chatGpt, claude],
+      openPicker: () => windows.openPicker(),
       select: (product) => selections.push(windows.select(product)),
       openWindow: () => undefined,
       recordsTraffic: false,
@@ -120,7 +121,7 @@ async function twoWindows(t: TestContext): Promise<{ menu: TestMenu; first: Sele
   return { menu, first: await openWindow(t, windows), second: await openWindow(t, windows) };
 }
 
-test("the app has the menu of AppMenu: New Window first in the File menu, an item for each product in the View menu, each with its shortcut, and the items of the default menu that the employee uses, with no item for developer tools", (t) => {
+test("the app menu has New Window, Switch Agent…, product shortcuts and the usual commands without developer tools", (t) => {
   useAppMenu(t, new TestWindows().windows);
   const items = itemsOf(Menu.getApplicationMenu());
   const roles = new Set(items.map(roleOf));
@@ -133,8 +134,9 @@ test("the app has the menu of AppMenu: New Window first in the File menu, an ite
   const view = Menu.getApplicationMenu()?.items.find((menu) => roleOf(menu) === "viewmenu");
   assert.equal(view?.label, "View");
   assert.deepEqual(
-    view?.submenu?.items.slice(0, 2).map(({ label, accelerator }) => ({ label, accelerator })),
+    view?.submenu?.items.slice(0, 3).map(({ label, accelerator }) => ({ label, accelerator })),
     [
+      { label: "Switch Agent…", accelerator: null },
       { label: "ChatGPT", accelerator: "CommandOrControl+1" },
       { label: "Claude", accelerator: "CommandOrControl+2" },
     ],
@@ -146,6 +148,69 @@ test("the app has the menu of AppMenu: New Window first in the File menu, an ite
   assert.equal(items.find((item) => roleOf(item) === "quit")?.accelerator, "CommandOrControl+Q");
   assert.equal(items.find((item) => roleOf(item) === "close")?.accelerator, "CommandOrControl+W");
 });
+
+test("Zoom preserves the title row and shortcut targets", async (t) => {
+  const windows = new TestWindows();
+  const menu = useAppMenu(t, windows.windows);
+  const window = await openWindow(t, windows);
+  const native = window.electronWindow();
+  const bar = window.bar();
+  await clickItem(menu, "Claude");
+  await ProductBarHarness.waitForTitle(bar, "Claude", false);
+  await ProductBarHarness.pinIn(bar);
+  const items = itemsOf(Menu.getApplicationMenu());
+  const zoomOut = items.find((item) => roleOf(item) === "zoomout");
+  const reset = items.find((item) => roleOf(item) === "resetzoom");
+  assert.ok(zoomOut && reset);
+
+  // Pass the focused contents to the native command without taking system focus.
+  zoomOut.click({}, native, bar);
+  assert.equal(bar.zoomFactor, 1);
+  await ProductBarHarness.clickShortcutIn(bar, "ChatGPT");
+  await ProductBarHarness.waitForTitle(bar, "ChatGPT", false);
+  assert.deepEqual(window.shownProducts(), [chatGpt.id]);
+
+  const page = window.page(chatGpt.id).webContents;
+  zoomOut.click({}, native, page);
+  assert.ok(page.zoomFactor < 1);
+  reset.click({}, native, page);
+  assert.equal(page.zoomFactor, 1);
+});
+
+for (const presentation of ["background", "hidden"] as const) {
+  test(`Switch Agent… opens only in the last focused ${presentation} window without requesting focus`, async (t) => {
+    const windows = new TestWindows();
+    const menu = useAppMenu(t, windows.windows);
+    const errors: string[] = [];
+    const first = await SelectionWindow.open(t, undefined, [chatGpt, claude], (message) => errors.push(message), presentation, claude.id);
+    windows.add(first.window);
+    first.electronWindow().emit("focus");
+    const second = await openWindow(t, windows);
+    const bar = first.bar();
+    await ProductBarHarness.waitForTitle(bar, "Claude", false);
+    await ProductBarHarness.waitForTitle(second.bar(), "ChatGPT", false);
+    let focusRequests = 0;
+    const countFocus = () => {
+      focusRequests += 1;
+    };
+    bar.focus = countFocus;
+    first.electronWindow().focus = countFocus;
+    const loads = ProductBarHarness.loadsOf(bar);
+
+    await clickItem(menu, "Switch Agent…");
+    await ProductBarHarness.waitForTitle(bar, "Claude", true);
+    await clickItem(menu, "Switch Agent…");
+
+    assert.equal(loads.length, 1);
+    assert.deepEqual(await ProductBarHarness.linksOf(bar), ProductBarHarness.marking("Claude"));
+    assert.deepEqual(await ProductBarHarness.titleOf(second.bar()), { name: "ChatGPT", expanded: false });
+    assert.equal(focusRequests, 0);
+    assert.deepEqual(first.focusRequests(), []);
+    assert.deepEqual(first.savedProducts(), []);
+    assert.deepEqual(first.site(chatGpt.id).received, []);
+    assert.deepEqual(errors, []);
+  });
+}
 
 test("when no window had the focus, a click on a product item selects the product in the newest window, and the other window gets no page of the product", async (t) => {
   const { menu, first, second } = await twoWindows(t);
@@ -195,19 +260,25 @@ test("a closed window is not the window in front: a click on a product item sele
   assert.deepEqual(first.shownProducts(), ["claude-webapp"]);
 });
 
-test("after a selection in the menu, the bar of the window marks the product, and loads its page one time", async (t) => {
-  const windows = new TestWindows();
-  const menu = useAppMenu(t, windows.windows);
-  const window = await openWindow(t, windows);
-  const bar = window.bar();
-  assert.deepEqual(await ProductBarHarness.linksWhen(bar, ProductBarHarness.marking("ChatGPT")), ProductBarHarness.marking("ChatGPT"));
-  const loads = ProductBarHarness.loadsOf(bar);
+for (const product of [claude, chatGpt]) {
+  test(`choosing ${product.name} from the View menu closes the open picker and updates the title once`, async (t) => {
+    const windows = new TestWindows();
+    const menu = useAppMenu(t, windows.windows);
+    const window = await openWindow(t, windows);
+    const bar = window.bar();
+    await ProductBarHarness.waitForTitle(bar, "ChatGPT", false);
+    await ProductBarHarness.toggleTitleIn(bar);
+    const loads = ProductBarHarness.loadsOf(bar);
 
-  await clickItem(menu, "Claude");
+    await clickItem(menu, product.name);
 
-  assert.deepEqual(await ProductBarHarness.linksWhen(bar, ProductBarHarness.marking("Claude")), ProductBarHarness.marking("Claude"));
-  assert.equal(loads.length, 1);
-});
+    await ProductBarHarness.waitForTitle(bar, product.name, false);
+    assert.equal(window.electronWindow().getTitle(), product.name);
+    assert.deepEqual(window.shownProducts(), [product.id]);
+    assert.deepEqual(window.savedProducts(), [product.id]);
+    assert.equal(loads.length, 1);
+  });
+}
 
 test("a selection in the menu saves the product, as a click in the bar does", async (t) => {
   const windows = new TestWindows();

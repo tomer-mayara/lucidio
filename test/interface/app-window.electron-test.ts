@@ -7,7 +7,8 @@ import type { WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import type { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
-import type { WindowPresentation } from "../../src/lucidio-app/shell/window-presentation.ts";
+import { ScreenPresentation, type WindowPresentation } from "../../src/lucidio-app/shell/window-presentation.ts";
+import { FakeMacApps } from "../fixtures/fake-mac-apps.ts";
 import { FakePageCaptures } from "../fixtures/fake-page-captures.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { ProductBarHarness } from "../fixtures/product-bar-harness.ts";
@@ -73,29 +74,6 @@ const twoProducts: WindowProducts = { offered: [chatGpt, claude] };
 /** The views of the window of `page`, other than `page`. */
 function otherViews(page: ProductView): WebContentsView[] {
   return ProductWindow.electronWindowOf(page).contentView.children.filter((view) => view !== page.view) as WebContentsView[];
-}
-
-/**
- * Checks that the window of `page` has a product bar at the top, with the
- * width of the content `content`, and that `page` fills the rest of the
- * content below the bar. Waits first until the views have these bounds, as
- * `assertFills()` does. Gives the bar.
- */
-async function assertBarAbove(page: ProductView, content: () => Rectangle = () => ProductWindow.contentOf(page)): Promise<WebContentsView> {
-  const layout = (): { bar: Rectangle | undefined; page: Rectangle } => ({ bar: otherViews(page)[0]?.getBounds(), page: page.view.getBounds() });
-  const expected = (): { bar: Rectangle; page: Rectangle } => {
-    const { width, height } = content();
-    const barHeight = layout().bar?.height ?? 0;
-    return { bar: { x: 0, y: 0, width, height: barHeight }, page: { x: 0, y: barHeight, width, height: height - barHeight } };
-  };
-  // A timeout is not the result: the checks below show the bounds.
-  await Poll.until("bar above the page", () => (isDeepStrictEqual(layout(), expected()) ? true : undefined)).catch(() => undefined);
-  const [bar, ...others] = otherViews(page);
-  assert.ok(bar instanceof WebContentsView, "The window has no bar.");
-  assert.deepEqual(others, []);
-  assert.ok(bar.getBounds().height > 0, "The bar has no height.");
-  assert.deepEqual(layout(), expected());
-  return bar;
 }
 
 /** The value of the `Cookie` header of the last request for the start page, or undefined when it has none. */
@@ -197,30 +175,66 @@ test("the visible page fills the window when the content of the window changes, 
   assert.deepEqual(window.getSize(), size);
 });
 
-test("with two products, the window has the product bar at the top and the page below it, also after a change of the size of the window", async (t) => {
+test("the page stays below the 36-pixel title row when the picker opens or the window changes size", async (t) => {
   const site = await startSite(t);
   const { page } = openWindow(t, ProductWindow.newStorage(site.url), { presentation: "background", products: twoProducts });
   await page.load();
+  const window = ProductWindow.electronWindowOf(page);
+  const [bar, ...others] = otherViews(page);
+  assert.ok(bar instanceof WebContentsView);
+  assert.deepEqual(others, []);
+  await ProductBarHarness.waitForTitle(bar.webContents, "ChatGPT", false);
+  await assertFills(page, () => {
+    const { width, height } = ProductWindow.contentOf(page);
+    return { x: 0, y: 36, width, height: height - 36 };
+  });
+  const before = page.view.getBounds();
+  assert.deepEqual(bar.getBounds(), { x: 0, y: 0, width: before.width, height: 36 });
 
-  const bar = await assertBarAbove(page);
-  await Poll.until("page of the bar", () => (bar.webContents.getURL().startsWith("data:text/html") ? true : undefined));
+  await ProductBarHarness.toggleTitleIn(bar.webContents);
 
-  ProductWindow.electronWindowOf(page).setContentSize(900, 600);
+  assert.deepEqual(page.view.getBounds(), before);
+  assert.deepEqual(bar.getBounds(), ProductWindow.contentOf(page));
+  assert.ok(window.contentView.children.at(-1) === bar, "The page covers the open picker.");
 
-  const content = { x: 0, y: 0, width: 900, height: 600 };
-  await assertBarAbove(page, () => content);
-  assert.deepEqual(ProductWindow.contentOf(page), content);
+  window.setContentSize(900, 600);
+  const resized = { x: 0, y: 36, width: 900, height: 564 };
+  await assertFills(page, () => resized);
+  assert.deepEqual(bar.getBounds(), { x: 0, y: 0, width: 900, height: 600 });
+
+  await ProductBarHarness.toggleTitleIn(bar.webContents);
+  assert.deepEqual(bar.getBounds(), { x: 0, y: 0, width: 900, height: 36 });
+  assert.deepEqual(page.view.getBounds(), resized);
 });
 
-test("with one product, the window has no product bar, and the page fills the window", async (t) => {
+test("only a Mac window with a picker uses the native title area for the page and title view", { skip: process.platform !== "darwin" }, async (t) => {
   const site = await startSite(t);
-  const { page } = openWindow(t, ProductWindow.newStorage(site.url), { products: { offered: [chatGpt] } });
+  const single = openWindow(t, ProductWindow.newStorage(site.url), { products: { offered: [chatGpt] } });
+  const multiple = openWindow(t, ProductWindow.newStorage(site.url), { products: twoProducts });
+  const native = ProductWindow.electronWindowOf(single.page);
+  const custom = ProductWindow.electronWindowOf(multiple.page);
 
-  await page.load();
-
-  assert.deepEqual(otherViews(page), []);
-  await assertFills(page);
+  assert.ok(native.getContentBounds().height < native.getBounds().height);
+  assert.equal(native.getWindowButtonPosition(), null);
+  assert.equal(custom.getContentBounds().height, custom.getBounds().height);
+  assert.deepEqual(custom.getWindowButtonPosition(), { x: 13, y: 12 });
 });
+
+for (const [scenario, products] of [
+  ["with one product", { offered: [chatGpt] }],
+  ["while recording traffic", { ...twoProducts, macApps: new FakeMacApps(), recordsTraffic: true }],
+] as const) {
+  test(`${scenario}, the window has no product bar, and the page fills the window`, async (t) => {
+    const site = await startSite(t);
+    const { page, window } = openWindow(t, ProductWindow.newStorage(site.url), { products });
+
+    await page.load();
+    window.openPicker();
+
+    assert.equal(otherViews(page).length, 0);
+    await assertFills(page);
+  });
+}
 
 test("a closed window closes its product bar", async (t) => {
   const site = await startSite(t);
@@ -313,13 +327,20 @@ test("shows a background window without taking focus", async (t) => {
 // On macOS and Linux, a request for the keyboard focus of a page also asks for the focus of its window, and the system
 // can give it. Most times macOS refuses, so the focus of the window cannot show the result. The test counts the requests.
 for (const presentation of ["background", "hidden"] satisfies WindowPresentation[]) {
-  test(`a ${presentation} window does not ask for the keyboard focus of a page, at its start or after a selection`, async (t) => {
+  test(`a ${presentation} window does not ask for keyboard focus at startup, when opening the picker or on selection`, async (t) => {
     const errors: string[] = [];
-    const window = await SelectionWindow.open(t, undefined, [chatGpt.product, claude.product], (message) => errors.push(message), presentation);
+    const window = await openSelectionWindow(t, errors, presentation);
+    const bar = window.bar();
+    const barFocus = t.mock.method(bar, "focus", () => undefined);
 
+    window.window.openPicker();
+    await ProductBarHarness.waitForTitle(bar, "ChatGPT", true);
     await window.select("claude-webapp");
     await window.select("chatgpt-webapp");
+    await ProductBarHarness.waitForTitle(bar, "ChatGPT", false);
 
+    assert.equal(barFocus.mock.callCount(), 0);
+    assert.equal(window.electronWindow().isFocused(), false);
     assert.deepEqual(window.focusRequests(), []);
     assert.deepEqual(errors, []);
   });
@@ -336,18 +357,11 @@ test("a window starts with the product that the employee selected last: the bar 
     "claude-webapp",
   );
   const page = window.page("claude-webapp");
-  const [bar] = otherViews(page);
-  assert.ok(bar instanceof WebContentsView, "The window has no bar.");
-  // The window starts the load of the bar, and does not wait for it. Before the navigation starts, the bar has no
-  // address, and it does not load.
-  await Poll.until("bar that has loaded its page", () =>
-    bar.webContents.getURL().startsWith("data:text/html") && !bar.webContents.isLoading() ? true : undefined,
-  );
+  const bar = window.bar();
+  await ProductBarHarness.waitForTitle(bar, "Claude", false);
+  await ProductBarHarness.toggleTitleIn(bar);
 
-  assert.deepEqual(await ProductBarHarness.linksOf(bar.webContents), [
-    { name: "ChatGPT", selected: false },
-    { name: "Claude", selected: true },
-  ]);
+  assert.deepEqual(await ProductBarHarness.linksOf(bar), ProductBarHarness.marking("Claude"));
   assert.equal(page.view.getVisible(), true);
   // The window made no page of ChatGPT, so ChatGPT got no request (plan of more AI products, rule 5).
   assert.throws(() => window.page("chatgpt-webapp"), /no page of chatgpt-webapp/);
@@ -357,23 +371,148 @@ test("a window starts with the product that the employee selected last: the bar 
 });
 
 /** Opens a window that offers ChatGPT and Claude, and shows ChatGPT. Each console error of the window goes to `errors`. */
-function openSelectionWindow(t: TestContext, errors: string[]): Promise<SelectionWindow> {
-  return SelectionWindow.open(t, undefined, [chatGpt.product, claude.product], (message, error) => errors.push(`${message} ${String(error)}`));
+function openSelectionWindow(t: TestContext, errors: string[], presentation: "background" | "hidden" = "background"): Promise<SelectionWindow> {
+  return SelectionWindow.open(t, undefined, [chatGpt.product, claude.product], (message, error) => errors.push(`${message} ${String(error)}`), presentation);
 }
 
-// A selection in the bar also marks the product through the window, as a selection in the menu does (ticket T11). The
-// bar marks the product at the click, so the window does not load the bar a second time.
-test("a click in the product bar of a window shows the product, marks it, and loads the bar one time", async (t) => {
+test("pinning and unpinning preserve the conversation and leave the other window unpinned", async (t) => {
+  const errors: string[] = [];
+  const window = await openSelectionWindow(t, errors);
+  const other = await window.openNewWindow();
+  const page = window.page("chatgpt-webapp");
+  const document = new TestSitePage(page.webContents);
+  const started = await document.runInPage("performance.timeOrigin");
+  const bounds = page.view.getBounds();
+  const [bar] = otherViews(page);
+  const title = bar.getBounds();
+  const requests = window.site("chatgpt-webapp").received.length;
+  assert.equal(title.height, 36);
+  await ProductBarHarness.waitForTitle(bar.webContents, "ChatGPT", false);
+  await ProductBarHarness.waitForTitle(other.bar(), "ChatGPT", false);
+
+  await ProductBarHarness.pinIn(bar.webContents);
+
+  assert.deepEqual(bar.getBounds(), title);
+  assert.deepEqual(page.view.getBounds(), bounds);
+  assert.equal((await ProductBarHarness.shortcutsOf(bar.webContents)).length, 2);
+  await ProductBarHarness.toggleTitleIn(other.bar());
+  assert.deepEqual(await ProductBarHarness.shortcutsOf(other.bar()), []);
+  assert.equal((await ProductBarHarness.pinControl(other.bar(), "picker")).name, "Pin menu");
+
+  const loads = ProductBarHarness.loadsOf(bar.webContents);
+  await ProductBarHarness.clickPinIn(bar.webContents, "row", "Unpin menu");
+
+  assert.equal(loads.length, 1);
+  assert.deepEqual(await ProductBarHarness.shortcutsOf(bar.webContents), []);
+  assert.deepEqual(bar.getBounds(), title);
+  assert.deepEqual(page.view.getBounds(), bounds);
+  assert.equal(await document.runInPage("performance.timeOrigin"), started);
+  assert.deepEqual(window.savedProducts(), []);
+  assert.deepEqual(window.focusRequests(), []);
+  assert.deepEqual(window.shownProducts(), ["chatgpt-webapp"]);
+  assert.equal(window.site("chatgpt-webapp").received.length, requests);
+  assert.deepEqual(window.site("claude-webapp").received, []);
+  assert.deepEqual(errors, []);
+});
+
+test("pinning returns to the visible page, and unpinning in an inactive window leaves focus alone", async (t) => {
   const errors: string[] = [];
   const window = await openSelectionWindow(t, errors);
   const bar = window.bar();
-  assert.deepEqual(await ProductBarHarness.linksWhen(bar, ProductBarHarness.marking("ChatGPT")), ProductBarHarness.marking("ChatGPT"));
+  await ProductBarHarness.waitForTitle(bar, "ChatGPT", false);
+  let active = true;
+  t.mock.getter(ScreenPresentation.prototype, "givesFocus", () => true);
+  t.mock.method(window.electronWindow(), "isFocused", () => active);
+
+  await ProductBarHarness.pinIn(bar);
+  assert.deepEqual(window.focusRequests(), ["chatgpt-webapp"]);
+
+  active = false;
+  await ProductBarHarness.clickPinIn(bar, "row", "Unpin menu");
+  assert.deepEqual(window.focusRequests(), ["chatgpt-webapp"]);
+  assert.deepEqual(window.savedProducts(), []);
+  assert.deepEqual(errors, []);
+});
+
+for (const state of ["active", "inactive", "hidden", "background"] as const) {
+  test(`Escape after Switch Agent… restores conversation focus only for an active window (${state})`, async (t) => {
+    const errors: string[] = [];
+    const window = await openSelectionWindow(t, errors, state === "background" ? "background" : "hidden");
+    await window.select("claude-webapp");
+    const bar = window.bar();
+    window.window.openPicker();
+    await ProductBarHarness.waitForTitle(bar, "Claude", true);
+
+    // Simulate a normal window only after startup. The fixture counts requests without taking system focus.
+    const barFocus = t.mock.method(bar, "focus", () => undefined);
+    if (state === "active" || state === "inactive") t.mock.getter(ScreenPresentation.prototype, "givesFocus", () => true);
+    t.mock.method(bar, "isFocused", () => true);
+    t.mock.method(window.electronWindow(), "isFocused", () => state !== "inactive");
+    bar.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+    bar.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+
+    await ProductBarHarness.waitForTitle(bar, "Claude", false);
+    assert.deepEqual(window.focusRequests(), state === "active" ? ["claude-webapp"] : []);
+    assert.equal(barFocus.mock.callCount(), 0);
+    assert.deepEqual(window.savedProducts(), ["claude-webapp"]);
+    assert.deepEqual(window.shownProducts(), ["claude-webapp"]);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("window blur closes the picker without requesting focus, selecting a product or reloading the conversation", async (t) => {
+  const errors: string[] = [];
+  const window = await openSelectionWindow(t, errors);
+  const native = window.electronWindow();
+  const page = window.page("chatgpt-webapp");
+  const [bar] = otherViews(page);
+  const before = page.view.getBounds();
+  window.window.openPicker();
+  await ProductBarHarness.waitForTitle(bar.webContents, "ChatGPT", true);
+  assert.deepEqual(bar.getBounds(), ProductWindow.contentOf(page));
+  const loads = ProductBarHarness.loadsOf(bar.webContents);
+  const barFocus = t.mock.method(bar.webContents, "focus", () => undefined);
+  const windowFocus = t.mock.method(native, "focus", () => undefined);
+  t.mock.getter(ScreenPresentation.prototype, "givesFocus", () => true);
+
+  native.emit("blur");
+
+  assert.equal(bar.getBounds().height, 36);
+  native.emit("blur");
+  await ProductBarHarness.waitForTitle(bar.webContents, "ChatGPT", false);
+  assert.equal(loads.length, 1);
+  assert.equal(barFocus.mock.callCount(), 0);
+  assert.equal(windowFocus.mock.callCount(), 0);
+  assert.deepEqual(window.focusRequests(), []);
+  assert.deepEqual(window.savedProducts(), []);
+  assert.deepEqual(page.view.getBounds(), before);
+  assert.equal(window.site("chatgpt-webapp").receivedAt("/").length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("the picker stays above a new page and closes with one redraw when the employee selects that page again", async (t) => {
+  const errors: string[] = [];
+  const window = await openSelectionWindow(t, errors);
+  await window.select("claude-webapp");
+  const page = window.page("claude-webapp");
+  const before = page.view.getBounds();
+  const bar = window.bar();
+  await ProductBarHarness.waitForTitle(bar, "Claude", false);
+  await ProductBarHarness.toggleTitleIn(bar);
+  const top = window.electronWindow().contentView.children.at(-1);
+  assert.ok(top instanceof WebContentsView && top.webContents === bar);
+  assert.deepEqual(top.getBounds(), ProductWindow.contentOf(page));
+  assert.deepEqual(page.view.getBounds(), before);
   const loads = ProductBarHarness.loadsOf(bar);
 
   await ProductBarHarness.clickIn(bar, "Claude");
-  await Poll.until("window that shows Claude", () => (isDeepStrictEqual(window.shownProducts(), ["claude-webapp"]) ? true : undefined));
 
-  assert.deepEqual(await ProductBarHarness.linksOf(bar), ProductBarHarness.marking("Claude"));
+  assert.deepEqual(await ProductBarHarness.titleOf(bar), { name: "Claude", expanded: false });
+  assert.equal(top.getBounds().height, 36);
+  assert.deepEqual(page.view.getBounds(), before);
+  assert.deepEqual(window.savedProducts(), ["claude-webapp", "claude-webapp"]);
+  assert.deepEqual(window.shownProducts(), ["claude-webapp"]);
+  assert.equal(window.site("claude-webapp").receivedAt("/").length, 1);
   assert.equal(loads.length, 1);
   assert.deepEqual(errors, []);
 });
@@ -484,6 +623,24 @@ function endedAtPageCloses(window: SelectionWindow, captures: FakePageCaptures<P
 async function waitForClosedPages(window: SelectionWindow): Promise<void> {
   await Poll.until("closed pages of the window", () => (window.pagesClosed() ? true : undefined));
 }
+
+test("window blur during shutdown does not reload a closing title view", async (t) => {
+  const captures = new FakePageCaptures<ProductView>();
+  const window = await openCapturedWindow(t, captures, []);
+  const native = window.electronWindow();
+  const bar = window.bar();
+  window.window.openPicker();
+  await ProductBarHarness.waitForTitle(bar, "Claude", true);
+  const loads = ProductBarHarness.loadsOf(bar);
+  captures.holdEnds();
+  window.requestClose();
+
+  native.emit("blur");
+
+  assert.equal(loads.length, 0);
+  captures.releaseEnds();
+  await waitForClosedPages(window);
+});
 
 test("when the employee closes a window, the window goes out of view, the sessions of its pages end, and then its pages close", async (t) => {
   const errors: string[] = [];

@@ -143,6 +143,10 @@ export class AppCapture<Page> {
     }
   }
 
+  get isQuitting(): boolean {
+    return this.ending !== undefined;
+  }
+
   /**
    * Opens the capture of `page`, a page of `product` whose address in this
    * run is `address`. Gives undefined when the capture of the page cannot
@@ -150,7 +154,7 @@ export class AppCapture<Page> {
    * loads with no capture.
    */
   session(page: Page, product: WebProduct, address: URL): PageCapture | undefined {
-    if (this.ending !== undefined) return undefined;
+    if (this.isQuitting) return undefined;
     try {
       const session = this.output.session(page, product, address);
       this.sessions.set(page, new KeptSession(session));

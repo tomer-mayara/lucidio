@@ -5,21 +5,14 @@ import { JsonObject } from "../capture/json-object.ts";
 import type { SelectionState } from "./window-pages.ts";
 
 /**
- * The state of the app in a small file of its data folder: the AI product
- * that the employee selected last (plan of more AI products, decision M4 and
- * rule 5). The first window shows it at the next start of the app, and each
- * new window shows it while the app runs.
+ * New windows and later starts use the last web product and pin choice.
+ * Version 1 of `app-state.json` accepts files from before the pin was added.
+ * Only a boolean true pins the shortcuts. An unavailable product falls back
+ * to the first offer independently of the pin.
  *
- * The file is `app-state.json`. It has a format version and the ID of the
- * product, for example `{"version":1,"lastProduct":"claude-webapp"}`, and
- * nothing about the employee, the account or the traffic. It has the mode
- * 0600, as the files of the event log.
- *
- * A file that is not correct does not stop the start: then the last product
- * is the first product that the app offers, as at the first start. So is a
- * product that the app does not offer in this start, for example in a
- * development build with another `LUCIDIO_PRODUCTS`. The next selection
- * writes a correct file.
+ * Each change updates memory before writing both choices. If the write
+ * throws, new windows still use the current choices and the next change
+ * retries both.
  */
 export class AppState implements SelectionState {
   /** The name of the file in the data folder. */
@@ -36,6 +29,7 @@ export class AppState implements SelectionState {
     private readonly path: string,
     /** The product that the employee selected last, or the first product that the app offers. */
     private last: Product,
+    private pinned: boolean,
   ) {}
 
   /**
@@ -44,8 +38,20 @@ export class AppState implements SelectionState {
    */
   static open(dataFolder: string, offered: readonly [Product, ...Product[]]): AppState {
     const path = join(dataFolder, AppState.fileName);
-    const saved = AppState.savedProduct(path);
-    return new AppState(path, offered.find((product) => product === saved) ?? offered[0]);
+    const file = AppState.read(path);
+    const saved = file?.string("lastProduct");
+    const last = offered.find((product) => product === saved) ?? offered[0];
+    const pinned = file?.field("switcherPinned") === true;
+    return new AppState(path, last, pinned);
+  }
+
+  get switcherPinned(): boolean {
+    return this.pinned;
+  }
+
+  setSwitcherPinned(pinned: boolean): void {
+    this.pinned = pinned;
+    this.write();
   }
 
   /** The product that the employee selected last, also in this run. An offered product, unless `save()` got another product. */
@@ -53,31 +59,22 @@ export class AppState implements SelectionState {
     return this.last;
   }
 
-  /**
-   * Keeps `product` as the product that the employee selected last, and
-   * writes it to the file before it returns. Thus the file is on the disk
-   * also when the app quits at once after the selection. The write makes a
-   * new file next to the file, and then gives it the name of the file, in
-   * one step. Thus a crash of the app in the write cannot leave a part of a
-   * file. After a crash of the laptop, the file can be empty: then the next
-   * start shows the first product. Throws when the write fails, for example
-   * on a full disk. Then the state still gives `product` in this run.
-   */
   save(product: Product): void {
     this.last = product;
+    this.write();
+  }
+
+  /** Replace the file in one step after writing both choices in the same folder. */
+  private write(): void {
+    const state = { version: AppState.version, lastProduct: this.last, switcherPinned: this.pinned };
     const newPath = `${this.path}${AppState.newFileEnd}`;
-    // The new file of an earlier error goes first, because the flag "wx" fails when the file exists.
+    // Remove any unfinished write before creating the temporary file.
     rmSync(newPath, { force: true });
-    writeFileSync(newPath, `${JSON.stringify({ version: AppState.version, lastProduct: product })}\n`, { flag: "wx", mode: AppState.fileMode });
+    writeFileSync(newPath, `${JSON.stringify(state)}\n`, { flag: "wx", mode: AppState.fileMode });
     renameSync(newPath, this.path);
   }
 
-  /**
-   * The text of the field `lastProduct` of the file at `path`, or undefined
-   * when the app cannot read the file, or the file is not correct. The
-   * caller compares it with the offered products.
-   */
-  private static savedProduct(path: string): string | undefined {
+  private static read(path: string): JsonObject | undefined {
     let text: string;
     try {
       text = readFileSync(path, "utf8");
@@ -85,6 +82,6 @@ export class AppState implements SelectionState {
       return undefined;
     }
     const file = JsonObject.parse(text);
-    return file?.field("version") === AppState.version ? file.string("lastProduct") : undefined;
+    return file?.field("version") === AppState.version ? file : undefined;
   }
 }

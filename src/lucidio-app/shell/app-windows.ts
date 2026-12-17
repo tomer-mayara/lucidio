@@ -11,6 +11,8 @@ export interface WindowWithPages {
    * can still be open then, while the capture of its pages ends.
    */
   readonly isClosing: boolean;
+  /** Opens the window's title picker without selecting a product. */
+  openPicker(): void;
   /** Shows the page of `product`, as a selection of the employee in the product bar does. */
   select(product: Product): Promise<void>;
 }
@@ -30,8 +32,8 @@ export interface AppWindowsOptions<Window extends WindowWithPages> {
 /**
  * The windows of the app that have pages (plan of more AI products,
  * "Windows, the product bar and pages", tickets T11 and T12). It opens each
- * window, knows the window in front, and gives it each selection of the menu
- * of the app.
+ * window and routes the View menu's picker and product commands to the window
+ * in front.
  *
  * Each window has its own product bar and its own pages (M8). A new window
  * shows the product that the employee selected last, because the window
@@ -84,8 +86,17 @@ export class AppWindows<Window extends WindowWithPages = WindowWithPages> {
    * app has no window.
    */
   async select(product: Product): Promise<void> {
+    await this.frontWindow()?.select(product);
+  }
+
+  /** Switch Agent… uses the same window as the numbered product shortcuts. */
+  openPicker(): void {
+    this.frontWindow()?.openPicker();
+  }
+
+  private frontWindow(): Window | undefined {
     const notClosing = (window: Window): boolean => !window.isClosing;
-    await (this.focused.findLast(notClosing) ?? this.windows.findLast(notClosing))?.select(product);
+    return this.focused.findLast(notClosing) ?? this.windows.findLast(notClosing);
   }
 
   private static remove<Window>(windows: Window[], window: Window): void {

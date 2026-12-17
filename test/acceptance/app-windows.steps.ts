@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
-import type { AppWindowName } from "../fixtures/lucidio-app-driver.ts";
+import { shortcutsWithCurrent, type AppWindowName } from "../fixtures/lucidio-app-driver.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
 // More than one window (plan of more AI products, M8, ticket T12). "New Window" in the menu of the app opens a window
-// with its own product bar and its own pages. A step names its window: the first window, the second window, or the new
+// with its own title menu and its own pages. A step names its window: the first window, the second window, or the new
 // window, which the employee opened last.
 
 // The step ends when the new window shows the start page of the product that the employee selected last. If no step
@@ -20,17 +20,120 @@ When("the employee opens/opened a new window", async function (this: BrowserCapt
 // and then the employee opens a new window, which shows the same product: the product that the employee selected last.
 Given("two windows show {product}", async function (this: BrowserCaptureWorld, product: Product) {
   await this.startPage();
-  if (!isDeepStrictEqual(await this.runningApp.shownProducts(), [product])) await this.runningApp.selectInProductBar(product);
+  if (!isDeepStrictEqual(await this.runningApp.shownProducts(), [product])) await this.runningApp.selectInTitleMenu(product);
   await this.runningApp.openNewWindow();
   for (const window of ["first window", "second window"] satisfies AppWindowName[]) assert.deepEqual(await this.runningApp.shownProducts(window), [product]);
 });
 
-// The name in quotes is the name of the product in the bar. The step ends when the window shows the page of the product.
-When("the employee selects/selected {string} in the product bar of {window}", async function (this: BrowserCaptureWorld, name: string, window: AppWindowName) {
-  await this.runningApp.selectInProductBar(this.productNamed(name), window);
+async function checkWindow(world: BrowserCaptureWorld, window: AppWindowName, name: "ChatGPT" | "Claude", pinned: boolean): Promise<void> {
+  const product = world.productNamed(name);
+  assert.deepEqual(await world.runningApp.shownProducts(window), [product]);
+  await world.runningApp.waitForClosedTitle(product, window);
+  if (pinned) assert.deepEqual(await world.runningApp.pinnedShortcuts(window), shortcutsWithCurrent(name));
+  else assert.equal(await world.runningApp.hasCompactTitle(window), true);
+}
+
+interface PreferenceWorld extends BrowserCaptureWorld {
+  beforePreferenceSave: number;
+}
+
+Given("the app cannot save preferences", async function (this: PreferenceWorld) {
+  await this.runningApp.blockPreferenceWrites();
+  this.beforePreferenceSave = this.runningApp.consoleLineCount;
 });
 
-// Each window shows one product, and its bar marks that product.
+Then("the app reported a preference save failure without private details", async function (this: PreferenceWorld) {
+  const line = await this.runningApp.waitForConsoleLine(
+    "preference save failure",
+    (entry) => entry.startsWith("app-state ") || entry.startsWith("Lucidio could not save the AI product"),
+    this.beforePreferenceSave,
+  );
+  assert.ok(line === "app-state { reason: 'save-failed' }", "Expected only the app-state operation and save-failed reason");
+  this.beforePreferenceSave = this.runningApp.consoleLineCount;
+});
+
+Then("both windows show Claude with shortcuts pinned", async function (this: BrowserCaptureWorld) {
+  assert.equal(await this.runningApp.visibleWindowCount(), 2);
+  await checkWindow(this, "first window", "Claude", true);
+  await checkWindow(this, "second window", "Claude", true);
+});
+
+Given("the first window shows ChatGPT and the second shows Claude", async function (this: BrowserCaptureWorld) {
+  await this.startPage("chatgpt-webapp");
+  await this.runningApp.openNewWindow();
+  await this.runningApp.selectInTitleMenu("claude-webapp", "second window");
+});
+
+Given("both menus are unpinned and Claude was selected last", async function (this: BrowserCaptureWorld) {
+  await checkWindow(this, "first window", "ChatGPT", false);
+  await checkWindow(this, "second window", "Claude", false);
+});
+
+Given("the employee pinned the menu in the first window", async function (this: BrowserCaptureWorld) {
+  await this.runningApp.pinTitleMenu("first window");
+  await checkWindow(this, "first window", "ChatGPT", true);
+});
+
+Then("the new window shows Claude with shortcuts pinned", async function (this: BrowserCaptureWorld) {
+  assert.equal(await this.runningApp.visibleWindowCount(), 3);
+  await checkWindow(this, "new window", "Claude", true);
+});
+
+Then("the second window still shows Claude without shortcuts", async function (this: BrowserCaptureWorld) {
+  await checkWindow(this, "second window", "Claude", false);
+  await checkWindow(this, "first window", "ChatGPT", true);
+});
+
+Given("the second window shows Claude with shortcuts pinned", async function (this: BrowserCaptureWorld) {
+  await checkWindow(this, "second window", "Claude", true);
+});
+
+Given("the employee unpinned the menu in the first window", async function (this: BrowserCaptureWorld) {
+  await this.runningApp.unpinFromTitleRow("first window");
+  await checkWindow(this, "first window", "ChatGPT", false);
+});
+
+Then("the new window shows Claude without shortcuts", async function (this: BrowserCaptureWorld) {
+  assert.equal(await this.runningApp.visibleWindowCount(), 3);
+  await checkWindow(this, "new window", "Claude", false);
+});
+
+Then("the second window still shows Claude with shortcuts pinned", async function (this: BrowserCaptureWorld) {
+  await checkWindow(this, "second window", "Claude", true);
+  await checkWindow(this, "first window", "ChatGPT", false);
+});
+
+Given("the second window was opened last", async function (this: BrowserCaptureWorld) {
+  assert.equal(await this.runningApp.openedLast("second window"), true);
+  assert.equal(await this.runningApp.hasFocusedWindow(), false);
+  for (const window of ["first window", "second window"] as const) await this.runningApp.waitForClosedTitle("chatgpt-webapp", window);
+});
+
+When("the employee chooses {string} in the View menu", async function (this: BrowserCaptureWorld, label: string) {
+  await this.runningApp.clickMenuItem("View", label);
+});
+
+Then("the picker opens in the second window only", async function (this: BrowserCaptureWorld) {
+  await this.runningApp.waitForPicker("second window");
+  await this.runningApp.waitForClosedTitle("chatgpt-webapp", "first window");
+  assert.equal(await this.runningApp.visibleWindowCount(), 2);
+  assert.equal(await this.runningApp.hasFocusedWindow(), false);
+  for (const window of ["first window", "second window"] as const) assert.deepEqual(await this.runningApp.shownProducts(window), ["chatgpt-webapp"]);
+});
+
+Then("ChatGPT is marked under Web", async function (this: BrowserCaptureWorld) {
+  assert.deepEqual(await this.runningApp.webChoices("second window"), [
+    { name: "ChatGPT", accessibleName: "ChatGPT, Web", current: true, checked: true },
+    { name: "Claude", accessibleName: "Claude, Web", current: false, checked: false },
+  ]);
+});
+
+// The name in quotes is the name of the product in the title menu. The step ends when the window shows the page of the product.
+When("the employee selects/selected {string} under Web in the title menu of {window}", async function (this: BrowserCaptureWorld, name: string, window: AppWindowName) {
+  await this.runningApp.selectInTitleMenu(this.productNamed(name), window);
+});
+
+// Each window shows one product, and its title shows that product.
 Then("one window shows {product} and the other window shows {product}", async function (this: BrowserCaptureWorld, one: Product, other: Product) {
   assert.equal(await this.runningApp.visibleWindowCount(), 2);
   const windows: AppWindowName[] = ["first window", "second window"];
@@ -42,7 +145,7 @@ Then("one window shows {product} and the other window shows {product}", async fu
   for (const [index, window] of windows.entries()) {
     const [product] = shown[index] ?? [];
     assert.ok(product !== undefined);
-    await this.runningApp.waitForProductBarMark(product, window);
+    await this.runningApp.waitForClosedTitle(product, window);
   }
 });
 
