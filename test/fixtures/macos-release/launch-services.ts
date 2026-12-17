@@ -12,11 +12,10 @@ export interface LaunchServicesApp {
 }
 
 /**
- * Reads the processes and the apps of macOS with the tools `pgrep` and
- * `lsappinfo`, for the test of rule 25 of the macOS plan. LaunchServices
- * knows the app of a process when the app has checked in, a short time
- * after the start of the process. The class only reads: it changes no
- * process and no app.
+ * Reads the apps of macOS with the tool `lsappinfo`, for the test of rule
+ * 25 of the macOS plan. LaunchServices knows the app of a process when the
+ * app has checked in, a short time after the start of the process. The
+ * class only reads: it changes no process and no app.
  */
 export class LaunchServices {
   private static readonly run = promisify(execFile);
@@ -24,21 +23,6 @@ export class LaunchServices {
   private static readonly nameLine = /^"(.*)" ASN:/m;
   /** The line of `lsappinfo info` with the path of the bundle. */
   private static readonly bundlePathLine = /^\s*bundle path="(.*)"\s*$/m;
-
-  /** The PID of each child process of the process `pid`, from `pgrep -P`. Empty when it has none. */
-  static async children(pid: number): Promise<number[]> {
-    try {
-      const { stdout } = await LaunchServices.run("pgrep", ["-P", String(pid)]);
-      return stdout
-        .split("\n")
-        .filter((line) => line.trim() !== "")
-        .map(Number);
-    } catch (error) {
-      // pgrep ends with the exit code 1 when no process matches.
-      if (error instanceof Error && "code" in error && error.code === 1) return [];
-      throw error;
-    }
-  }
 
   /**
    * What LaunchServices knows about the app of the process `pid`, from

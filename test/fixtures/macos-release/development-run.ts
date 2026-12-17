@@ -3,10 +3,72 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { AppProcess } from "../app-process.ts";
+import { CleanUps } from "../clean-ups.ts";
 import { ClaudeTestSite } from "../claude-test-site/claude-test-site.ts";
 import { Poll } from "../poll.ts";
+import type { ProductAddresses } from "../product-settings.ts";
 import { TestSite } from "../test-site/test-site.ts";
+import { CommandChildren } from "./command-children.ts";
 import { LaunchServices, type LaunchServicesApp } from "./launch-services.ts";
+import { SystemProcessTable, type ProcessTable } from "./process-table.ts";
+
+/** The test site of ChatGPT, as a development run uses it. */
+type RunSite = Pick<TestSite, "url" | "accountRequested" | "close">;
+/** The test site of Claude, as a development run uses it. The app does not offer Claude, but it gets this address in the place of the real Claude. */
+type RunClaudeSite = Pick<ClaudeTestSite, "url" | "close">;
+/** The process of the command `bun run app`, as a development run uses it. */
+export type RunCommand = Pick<AppProcess, "pid" | "running" | "report" | "terminate" | "kill" | "exit">;
+
+/**
+ * What a development run starts, makes and reads. The Mac test uses the
+ * parts of this computer. A unit test gives fakes.
+ */
+export interface DevelopmentRunParts {
+  /** The longest wait for the end of the command after SIGTERM at the end of the test, in ms. Then the command gets SIGKILL. */
+  readonly stopTimeout: number;
+  /** The processes of the system. */
+  readonly processes: ProcessTable;
+  startSite(): Promise<RunSite>;
+  startClaudeSite(): Promise<RunClaudeSite>;
+  /** Makes a new data folder, and gives its path. */
+  makeDataFolder(): string;
+  removeDataFolder(path: string): void;
+  /** Starts the command `bun run app` with the test sites and the data folder. */
+  startCommand(addresses: ProductAddresses, dataFolder: string): RunCommand;
+  /** What LaunchServices knows about the app of the process `pid`. */
+  appOf(pid: number): Promise<LaunchServicesApp | undefined>;
+}
+
+/** The parts of this computer: the test sites, a data folder in the temporary folder, the command of `bun run app` and LaunchServices. */
+class SystemRunParts implements DevelopmentRunParts {
+  readonly stopTimeout = 10_000;
+  readonly processes = new SystemProcessTable();
+
+  startSite(): Promise<RunSite> {
+    return TestSite.start();
+  }
+
+  startClaudeSite(): Promise<RunClaudeSite> {
+    return ClaudeTestSite.start();
+  }
+
+  makeDataFolder(): string {
+    return mkdtempSync(join(tmpdir(), "lucidio-name-test-"));
+  }
+
+  removeDataFolder(path: string): void {
+    // The child processes of Chromium can write to the data folder for a short time after the app ends.
+    rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+
+  startCommand(addresses: ProductAddresses, dataFolder: string): RunCommand {
+    return AppProcess.startWithCommand(addresses, dataFolder);
+  }
+
+  appOf(pid: number): Promise<LaunchServicesApp | undefined> {
+    return LaunchServices.app(pid);
+  }
+}
 
 /**
  * A start of `bun run app` after the build, for the test of rule 25 of the
@@ -19,29 +81,40 @@ import { LaunchServices, type LaunchServicesApp } from "./launch-services.ts";
 export class DevelopmentRun {
   /** The longest wait for a state of the app, in ms. */
   private static readonly timeout = 30_000;
-  /** The longest wait for the end of the command after SIGTERM at the end of the test, in ms. Then the command and the app get SIGKILL. */
-  private static readonly stopTimeout = 10_000;
 
-  /** The app that `app()` found. */
-  private found: LaunchServicesApp | undefined;
+  /** The child processes of the command that the run saw. */
+  private readonly children: CommandChildren;
 
   private constructor(
     /** The test site of ChatGPT. */
-    readonly site: TestSite,
-    /** The test site of Claude. The app does not offer Claude, but it gets this address in the place of the real Claude. */
-    private readonly claude: ClaudeTestSite,
+    readonly site: RunSite,
     /** The new data folder of the app. */
     readonly dataFolder: string,
     /** The process of the command: the entry point of `bun run app`. */
-    readonly command: AppProcess,
-  ) {}
+    readonly command: RunCommand,
+    private readonly parts: DevelopmentRunParts,
+  ) {
+    this.children = new CommandChildren(parts.processes, command);
+  }
 
-  /** Starts the test sites, makes a new data folder, and starts `bun run app` with them. */
-  static async start(t: TestContext): Promise<DevelopmentRun> {
-    const [site, claude] = await Promise.all([TestSite.start(), ClaudeTestSite.start()]);
-    const dataFolder = mkdtempSync(join(tmpdir(), "lucidio-name-test-"));
-    const run = new DevelopmentRun(site, claude, dataFolder, AppProcess.startWithCommand({ "chatgpt-webapp": site.url, "claude-webapp": claude.url }, dataFolder));
-    t.after(() => run.close());
+  /**
+   * Makes a new data folder, starts the test sites, and starts `bun run app`
+   * with them. At the end of the test, also after a failed step or a failed
+   * start, it stops and deletes only what it started and made: the command
+   * and the app first, then the test sites, and then the data folder. It
+   * adds the clean-up of each thing when it makes the thing.
+   */
+  static async start(t: Pick<TestContext, "after">, parts: DevelopmentRunParts = new SystemRunParts()): Promise<DevelopmentRun> {
+    const cleanUps = new CleanUps();
+    t.after(() => cleanUps.close());
+    const dataFolder = parts.makeDataFolder();
+    cleanUps.add(() => parts.removeDataFolder(dataFolder));
+    const site = await parts.startSite();
+    cleanUps.add(() => site.close());
+    const claude = await parts.startClaudeSite();
+    cleanUps.add(() => claude.close());
+    const run = new DevelopmentRun(site, dataFolder, parts.startCommand({ "chatgpt-webapp": site.url, "claude-webapp": claude.url }, dataFolder), parts);
+    cleanUps.add(() => run.stop());
     return run;
   }
 
@@ -66,47 +139,31 @@ export class DevelopmentRun {
   async app(): Promise<LaunchServicesApp> {
     const { pid } = this.command;
     if (pid === undefined) throw new Error(`bun run app did not start. ${this.command.report}`);
-    this.found = await this.waitFor("app of bun run app in LaunchServices", async () => {
-      for (const child of await LaunchServices.children(pid)) {
-        const app = await LaunchServices.app(child);
+    return this.waitFor("app of bun run app in LaunchServices", async () => {
+      for (const child of await this.children.list()) {
+        const app = await this.parts.appOf(child);
         if (app !== undefined) return app;
       }
       return undefined;
     });
-    return this.found;
-  }
-
-  /** At the end of the test, also after a failed step: stops the command and the app, then the test sites, and then deletes the data folder. */
-  private async close(): Promise<void> {
-    try {
-      await this.stop();
-      await Promise.all([this.site.close(), this.claude.close()]);
-    } finally {
-      // The child processes of Chromium can write to the data folder for a short time after the app ends.
-      rmSync(this.dataFolder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    }
   }
 
   /**
    * The command gets SIGTERM, and gives it to the app. When the command still
-   * runs after 10 seconds, the command and its child processes get SIGKILL.
-   * An app that still runs after the end of the command, for example after a
-   * command that did not give the signal, also gets SIGKILL. It is the app of
-   * `app()` only when LaunchServices still gives the same bundle for its PID.
+   * runs after 10 seconds, it gets SIGKILL. Then each child of the command
+   * that still runs gets SIGKILL, for example an app that did not get the
+   * signal from the command. A child gets the signal only when
+   * `CommandChildren` shows that it is the same process that the run saw as a
+   * child of the command, in `app()` or right before the SIGTERM.
    */
   private async stop(): Promise<void> {
-    const { command } = this;
-    const { pid } = command;
-    if (command.running && pid !== undefined) {
-      const children = await LaunchServices.children(pid);
+    const { command, parts } = this;
+    if (command.running) {
+      await this.children.list();
       command.terminate();
-      const ended = await Poll.until("end of bun run app", () => (command.running ? undefined : true), DevelopmentRun.stopTimeout).catch(() => false);
-      if (!ended) {
-        await command.kill();
-        for (const child of children) if (LaunchServices.runs(child)) process.kill(child, "SIGKILL");
-      }
+      const ended = await Poll.until("end of bun run app", () => (command.running ? undefined : true), parts.stopTimeout).catch(() => false);
+      if (!ended) await command.kill();
     }
-    const app = this.found;
-    if (app !== undefined && LaunchServices.runs(app.pid) && (await LaunchServices.app(app.pid))?.bundlePath === app.bundlePath) process.kill(app.pid, "SIGKILL");
+    await this.children.stop();
   }
 }
