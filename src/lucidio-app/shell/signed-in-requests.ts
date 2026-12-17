@@ -43,10 +43,14 @@ export interface PageRequests extends ProductRequests {
    * - The app forgets the sign-in of the page, and keeps no new one.
    *
    * A request that went is not aborted: it ends as usual, at the latest at
-   * its time limit. Resolves when each request that went has ended, after
-   * the code that the caller chained to its result when it asked. Never
-   * rejects. A second call resolves when the requests that are still open
-   * end.
+   * its time limit. Resolves when each request that went has ended, and
+   * each handler that the caller chained directly to its result, at once
+   * when it asked, has run to its return or to its first `await`. Does not
+   * wait for the code after an `await` in such a handler, or for a later
+   * step of the chain: a line that the reader writes there can come after
+   * the stop, and at the quit it can be lost (see `ProductRequests.get()`).
+   * Never rejects. A second call resolves when the requests that are still
+   * open end.
    */
   stop(): Promise<void>;
 }
@@ -294,8 +298,9 @@ export class SignedInRequests implements PageRequests {
    * or the capture stops while the request waits. Sends nothing after the
    * stop (see `stop()`). Never rejects, also when the request waits.
    *
-   * Gives the same promise that `stop()` waits for, so that the code that
-   * the caller chains to it at once runs before the stop resolves.
+   * Gives the same promise that `stop()` waits for, so that a handler that
+   * the caller chains to it at once runs before the stop resolves, up to its
+   * return or its first `await` (see `ProductRequests.get()`).
    */
   get(address: string): Promise<ProductResponse> {
     if (this.stopped) return Promise.resolve(SignedInRequests.notSent("capture-stopped"));

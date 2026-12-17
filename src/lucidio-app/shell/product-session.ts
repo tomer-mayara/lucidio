@@ -64,7 +64,9 @@ export class ProductSession {
    * decision 8 of 17 December 2026): a request that waits and each new
    * request do not go, and the app forgets the sign-in of the page. A
    * request that went is not aborted. Resolves when the reader has the stop,
-   * and each request that went has ended and the reader wrote its line. Thus
+   * and each request that went has ended and the reader wrote its line,
+   * when the reader writes it as `ProductRequests.get()` states: in a
+   * handler that it chains at once, with no `await` before the write. Thus
    * the page writes no line after the end. Never rejects. A second call
    * gives the result of the first call.
    */

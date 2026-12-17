@@ -13,9 +13,15 @@ export interface ProductRequests {
    *
    * When the capture of the page ends for good, at the close of its window
    * or at the quit (ticket ER14), a request that went ends as usual. The end
-   * of the capture waits for it, and for the code that the reader chains to
-   * its result when it asks. Thus the reader writes the line of the result
-   * before the end. After the start of the end, no request goes.
+   * of the capture waits for it. It also waits for each handler that the
+   * reader chains directly to the promise of this call, at once when it
+   * asks, but only for the code that the handler runs before it returns or
+   * before its first `await`. The end does not wait for the code after an
+   * `await`, or for a later step of the chain (review of PR 209). Thus the
+   * reader must write the line of the result in such a handler, with no
+   * `await` before the write: then the line comes before the end. A line
+   * that the reader writes later can come after the end, and at the quit it
+   * can be lost. After the start of the end, no request goes.
    */
   get(address: string): Promise<ProductResponse>;
 
