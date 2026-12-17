@@ -37,11 +37,13 @@ interface QueuedRequest {
  * A request leaves the queue only when it starts, in the same call (review
  * of PR 124). Thus a request that waits stays in the queue until the moment
  * that it starts, and `cancelWaiting()` cancels it at each time before that
- * moment.
+ * moment. While a hold did not end, no request starts (see `hold()`).
  */
 class RequestQueue {
   /** The number of open requests. */
   private open = 0;
+  /** The number of holds that did not end. */
+  private holds = 0;
   /** The requests that wait, first in, first out. */
   private readonly waiting: QueuedRequest[] = [];
 
@@ -76,9 +78,26 @@ class RequestQueue {
     for (const { cancel } of this.waiting.splice(0)) cancel();
   }
 
-  /** Starts the requests that wait, in their order, while fewer than `most` requests are open. */
+  /**
+   * Holds the queue: no request starts until the hold ends. Each request
+   * waits, also when fewer than `most` requests are open. An open request is
+   * not changed. Gives the end of the hold. When the last hold ends, the
+   * requests that wait start as usual. A second call of the end does nothing.
+   */
+  hold(): () => void {
+    this.holds += 1;
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      this.holds -= 1;
+      this.startNext();
+    };
+  }
+
+  /** Starts the requests that wait, in their order, while no hold is on and fewer than `most` requests are open. */
   private startNext(): void {
-    while (this.open < this.most) {
+    while (this.holds === 0 && this.open < this.most) {
       const next = this.waiting.shift();
       if (next === undefined) return;
       next.go();
@@ -125,7 +144,8 @@ class RequestQueue {
  *   request gets its result immediately. A waiting request reads the kept
  *   headers only when it goes, and it leaves the queue only then. When the
  *   reader tells that the account of the page changed, each waiting request
- *   does not go (see `accountChanged()`).
+ *   does not go (see `accountChanged()`). While the reader checks the
+ *   account of the page, no request goes (see `startAccountCheck()`).
  * - Each request has a time limit, which starts when the request goes. The
  *   timer of the time limit does not keep the event loop of Node.js open.
  * - The request has the cookies and the user agent of the session of the
@@ -205,7 +225,9 @@ export class SignedInRequests implements ProductRequests {
    */
   static forPage(pageDebugger: Debugger, session: Pick<Session, "fetch">, options: SignedInRequestsOptions): ProductRequests {
     const { product, ownRequests, timeLimit } = options;
-    if (ownRequests === undefined) return { get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")), accountChanged: () => {} };
+    if (ownRequests === undefined) {
+      return { get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")), accountChanged: () => {}, startAccountCheck: () => () => {} };
+    }
     return new SignedInRequests(pageDebugger, session, product, ownRequests, timeLimit);
   }
 
@@ -213,10 +235,10 @@ export class SignedInRequests implements ProductRequests {
    * Sends `GET` to the address with the sign-in of the page, and resolves
    * with the result when the request ends. While two own requests are open,
    * the request waits until one of them ends. Sends nothing when the app may
-   * not request the address, and then resolves immediately. Sends nothing
-   * when the app has no sign-in at the time when the request goes, or when
-   * the account changes while the request waits. Never rejects, also when
-   * the request waits.
+   * not request the address, and then resolves immediately. Waits while the
+   * reader checks the account of the page. Sends nothing when the app has no
+   * sign-in at the time when the request goes, or when the account changes
+   * while the request waits. Never rejects, also when the request waits.
    */
   async get(address: string): Promise<ProductResponse> {
     const url = this.allowedAddress(address);
@@ -237,6 +259,17 @@ export class SignedInRequests implements ProductRequests {
    */
   accountChanged(): void {
     this.queue.cancelWaiting();
+  }
+
+  /**
+   * The reader starts to check the account of the page (review of PR 124).
+   * Until the check ends, no request goes. Then a request that waits goes
+   * with the newest sign-in, unless the reader told a change of the account
+   * before the end. Gives the end of the check. See
+   * `ProductRequests.startAccountCheck()`.
+   */
+  startAccountCheck(): () => void {
+    return this.queue.hold();
   }
 
   /** Keeps the sign-in of a request that the page sends to the API of the AI product. */

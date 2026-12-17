@@ -12,8 +12,9 @@ import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 // The scenario "A line of delayed work names the user who started the work" (ticket ER07), with the reader of ChatGPT
 // and the app's own requests of the shell together (review of PR 124). The shell sends at most two requests for the
 // results of the subagents at the same time. The other requests wait. A request that waits when the account of the
-// page changes does not go: it gives one not-available gap line, which names the user of its turn. The fetch of the
-// session is a fake, so each test controls when a request ends.
+// page changes does not go: it gives one not-available gap line, which names the user of its turn. The shell cannot
+// tell a newer sign-in of the same account from a change of the account, so it waits while the reader checks the
+// account. The fetch of the session is a fake, so each test controls when a request ends.
 
 const scenario = "A line of delayed work names the user who started the work";
 const alex = "alex@example.org";
@@ -98,6 +99,34 @@ async function threeRequests(t: TestContext, signIn: FakeSignIn): Promise<ChatGp
   assert.equal(page.fetches.count, 2);
   return page;
 }
+
+// The review of PR 124: the page sends a newer sign-in with its account request, and a request ends before the
+// response of the account request. A newer sign-in of alex lets the request that waits go, with the newer sign-in. A
+// sign-in of sam does not.
+test(`${scenario}: in ChatGPT, a request for a subagent that waits while the page checks its account goes after a newer sign-in of the same account, and does not go after a change of the account`, async (t) => {
+  const signIns = { alex: new FakeSignIn(), newer: new FakeSignIn(), sam: new FakeSignIn() };
+  const checks: readonly (readonly [string, FakeSignIn, string, readonly string[], readonly string[]])[] = [
+    ["sam signs in", signIns.sam, sam, ["alex", "alex"], [alex]],
+    ["a newer sign-in of alex", signIns.newer, alex, ["alex", "alex", "newer"], []],
+  ];
+  for (const [name, signIn, email, sent, notSent] of checks) {
+    const page = await threeRequests(t, signIns.alex);
+
+    page.startAccount("m2", signIn);
+    page.fetches.answer(0, turnsBody);
+    await ChatGptPage.settle();
+    assert.deepEqual(page.fetches.signIns(signIns), ["alex", "alex"], `${name}: a request went while the page checked its account`);
+    page.endAccount("m2", email);
+    await ChatGptPage.settle();
+
+    assert.deepEqual(page.fetches.signIns(signIns), sent, name);
+    assert.deepEqual(page.notSent(), notSent, name);
+    for (let index = 1; index < page.fetches.count; index += 1) page.fetches.answer(index, turnsBody);
+    await ChatGptPage.settle();
+    assert.deepEqual(page.subagentResults(), [alex, alex, alex].slice(0, 3 - notSent.length), name);
+    assert.deepEqual(page.errors, [], name);
+  }
+});
 
 // The review of PR 124: a request ends, and the next request in the queue takes its place. A sign-out at each point
 // after the end either cancels the next request, or comes after the next request went. Each step lets the code that

@@ -25,6 +25,11 @@ import { ChatGptUploads } from "./chatgpt-uploads.ts";
  * not change the user (plan, rule 14, and `JsonResponse`). A late response
  * of an earlier request does not change the user after a newer request
  * changed it (ticket ER06, see `AccountOrder`).
+ *
+ * The request is an account check of the shell (review of PR 124): the app
+ * sends none of its own requests from the request event until the end of
+ * the request. The check ends when the request ends in any way, after the
+ * reader set the user (see `ProductRequests.startAccountCheck()`).
  */
 class AccountExchange extends JsonResponse {
   constructor(
@@ -32,8 +37,30 @@ class AccountExchange extends JsonResponse {
     lines: LineWriter,
     /** Sets the user, in the order of the requests. */
     private readonly setUser: UserChange,
+    /** Ends the account check of the shell. */
+    private readonly endCheck: () => void,
   ) {
     super(endpoint, lines);
+  }
+
+  finished(time: string): void {
+    try {
+      super.finished(time);
+    } finally {
+      this.endCheck();
+    }
+  }
+
+  failed(): void {
+    this.endCheck();
+  }
+
+  redirected(): void {
+    this.endCheck();
+  }
+
+  captureStopped(): void {
+    this.endCheck();
   }
 
   protected read(body: JsonObject): void {
@@ -691,7 +718,9 @@ interface OpenRequest {
  * names the user that the reader knew when its work started (ticket ER07,
  * see `LineWriter`). When the account changes, the reader tells the shell,
  * so that a request for a subagent that waits does not go with the sign-in
- * of the new account (see `ProductRequests.accountChanged()`). A
+ * of the new account (see `ProductRequests.accountChanged()`). While an
+ * account request is open, the shell sends no request for a subagent (see
+ * `AccountExchange`). A
  * failed request gives an error line (see `RequestFailure`),
  * unless the failure loses no data (see `failed()`). The reader also sends
  * its own requests for the final responses of the subagents (see
@@ -727,6 +756,8 @@ export class ChatGptReader implements NetworkReader {
   private readonly lines: LineWriter;
   /** The order of the account requests. */
   private readonly accounts: AccountOrder;
+  /** The requests that the app sends itself. An account request is an account check of them. */
+  private readonly ownRequests: ProductRequests;
   /** The requests that the reader reads and that have not ended, by the browser's request ID. */
   private readonly requests = new Map<string, OpenRequest>();
   /** The request event with no body that waits for the next event: see `HeldRequest`. */
@@ -758,6 +789,7 @@ export class ChatGptReader implements NetworkReader {
     this.productHost = product.hostname;
     this.lines = new LineWriter(sink, sequence, id);
     this.accounts = new AccountOrder(this.lines, () => requests.accountChanged());
+    this.ownRequests = requests;
     this.uploads = new ChatGptUploads(product, this.lines);
     this.subagents = new SubagentResponses(product, requests, this.lines, reportError);
   }
@@ -923,7 +955,7 @@ export class ChatGptReader implements NetworkReader {
       case "conversation":
         return this.conversation(event, endpoint);
       case "account":
-        return new AccountExchange(endpoint, this.lines, this.accounts.request());
+        return new AccountExchange(endpoint, this.lines, this.accounts.request(), this.ownRequests.startAccountCheck());
       case "stop":
         return this.stop(event);
       case "upload":

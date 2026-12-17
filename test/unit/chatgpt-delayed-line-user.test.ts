@@ -267,6 +267,43 @@ test(`${scenario}: in ChatGPT, a sign-out before the first account of the page i
   }
 });
 
+// The review of PR 124: the shell sends none of the app's own requests while the reader checks the account of the page.
+// Thus the reader ends each account check, in each way that the account request can end.
+test(`${scenario}: in ChatGPT, the reader ends the account check of the shell when the account request ends in any way`, () => {
+  const ends: readonly (readonly [string, (page: ChatGptTurns) => void])[] = [
+    [
+      "a response with an email",
+      (page) => {
+        page.feed.response("m2", 200, "application/json");
+        page.feed.data("m2", JSON.stringify({ email: sam }));
+        page.feed.finished("m2");
+      },
+    ],
+    ["an HTTP error", (page) => page.feed.response("m2", 401, "application/json")],
+    ["a failure", (page) => page.feed.failed("m2", "net::ERR_CONNECTION_RESET")],
+    ["an abort by the page", (page) => page.feed.failed("m2", "net::ERR_ABORTED")],
+    ["a redirect", (page) => page.feed.redirect("m2")],
+    [
+      "a lost body",
+      (page) => {
+        page.feed.response("m2", 200, "application/json");
+        page.feed.lost("m2", "response");
+        page.feed.finished("m2");
+      },
+    ],
+    ["a stop of the capture", (page) => page.feed.captureStopped("detach")],
+  ];
+  for (const [name, end] of ends) {
+    const page = alexPage();
+    page.feed.request("m2", "GET", ChatBackend.accountPath);
+    assert.equal(page.requests.openAccountChecks, 1, name);
+
+    end(page);
+
+    assert.equal(page.requests.openAccountChecks, 0, name);
+  }
+});
+
 test(`${scenario}: in ChatGPT, the file-upload line at the claim names the user at the first PUT, and so does the gap line of an upload that no claim names`, () => {
   for (const [name, change] of changes) {
     const claimed = alexPage();

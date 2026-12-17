@@ -443,6 +443,41 @@ test("after the reader tells a change of the account, a waiting request does not
   assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["first", "first", "newer"]);
 });
 
+// The review of PR 124: the shell keeps the sign-in of the account request of the page at once, but only the reader
+// knows when the response tells the account.
+test("while the reader checks the account, no request goes, also when fewer than two requests are open, and after the end of the check the requests go with the newest sign-in", async (t) => {
+  const { harness, account, first, newer, held } = await holdTurns(t);
+  const endCheck = harness.requests.startAccountCheck();
+
+  const one = harness.requests.get(harness.turnsAddress().href);
+  await harness.sendFromPage(account, newer.headers());
+  // In this time, the request would come.
+  await delay(200);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 0);
+  // A second call of the end changes nothing: the next check still holds the requests, and its end lets them go.
+  endCheck();
+  endCheck();
+  await held.waitFor(1);
+  const endNext = harness.requests.startAccountCheck();
+  const [two, three] = [harness.requests.get(harness.turnsAddress().href), harness.requests.get(harness.turnsAddress().href)];
+  await delay(200);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 1);
+  endNext();
+  // The first request is open, so only the second request goes. The third goes when the first ends.
+  await held.waitFor(2);
+  held.release(turns);
+  await held.waitFor(2);
+  held.release(turns);
+  held.release(turns);
+
+  assert.deepEqual(
+    (await Promise.all([one, two, three])).map(({ kind }) => kind),
+    ["response", "response", "response"],
+  );
+  assert.equal(held.most, 2);
+  assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["newer", "newer", "newer"]);
+});
+
 test("the time limit of a waiting request starts when the request goes", async (t) => {
   const timeLimit = 400;
   const harness = await SignedInRequestsHarness.open(t, { timeLimit });

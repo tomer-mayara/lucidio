@@ -12,6 +12,8 @@ export class FakeProductRequests implements ProductRequests {
   readonly addresses: string[] = [];
   /** The count of the calls of `accountChanged()`. The fake cancels no request: the test ends each request. */
   accountChanges = 0;
+  /** The count of the account checks that started and did not end. The fake holds no request. */
+  openAccountChecks = 0;
   private readonly results: PromiseWithResolvers<ProductResponse>[] = [];
 
   get(address: string): Promise<ProductResponse> {
@@ -23,6 +25,16 @@ export class FakeProductRequests implements ProductRequests {
 
   accountChanged(): void {
     this.accountChanges += 1;
+  }
+
+  startAccountCheck(): () => void {
+    this.openAccountChecks += 1;
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      this.openAccountChecks -= 1;
+    };
   }
 
   /**
