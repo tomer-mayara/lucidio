@@ -17,7 +17,7 @@ export interface ChatPaths {
 
 /**
  * The chat part of the start page of the test Claude (plan of more AI
- * products, tickets T14, T15, T17, T22 and T31). It acts as the page of Claude, in
+ * products, tickets T14, T15, T17, T22, T31 and T38). It acts as the page of Claude, in
  * the form of the fixtures of Claude (see the README in
  * test/fixtures/claude/):
  *
@@ -54,6 +54,14 @@ export interface ChatPaths {
  *   prompt-with-file.request.message.json: the file ID, the name, the size
  *   and the media type of the upload response, and the flag `2.63` (ticket
  *   T23). After that prompt, the draft has no file.
+ * - The page keeps a file whose name ends with `.md` for the next prompt
+ *   (ticket T38). It sends no upload request and no action of field 15 for
+ *   that file, and it shows `fileAttachedText()` at once. The next prompt
+ *   has each such file in `2.15`, in the order of the attach actions, as in
+ *   prompt-with-two-files.request.message.json: the name, the size of the
+ *   UTF-8 text in bytes, the media type and all the text, and the flag
+ *   `2.63`. This is a rule of the test page only: the rule of the page of
+ *   Claude is not known. Each other file goes to the upload path.
  * - The page makes the conversation ID and the IDs of the two messages of
  *   each prompt with `crypto.randomUUID()`. The ID of the page, the 32 bytes
  *   of `1.15` and the position of a stream are the fake values of the
@@ -259,13 +267,14 @@ export class ClaudeChatPage {
 const settings = ${JSON.stringify(settings)};
 const encoder = new TextEncoder();
 // conversations: each conversation of the list. current: the conversation that the page shows, or undefined before the
-// first prompt or the first attached file of a new conversation. files: the files of the draft, each in the form of 2.4
-// of a prompt. A conversation has: its id and its title; stored: true for a conversation of the test Claude before the
+// first prompt or the first attached file of a new conversation. files: the uploaded files of the draft, each in the form
+// of 2.4 of a prompt. kept: the files that the page keeps for the next prompt, each in the form of 2.15 of a prompt
+// (ticket T38). A conversation has: its id and its title; stored: true for a conversation of the test Claude before the
 // page opened; counter: the counter of the page in 1.1.2 of each prompt, of each stop and of each change of the model in
 // the conversation, 0 until its first prompt; streamed: true when the page had a stream of it; stream: the
 // AbortController of its open stream, or undefined; events: the count of the events of its open stream; last: the ID of
 // the page in 1.1.1 and the ID of the answer message in 2.2 of its last prompt, or undefined before its first prompt.
-const chat = { conversations: [], current: undefined, files: [] };
+const chat = { conversations: [], current: undefined, files: [], kept: [] };
 for (const { id, title } of settings.stored) addConversation({ id, title, stored: true, counter: 0, streamed: false, stream: undefined, events: 0, last: undefined });
 
 function addConversation(conversation) {
@@ -414,7 +423,9 @@ async function send(model, text) {
   if (text === "") delete prompt[2][3];
   if (first) prompt[2][7][2] = model;
   if (chat.files.length > 0) Object.assign(prompt[2], { 4: chat.files, 63: 1 });
+  if (chat.kept.length > 0) Object.assign(prompt[2], { 15: chat.kept, 63: 1 });
   chat.files = [];
+  chat.kept = [];
   conversation.last = { pageId: prompt[1][1][1], answerId: prompt[2][2] };
   try {
     if (conversation.stream === undefined) await openStream(conversation);
@@ -426,10 +437,19 @@ async function send(model, text) {
   }
 }
 
-// As Claude does: each file uploads when the employee attaches it, and then an action attaches it to the draft.
+// As Claude does: each file uploads when the employee attaches it, and then an action attaches it to the draft. The page
+// keeps a file whose name ends with ".md" for the next prompt (ticket T38).
 document.getElementById("files").addEventListener("change", (event) => {
-  for (const file of event.currentTarget.files) attach(file);
+  for (const file of event.currentTarget.files) (file.name.endsWith(".md") ? keep : attach)(file);
 });
+
+// As the page of Claude did with a markdown file (the fourth sample): no upload and no action of field 15. The next
+// prompt has the file in 2.15.
+async function keep(file) {
+  const text = await file.text();
+  chat.kept.push({ 1: file.name, 2: encoder.encode(text).length, 3: file.type, 4: text });
+  showAttached(file.name);
+}
 
 async function attach(file) {
   const form = new FormData();
@@ -443,8 +463,12 @@ async function attach(file) {
   action[15][1][4][1] = uploaded.file_uuid;
   await performAction(action);
   chat.files.push({ 1: uploaded.file_uuid, 2: uploaded.file_name, 3: uploaded.size_bytes, 4: uploaded.media_type });
+  showAttached(file.name);
+}
+
+function showAttached(name) {
   const item = document.createElement("li");
-  item.textContent = settings.fileAttached.replace("NAME", file.name);
+  item.textContent = settings.fileAttached.replace("NAME", name);
   document.getElementById("files-state").append(item);
 }
 

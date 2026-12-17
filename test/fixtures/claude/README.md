@@ -138,8 +138,8 @@ The prompt, field 2:
 | `2.1` | The ID of the prompt message. The page makes it. |
 | `2.2` | The ID of the answer message. The page makes it. |
 | `2.3` | The text of the prompt. |
-| `2.4` | A file: `2.4.1` the file ID, `2.4.2` the name, `2.4.3` the size in bytes, `2.4.4` the media type. The file ID is the `file_uuid` of the upload response. Each sample prompt has one `2.4` or none. Protobuf repeats a field for a list, so the reader reads each value of `2.4` as one file, in their order. The samples do not show a prompt with more than one `2.4`. The attachment line has only the name and the file ID (ticket T23). |
-| `2.15` | A file that the page sends inside the prompt (fourth sample): `2.15.1` the name, `2.15.2` the size in bytes of its UTF-8 text, `2.15.3` the media type, `2.15.4` all the text of the file. It has no file ID. The page sent a markdown file in this form, with no upload. In the fifth sample, the page sent a pasted text in this form, with no name (no `2.15.1`), and with the word `txt` in `2.15.3` (see [The fifth sample](#the-fifth-sample-g2d)). The reader does not read `2.15`. |
+| `2.4` | A file: `2.4.1` the file ID, `2.4.2` the name, `2.4.3` the size in bytes, `2.4.4` the media type. The file ID is the `file_uuid` of the upload response. Each sample prompt has one `2.4` or none. Protobuf repeats a field for a list, so the reader reads each value of `2.4` as one file, in their order. The samples do not show a prompt with more than one `2.4`. The attachment line has only the name and the file ID (ticket T23). The files of `2.15` come after them in the attachment line (ticket T38). |
+| `2.15` | A file that the page sends inside the prompt (fourth sample): `2.15.1` the name, `2.15.2` the size in bytes of its UTF-8 text, `2.15.3` the media type, `2.15.4` all the text of the file. It has no file ID. The page sent a markdown file in this form, with no upload. In the fifth sample, the page sent a pasted text in this form, with no name (no `2.15.1`), and with the word `txt` in `2.15.3` (see [The fifth sample](#the-fifth-sample-g2d)). The reader reads `2.15.1`, `2.15.2` and `2.15.3`, and never `2.15.4` (ticket T38). It reads each value of `2.15` as one file, in their order. See [A file inside a prompt](#a-file-inside-a-prompt). |
 | `2.7.2` | The model. Only in the first prompt of a new conversation. The prompt after a change of the model inside a conversation has no model (third sample). |
 | `2.8` | The tools of the connectors. `2.8.1.8.1` is a list, and `.1` of each item is the name of a tool. Only in the first prompt of a new conversation. |
 | `2.12` | The time zone. |
@@ -147,6 +147,33 @@ The prompt, field 2:
 | `2.18`, `2.21`, `2.54`, `2.59`, `2.63` | Flags. `2.21` came only in the first prompt of a new conversation. `2.59` came in a prompt to a conversation with messages, and `2.63` in a prompt with a file or with a pasted text. |
 
 The response of each action is `{6: n}`: `n` is a time of the server, in milliseconds since 1970.
+
+## A file inside a prompt
+
+The page can send a file inside the prompt, in `2.15`, with no upload (ticket T38). The fourth sample has a markdown file in this form (`prompt-with-two-files`), and the fifth sample has a pasted text (`prompt-pasted-text`). The owner decided on 16 December 2026 that the log gets the name, the size and the type of such a file, and not its text. The reader reads these fields of each file of `2.15`:
+
+| Field | What the reader does with it |
+|---|---|
+| `2.15.1` | The name. A file with no name, or with an empty name, is left out: it gets no line and no place in the attachment line, as a file of `2.4` with no name (ticket T23). The pasted text of the fifth sample has no name. |
+| `2.15.2` | The size in bytes. A file with a name must have a size, because its file-upload line needs the size. |
+| `2.15.3` | The media type. A media type that is absent or empty is not in the line. The reader does not check the word: the pasted text of the fifth sample has `txt`. |
+| `2.15.4` | All the text of the file. The reader never reads it, so no line has it. |
+
+The lines of a prompt with such a file:
+
+- **The attachment line** lists the files of `2.4` first, and then the files of `2.15`, each list in the order of the request. A file of `2.15` has its name and no file ID. A prompt with files only in `2.15` also gets an attachment line.
+- **The file-upload line.** Each file of `2.15` gets one file-upload line, with its name, its size and its media type, and with no file ID and no thread ID. The line has the time of the prompt line, because the file went to Claude with the prompt. It comes right after the attachment line, with the next `seq`. Two such files give their lines in the order of `2.15`. A program links the line to the file of the attachment line right before it, by their place and their time.
+- **The samples of the fourth sample** give four lines in this order: the file-upload line of the PDF file, at the time of its upload, then the prompt line, the attachment line with the two files, and the file-upload line of the markdown file.
+- **A prompt with no ID of the prompt message** gets no attachment line (ticket T23). It still gets the file-upload line of each file of `2.15`, right after its prompt line.
+- **A prompt that the page sends again.** A try that gives no new prompt line gives no attachment line (ticket T18), and no file-upload line. The reader compares the name and the file ID of each file, and not the size or the media type.
+- **A conversation with a lost stream.** The `not-available` gap line of the lost stream comes after the file-upload lines of the prompt (ticket T19).
+- **A field that the reader cannot read.** A wrong type of `2.15`, or of `2.15.1`, `2.15.2` or `2.15.3` of a file, makes a prompt request that the reader cannot read. More than one value of one of these three fields does the same. This is also true for a file with no name. A file with a name and with no size, or with a size larger than 9,007,199,254,740,991 (the largest whole number of a line), also does the same. The log gets an `unreadable-request` gap line, and no prompt line, as for each other field of a prompt (ticket T19). A `2.15.4` of any type gives no gap line, because the reader does not read it.
+- **The pasted text** (`prompt-pasted-text`) gives only its prompt line, with the text that the person typed in `2.3`. A later ticket decides what the log gets for a pasted text.
+
+Not known:
+
+- **Which files the page sends inside the prompt.** The fourth sample has one markdown file in `2.15`. In the live run, a CSV file went to the upload address. The test site of Claude keeps a file whose name ends with `.md` for the prompt: that is a rule of the test site only.
+- **An empty file.** Protobuf can leave out a number that is 0. If the page does that for the size of an empty file, the file has a name and no size, and the prompt gives an `unreadable-request` gap line. No sample has an empty file.
 
 ## The request of StreamTimeline
 
@@ -379,7 +406,7 @@ No part (`1.2`), no `1.14` and no `1.5` came in a stream with no position. The p
 
 **A small response of a stream with a position** (`after-list`). Event 0 is a heartbeat with the position of the request in `1.6.2.1`. Then come four or five empty heartbeats (`1.6` with no field). It has no message, no conversation event and no frame with the flag 2. Two such streams came in steps 1 and 2, with 148 and 128 bytes. The 12 streams with a position before step 1 had 48 or 68 bytes, with one or two heartbeats.
 
-**The pasted text of step 5** (`prompt-pasted-text`). The prompt has the pasted text in `2.15.4`, all of it, and the text that the person typed in `2.3`. `2.15` has no name: there is no `2.15.1`. `2.15.2` is the size of the text in UTF-8 bytes, and `2.15.3` is the word `txt`, and not a media type as in the fourth sample. The prompt also has 1 in `2.63`. The page sent no upload, and no action of field 15 with a file. The stream gives the text back as a file in `1.1.3.12` of the prompt message (event 17 of `answer-after-network-change`). It has a file ID that the server made in `.1`, a name in `.2`, the path `/api/organizations/<org>/files/<file ID>/contents` in `.5` and in `.24`, and 1 in `.26` and in `.36`. It has no size and no media type. No request of the page had that name, so the server made it: two words and the end `.txt`. The sample has a fake name. The answer has a thinking block with three parts, and a text block. The page showed the text as an attached file, so the prompt has a file with no name: see the risk "A long text that a person pastes" in the plan.
+**The pasted text of step 5** (`prompt-pasted-text`). The prompt has the pasted text in `2.15.4`, all of it, and the text that the person typed in `2.3`. `2.15` has no name: there is no `2.15.1`. `2.15.2` is the size of the text in UTF-8 bytes, and `2.15.3` is the word `txt`, and not a media type as in the fourth sample. The prompt also has 1 in `2.63`. The page sent no upload, and no action of field 15 with a file. The stream gives the text back as a file in `1.1.3.12` of the prompt message (event 17 of `answer-after-network-change`). It has a file ID that the server made in `.1`, a name in `.2`, the path `/api/organizations/<org>/files/<file ID>/contents` in `.5` and in `.24`, and 1 in `.26` and in `.36`. It has no size and no media type. No request of the page had that name, so the server made it: two words and the end `.txt`. The sample has a fake name. The answer has a thinking block with three parts, and a text block. The page showed the text as an attached file, so the prompt has a file with no name: see the risk "A long text that a person pastes" in the plan. The reader leaves out a file with no name (ticket T38). Thus this prompt gives its prompt line, and no attachment line and no file-upload line.
 
 **For T37, in short.**
 

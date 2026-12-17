@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { ClaudeChatPage } from "../fixtures/claude-test-site/claude-chat-page.ts";
 import { ClaudeTestSite, type PromptFailure } from "../fixtures/claude-test-site/claude-test-site.ts";
 import type { LogLine } from "../fixtures/event-log-file.ts";
@@ -10,7 +11,7 @@ import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts
 import { GapScenario } from "./browser-capture-gaps.steps.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
-// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31, T32 and T36). The test site of Claude acts as
+// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31, T32, T36 and T38). The test site of Claude acts as
 // Claude.
 
 /** The state of a scenario of Claude. */
@@ -21,6 +22,8 @@ interface ClaudeWorld extends BrowserCaptureWorld {
   claudeConversation?: string;
   /** The two parts of the thinking that the test Claude showed before its answer (ticket T36). */
   thinkingParts?: readonly [string, string];
+  /** The files that the page kept for the next prompt, in their order (ticket T38). */
+  keptFiles?: readonly TestFile[];
 }
 
 /** Only the test site of Claude acts as Claude. */
@@ -244,6 +247,18 @@ Given("the employee attached the file {string} in {product}", async function (th
   await attachFile(this, product, new TestFile(name));
 });
 
+// The page of the test Claude keeps a file whose name ends with ".md" for the next prompt (ticket T38). It sends no upload
+// request and no action of field 15 for that file. The next prompt has the file in 2.15, with all its text.
+Given(
+  "the employee attached the file {string} of {int} bytes in {product}, which the page keeps for the prompt",
+  async function (this: ClaudeWorld, name: string, size: number, product: Product) {
+    assert.ok(name.endsWith(".md"), "The page of the test Claude keeps only a file whose name ends with .md for the prompt");
+    const file = new TestFile(name, size);
+    await attachFile(this, product, file);
+    this.keptFiles = [...(this.keptFiles ?? []), file];
+  },
+);
+
 /** The policy file of the scenarios of Claude, and its model rule. */
 const claudePolicy = { id: "finance-2026-12-12", rule: "finance-claude-models" } as const;
 
@@ -347,6 +362,80 @@ Then("the event log has a prompt line and an attachment line with the file {stri
   assert.deepEqual(attachment.files, [{ name, fileId: upload.fileId }]);
   const attachments = (await eventLog.lines()).filter((line) => line.type === "attachment");
   assert.equal(attachments.length, 1, `The event log has ${attachments.length} attachment lines, not one`);
+});
+
+// The file-upload lines of the file, so that a second line for the file fails the step (ticket T38).
+Then(
+  "the event log has a file-upload line of the file {string} with the size {int}, the media type {string} and no file ID",
+  async function (this: ClaudeWorld, name: string, size: number, mediaType: string) {
+    const { eventLog } = this.runningApp;
+    const ofFile = (line: LogLine): boolean => line.type === "file-upload" && line.name === name;
+    await eventLog.waitForLines(`file-upload line of the file "${name}"`, [ofFile]);
+    const uploads = (await eventLog.lines()).filter(ofFile);
+    assert.deepEqual(
+      uploads.map((line) => [line.sizeBytes, line.mediaType, "fileId" in line]),
+      [[size, mediaType, false]],
+    );
+  },
+);
+
+/** The name and the file ID of a file of an attachment line. */
+function attachedFile(file: unknown): readonly [string | undefined, string | undefined] {
+  const object = JsonObject.from(file);
+  return [object?.string("name"), object?.string("fileId")];
+}
+
+// The attachment line of the last prompt (ticket T38). Each file has the file ID of its file-upload line, or no file ID
+// when its file-upload line has none. The step looks at all attachment lines of the log, so that a second line fails
+// the step.
+Then(
+  "the event log has an attachment line with the files {string} and {string}, in this order",
+  async function (this: ClaudeWorld, first: string, second: string) {
+    const { eventLog } = this.runningApp;
+    this.lines = await eventLog.waitForLines("attachment line", [(line) => line.type === "attachment"]);
+    const { files } = this.foundLine("attachment");
+    assert.ok(Array.isArray(files), "The attachment line has no list of files");
+    const lines = await eventLog.lines();
+    const uploads = new Map(lines.flatMap((line) => (line.type === "file-upload" && typeof line.name === "string" ? [[line.name, line.fileId] as const] : [])));
+    assert.deepEqual(
+      files.map((file: unknown) => attachedFile(file)),
+      [first, second].map((name) => [name, uploads.get(name)]),
+    );
+    assert.ok(uploads.has(first) && uploads.has(second), "A file of the attachment line has no file-upload line");
+    const attachments = lines.filter((line) => line.type === "attachment");
+    assert.equal(attachments.length, 1, `The event log has ${attachments.length} attachment lines, not one`);
+  },
+);
+
+// The attachment line is the line that the step before found (ticket T38). The log sorts its lines by time and then by
+// seq, so the line right after the attachment line has its next seq.
+Then(
+  "the file-upload line of the file {string} comes right after the attachment line, with the time of the prompt line",
+  async function (this: ClaudeWorld, name: string) {
+    const attachment = this.foundLine("attachment");
+    const prompt = await lastPromptLine(this);
+    const lines = await this.runningApp.eventLog.lines();
+    const next = lines[lines.findIndex((line) => line.seq === attachment.seq) + 1];
+    assert.ok(next !== undefined, "No line comes after the attachment line");
+    assert.deepEqual([next.seq, next.type, next.name, next.time], [attachment.seq + 1, "file-upload", name, prompt.time]);
+  },
+);
+
+// The page sent all the text of the file inside the prompt request, so the text was in the traffic of the page (ticket
+// T38). No other request of the page had the text: the page sent no upload of the file.
+Then("no line of the event log has the text of the file {string}", async function (this: ClaudeWorld, name: string) {
+  const file = this.keptFiles?.find((kept) => kept.name === name);
+  assert.ok(file !== undefined, `The page did not keep the file ${name} for the prompt`);
+  const received = await this.runningClaudeSite.takeReceivedRequests();
+  const withText = received.filter(({ body }) => body.includes(file.marker));
+  assert.deepEqual(
+    withText.map(({ method, target }) => `${method} ${target}`),
+    [`POST ${ClaudeTestSite.performActionPath}`],
+    `The test Claude did not receive the text of ${name} only in one request of PerformAction`,
+  );
+  assert.ok(withText[0]?.body.includes(file.content), `The test Claude did not receive all the text of ${name}`);
+  const log = await this.runningApp.eventLog.text();
+  assert.ok(!log.includes(file.marker), `The event log has the text of ${name}`);
 });
 
 Then("the event log has an error line with the category {string}", async function (this: BrowserCaptureWorld, category: string) {
