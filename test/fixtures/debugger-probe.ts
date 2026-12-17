@@ -15,7 +15,8 @@ export interface CdpMessage {
  * the commands of a method until the test lets them go, or make them fail.
  * It can also hold the reply of the browser to a command that the browser
  * got. It can also refuse an attach. It records the events and the detaches
- * of the real debugger. Neither changes what the page sends or receives.
+ * of the real debugger, and counts the reads of streamed data: see
+ * `dataReads()`. Neither changes what the page sends or receives.
  */
 export class DebuggerProbe {
   /** The commands that were sent, in their order. */
@@ -30,6 +31,8 @@ export class DebuggerProbe {
   private readonly replied: CdpMessage[] = [];
   /** The events of the debugger, in their order. */
   private readonly events: CdpMessage[] = [];
+  /** The number of reads of the data of the `Network.dataReceived` events, by request ID. See `dataReads()`. */
+  private readonly dataReadCounts = new Map<string, number>();
   /** Give this to the code under test instead of the real debugger. */
   readonly debugger: Debugger;
   /** The release of the held commands, by method. */
@@ -44,7 +47,7 @@ export class DebuggerProbe {
   private refusedAttaches = 0;
 
   constructor(private readonly target: Debugger) {
-    target.on("message", (_event, method: string, params: unknown) => this.events.push(DebuggerProbe.message(method, params)));
+    target.on("message", (_event, method: string, params: unknown) => this.events.push(this.received(method, params)));
     target.on("detach", (_event, reason: string) => this.detaches.push(reason));
     this.debugger = new Proxy(target, {
       get: (object, property) => {
@@ -115,6 +118,16 @@ export class DebuggerProbe {
     return Poll.until(what, () => this.events.find(matches));
   }
 
+  /**
+   * The number of reads of the field `data` of the `Network.dataReceived`
+   * events of this request, by the code under test. The browser gives this
+   * field, in base64, only while it streams the body. Code must read the
+   * field before it can decode it.
+   */
+  dataReads(requestId: string): number {
+    return this.dataReadCounts.get(requestId) ?? 0;
+  }
+
   private attach(): void {
     this.attaches.push(performance.now());
     if (this.refusedAttaches > 0) {
@@ -144,6 +157,29 @@ export class DebuggerProbe {
     } finally {
       this.settled.push(command);
     }
+  }
+
+  /**
+   * The message of an event, as the probe records it. In a
+   * `Network.dataReceived` event with the field `data`, the probe makes the
+   * field count each read, and give the same data: see `dataReads()`. The
+   * code under test gets this event. The message has a copy of the event from
+   * before the change, so a read by the test does not count.
+   */
+  private received(method: string, params: unknown): CdpMessage {
+    const message = DebuggerProbe.message(method, params);
+    const { requestId } = message;
+    if (method !== "Network.dataReceived" || requestId === undefined || typeof params !== "object" || params === null || !("data" in params)) return message;
+    const { data } = params;
+    const copy = { ...params };
+    Object.defineProperty(params, "data", {
+      enumerable: true,
+      get: () => {
+        this.dataReadCounts.set(requestId, this.dataReads(requestId) + 1);
+        return data;
+      },
+    });
+    return { ...message, params: copy };
   }
 
   private static waitFor(what: string, commands: readonly CdpMessage[], method: string, requestId: string): Promise<CdpMessage> {

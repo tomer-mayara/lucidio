@@ -1083,16 +1083,17 @@ async function postOneBinary(page: BytesPage): Promise<string> {
 }
 
 /**
- * Lets the binary backend send the rest of the answer, and waits until the
- * browser has ended the request. The browser must stream the rest: its
- * `Network.dataReceived` event has the second piece of the answer, in base64.
+ * Lets the binary backend send the rest of the answer in two writes, and
+ * waits until the browser has ended the request. The browser must stream the
+ * rest: a `Network.dataReceived` event of the request has data. The browser
+ * gives data in this event only while it streams the body, so it also
+ * streams each later piece. It can give the rest in one event or more.
  */
 async function sendStreamedRest({ harness, backend }: BytesPage, requestId: string): Promise<void> {
-  const rest = Buffer.from(BinaryBackend.answer[1] ?? []).toString("base64");
-  backend.sendRest();
+  backend.sendRestInTwoWrites();
   await harness.probe.waitForEvent(
     "streamed rest of the answer",
-    ({ method, params, requestId: id }) => method === "Network.dataReceived" && id === requestId && JsonObject.from(params)?.string("data") === rest,
+    ({ method, params, requestId: id }) => method === "Network.dataReceived" && id === requestId && JsonObject.from(params)?.text("data") !== undefined,
   );
   await harness.probe.waitForEvent("end of the POST", ({ method, requestId: id }) => method === "Network.loadingFinished" && id === requestId);
 }
@@ -1103,7 +1104,7 @@ function assertEachByteOnce(events: readonly NetworkEvent[], expected: readonly 
   assert.deepEqual(Buffer.concat(piecesOf(events)), Buffer.concat(BinaryBackend.answer));
 }
 
-test("Each byte of a response body reaches the reader one time: when the stream command replies after the time limit, and the browser streams the rest after the tap asked for all of the body, the reader gets all of the body and no streamed piece", async (t) => {
+test("Each byte of a response body reaches the reader one time: when the stream command replies after the time limit, and the browser streams the rest after the tap asked for all of the body, the reader gets all of the body, and the tap does not decode or give a streamed piece", async (t) => {
   const page = await openWithLateStreamReply(t, lateReplyLimit);
   const { harness } = page;
   const askForBody = Promise.withResolvers<void>();
@@ -1120,6 +1121,7 @@ test("Each byte of a response body reaches the reader one time: when the stream 
   askForBody.resolve();
 
   assertEachByteOnce(await harness.reader.waitForEnds(requestId, 1), ["request", "response", "bytes", "finished"]);
+  assert.equal(harness.probe.dataReads(requestId), 0, "The tap read the data of a streamed piece that it drops");
   assert.deepEqual(harness.errors, []);
 });
 
@@ -1135,9 +1137,13 @@ test("Each byte of a response body reaches the reader one time: when the stream 
   page.reply();
 
   const events = await harness.reader.waitForEnds(requestId, 1);
-  assertEachByteOnce(events, ["request", "response", "bytes", "bytes", "finished"]);
-  // The reader gets each piece of the backend one time, in order: the second piece came in the stream.
-  assert.deepEqual(piecesOf(events), BinaryBackend.answer);
+  const pieces = piecesOf(events);
+  assertEachByteOnce(events, ["request", "response", ...pieces.map((): NetworkEvent["kind"] => "bytes"), "finished"]);
+  // The reader gets the data before the stream, the first piece of the backend, and then the rest in one streamed piece or more.
+  assert.deepEqual(pieces[0], BinaryBackend.answer[0]);
+  assert.ok(pieces.length >= 2, "The reader got no streamed piece");
+  // The tap reads the data of each streamed piece that it gives. Thus a count of 0 in the other tests is not a fault of the probe.
+  assert.ok(harness.probe.dataReads(requestId) > 0, "The probe counted no read of streamed data");
   assert.deepEqual(commandsFor(harness, requestId), ["Network.getRequestPostData", "Network.streamResourceContent"]);
   assert.deepEqual(harness.errors, []);
 });
@@ -1159,7 +1165,7 @@ test("Each byte of a response body reaches the reader one time: when the respons
   assert.deepEqual(harness.errors, []);
 });
 
-test("Each byte of a response body reaches the reader one time: when the stream command replies after the time limit, and the response is not complete, the browser refuses all of the body, and the reader gets a lost event and no streamed piece", async (t) => {
+test("Each byte of a response body reaches the reader one time: when the stream command replies after the time limit, and the response is not complete, the browser refuses all of the body, the reader gets a lost event, and the tap does not decode or give a streamed piece", async (t) => {
   const page = await openWithLateStreamReply(t, timeLimit);
   const { harness } = page;
   const requestId = await postOneBinary(page);
@@ -1174,6 +1180,7 @@ test("Each byte of a response body reaches the reader one time: when the stream 
   assert.deepEqual(kinds(events), ["request", "response", "lost", "finished"]);
   const [, response, lost] = events;
   assert.deepEqual(lost, { kind: "lost", requestId, time: response?.time, body: "response" });
+  assert.equal(harness.probe.dataReads(requestId), 0, "The tap read the data of a streamed piece that it drops");
   // The tap reports the error of the browser for all of the body: a refusal, not the time limit. A stream command that failed is not an error.
   assert.equal(harness.errors.length, 1);
   assert.doesNotMatch(String(harness.errors[0]), /did not end/);

@@ -52,10 +52,10 @@ class BrowserClock {
  *   before the stream, and gives the data of each later
  *   `Network.dataReceived`.
  * - `whole`: the tap gave all of the body from `Network.getResponseBody`. It
- *   gives no data of the stream. The browser can stream the body when the
- *   result of the stream command came after the time limit.
- * - `none`: the tap gives no data of the body: the reader does not read it,
- *   it is the body of an HTTP error, or the tap lost it.
+ *   does not decode or give the data of the stream. The browser can stream
+ *   the body when the result of the stream command came after the time limit.
+ * - `none`: the tap does not decode or give data of the body: the reader
+ *   does not read it, it is the body of an HTTP error, or the tap lost it.
  */
 type BodyDelivery = "ask" | "stream" | "whole" | "none";
 
@@ -115,9 +115,16 @@ class TappedRequest extends BrowserClock {
     return first.bytes === undefined ? undefined : this.piece(requestId, time, first.bytes);
   }
 
-  /** The event of a piece of the response body that the browser streams, or undefined when the tap does not give the data of the stream. */
-  streamedPiece(requestId: string, time: string, bytes: Uint8Array | undefined): ResponsePiece | undefined {
-    return this.delivery !== "stream" || bytes === undefined ? undefined : this.piece(requestId, time, bytes);
+  /**
+   * The event of a piece of the response body that the browser streams, or
+   * undefined when the tap does not give the data of the stream. It calls
+   * `bytes` only when the tap gives the data of the stream. Thus the tap does
+   * not decode a piece that it drops.
+   */
+  streamedPiece(requestId: string, time: string, bytes: () => Uint8Array | undefined): ResponsePiece | undefined {
+    if (this.delivery !== "stream") return undefined;
+    const data = bytes();
+    return data === undefined ? undefined : this.piece(requestId, time, data);
   }
 
   /** The data event of the text that the decoder holds at the end of the body, or undefined when it holds none. */
@@ -242,9 +249,9 @@ type CommandResult = { readonly ok: true; readonly result: JsonObject | undefine
  *   `Network.dataReceived`. Thus it has all of an answer also when the page
  *   aborts the request after the answer. If the stream command fails, for
  *   example when the response is already complete, or does not end in time,
- *   it uses `Network.getResponseBody` for all of the body. Then it gives no
- *   data of the stream, so each byte of the body reaches the reader one time:
- *   see `BodyDelivery`. When the reader does not read the response body, the
+ *   it uses `Network.getResponseBody` for all of the body. Then it does not
+ *   decode or give data of the stream, so each byte of the body reaches the
+ *   reader one time: see `BodyDelivery`. When the reader does not read the response body, the
  *   tap gives the response and the end of the request, with no data.
  * - It never asks the browser for the body of an HTTP error, a status from
  *   400 to 599. It gives the response and the end of the request, with no
@@ -447,7 +454,7 @@ export class NetworkTap {
       case "Network.responseReceived":
         return this.responseReceived(requestId, request, time, params);
       case "Network.dataReceived":
-        return this.give(request.streamedPiece(requestId, time, NetworkTap.bytes(params.string("data"), true)));
+        return this.give(request.streamedPiece(requestId, time, () => NetworkTap.bytes(params.string("data"), true)));
       case "Network.loadingFinished":
         return this.end(requestId, request, { kind: "finished", requestId, time });
       case "Network.loadingFailed":
