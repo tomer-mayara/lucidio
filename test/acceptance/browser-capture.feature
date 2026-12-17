@@ -196,6 +196,17 @@ Feature: Browser capture in the Lucidio app
       | in the conversation stream            |
       | through a WebSocket, after a hand-off |
 
+  # Ticket ER28. The test site sends one comment line of 4 MiB and one character, so the event is cheap to make.
+  Scenario: An event with no end and a long WebSocket text frame have a limit of memory: in ChatGPT, an event of the answer stream that is larger than 4 MiB ends the answer with its text so far and one gap
+    Given the AI product started to answer the prompt "Write a long story"
+    And the AI product sent the first part "Once upon a time"
+    When the AI product sends an event of the answer stream that is larger than 4 MiB
+    Then the event log has a prompt line, a response line and a gap line with the reason "unreadable-response", in this order
+    And the three lines have the same thread ID
+    And the response line has the text "Once upon a time" and is not complete
+    And the gap line has the message "An event of the answer stream is larger than 4 MiB."
+    And the event log has only one gap line
+
   Scenario: The capture starts again after the page crashes
     Given the AI product started to answer the prompt "Write a long story"
     And the AI product sent the first part "Once upon a time"

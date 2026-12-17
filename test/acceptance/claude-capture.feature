@@ -162,6 +162,18 @@ Feature: Capture of the Claude web app in the Lucidio app
     And both lines have the same thread ID
     And the event log has no response line
 
+  # Ticket ER28. The test Claude sends one comment line of 4 MiB and one character, so the event is cheap to make.
+  Scenario: An event with no end and a long WebSocket text frame have a limit of memory: in Claude, an event of the answer stream that is larger than 4 MiB ends the answer with its text so far and one gap
+    Given the Lucidio app offers only Claude
+    And Claude started to answer the prompt "Write a long story"
+    And Claude sent the first part "Once upon a time"
+    When Claude sends an event of the answer stream that is larger than 4 MiB
+    Then the event log has a prompt line, a response line and a gap line with the reason "unreadable-response", in this order
+    And the three lines have the same thread ID
+    And the response line has the text "Once upon a time" and is not complete
+    And the gap line has the message "An event of the answer stream is larger than 4 MiB."
+    And the event log has only one gap line
+
   Scenario: A tool call and the tool response in Claude are recorded as separate lines
     Given the Lucidio app offers only Claude
     When the employee sends a prompt in Claude that makes Claude search the web for "weather in Paris"

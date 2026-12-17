@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { Given, Then } from "@cucumber/cucumber";
+import { Given, Then, When } from "@cucumber/cucumber";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
+import { ClaudeChatPage } from "../fixtures/claude-test-site/claude-chat-page.ts";
 import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import type { EventLogFile, LogLine } from "../fixtures/event-log-file.ts";
 import { Poll } from "../fixtures/poll.ts";
@@ -83,6 +84,17 @@ Given("{product} changed the form of its answer stream", async function (this: B
   this.changeChat("answer-form");
 });
 
+// Ticket ER28. After the first part of the answer, the AI product sends an event whose lines have 4 MiB and one character.
+// The step ends when the site has written it. The page of the test Claude counts it, so the step also waits for that.
+When("{product} sends an event of the answer stream that is larger than 4 MiB", async function (this: BrowserCaptureWorld, product: Product) {
+  if (product === "claude-webapp") {
+    const events = await this.runningClaudeSite.sendTooLargeEvent();
+    await ClaudeChatPage.waitForStreamEvents(await this.startPage(product), events);
+    return;
+  }
+  await this.runningSite.sendTooLargeEvent();
+});
+
 // The page shows the answer also when the app cannot read the request or the answer. Then the step waits until the app
 // has written the lines of the answer, so that a later "the event log has no … line" step is meaningful.
 Then("the AI product answers as usual", async function (this: BrowserCaptureWorld) {
@@ -119,6 +131,13 @@ Then(
     await GapScenario.waitForLinesAndGap(this, ["prompt", "response"], reason);
   },
 );
+
+// The step first waits until the event log has not changed for a short time, so that a second gap line would be there.
+Then("the event log has only one gap line", async function (this: BrowserCaptureWorld) {
+  await GapScenario.waitForQuietLog(this.runningApp.eventLog);
+  const lines = await this.runningApp.eventLog.lines();
+  assert.equal(lines.filter((line) => line.type === "gap").length, 1);
+});
 
 // The message is a fixed text for people. It never has a value from the traffic, for example the prompt.
 Then("the message does not contain {string}", function (this: BrowserCaptureWorld, text: string) {
