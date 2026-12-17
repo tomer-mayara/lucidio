@@ -77,7 +77,8 @@ export interface FileInsidePrompt {
  * of its answer stream, so that the app cannot read it (ticket T19): see
  * `changeAnswerStream()`. An answer can have a web search before its text
  * (ticket T20): see `searchWeb()`. An answer can have the thinking before its
- * text (ticket T21): see `showThinking()`.
+ * text (ticket T21): see `showThinking()`. The site can send an event over
+ * the limit of the app for one event (ticket ER28): see `sendTooLargeEvent()`.
  *
  * The site keeps each request that it receives, with its headers and its
  * body: see `takeReceivedRequests()`.
@@ -194,6 +195,15 @@ export class ClaudeTestSite {
    */
   endAnswer(part: string): Promise<void> {
     return this.streams.endAnswer(part);
+  }
+
+  /**
+   * Writes an event over the limit of the app for one event to the open
+   * stream of the conversation of the last prompt (ticket ER28). Resolves
+   * with the count of the events of that stream, as `startAnswer()` does.
+   */
+  sendTooLargeEvent(): Promise<number> {
+    return this.streams.sendTooLargeEvent();
   }
 
   /**
