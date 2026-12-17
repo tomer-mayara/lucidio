@@ -115,8 +115,8 @@ export class ClaudeConversationStreams {
   private changedForm = false;
   /** The web search of the next answer, with the pages that it finds, or undefined when the next answer has no web search (ticket T20). */
   private search: { readonly query: string; readonly pages: SearchPage[] } | undefined;
-  /** The text of the thinking of the next answer, or undefined when the next answer has no thinking (ticket T21). */
-  private thinking: string | undefined;
+  /** The parts of the thinking of the next answer, or undefined when the next answer has no thinking (tickets T21 and T36). */
+  private thinking: readonly string[] | undefined;
 
   constructor(
     /** The model of a new conversation before the first `PATCH` of the model. */
@@ -159,9 +159,9 @@ export class ClaudeConversationStreams {
     this.search = { query, pages: [] };
   }
 
-  /** The next answer of `answer()` shows the thinking `text` before its text (ticket T21). */
-  showThinking(text: string): void {
-    this.thinking = text;
+  /** The next answer of `answer()` shows the thinking in the parts `parts` before its text (tickets T21 and T36). */
+  showThinking(parts: readonly string[]): void {
+    this.thinking = parts;
   }
 
   /** The web search of the next answer finds the page `title` at `address`. Throws when the next answer has no web search. */

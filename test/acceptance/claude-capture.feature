@@ -172,7 +172,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the three lines have the same thread ID
     And the thinking line has the kind "thought" and the text "I compare the two files."
 
-  @wip
   Scenario: Each part of the thinking of Claude starts on a new line of the thinking line
     Given the Lucidio app offers only Claude
     When the employee sends the prompt "Compare the two files" in Claude

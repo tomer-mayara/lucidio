@@ -214,13 +214,14 @@ export class ClaudeTestSite {
   }
 
   /**
-   * The next answer of `answer()` shows the thinking `text` before its text
-   * (ticket T21), in the form of the first thinking block of
-   * answer-web-search.response.events.json: the start of the block, one part
-   * for each word, and the complete block with all its parts.
+   * The next answer of `answer()` shows the thinking in the parts `parts`
+   * before its text (tickets T21 and T36), in the form of the first thinking
+   * block of answer-web-search.response.events.json: the start of the block,
+   * one part `1.2.6.1` for each part, and the complete block with each part
+   * in `.12`.
    */
-  showThinking(text: string): void {
-    this.streams.showThinking(text);
+  showThinking(parts: readonly string[]): void {
+    this.streams.showThinking(parts);
   }
 
   /** The account request gives the email `email` from now on, when the employee is signed in. */

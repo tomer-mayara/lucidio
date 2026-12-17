@@ -1956,8 +1956,8 @@ const afterStop = 10;
 /** The text of the stopped answer with text before the stop, and all its text: the parts before the stop, and the parts after it. */
 const textBeforeStop = "Here is the weather in Example Town for each day of this week. On Monday, the sky is grey and the wind is light.";
 const stoppedText = `${textBeforeStop} On Tuesday, rain comes in the morning. On Wednesday, the sun`;
-/** The text of the thinking block of the stopped answer with text: its two parts, with nothing between them (ticket T21). */
-const stoppedThinking = "I give the weather for each day.I start with Monday.";
+/** The text of the thinking block of the stopped answer with text: its two parts, with one new line between them (tickets T21 and T36). */
+const stoppedThinking = "I give the weather for each day.\nI start with Monday.";
 
 /** The user-stopped error line of the answer of prompt-to-stop: the thread ID and the endpoint of the prompt request. */
 function userStopped(time: string, seq: number): object {
@@ -2846,7 +2846,7 @@ test("the answer with the thinking and three tools gives the tool lines of the r
     toolResponse(at(17), 7, "search_web", "Weather in Example Town — https://example.com/weather\nRain and wind — https://example.org/rain"),
     // The thinking block of event 11 has no text: it gives no line. The third thinking block starts in event 18, and is
     // complete in event 21, with the first text.
-    thinkingLine(at(18), 9, "I compare the forecast with the web.I write the answer."),
+    thinkingLine(at(18), 9, "I compare the forecast with the web.\nI write the answer."),
     // mcp__fake__prepare never gets an output: its line comes at the end of the answer, with the time of event 8.
     toolResponse(at(8), 4, "mcp__fake__prepare"),
     responseLine(
@@ -2878,7 +2878,7 @@ test("the output of the tool that reads a page is one line for its one page, and
     toolResponse(at(7), 5, "fetch_page", "Lighthouses of the coast — https://example.com/lighthouses"),
     // The thinking block starts in readable event 8, gets its parts in readable events 9 and 10, and is not complete: its
     // line comes at the end of the answer, with the parts so far, before the tool lines that wait (ticket T21).
-    thinkingLine(at(8), 6, "I compare the two sources. Both give the same year."),
+    thinkingLine(at(8), 6, "I compare the two sources.\n Both give the same year."),
     toolResponse(at(5), 4, "search_web"),
     responseLine(at(2), 7, conversation2, "", false),
   ]);
@@ -3008,8 +3008,8 @@ test("a stopped answer with a tool block that runs gives its tool-call line at t
 
 // The thinking lines (ticket T21, and "The thinking lines (T21)" in the rules of the reader of Claude). Each thinking
 // block of an answer with text gives one thinking line, with the kind thought. Its text is the parts of the block in
-// their order, with nothing between them. The reader writes the line when the block is complete, or at the end of the
-// answer when the block is not complete. The line has the time of the first event of the block, and takes its seq when
+// their order, with one new line between two parts (ticket T36). The reader writes the line when the block is complete,
+// or at the end of the answer when the block is not complete. The line has the time of the first event of the block, and takes its seq when
 // the reader writes it (rules 6 and 10 of the browser capture plan). A thinking block with no text gives no line.
 
 /** A thinking line of the reader of Claude, with the kind thought, in `conversation2`. */
@@ -3024,7 +3024,7 @@ function sendStoppedAnswer(feed: NetworkEventFeed, end?: number): string[] {
   return sendEvents(feed, "s1", stoppedWithText, 0, end);
 }
 
-test("each complete thinking block gives one thinking line when it is complete, with the kind thought, the thread ID of the prompt, its parts with nothing between them, and the time of its first event", () => {
+test("each complete thinking block gives one thinking line when it is complete, with the kind thought, the thread ID of the prompt, its parts with one new line between two of them, and the time of its first event", () => {
   const { sink, feed } = claudeReader();
   startPromptOfConversation2(feed, "0006", "Search the web for the history of the lighthouses.");
 
@@ -3042,7 +3042,7 @@ test("each complete thinking block gives one thinking line when it is complete, 
     toolCall(at(6), 3, "search_web", "history of the lighthouses"),
     toolResponse(at(9), 4, "search_web", lighthousePages),
     // The second thinking block starts in event 10, gets its two parts in events 11 and 12, and is complete in event 14.
-    thinkingLine(at(10), 5, "The results agree on the main dates.I write a short answer."),
+    thinkingLine(at(10), 5, "The results agree on the main dates.\nI write a short answer."),
     responseLine(at(14), 6, conversation2, webSearchText, true),
   ]);
 });
@@ -3208,7 +3208,7 @@ test("the text of a thinking block is its last 1.1.5.12 and each part that comes
   const times = sendEventsOf(feed, "s1", ClaudeFixtures.eventsOf(events as ReturnType<typeof ClaudeFixtures.eventTrees>));
 
   assert.deepEqual(sink.records.slice(1), [
-    { ...thinkingLine(times[15] ?? "", 2, "First part. Second part. Third part."), threadId: conversation1 },
+    { ...thinkingLine(times[15] ?? "", 2, "First part.\n Second part.\n Third part."), threadId: conversation1 },
     responseLine(times[23] ?? "", 3, conversation1, helloText, true),
   ]);
 });
@@ -3231,4 +3231,107 @@ test("the reader takes the thinking only from the thinking blocks of the answer:
   feed.finished("s1");
 
   assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`]);
+});
+
+// The new line between two parts of a thinking line (ticket T36). A part is each value of the last 1.1.5.12 of the
+// block, and each part 1.2.6.1 that comes after it (ticket T21). An empty part is no part. The text of the line has one
+// new line (U+000A) between two parts, none before the first part, and none after the last part. The text of the answer
+// does not change: the response line still puts nothing between its parts. The reader does not read 1.1.11 and 1.1.12.
+
+/** The conversation of steps 1 to 5 of the fourth sample (G2c). */
+const conversation3 = "00000000-0000-4000-8000-0000000c0003";
+/** The frame that opens the stream of `conversation3`. */
+const streamOpen3 = ProtobufBytes.frame(0, MessageTreeBytes.message({ ...ClaudeFixtures.tree("stream-open.request.frame.json"), 1: conversation3 }));
+const thinkingSecond = "answer-thinking-second.response.events.json";
+
+/** The page sends the prompt of the sample `prompt`, and opens the stream of `conversation3`. Claude sends these events. Returns the time of each event. */
+function sendInConversation3(feed: NetworkEventFeed, prompt: string, events: readonly string[]): string[] {
+  sendAction(feed, "p1", prompt);
+  openStream(feed, "s1", streamOpen3);
+  return sendEventsOf(feed, "s1", events);
+}
+
+test("the thinking block of answer-thinking-first gives one thinking line with its two parts and one new line between them, and the answer gives its complete response line", () => {
+  const { sink, feed } = claudeReader();
+  const times = sendInConversation3(feed, "prompt-thinking-first.request.message.json", ClaudeFixtures.events("answer-thinking-first.response.events.json"));
+
+  // Event 12 starts the thinking block, events 13 and 14 give its two parts, and event 15 makes it complete and gives the
+  // first text of the answer.
+  assert.deepEqual(sink.records.slice(1), [
+    { ...thinkingLine(times[12] ?? "", 2, "I recall how air scatters light.\nBlue light has short waves, so it scatters the most."), threadId: conversation3 },
+    responseLine(
+      times[15] ?? "",
+      3,
+      conversation3,
+      "The sky is blue because the air scatters blue light more than red light. Sunlight has all colours, and the gas of the air scatters the short blue waves in each direction. Thus blue light comes to your eyes from all of the sky.",
+      true,
+    ),
+  ]);
+});
+
+test("a thinking line has one new line between two parts, and none before the first part or after the last part: one part gives no new line, and an empty part gives none", () => {
+  const block = (fields: MessageTree): MessageTree => ({ 1: { 1: { 5: { 1: "blk_0093", 2: "grp_0093", 10: { 1: 1 }, ...fields } } } });
+  const part = (text: string): MessageTree => ({ 1: { 2: { 1: "blk_0093", 6: { 1: text } } } });
+  const complete = block({ 4: 1, 8: 2 });
+  // The name of the case, the events of the thinking block after the event that starts it, and the text of its line.
+  const cases: readonly (readonly [string, readonly MessageTree[], string])[] = [
+    ["two parts in 1.1.5.12, with an empty part between them", [block({ 8: 1, 12: [{ 1: "First part." }, { 1: "" }, { 1: "Second part." }] }), complete], "First part.\nSecond part."],
+    ["a part in 1.1.5.12, and then an empty part and a part in 1.2.6.1", [block({ 8: 1, 12: { 1: "First part." } }), part(""), part("Second part."), complete], "First part.\nSecond part."],
+    ["three parts in 1.2.6.1", [part("First part."), part("Second part."), part("Third part."), complete], "First part.\nSecond part.\nThird part."],
+    ["one part in 1.2.6.1", [part("Only part."), complete], "Only part."],
+    ["one part in 1.1.5.12, with an empty part before it and after it, and then an empty part in 1.2.6.1", [block({ 8: 1, 12: [{ 1: "" }, { 1: "Only part." }, { 1: "" }] }), part(""), complete], "Only part."],
+  ];
+  for (const [name, thinking, text] of cases) {
+    const { sink, feed } = claudeReader();
+    const trees = ClaudeFixtures.eventTrees(answerComplete);
+    const start: MessageTree = { 1: { 1: { 4: { 1: "grp_0093", 2: "00000000-0000-4000-8000-0000000b0001", 4: 2 }, 5: { 1: "blk_0093", 2: "grp_0093", 8: 1, 10: { 1: 1 } } } } };
+    sendAction(feed, "p1", firstPrompt);
+    openStream(feed, "s1");
+    const events = [...trees.slice(0, 15), start, ...thinking, ...trees.slice(15)] as ReturnType<typeof ClaudeFixtures.eventTrees>;
+    const times = sendEventsOf(feed, "s1", ClaudeFixtures.eventsOf(events));
+
+    // The text of the answer does not change.
+    assert.deepEqual(
+      sink.records.slice(1),
+      [{ ...thinkingLine(times[15] ?? "", 2, text), threadId: conversation1 }, responseLine(times[16 + thinking.length] ?? "", 3, conversation1, helloText, true)],
+      name,
+    );
+  }
+});
+
+test("the thinking block of answer-thinking-second gets no text: the answer gives a complete response line, and no thinking line and no gap line", () => {
+  const { sink, feed } = claudeReader();
+  const times = sendInConversation3(feed, "prompt-thinking-second.request.message.json", ClaudeFixtures.events(thinkingSecond));
+
+  // Event 6 starts the thinking block, and event 7 starts the text block.
+  assert.deepEqual(sink.records.slice(1), [
+    responseLine(times[7] ?? "", 2, conversation3, "Blue light scatters more in the air than red light, so the sky looks blue in the day.", true),
+  ]);
+});
+
+test("an event with 1.1.11 and 1.1.12 gives the same lines as the same event with no such field", () => {
+  // The prompt sample, the stream sample, and the event that names the thinking group and the thinking block in 1.1.11
+  // and 1.1.12: the start of the text block in answer-thinking-second, and the start of the tool block in
+  // answer-read-page-done.
+  const cases: readonly (readonly [string, string, number])[] = [
+    ["prompt-thinking-second.request.message.json", thinkingSecond, 7],
+    ["prompt-read-page.request.message.json", "answer-read-page-done.response.events.json", 5],
+  ];
+  for (const [prompt, stream, index] of cases) {
+    const trees = ClaudeFixtures.eventTrees(stream);
+    const changed = JSON.parse(JSON.stringify(trees)) as ReturnType<typeof ClaudeFixtures.eventTrees>;
+    const head = (changed[index] as { 1: { 1: Record<string, unknown> } })[1][1];
+    assert.ok(head["11"] !== undefined && head["12"] !== undefined, `${stream}, event ${index}: the sample has 1.1.11 and 1.1.12`);
+    delete head["11"];
+    delete head["12"];
+
+    const withFields = claudeReader();
+    sendInConversation3(withFields.feed, prompt, ClaudeFixtures.eventsOf(trees));
+    const withNoField = claudeReader();
+    sendInConversation3(withNoField.feed, prompt, ClaudeFixtures.eventsOf(changed));
+
+    assert.deepEqual(withFields.sink.records, withNoField.sink.records, stream);
+    assert.ok(withFields.sink.records.some((record) => record.type === "response" && record.complete), `${stream}: a complete response line`);
+    assert.ok(!withFields.sink.records.some((record) => record.type === "gap"), `${stream}: no gap line`);
+  }
 });
