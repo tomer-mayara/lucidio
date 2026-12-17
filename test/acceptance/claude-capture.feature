@@ -189,7 +189,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     Then the event log has a prompt line, a thinking line and a response line, in this order
     And the text of the thinking line is the first part, one new line, and the second part
 
-  @wip
   Scenario: A file that the page of Claude sends inside a prompt is recorded
     Given the Lucidio app offers only Claude
     And the employee attached the file "expenses.csv" in Claude
