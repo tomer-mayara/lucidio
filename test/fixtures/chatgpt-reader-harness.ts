@@ -1,4 +1,5 @@
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
+import { LatestAnswers } from "../../src/lucidio-app/capture/chatgpt/chatgpt-latest-answers.ts";
 import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-reader.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { ChatGptFixtures } from "./chatgpt/chatgpt-fixtures.ts";
@@ -47,7 +48,9 @@ export class ChatGptReaderHarness {
   readonly requests = new FakeProductRequests();
   /** The errors that the reader reported. */
   readonly errors: unknown[] = [];
-  readonly reader = new ChatGptReader("chatgpt-webapp", ChatGptReaderHarness.product, this.sink, this.sequence, this.requests, (error) => this.errors.push(error));
+  /** The latest answers of the reader: a test can read their size (ticket ER17). */
+  readonly answers = new LatestAnswers();
+  readonly reader = new ChatGptReader("chatgpt-webapp", ChatGptReaderHarness.product, this.sink, this.sequence, this.requests, (error) => this.errors.push(error), this.answers);
   readonly feed = new NetworkEventFeed(this.reader, ChatGptReaderHarness.product.origin);
 
   /** Sends a conversation request with the body of a request fixture. Gives the time of the request. */
