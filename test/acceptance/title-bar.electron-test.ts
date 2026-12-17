@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { test } from "node:test";
 import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import { FakeMacApps } from "../fixtures/fake-mac-apps.ts";
@@ -63,7 +64,10 @@ test("Reach retry controls in a very short window", async (t) => {
   assert.deepEqual(actions.map(({ name }) => name), ["Dismiss", "Try again"]);
   for (const { bounds } of actions) assert.ok(bounds.y >= 40 && bounds.y + bounds.height <= 96);
   macApps.result = "opened";
+  // The alert has the same title as the closed bar. Thus wait for the page that the retry loads.
+  const retried = once(harness.contents, "did-finish-load", { signal: AbortSignal.timeout(5_000) });
   harness.press("Enter");
+  await retried;
   await ProductBarHarness.waitForTitle(harness.contents, "Claude", false);
   assert.deepEqual(macApps.opened, ["claude-mac", "claude-mac"]);
 });
