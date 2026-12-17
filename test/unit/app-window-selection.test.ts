@@ -142,14 +142,15 @@ test("when the capture cannot open the session of a page, the page loads with no
 
 test("when the AI product does not load, the selection writes a console error and does not reject, and a later selection only shows the page", async () => {
   const parts = new FakeProductPages();
-  parts.nextLoadFailure = new Error("ERR_CONNECTION_REFUSED");
+  const failure = new Error("ERR_CONNECTION_REFUSED");
+  parts.nextLoadFailure = failure;
   const { pages } = windowPages(parts);
 
   await pages.select("chatgpt-webapp");
   const start = parts.events.length;
   await pages.select("chatgpt-webapp");
 
-  assert.deepEqual(parts.errors, ["Lucidio could not open the AI product. ERR_CONNECTION_REFUSED"]);
+  assert.deepEqual(parts.errors, [["Lucidio could not open the AI product.", failure]]);
   assert.deepEqual(parts.events.slice(start), ["the window shows chatgpt-webapp", "chatgpt-webapp gets the focus"]);
   assert.equal(parts.pageOf("chatgpt-webapp").loads, 1);
 });
@@ -212,6 +213,24 @@ test("a window starts with the product that the employee selected last, and make
   assert.deepEqual(parts.sessionProducts, [claude.product]);
 });
 
+test("pinning changes the next window's shortcuts and keeps the last product selected in another window", async () => {
+  const { parts, pages: first } = windowPages();
+  const { pages: second } = windowPages(parts);
+  await first.start();
+  await second.select("claude-webapp");
+  const beforePin = parts.events.length;
+
+  first.setSwitcherPinned(true);
+
+  const { pages: third } = windowPages(parts);
+  assert.equal(third.first, "claude-webapp");
+  assert.equal(third.initiallyPinned, true);
+  assert.equal(second.initiallyPinned, false);
+  assert.deepEqual(parts.state.pinChanges, [true]);
+  assert.deepEqual(parts.state.saved, ["claude-webapp"]);
+  assert.deepEqual(parts.events.slice(beforePin), []);
+});
+
 test("the start of a window does not save the product: the employee did not select it", async () => {
   const { parts, pages } = windowPages();
 
@@ -236,9 +255,57 @@ test("when the app cannot save the product, the selection still shows and loads 
     "claude-webapp: the capture starts",
     "claude-webapp: the AI product loads",
   ]);
-  assert.deepEqual(parts.errors, ["Lucidio could not save the AI product that the employee selected. ENOSPC: no space left on device"]);
+  assert.deepEqual(parts.errors, [["app-state", { reason: "save-failed" }]]);
   // The state keeps the product in memory, so a new window still shows it.
   assert.equal(parts.state.lastProduct, "claude-webapp");
+});
+
+test("a failed pin save keeps the choice for new windows and reports only the reason", () => {
+  const { parts, pages } = windowPages();
+  parts.state.failure = new Error("EACCES: /private/app-state.json");
+
+  pages.setSwitcherPinned(true);
+
+  assert.equal(windowPages(parts).pages.initiallyPinned, true);
+  assert.deepEqual(parts.errors, [["app-state", { reason: "save-failed" }]]);
+});
+
+/** The path of a new state file in a data folder, as a file error can give it. */
+const newStatePath = "/Users/employee/Library/Application Support/Lucidio/app-state.json.new";
+
+test("a failed save gives the system error code, and no part of the message or the path of the error", async () => {
+  const parts = new FakeProductPages();
+  parts.state.failure = Object.assign(new Error(`ENOSPC: no space left on device, open '${newStatePath}'`), {
+    code: "ENOSPC", errno: -28, syscall: "open", path: newStatePath,
+  });
+  const { pages } = windowPages(parts);
+
+  await pages.select("claude-webapp");
+  pages.setSwitcherPinned(true);
+
+  // The save of the product and the save of the pin give the same diagnostic.
+  const failure = ["app-state", { reason: "save-failed", code: "ENOSPC" }];
+  assert.deepEqual(parts.errors, [failure, failure]);
+  const text = JSON.stringify(parts.errors);
+  assert.ok(!text.includes("employee") && !text.includes("no space"), "The diagnostic has a part of the path or the message.");
+});
+
+test("a failed save gives only the reason when the error has no code of the system error form", () => {
+  const { parts, pages } = windowPages();
+  const errors = [
+    new Error(`EACCES: permission denied, open '${newStatePath}'`),
+    // The code of Node when the new file is a folder, as in the acceptance test.
+    Object.assign(new Error(`Path is a directory: rm returned EISDIR (is a directory) ${newStatePath}`), { code: "ERR_FS_EISDIR" }),
+    Object.assign(new Error("No space"), { code: `ENOSPC ${newStatePath}` }),
+    Object.assign(new Error("No space"), { code: 28 }),
+  ];
+
+  for (const error of errors) {
+    parts.state.failure = error;
+    pages.setSwitcherPinned(true);
+  }
+
+  assert.deepEqual(parts.errors, errors.map(() => ["app-state", { reason: "save-failed" }]));
 });
 
 test("when the app cannot save the product, a later selection only shows the page, and writes a console error again", async () => {

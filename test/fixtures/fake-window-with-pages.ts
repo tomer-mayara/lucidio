@@ -19,6 +19,7 @@ export class FakeWindowWithPages implements WindowWithPages {
   readonly first: Product;
   /** Each product that the window selected, in their order. */
   readonly selections: Product[] = [];
+  pickerOpens = 0;
   isClosing = false;
   private readonly focusListeners: (() => void)[] = [];
   private readonly closedListeners: (() => void)[] = [];
@@ -42,6 +43,10 @@ export class FakeWindowWithPages implements WindowWithPages {
   async select(product: Product): Promise<void> {
     this.selections.push(product);
     this.state.save(product);
+  }
+
+  openPicker(): void {
+    this.pickerOpens += 1;
   }
 
   /** The window gets the focus, as after a click of the employee in it. */

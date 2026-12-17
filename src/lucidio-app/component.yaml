@@ -4,6 +4,7 @@ plan:
   - ../../docs/tracks/phase1/policy-and-otel/policy-file-and-otel-records.md
   - ../../docs/tracks/phase1/macos-installer/macos-installer-and-signed-versions.md
   - ../../docs/tracks/phase1/multi-product/multi-product-and-claude-web-app.md
+  - ../../docs/tracks/phase1/multi-product/title-bar-agent-switcher.md
 entry: shell/main.ts
 tests: ../../test
 scenarios:
@@ -12,6 +13,8 @@ scenarios:
   - ../../test/acceptance/macos-app.feature
   - ../../test/acceptance/product-switch.feature
   - ../../test/acceptance/app-windows.feature
+  - ../../test/acceptance/title-bar.electron-test.ts
+  - ../../test/acceptance/mac-app-launch.macos-test.ts
   - ../../test/acceptance/claude-capture.feature
 contracts:
   - ../../contracts/lucidio-app/capture-record.tsp

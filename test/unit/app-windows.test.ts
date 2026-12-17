@@ -34,6 +34,35 @@ function selectionsOf(opened: readonly FakeWindowWithPages[]): string[][] {
   return opened.map((window) => [...window.selections]);
 }
 
+test("Switch Agent… uses the last focused window that has not started to close", () => {
+  const { windows, opened } = appWithWindows(3);
+  const [first, second] = opened;
+  const pickerOpens = () => opened.map((window) => window.pickerOpens);
+  first.focus();
+  second.focus();
+
+  windows.openPicker();
+  assert.deepEqual(pickerOpens(), [0, 1, 0]);
+
+  second.startClose();
+  windows.openPicker();
+  assert.deepEqual(pickerOpens(), [1, 1, 0]);
+  assert.deepEqual(selectionsOf(opened), [[], [], []]);
+});
+
+test("without a focused window, Switch Agent… uses the newest open window or does nothing", () => {
+  const { windows, opened } = appWithWindows(2);
+  const [first, second] = opened;
+
+  windows.openPicker();
+  assert.deepEqual([first.pickerOpens, second.pickerOpens], [0, 1]);
+
+  second.close();
+  first.startClose();
+  windows.openPicker();
+  assert.deepEqual([first.pickerOpens, second.pickerOpens], [0, 1]);
+});
+
 test("a selection goes to the window that had the focus last", async () => {
   const { windows, opened } = appWithWindows(3);
   const [first, second] = opened;

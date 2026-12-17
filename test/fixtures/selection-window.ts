@@ -2,7 +2,7 @@ import type { TestContext } from "node:test";
 import { WebContentsView, type BaseWindow, type WebContents } from "electron";
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
-import { AppWindow } from "../../src/lucidio-app/shell/app-window.ts";
+import { AppWindow, type WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
@@ -59,6 +59,7 @@ export class SelectionWindow {
     reportError: (message: string, error: unknown) => void,
     presentation: Exclude<WindowPresentation, "normal"> = "background",
     lastProduct: Product = products[0].id,
+    macApps?: WindowProducts["macApps"],
   ): Promise<SelectionWindow> {
     const sites = new Map<Product, RecordingServer>();
     const offered: OfferedProduct[] = [];
@@ -68,7 +69,7 @@ export class SelectionWindow {
       sites.set(product.id, site);
       offered.push({ product, address: site.url });
     }
-    return SelectionWindow.make(t, { sites, offered, capture, state: new FakeAppState(lastProduct), reportError, presentation });
+    return SelectionWindow.make(t, { sites, products: { offered, macApps }, capture, state: new FakeAppState(lastProduct), reportError, presentation });
   }
 
   /**
@@ -100,7 +101,7 @@ export class SelectionWindow {
       state: app.state,
       reportError: app.reportError,
     };
-    const window = new AppWindow({ presentation: app.presentation, products: { offered: app.offered }, pages: productPages });
+    const window = new AppWindow({ presentation: app.presentation, products: app.products, pages: productPages });
     // At once, so that the window also closes when the start of the test fails: the tests after it share the Electron app.
     t.after(() => window.close());
     // The window shows the product at once, as at the start of the app. This is not a selection: it saves nothing.
@@ -166,6 +167,15 @@ export class SelectionWindow {
     return [...this.app.state.saved];
   }
 
+  failSaves(error: Error): void {
+    this.app.state.failure = error;
+  }
+
+  /** Each pin or unpin action reported by any window of this app. */
+  pinChanges(): readonly boolean[] {
+    return [...this.app.state.pinChanges];
+  }
+
   /** The Electron window of the app window. The window has at least one page: the page of the product that it shows first. */
   electronWindow(): BaseWindow {
     const [page] = this.pages.values();
@@ -198,8 +208,7 @@ export class SelectionWindow {
 interface SelectionApp {
   /** The test server of each product, by the ID of the product. */
   readonly sites: ReadonlyMap<Product, RecordingServer>;
-  /** The products that the app offers, in their order, each with the address of its test server. */
-  readonly offered: readonly OfferedProduct[];
+  readonly products: WindowProducts;
   readonly capture: PageCaptures<ProductView> | undefined;
   /** The state of the app in memory, which keeps each product that a window saved. */
   readonly state: FakeAppState;

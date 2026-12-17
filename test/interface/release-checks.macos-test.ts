@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AppFuses } from "../../src/macos-release/app-fuses.ts";
@@ -55,6 +55,16 @@ test("each release check of stage A passes on the app and the package of bun run
     results.filter((result) => !result.passed).map((result) => result.report()),
     [],
   );
+});
+
+test("app.asar contains the ChatGPT and Claude title bar logos from the build", { skip }, () => {
+  const archive = AsarArchive.open(join(MacosTestBuild.app() ?? "", "Contents", "Resources", "app.asar"));
+  const file = "dist/src/lucidio-app/shell/service-logos.js";
+  assert.ok(archive.entries().some((entry) => entry.path === file && !entry.unpacked), `Missing ${file} in app.asar.`);
+  const logos = Buffer.from(archive.read(file));
+  assert.ok(logos.includes("M11.248 18.25q-.825 0-1.568-.314"), "Missing ChatGPT SVG path.");
+  assert.ok(logos.includes("m19.6 66.5 19.7-11 .3-1-.3-.5h-1"), "Missing Claude SVG path.");
+  assert.deepEqual(logos, readFileSync(RepositoryFolder.path(file)));
 });
 
 test("the check with codesign --verify finds a changed file in a copy of the app", { skip }, async (t) => {
