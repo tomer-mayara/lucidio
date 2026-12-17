@@ -24,6 +24,37 @@ type NotSentReason = Extract<ProductResponse, { kind: "not-sent" }>["reason"];
 /** Why a request that waits in the queue does not go. */
 type CancelReason = Extract<NotSentReason, "account-changed" | "capture-stopped">;
 
+/**
+ * The own requests of one page, as the shell keeps them: the port of the
+ * reader, and their stop when the capture of the page ends for good (ticket
+ * ER14). `ProductSession` owns them.
+ */
+export interface PageRequests extends ProductRequests {
+  /**
+   * The capture of the page ends for good: its window closes, or the app
+   * quits (ticket ER14, owner's decision 8 of 17 December 2026). From this
+   * call, no request goes:
+   *
+   * - Each request that waits does not go, also a request that an account
+   *   check holds: it resolves with `not-sent` and the reason
+   *   `capture-stopped`.
+   * - Each new request does not go: it resolves at once with `not-sent` and
+   *   the reason `capture-stopped`.
+   * - The app forgets the sign-in of the page, and keeps no new one.
+   *
+   * A request that went is not aborted: it ends as usual, at the latest at
+   * its time limit. Resolves when each request that went has ended, and
+   * each handler that the caller chained directly to its result, at once
+   * when it asked, has run to its return or to its first `await`. Does not
+   * wait for the code after an `await` in such a handler, or for a later
+   * step of the chain: a line that the reader writes there can come after
+   * the stop, and at the quit it can be lost (see `ProductRequests.get()`).
+   * Never rejects. A second call resolves when the requests that are still
+   * open end.
+   */
+  stop(): Promise<void>;
+}
+
 /** A request in the queue. */
 interface QueuedRequest {
   /** Starts the request now. */
@@ -150,7 +181,9 @@ class RequestQueue {
  *   does not go (see `accountChanged()`). While the reader checks the
  *   account of the page, no request goes (see `startAccountCheck()`). When
  *   the capture of the page stops, each waiting request does not go (see
- *   `captureStopped()`).
+ *   `captureStopped()`). When the capture of the page ends for good, at the
+ *   close of its window or at the quit, no request goes again, and the
+ *   requests that went end as usual (see `stop()`).
  * - Each request has a time limit, which starts when the request goes. The
  *   timer of the time limit does not keep the event loop of Node.js open.
  * - The request has the cookies and the user agent of the session of the
@@ -158,7 +191,7 @@ class RequestQueue {
  * - A result has only the status and the body, the browser's error text, or
  *   the reason why the app sent nothing.
  */
-export class SignedInRequests implements ProductRequests {
+export class SignedInRequests implements PageRequests {
   /** The longest time of one request, in ms, from when the request goes. */
   static readonly timeLimit = 30_000;
   /**
@@ -179,9 +212,15 @@ export class SignedInRequests implements ProductRequests {
   private static readonly failed = "net::ERR_FAILED";
   private static readonly timedOut = "net::ERR_TIMED_OUT";
 
-  /** The sign-in of the latest request of the page. Undefined before the first one, and after the AI product refused it. */
+  /** The sign-in of the latest request of the page. Undefined before the first one, after the AI product refused it, and after the stop. */
   #signIn: SignIn | undefined;
+  /** Keeps the sign-in of each request of the page, until the stop. */
+  readonly #listener = (_event: unknown, method: string, params: unknown): void => this.#keep(method, params);
   private readonly queue = new RequestQueue(SignedInRequests.openLimit);
+  /** The requests that wait or are open, until they end. */
+  private readonly unfinished = new Set<Promise<ProductResponse>>();
+  /** True after `stop()`. Then no request goes. */
+  private stopped = false;
   private readonly origin: string;
   private readonly apiPath: string;
   private readonly paths: ReadonlySet<string>;
@@ -194,7 +233,7 @@ export class SignedInRequests implements ProductRequests {
 
   /** Starts to listen to the debugger of the page. See `forPage()`. */
   private constructor(
-    pageDebugger: Debugger,
+    private readonly pageDebugger: Debugger,
     private readonly session: Pick<Session, "fetch">,
     product: URL,
     ownRequests: OwnRequests,
@@ -212,7 +251,7 @@ export class SignedInRequests implements ProductRequests {
     this.signInHeaders = new Set(signInHeaders.map((name) => name.toLowerCase()));
     this.signInHeaderStarts = signInHeaderStarts.filter((start) => start !== "").map((start) => start.toLowerCase());
     this.timeLimit = timeLimit ?? SignedInRequests.timeLimit;
-    pageDebugger.on("message", (_event, method: string, params: unknown) => this.#keep(method, params));
+    pageDebugger.on("message", this.#listener);
   }
 
   /**
@@ -223,19 +262,27 @@ export class SignedInRequests implements ProductRequests {
    * A product that declares no own requests gets requests that do not listen
    * to the debugger. Thus the app keeps no header of the page. Each request
    * then gives `not-sent` with the reason `not-allowed`, and sends nothing.
+   * After the stop, each request gives the reason `capture-stopped`, as
+   * `PageRequests.stop()` states (review of PR 209). A reader gives a gap
+   * line for `not-allowed`, but no line for `capture-stopped`.
    *
    * Throws, and does not listen to the debugger, when the declaration is
    * wrong: the token header is empty, or the API path or a path does not
    * start with `/`.
    */
-  static forPage(pageDebugger: Debugger, session: Pick<Session, "fetch">, options: SignedInRequestsOptions): ProductRequests {
+  static forPage(pageDebugger: Debugger, session: Pick<Session, "fetch">, options: SignedInRequestsOptions): PageRequests {
     const { product, ownRequests, timeLimit } = options;
     if (ownRequests === undefined) {
+      let reason: NotSentReason = "not-allowed";
       return {
-        get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")),
+        get: () => Promise.resolve(SignedInRequests.notSent(reason)),
         accountChanged: () => {},
         startAccountCheck: () => () => {},
         captureStopped: () => {},
+        stop: () => {
+          reason = "capture-stopped";
+          return Promise.resolve();
+        },
       };
     }
     return new SignedInRequests(pageDebugger, session, product, ownRequests, timeLimit);
@@ -248,16 +295,24 @@ export class SignedInRequests implements ProductRequests {
    * not request the address, and then resolves immediately. Waits while the
    * reader checks the account of the page. Sends nothing when the app has no
    * sign-in at the time when the request goes, or when the account changes
-   * or the capture stops while the request waits. Never rejects, also when
-   * the request waits.
+   * or the capture stops while the request waits. Sends nothing after the
+   * stop (see `stop()`). Never rejects, also when the request waits.
+   *
+   * Gives the same promise that `stop()` waits for, so that a handler that
+   * the caller chains to it at once runs before the stop resolves, up to its
+   * return or its first `await` (see `ProductRequests.get()`).
    */
-  async get(address: string): Promise<ProductResponse> {
+  get(address: string): Promise<ProductResponse> {
+    if (this.stopped) return Promise.resolve(SignedInRequests.notSent("capture-stopped"));
     const url = this.allowedAddress(address);
-    if (url === undefined) return SignedInRequests.notSent("not-allowed");
-    return this.queue.send(
+    if (url === undefined) return Promise.resolve(SignedInRequests.notSent("not-allowed"));
+    const result = this.queue.send(
       () => this.#send(url),
       (reason) => SignedInRequests.notSent(reason),
     );
+    this.unfinished.add(result);
+    void result.then(() => this.unfinished.delete(result));
+    return result;
   }
 
   /**
@@ -292,6 +347,23 @@ export class SignedInRequests implements ProductRequests {
    */
   captureStopped(): void {
     this.queue.cancelWaiting("capture-stopped");
+  }
+
+  /**
+   * The capture of the page ends for good (ticket ER14). No request goes
+   * again, the app forgets the sign-in of the page and stops to listen to
+   * its debugger, and each request that waits resolves with `not-sent` and
+   * the reason `capture-stopped`. Resolves when each request that went has
+   * ended. See `PageRequests.stop()`.
+   */
+  stop(): Promise<void> {
+    if (!this.stopped) {
+      this.stopped = true;
+      this.pageDebugger.removeListener("message", this.#listener);
+      this.#signIn = undefined;
+      this.queue.cancelWaiting("capture-stopped");
+    }
+    return Promise.allSettled(this.unfinished).then(() => undefined);
   }
 
   /** Keeps the sign-in of a request that the page sends to the API of the AI product. */

@@ -10,6 +10,18 @@ export interface ProductRequests {
    * request can wait before it goes, for example while other requests are
    * open. Resolves with the result when the request ends. Never rejects, also
    * when the request waits.
+   *
+   * When the capture of the page ends for good, at the close of its window
+   * or at the quit (ticket ER14), a request that went ends as usual. The end
+   * of the capture waits for it. It also waits for each handler that the
+   * reader chains directly to the promise of this call, at once when it
+   * asks, but only for the code that the handler runs before it returns or
+   * before its first `await`. The end does not wait for the code after an
+   * `await`, or for a later step of the chain (review of PR 209). Thus the
+   * reader must write the line of the result in such a handler, with no
+   * `await` before the write: then the line comes before the end. A line
+   * that the reader writes later can come after the end, and at the quit it
+   * can be lost. After the start of the end, no request goes.
    */
   get(address: string): Promise<ProductResponse>;
 
@@ -48,7 +60,7 @@ export interface ProductRequests {
    * `capture-stopped`. A request that went is not changed. The reader calls
    * this before it ends the account checks of the page, so that no request
    * that waited goes after the stop. A request after this call goes as
-   * usual.
+   * usual, unless the capture of the page ended for good (see `get()`).
    */
   captureStopped(): void;
 }
@@ -86,7 +98,9 @@ interface ProductRequestNotSent extends ProductResult {
    * `account-changed`: the request waited when the account of the page
    * changed (see `ProductRequests.accountChanged()`).
    * `capture-stopped`: the request waited when the capture of the page
-   * stopped (see `ProductRequests.captureStopped()`).
+   * stopped (see `ProductRequests.captureStopped()`), or the capture of the
+   * page ended for good, at the close of its window or at the quit, before
+   * the request went (ticket ER14).
    */
   readonly reason: "no-sign-in" | "not-allowed" | "account-changed" | "capture-stopped";
 }

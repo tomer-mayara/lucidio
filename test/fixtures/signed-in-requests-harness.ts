@@ -4,9 +4,8 @@ import type { TestContext } from "node:test";
 import type { Session } from "electron";
 import { ChatGptProduct } from "../../src/lucidio-app/capture/chatgpt/chatgpt-product.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
-import type { ProductRequests } from "../../src/lucidio-app/capture/product-request.ts";
 import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
-import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
+import { type PageRequests, SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
 import { DebuggerProbe } from "./debugger-probe.ts";
 import { Poll } from "./poll.ts";
 import { ProductWindow } from "./product-window.ts";
@@ -91,6 +90,14 @@ export class HeldAnswers {
   release(answer: Answer): void {
     const first = this.held.shift();
     if (first === undefined) throw new Error("No request is held.");
+    answer(first.response, first.request);
+  }
+
+  /** Answers the first request that it holds with the sign-in `signIn`. */
+  releaseOf(signIn: FakeSignIn, answer: Answer): void {
+    const index = this.held.findIndex(({ request }) => signIn.isIn(request.headers));
+    const [first] = index === -1 ? [] : this.held.splice(index, 1);
+    if (first === undefined) throw new Error("No request with this sign-in is held.");
     answer(first.response, first.request);
   }
 }
@@ -294,7 +301,7 @@ export class SignedInRequestsHarness {
 
   /** The sign-in cookie of the page, as the browser sends it back. */
   readonly cookie = `page-session=${randomUUID()}`;
-  readonly requests: ProductRequests;
+  readonly requests: PageRequests;
   private readonly window: ProductWindow;
   private readonly probe: DebuggerProbe;
 
