@@ -70,7 +70,8 @@ test("a Mac app whose check gives no result is reported by its ID, and the other
   assert.equal(startup.windows.length, 1);
   assert.deepEqual(startup.windows[0].macApps?.offered.map(({ id }) => id), [claude.id]);
   assert.deepEqual(startup.viewLabels(), ["Switch Agent…", "Claude (Web)"]);
-  assert.deepEqual(startup.diagnostics, [["mac-app", { id: chatGpt.id, reason: "discovery-failed" }]]);
+  // The ID of the app is the product of the console error (ticket ER24).
+  assert.deepEqual(startup.diagnostics, [["mac-app", { reason: "discovery-failed" }, chatGpt.id]]);
   // Startup checks the signature and the signer of each app, but not its resources.
   const checks = tools.commands.filter(([program]) => program === "/usr/bin/codesign");
   assert.equal(checks.length, 2);

@@ -2,13 +2,17 @@ import assert from "node:assert/strict";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { format } from "node:util";
 import { AppCapture } from "../../src/lucidio-app/shell/app-capture.ts";
 import { LaunchSettings } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { ProductCatalog } from "../../src/lucidio-app/shell/product-catalog.ts";
 import { TrafficFile } from "../../src/lucidio-app/shell/traffic-file.ts";
 import { FakeApp } from "../fixtures/fake-app.ts";
 import { FakeCaptureOutput } from "../fixtures/fake-capture-output.ts";
+import { FakeFailingPage } from "../fixtures/fake-failing-page.ts";
 import { FakeLogTransport } from "../fixtures/fake-log-transport.ts";
+import { Poll } from "../fixtures/poll.ts";
+import { PrivateAddressError } from "../fixtures/private-address-error.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
@@ -236,7 +240,7 @@ test("gives nothing to wait for when no page has a session that still has to end
   );
 });
 
-/** The console of the app in a test, and the network of the sender, which a test of the start must not make. */
+/** The console of the app in a test, with each line as the console of Node writes it, and the network of the sender, which a test of the start must not make. */
 function appParts(t: TestContext, trafficFile?: TrafficFile) {
   const folder = TemporaryFolder.create(t);
   const warnings: string[] = [];
@@ -250,9 +254,10 @@ function appParts(t: TestContext, trafficFile?: TrafficFile) {
       return new FakeLogTransport();
     },
     trafficFile,
+    // The console of Node writes each error with its message, its stack, its cause and its other values (ticket ER24).
     console: {
       warn: (message: string) => warnings.push(message),
-      error: (message: string, error?: unknown) => errors.push(error === undefined ? message : `${message} ${String(error)}`),
+      error: (...values: unknown[]) => errors.push(format(...values)),
     },
   };
   return { folder, parts, warnings, errors, transports: () => transports };
@@ -273,7 +278,7 @@ test("with LUCIDIO_CAPTURE=off, the app has no capture, and writes the console w
   assert.deepEqual({ errors, transports: transports(), files: readdirSync(folder) }, { errors: [], transports: 0, files: [] });
 });
 
-test("when the event log cannot open, the app has no capture, and writes the console error of today: it makes no network", (t) => {
+test("when the event log cannot open, the app has no capture, and writes one console error with the system error code and no path: it makes no network", (t) => {
   const { folder, parts, warnings, errors, transports } = appParts(t);
   // A file in the place of the folder of the event log.
   const eventLogFolder = join(folder, "not-a-folder");
@@ -283,7 +288,8 @@ test("when the event log cannot open, the app has no capture, and writes the con
 
   assert.equal(capture, undefined);
   assert.equal(errors.length, 1);
-  assert.match(errors[0] ?? "", /^Lucidio could not start the capture\. Error: /);
+  // The message of a file error has the path of the file: the console line has only its name, code and number (ticket ER24).
+  assert.match(errors[0] ?? "", /^Lucidio could not start the capture\. name=Error code=E[A-Z]+ errno=-\d+$/);
   assert.deepEqual({ warnings, transports: transports() }, { warnings: [], transports: 0 });
 });
 
@@ -296,7 +302,8 @@ test("when the network of the sender cannot start, the app has no capture, and w
   const capture = AppCapture.open(developmentSettings(), { ...parts, transport: failingNetwork });
 
   assert.equal(capture, undefined);
-  assert.deepEqual({ warnings, errors }, { warnings: [], errors: ["Lucidio could not start the capture. Error: The test made the network fail."] });
+  // The console line has the name of the error, and not its message (ticket ER24).
+  assert.deepEqual({ warnings, errors }, { warnings: [], errors: ["Lucidio could not start the capture. name=Error"] });
 });
 
 test("with the traffic recorder, the quit closes the traffic file: the app opens no event log and makes no network", async (t) => {
@@ -310,4 +317,68 @@ test("with the traffic recorder, the quit closes the traffic file: the app opens
   assert.notEqual(capture, undefined);
   assert.throws(() => file.write({ kind: "capture-stopped", time: new Date().toISOString(), cause: "quit" }), /The traffic file is closed\./);
   assert.deepEqual({ warnings, errors, transports: transports(), files: readdirSync(folder) }, { warnings: [], errors: [], transports: 0, files: [] });
+});
+
+// The console shows no private data of an error (ticket ER24). The capture writes each console error of the event log,
+// of the sender, of the policy file and of the capture of each page through the one console of the errors: see
+// ErrorConsole. Each error here has a fake private address with a path, a query and a fragment.
+
+/**
+ * Opens the capture of the app with the event log, in a development build whose policy file is in the folder of the
+ * test. There is no file, so the source writes one console error. The capture quits at the end of the test.
+ */
+function openCapture(t: TestContext) {
+  const { folder, parts, errors } = appParts(t);
+  const capture = AppCapture.open(developmentSettings({ LUCIDIO_POLICY_FILE: join(folder, "policy.json") }), parts);
+  t.after(() => capture?.quit());
+  return { capture, errors };
+}
+
+/** The console errors in `errors` that are not about the policy file. */
+function withNoPolicyError(errors: readonly string[]): string[] {
+  return errors.filter((line) => !line.startsWith("Lucidio cannot use the policy file "));
+}
+
+test("The console shows no private data of an error: when the capture cannot start, the console line has the operation and the name of the error, and no part of the address", (t) => {
+  const { parts, errors } = appParts(t);
+
+  const capture = AppCapture.open(developmentSettings(), { ...parts, transport: () => {
+    throw PrivateAddressError.plain();
+  } });
+
+  assert.equal(capture, undefined);
+  assert.deepEqual(errors, ["Lucidio could not start the capture. name=Error"]);
+});
+
+test("The console shows no private data of an error: when the capture of a page cannot open, the console line names the product, and has no part of the address", async (t) => {
+  const { capture, errors } = openCapture(t);
+
+  const session = capture?.session(new FakeFailingPage({ contents: false }).asProductView, product, product.startPage);
+
+  assert.equal(session, undefined);
+  assert.deepEqual(withNoPolicyError(errors), ["Lucidio could not start the capture. product=chatgpt-webapp name=Error"]);
+  PrivateAddressError.assertNoPart(errors);
+});
+
+test("The console shows no private data of an error: the errors of the tap, of an own request of the reader, and of the load after a crash name the product, and have no part of the address that the page loads again", async (t) => {
+  const { capture, errors } = openCapture(t);
+  const page = new FakeFailingPage();
+  const reload = "Lucidio could not load the AI product again after a crash.";
+
+  // The tap cannot enable the Network domain: the command of the debugger fails.
+  await capture?.session(page.asProductView, product, product.startPage)?.start();
+  // The reader cannot write the line of an own request.
+  product.readerErrors.at(-1)?.(PrivateAddressError.plain());
+  // The page crashes, and its load of the address that it showed fails.
+  page.crash();
+  await Poll.until("console error of the load after the crash", () => (errors.some((line) => line.startsWith(reload)) ? true : undefined));
+
+  assert.deepEqual(page.loads, [PrivateAddressError.address]);
+  assert.deepEqual(withNoPolicyError(errors), [
+    "Lucidio could not read the network traffic. product=chatgpt-webapp name=Error",
+    "Lucidio could not write a line after an own request of the reader. product=chatgpt-webapp name=Error",
+    "The page crashed (crashed, exit code 139). Lucidio loads it again. product=chatgpt-webapp",
+    `${reload} product=chatgpt-webapp name=Error code=ERR_NAME_NOT_RESOLVED errno=-105`,
+  ]);
+  PrivateAddressError.assertNoPart(errors);
 });

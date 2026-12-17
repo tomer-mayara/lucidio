@@ -1,6 +1,7 @@
 import type { Product } from "../../src/lucidio-app/audit-log/capture-record.ts";
 import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 import type { PageCapture } from "../../src/lucidio-app/shell/app-capture.ts";
+import { type ConsoleReport, ErrorConsole } from "../../src/lucidio-app/shell/error-console.ts";
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import type { PageCaptures, PageWindow, ProductPages, WindowPage } from "../../src/lucidio-app/shell/window-pages.ts";
 import { FakeAppState } from "./fake-app-state.ts";
@@ -56,7 +57,10 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
   readonly events: string[] = [];
   /** The pages that the maker made, in their order. */
   readonly pages: FakeProductPage[] = [];
+  /** The operation and the error of each console error, in their order. */
   readonly errors: [string, unknown][] = [];
+  /** Each line of the console, as the console of the app writes the console errors (ticket ER24). */
+  readonly consoleLines: string[] = [];
   /** The product of each session that the capture opened, in their order. */
   readonly sessionProducts: WebProduct[] = [];
   readonly capture: PageCaptures<FakeProductPage> | undefined;
@@ -79,13 +83,16 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
   private captureStartWait: Promise<void> = Promise.resolve();
   /** The pages that the window showed, and thus attached. */
   private readonly attached = new Set<FakeProductPage>();
+  /** The console of the errors, as `startup.ts` makes it. Its lines go to `consoleLines`. */
+  private readonly console = new ErrorConsole({ error: (text) => this.consoleLines.push(text) });
 
   constructor({ capture = true } = {}) {
     this.capture = capture ? { session: (page, product, address) => this.session(page, product, address), endPages: (pages) => this.endPages(pages) } : undefined;
   }
 
-  readonly reportError = (message: string, error: unknown): void => {
-    this.errors.push([message, error]);
+  readonly reportError: ConsoleReport = (operation, error, product) => {
+    this.errors.push([operation, error]);
+    this.console.report(operation, error, product);
   };
 
   newPage({ product, address }: OfferedProduct): FakeProductPage {

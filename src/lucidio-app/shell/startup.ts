@@ -9,6 +9,7 @@ import { ApplicationMenu } from "./application-menu.ts";
 import { BundleWatch } from "./bundle-watch.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { ElectronLogTransport } from "./electron-log-transport.ts";
+import { ErrorConsole } from "./error-console.ts";
 import { LaunchSettings, type OfferedProduct } from "./launch-settings.ts";
 import type { MacCatalogEntry } from "./mac-app-catalog.ts";
 import type { MacDiscovery } from "./mac-app-launch.ts";
@@ -17,9 +18,19 @@ import { ProductStorage } from "./product-storage.ts";
 import { ProductView } from "./product-view.ts";
 import { TrafficFile } from "./traffic-file.ts";
 import type { WindowPresentation } from "./window-presentation.ts";
+import { WarningWriter } from "./warning-writer.ts";
 import { WindowStartup } from "./window-startup.ts";
 
 // The main process of the Lucidio app. It starts the app and connects the parts.
+
+/**
+ * The console errors of the windows, of the pages and of the start and the
+ * stop of the app. Each one is one line with the operation, the product when
+ * one product failed, and a safe cause, with no private data of the error
+ * (ticket ER24). The capture has a console of the errors of its own: see
+ * `AppCapture.open()`.
+ */
+const consoleErrors = new ErrorConsole(console);
 
 /**
  * Stops the start of the app, for example after a wrong development setting
@@ -99,7 +110,7 @@ function watchBundle(capture: AppCapture<ProductView> | undefined): void {
   const watch = BundleWatch.start({ executable: process.execPath, version: app.getVersion() }, (version) => {
     console.warn(`Lucidio ${version} is installed. Lucidio ${app.getVersion()} stops, and starts the new version.`);
     shutdown.startNewVersion(capture).catch((error: unknown) => {
-      console.error("Lucidio could not start the new version.", error);
+      consoleErrors.report("Lucidio could not start the new version.", error);
     });
   });
   app.on("before-quit", () => watch.stop());
@@ -128,7 +139,7 @@ function newPage({ product, address }: OfferedProduct): ProductView {
   return new ProductView({
     storage,
     signInHosts: product.signInHosts,
-    externalLinks: new DefaultBrowser(),
+    externalLinks: new DefaultBrowser(consoleErrors.report, product.id),
     presentation,
     log: settings.development ? (message) => console.error(message) : undefined,
   });
@@ -136,6 +147,8 @@ function newPage({ product, address }: OfferedProduct): ProductView {
 
 export class AppStartup {
   static start(macCatalog: readonly MacCatalogEntry[], discover: MacDiscovery, appFolder = app.getAppPath()): void {
+    // The process warning of Electron for a failed load has the full address of the page (ticket ER24).
+    WarningWriter.replaceDefault(process, consoleErrors.report);
     // Do not use a top-level await here. Electron emits "ready" only after this module has run.
     app
       .whenReady()
@@ -162,7 +175,7 @@ export class AppStartup {
         // on a blank page, before the AI product loads, so that the tap sees the first requests. With no capture, the page
         // loads in the same way, with the empty page first. The first window and each new window open in the same way, with
         // the same pages, capture and state (ticket T12). The app quits when the last window closes.
-        const pages = { newPage, capture, state, reportError: (message: string, error: unknown) => console.error(message, error) };
+        const pages = { newPage, capture, state, reportError: consoleErrors.report };
         return WindowStartup.open({
           platform: process.platform,
           offered: settings.products,
@@ -178,13 +191,13 @@ export class AppStartup {
           // The first window cannot open (ticket ER16): the capture stops, the lock is free, and the process ends.
           stopFailedStart: () => {
             shutdown.stopFailedStart(capture).catch((error: unknown) => {
-              console.error("Lucidio could not stop.", error);
+              consoleErrors.report("Lucidio could not stop.", error);
             });
           },
         });
       })
       .catch((error: unknown) => {
-        console.error("Lucidio could not open the AI product.", error);
+        consoleErrors.report("Lucidio could not open the AI product.", error);
       });
   }
 }

@@ -96,7 +96,8 @@ export class ProductPageHarness {
       trafficFile,
       console: {
         warn: (message) => harness.errors.push(message),
-        error: (message, error) => harness.errors.push(error ?? message),
+        // The console errors of the capture are lines of ErrorConsole (ticket ER24).
+        error: (text) => harness.errors.push(text),
       },
     });
     if (capture === undefined) throw new Error("The app opened no traffic recording.");

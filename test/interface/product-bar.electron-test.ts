@@ -97,7 +97,7 @@ test("an unavailable Mac app replaces the picker with an accessible alert and re
   assert.deepEqual(await ProductBarHarness.titleOf(contents), { name: "Claude", expanded: false });
   assert.deepEqual(await harness.macControls(), []);
   assert.ok(harness.bar.view.getBounds().height > 36);
-  assert.deepEqual(harness.diagnostics, [["mac-app", { id: "claude-mac", reason: "unavailable" }]]);
+  assert.deepEqual(harness.diagnostics, [["mac-app", { reason: "unavailable" }, "claude-mac"]]);
   assert.deepEqual(harness.selections, []);
 });
 
@@ -150,7 +150,7 @@ test("the Mac launch alert fits below the title and Tab then Enter retries the f
   assert.equal(await ProductBarHarness.launchAlertOf(contents), undefined);
   assert.equal(harness.bar.view.getBounds().height, 36);
   assert.deepEqual(macApps.opened, ["claude-mac", "claude-mac"]);
-  assert.deepEqual(harness.diagnostics, [["mac-app", { id: "claude-mac", reason: "failed" }]]);
+  assert.deepEqual(harness.diagnostics, [["mac-app", { reason: "failed" }, "claude-mac"]]);
   assert.deepEqual(harness.selections, []);
 });
 
@@ -175,7 +175,7 @@ test("a repeat click on a pending Mac shortcut leaves focus alone and the first 
     actions: ["Dismiss", "Try again"],
   });
   assert.equal(loads.length, 1);
-  assert.deepEqual(harness.diagnostics, [["mac-app", { id: "claude-mac", reason: "failed" }]]);
+  assert.deepEqual(harness.diagnostics, [["mac-app", { reason: "failed" }, "claude-mac"]]);
 });
 
 test("a delayed Mac launch failure reports the error without replacing a reopened picker", async (t) => {
@@ -188,7 +188,7 @@ test("a delayed Mac launch failure reports the error without replacing a reopene
   pending.resolve("failed");
   await nextTurn();
 
-  assert.deepEqual(harness.diagnostics, [["mac-app", { id: "claude-mac", reason: "failed" }]]);
+  assert.deepEqual(harness.diagnostics, [["mac-app", { reason: "failed" }, "claude-mac"]]);
   assert.deepEqual(await ProductBarHarness.titleOf(contents), { name: "Claude", expanded: true });
   assert.equal(await ProductBarHarness.launchAlertOf(contents), undefined);
 });
@@ -824,7 +824,7 @@ test("a picker crash releases the page and keeps the selection and pinned shortc
   assert.equal(harness.pageReturns, 2);
   await ProductBarHarness.waitForTitle(harness.contents, "Claude", false);
   assert.deepEqual(await ProductBarHarness.shortcutsOf(harness.contents), shortcuts);
-  assert.deepEqual(harness.diagnostics, [["title-bar", { product: "claude-webapp", reason: "renderer-gone" }]]);
+  assert.deepEqual(harness.diagnostics, [["title-bar", { reason: "renderer-gone" }, "claude-webapp"]]);
   await ProductBarHarness.toggleTitleIn(harness.contents);
   assert.deepEqual(await harness.links(), ProductBarHarness.marking("Claude"));
   assert.deepEqual(harness.selections, ["claude-webapp"]);
@@ -883,7 +883,7 @@ test("a failed picker load releases the page and reports only a fixed reason and
   assert.equal(harness.bar.view.getBounds().height, 36);
   assert.deepEqual(harness.loadHeights.slice(before), [36]);
   assert.equal(harness.pageReturns, 2);
-  assert.deepEqual(harness.diagnostics, [["title-bar", { product: "claude-webapp", reason: "load-failed" }]]);
+  assert.deepEqual(harness.diagnostics, [["title-bar", { reason: "load-failed" }, "claude-webapp"]]);
   await ProductBarHarness.waitForTitle(harness.contents, "Claude", false);
   assert.deepEqual(await ProductBarHarness.shortcutsOf(harness.contents), shortcuts);
   await ProductBarHarness.toggleTitleIn(harness.contents);
@@ -907,7 +907,7 @@ test("a failed closed retry stops after one attempt and allows reopening", async
 
   assert.deepEqual(harness.loadHeights, [36]);
   assert.equal(harness.pageReturns, 1);
-  assert.deepEqual(harness.diagnostics, [["title-bar", { product: "chatgpt-webapp", reason: "load-failed" }]]);
+  assert.deepEqual(harness.diagnostics, [["title-bar", { reason: "load-failed" }, "chatgpt-webapp"]]);
   harness.bar.openPicker();
   await ProductBarHarness.waitForTitle(harness.contents, "ChatGPT", true);
   assert.deepEqual(harness.selections, []);
@@ -923,7 +923,7 @@ test("a failed initial load recovers the closed title without requesting focus",
 
   assert.deepEqual(await ProductBarHarness.titleOf(harness.contents), { name: "ChatGPT", expanded: false });
   assert.equal(harness.pageReturns, 0);
-  assert.deepEqual(harness.diagnostics, [["title-bar", { product: "chatgpt-webapp", reason: "load-failed" }]]);
+  assert.deepEqual(harness.diagnostics, [["title-bar", { reason: "load-failed" }, "chatgpt-webapp"]]);
 });
 
 test("a renderer crash that interrupts a picker load triggers one recovery", async (t) => {
@@ -937,7 +937,7 @@ test("a renderer crash that interrupts a picker load triggers one recovery", asy
   await ProductBarHarness.waitForTitle(harness.contents, "ChatGPT", false);
   assert.deepEqual(harness.loadHeights, [36, 36]);
   assert.equal(harness.pageReturns, 1);
-  assert.deepEqual(harness.diagnostics, [["title-bar", { product: "chatgpt-webapp", reason: "renderer-gone" }]]);
+  assert.deepEqual(harness.diagnostics, [["title-bar", { reason: "renderer-gone" }, "chatgpt-webapp"]]);
 });
 
 test("when the page of the bar stops, the bar loads it again, with the selected product marked", async (t) => {
@@ -965,7 +965,7 @@ test("Reselecting the active Web shortcut suppresses a late Mac alert without a 
   await nextTurn();
 
   assert.deepEqual(harness.selections, ["claude-webapp"]);
-  assert.deepEqual(harness.diagnostics, [["mac-app", { id: "claude-mac", reason: "failed" }]]);
+  assert.deepEqual(harness.diagnostics, [["mac-app", { reason: "failed" }, "claude-mac"]]);
   assert.equal(loads.length, 0);
   assert.equal(harness.bar.isOpen, false);
 });
@@ -994,13 +994,13 @@ for (const [latest, firstToFinish] of [["opened", "Claude"], ["opened", "ChatGPT
       await nextTurn();
     }
 
-    const oldError = ["mac-app", { id: "chatgpt-mac", reason: "unavailable" }];
+    const oldError = ["mac-app", { reason: "unavailable" }, "chatgpt-mac"];
     if (latest === "opened") {
       assert.deepEqual(harness.diagnostics, [oldError]);
       assert.equal(loads.length, 0);
       return;
     }
-    const newError = ["mac-app", { id: "claude-mac", reason: "failed" }];
+    const newError = ["mac-app", { reason: "failed" }, "claude-mac"];
     assert.deepEqual(harness.diagnostics, firstToFinish === "Claude" ? [newError, oldError] : [oldError, newError]);
     assert.equal(loads.length, 1);
     assert.equal((await ProductBarHarness.waitForLaunchAlert(contents)).name, "Couldn’t open Claude for Mac");
