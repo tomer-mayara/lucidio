@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { ClaudeReaderHarness } from "../fixtures/claude-reader-harness.ts";
+import { LostBodyMessages } from "../fixtures/lost-body-messages.ts";
 import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 
 // The upload of a file to Claude (ticket T22 of the plan of more AI products). The reader names
@@ -196,8 +197,22 @@ test("a lost response body gives only one not-available gap line, at the time of
   const lost = feed.lost("u1", "response");
   feed.finished("u1");
 
-  const message = "The browser did not give the response body in 5 seconds.";
+  // The cause of the lost event is a timeout (ticket ER22).
+  const message = LostBodyMessages.response.timeout;
   assert.deepEqual(sink.records, [{ ...base, time: lost, seq: 1, type: "gap", reason: "not-available", message, endpoint }]);
+});
+
+test("A gap line of a lost body tells the correct cause (ticket ER22): the gap line of a lost response body of an upload has the fixed message of the cause of the lost event", () => {
+  for (const cause of LostBodyMessages.causes) {
+    const { sink, feed } = claudeReader();
+    feed.request("u1", "POST", uploadPath);
+    feed.response("u1", 200, "application/json");
+
+    const lost = feed.lost("u1", "response", cause);
+    feed.finished("u1");
+
+    assert.deepEqual(sink.records, [{ ...base, time: lost, seq: 1, type: "gap", reason: "not-available", message: LostBodyMessages.response[cause], endpoint }], cause);
+  }
 });
 
 test("a failed upload gives one error line with the endpoint, and no thread ID, no file ID, no file-upload line and no gap line", () => {

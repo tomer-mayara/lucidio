@@ -12,11 +12,12 @@ export interface CdpMessage {
 /**
  * Wraps the real debugger of a page for a test. The wrapper sends each
  * command to the real debugger, and the probe records it. The probe can hold
- * the commands of a method until the test lets them go, or make them fail.
- * It can also hold the reply of the browser to a command that the browser
- * got. It can also refuse an attach. It records the events and the detaches
- * of the real debugger, and counts the reads of streamed data: see
- * `dataReads()`. Neither changes what the page sends or receives.
+ * the commands of a method until the test lets them go, make them fail, or
+ * give their result itself. It can also hold the reply of the browser to a
+ * command that the browser got. It can also refuse an attach. It records the
+ * events and the detaches of the real debugger, and counts the reads of
+ * streamed data: see `dataReads()`. Neither changes what the page sends or
+ * receives.
  */
 export class DebuggerProbe {
   /** The commands that were sent, in their order. */
@@ -43,6 +44,8 @@ export class DebuggerProbe {
   private readonly heldReplies = new Map<string, Promise<void>>();
   /** The number of next commands that fail, by method. */
   private readonly failures = new Map<string, number>();
+  /** The result of each command, by method, that the probe gives in the place of the browser. See `giveResult()`. */
+  private readonly results = new Map<string, object>();
   /** The number of next calls of `attach()` that the probe refuses. */
   private refusedAttaches = 0;
 
@@ -89,6 +92,27 @@ export class DebuggerProbe {
   /** Makes the next `count` commands with this method fail, as when the browser refuses them. The probe does not send them. */
   fail(method: string, count = Number.POSITIVE_INFINITY): void {
     this.failures.set(method, count);
+  }
+
+  /**
+   * Makes only the next command with this method fail with `error`, as when
+   * the browser refuses it with this error: see `holdNext()`. The probe does
+   * not send it.
+   */
+  refuseNext(method: string, error: Error): void {
+    const refused = Promise.reject(error);
+    // The probe waits for the release only when the code under test sends the command.
+    refused.catch(() => {});
+    this.holdNext(method, refused);
+  }
+
+  /**
+   * Gives `result` for each command with this method, as a browser whose
+   * result has other fields, for example no body. The probe does not send
+   * the commands.
+   */
+  giveResult(method: string, result: object): void {
+    this.results.set(method, result);
   }
 
   /** Makes the next `count` calls of `attach()` throw, as when another debugger is attached to the page. */
@@ -147,6 +171,8 @@ export class DebuggerProbe {
         this.failures.set(method, failures - 1);
         throw new Error(`The test made ${method} fail.`);
       }
+      const result = this.results.get(method);
+      if (result !== undefined) return result;
       const reply: Promise<unknown> = this.target.sendCommand(method, params);
       const release = (): Promise<void> | undefined => {
         this.replied.push(command);

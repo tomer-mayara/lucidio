@@ -1,5 +1,5 @@
 import type { CaptureRecord, RecordBase } from "../audit-log/capture-record.ts";
-import type { CaptureStop } from "./network-event.ts";
+import type { BodyLost, CaptureStop, LostCause } from "./network-event.ts";
 import type { ErrorLinks } from "./request-failure.ts";
 
 /** A gap line. */
@@ -12,17 +12,40 @@ type GapRecord = Extract<CaptureRecord, { type: "gap" }>;
  */
 export class RequestGap {
   /**
-   * The gap lines of a body that the tap could not get (plan, rule 14): its
-   * CDP command failed or did not end in 5 seconds. The line takes the place
-   * of the lines that the reader cannot write without the body.
+   * The gap line of a body that the tap could not get (plan, rule 14), for
+   * each body and each cause of the loss (ticket ER22). The message tells the
+   * cause, and only a timeout names a time. The line takes the place of the
+   * lines that the reader cannot write without the body.
    */
-  static readonly lostRequest = new RequestGap("not-available", "The browser did not give the request body in 5 seconds.");
-  static readonly lostResponse = new RequestGap("not-available", "The browser did not give the response body in 5 seconds.");
+  private static readonly lostBodies: Readonly<Record<BodyLost["body"], Readonly<Record<LostCause, RequestGap>>>> = {
+    request: {
+      timeout: new RequestGap("not-available", "The browser did not give the request body in 5 seconds."),
+      browser: new RequestGap("not-available", "The browser did not give the request body."),
+      encoding: new RequestGap("not-available", "The request body has a content encoding that the app cannot read."),
+      size: new RequestGap("not-available", "The request body is larger than 16 MiB."),
+    },
+    response: {
+      timeout: new RequestGap("not-available", "The browser did not give the response body in 5 seconds."),
+      browser: new RequestGap("not-available", "The browser did not give the response body."),
+      encoding: new RequestGap("not-available", "The response body has a content encoding that the app cannot read."),
+      size: new RequestGap("not-available", "The response body is larger than 16 MiB."),
+    },
+  };
 
   constructor(
     private readonly reason: Exclude<GapRecord["reason"], "capture-stopped">,
     private readonly message: string,
   ) {}
+
+  /** The gap line of a request body that the tap could not get, for `cause` (ticket ER22). */
+  static lostRequest(cause: LostCause): RequestGap {
+    return RequestGap.lostBodies.request[cause];
+  }
+
+  /** The gap line of a response body that the tap could not get, for `cause` (ticket ER22). */
+  static lostResponse(cause: LostCause): RequestGap {
+    return RequestGap.lostBodies.response[cause];
+  }
 
   /** The gap line about the request `endpoint`, with the fields of `stamp`, and with the thread ID and the file ID when the reader knows them. */
   line(stamp: RecordBase, endpoint: string, { threadId, fileId }: Pick<ErrorLinks, "threadId" | "fileId"> = {}): GapRecord {

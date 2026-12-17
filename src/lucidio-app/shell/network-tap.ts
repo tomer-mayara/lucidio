@@ -2,7 +2,7 @@ import type { Debugger } from "electron";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { JsonObject } from "../capture/json-object.ts";
-import type { CaptureStop, NetworkEvent, NetworkReader, RequestSent } from "../capture/network-event.ts";
+import type { CaptureStop, LostCause, NetworkEvent, NetworkReader, RequestSent } from "../capture/network-event.ts";
 import { WebAddress } from "./web-address.ts";
 
 /** A response event of the tap. */
@@ -149,10 +149,16 @@ class TappedRequest extends BrowserClock {
   }
 }
 
-/** A body that the browser did not give: its command failed, did not end in time, or gave no body. */
+/**
+ * A body that the tap does not have: its command did not end in time, the
+ * browser refused it or gave no body, or the tap cannot remove the content
+ * encoding of the request body.
+ */
 class LostBody {
   constructor(
-    /** Why the tap does not have the body. */
+    /** Why the tap does not have the body, for the reader: see `LostCause` (ticket ER22). */
+    readonly cause: LostCause,
+    /** The error that the tap reports. */
     readonly error: unknown,
   ) {}
 }
@@ -178,19 +184,24 @@ class ContentEncoding {
    * with no `Content-Encoding` header, or with the value `identity`, has no
    * encoding: the bytes do not change. For the value `gzip`, it removes gzip
    * with the asynchronous `gunzip` of `node:zlib`, so the main process does
-   * not wait for it. Gives a lost body for another value, for gzip that is
-   * not correct, and for a body of more than `limit` bytes after it removes
-   * gzip.
+   * not wait for it. Gives a lost body for another value and for gzip that is
+   * not correct, with the cause `encoding`, and for a body of more than
+   * `limit` bytes after it removes gzip, with the cause `size`.
    */
   static async decoded(headers: unknown, bytes: Uint8Array): Promise<Uint8Array | LostBody> {
     const encoding = ContentEncoding.of(headers);
     if (encoding === undefined || encoding === "identity") return bytes;
-    if (encoding !== "gzip") return new LostBody(new Error("The request body has a content encoding that the tap cannot remove."));
+    if (encoding !== "gzip") return new LostBody("encoding", new Error("The request body has a content encoding that the tap cannot remove."));
     try {
       return new Uint8Array(await ContentEncoding.gunzip(bytes, { maxOutputLength: ContentEncoding.limit }));
     } catch (error) {
-      return new LostBody(error);
+      return new LostBody(ContentEncoding.isTooLarge(error) ? "size" : "encoding", error);
     }
+  }
+
+  /** True for the error of `gunzip` when the bytes with gzip removed are more than `maxOutputLength`. */
+  private static isTooLarge(error: unknown): boolean {
+    return error instanceof RangeError && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE";
   }
 
   /**
@@ -217,8 +228,13 @@ class ContentEncoding {
  */
 const stopped = Symbol("stopped");
 
-/** The result of a CDP command: its result, or the error when it failed or did not end in time. */
-type CommandResult = { readonly ok: true; readonly result: JsonObject | undefined } | { readonly ok: false; readonly error: unknown };
+/**
+ * The result of a CDP command: its result, or the error when it failed or did
+ * not end in time, with the cause of a body that the tap then does not have.
+ */
+type CommandResult =
+  | { readonly ok: true; readonly result: JsonObject | undefined }
+  | { readonly ok: false; readonly error: unknown; readonly cause: Extract<LostCause, "timeout" | "browser"> };
 
 /**
  * Reads the network traffic of a page through its debugger, and gives it to
@@ -267,9 +283,9 @@ type CommandResult = { readonly ok: true; readonly result: JsonObject | undefine
  *   came before the stream gets the time of the response.
  * - Each CDP command has a time limit, so that a command with no end does not
  *   stop the tap. When the browser does not give a body that the reader
- *   names, the tap gives a `lost` event in the place of that body, and
- *   continues (plan, rule 14). A result that comes after the time limit is
- *   ignored.
+ *   names, the tap gives a `lost` event in the place of that body, with the
+ *   cause, and continues (plan, rule 14, and ticket ER22: see `LostCause`).
+ *   A result that comes after the time limit is ignored.
  * - At a stop of the capture, it forgets each open request, and then gives
  *   the stop to the reader. It forgets the WebSockets only at a crash or a
  *   quit: after a detach or a failed `Network.enable`, the page keeps its
@@ -568,9 +584,10 @@ export class NetworkTap {
   /**
    * Asks the browser to stream the response body, and gives the data that
    * came before. When the stream command fails, gives all of the body. Gives
-   * a lost body when the browser gives neither. Gives `stopped` when the
-   * command for the stream gives `stopped`. Then it does not ask for all of
-   * the body.
+   * a lost body when the browser gives neither: with the cause `timeout`
+   * when one of the two commands did not end in time, and else `browser`.
+   * Gives `stopped` when the command for the stream gives `stopped`. Then it
+   * does not ask for all of the body.
    */
   private async bodySoFar(requestId: string): Promise<FirstData | LostBody | typeof stopped> {
     const stream = await this.bodyCommand("Network.streamResourceContent", requestId);
@@ -581,9 +598,11 @@ export class NetworkTap {
     // of the body. When the stream command did not end in time, the browser
     // can stream the body all the same: the request then gives no data of
     // the stream. Chromium gives no body of a response that is not complete,
-    // so then the body is lost.
+    // so then the body is lost, and the time limit of the stream command is
+    // its cause (ticket ER22).
     const whole = await this.askForBody("Network.getResponseBody", requestId, "body");
-    return whole instanceof Uint8Array ? { delivery: "whole", bytes: whole } : whole;
+    if (whole instanceof Uint8Array) return { delivery: "whole", bytes: whole };
+    return whole instanceof LostBody && stream.cause === "timeout" ? new LostBody("timeout", whole.error) : whole;
   }
 
   /**
@@ -607,22 +626,22 @@ export class NetworkTap {
 
   /**
    * Asks the browser for a body with the command `method`. Gives the bytes in
-   * the field `field` of the result, or a lost body when the command fails,
-   * does not end in time, or gives no body. Gives `stopped` when the command
-   * gives `stopped`: see `bodyCommand()`.
+   * the field `field` of the result, or a lost body when the command does not
+   * end in time (`timeout`), fails or gives no body (`browser`). Gives
+   * `stopped` when the command gives `stopped`: see `bodyCommand()`.
    */
   private async askForBody(method: string, requestId: string, field: string): Promise<Uint8Array | LostBody | typeof stopped> {
     const asked = await this.bodyCommand(method, requestId);
     if (asked === stopped) return stopped;
-    if (!asked.ok) return new LostBody(asked.error);
+    if (!asked.ok) return new LostBody(asked.cause, asked.error);
     const bytes = NetworkTap.bytes(asked.result?.string(field), asked.result?.field("base64Encoded") === true);
-    return bytes ?? new LostBody(new Error(`${method} gave no body.`));
+    return bytes ?? new LostBody("browser", new Error(`${method} gave no body.`));
   }
 
-  /** Reports why the tap does not have a body, and gives the `lost` event in the place of that body. */
+  /** Reports why the tap does not have a body, and gives the `lost` event with its cause in the place of that body. */
   private lose(requestId: string, time: string, body: "request" | "response", lost: LostBody): void {
     this.reportError(lost.error);
-    this.reader.receive({ kind: "lost", requestId, time, body });
+    this.reader.receive({ kind: "lost", requestId, time, body, cause: lost.cause });
   }
 
   /**
@@ -633,11 +652,11 @@ export class NetworkTap {
   private async command(method: string, params?: object): Promise<CommandResult> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<CommandResult>((resolve) => {
-      timer = setTimeout(() => resolve({ ok: false, error: new Error(`${method} did not end in ${this.timeLimit} ms.`) }), this.timeLimit);
+      timer = setTimeout(() => resolve({ ok: false, error: new Error(`${method} did not end in ${this.timeLimit} ms.`), cause: "timeout" }), this.timeLimit);
     });
     const sent = this.session.sendCommand(method, params).then(
       (result: unknown): CommandResult => ({ ok: true, result: JsonObject.from(result) }),
-      (error: unknown): CommandResult => ({ ok: false, error }),
+      (error: unknown): CommandResult => ({ ok: false, error, cause: "browser" }),
     );
     try {
       return await Promise.race([sent, late]);

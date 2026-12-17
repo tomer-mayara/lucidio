@@ -1,4 +1,4 @@
-import type { CaptureStop, NetworkEvent, NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
+import type { CaptureStop, LostCause, NetworkEvent, NetworkReader } from "../../src/lucidio-app/capture/network-event.ts";
 
 /** The body that a lost event names: the request body or the response body. */
 type LostBody = Extract<NetworkEvent, { kind: "lost" }>["body"];
@@ -94,14 +94,15 @@ export class NetworkEventFeed {
   }
 
   /**
-   * The tap could not get this body of the request, because its CDP command
-   * failed or did not end in 5 seconds. As from the tap, a lost request body
-   * comes right after the request event, which has no body. A lost response
-   * body comes after the response event, and no data comes.
+   * The tap could not get this body of the request, for this cause (ticket
+   * ER22). The default cause is a timeout: the CDP command of the body did
+   * not end in 5 seconds. As from the tap, a lost request body comes right
+   * after the request event, which has no body. A lost response body comes
+   * after the response event, and no data comes.
    */
-  lost(requestId: string, body: LostBody): string {
+  lost(requestId: string, body: LostBody, cause: LostCause = "timeout"): string {
     const time = this.tick();
-    this.reader.receive({ kind: "lost", requestId, time, body });
+    this.reader.receive({ kind: "lost", requestId, time, body, cause });
     return time;
   }
 

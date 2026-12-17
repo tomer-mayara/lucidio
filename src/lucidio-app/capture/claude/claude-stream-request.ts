@@ -1,7 +1,7 @@
 import type { Exchange } from "../exchange.ts";
 import { RequestGap } from "../gap-line.ts";
 import type { Actor, LineWriter } from "../line-writer.ts";
-import type { RequestSent } from "../network-event.ts";
+import type { LostCause, RequestSent } from "../network-event.ts";
 import type { MessageCompression, NotRead } from "../protobuf-message.ts";
 import { AnswerEvent, ClaudeAnswerStream, StreamEnd, TooLargeEvent, UnreadableEvent } from "./claude-answer-stream.ts";
 import type { ClaudeConversations } from "./claude-conversations.ts";
@@ -107,9 +107,12 @@ export class ClaudeStreamRequest implements Exchange {
     this.end();
   }
 
-  /** The tap could not get the response body: a not-available gap line, with the conversation ID as its thread ID (rule 14 of the browser capture plan). */
-  responseLost(time: string): void {
-    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time, this.actor), this.endpoint, { threadId: this.threadId }));
+  /**
+   * The tap could not get the response body: a not-available gap line with the message of `cause`, with the
+   * conversation ID as its thread ID (rule 14 of the browser capture plan, ticket ER22).
+   */
+  responseLost(time: string, cause: LostCause): void {
+    this.lines.write(RequestGap.lostResponse(cause).line(this.lines.stamp(time, this.actor), this.endpoint, { threadId: this.threadId }));
   }
 
   /** The reader ends the answers itself when the capture stops (see `ClaudeConversations`). */

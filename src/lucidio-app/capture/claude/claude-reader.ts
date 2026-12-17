@@ -4,7 +4,7 @@ import { type Exchange, LinkedRequest, ResponseHead, UnknownRequest } from "../e
 import { RequestGap, StopGap } from "../gap-line.ts";
 import { HeldRequest } from "../held-request.ts";
 import { type Actor, LineWriter } from "../line-writer.ts";
-import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
+import type { BodyLost, CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import type { MessageCompression } from "../protobuf-message.ts";
 import { RequestFailure } from "../request-failure.ts";
 import { type ClaudeAnswer, ClaudeConversations, type TryResult } from "./claude-conversations.ts";
@@ -241,9 +241,9 @@ export class ClaudeReader implements NetworkReader {
    * its body is lost (see `HeldRequest`).
    */
   receive(event: NetworkEvent): void {
-    const lost = this.held.release(event);
-    if (lost !== undefined) {
-      this.start(lost, event.time);
+    const lostBody = this.held.release(event);
+    if (lostBody !== undefined) {
+      this.start(lostBody.request, lostBody.lost);
       return;
     }
     switch (event.kind) {
@@ -267,7 +267,7 @@ export class ClaudeReader implements NetworkReader {
         return;
       case "lost":
         // A lost request body comes only right after its request event (see `HeldRequest`), so the reader ignores it here.
-        if (event.body === "response") this.requests.get(event.requestId)?.exchange.responseLost(event.time);
+        if (event.body === "response") this.requests.get(event.requestId)?.exchange.responseLost(event.time, event.cause);
         return;
       default:
         return;
@@ -371,27 +371,28 @@ export class ClaudeReader implements NetworkReader {
   /**
    * Starts a request that the reader names. The reader keeps it until its
    * end, if it reads more of it. When the tap could not get the request
-   * body, `lost` is the time of the lost event (see `bodyLost()`).
+   * body, `lost` is the lost event (see `bodyLost()`).
    */
-  private start(event: RequestSent, lost?: string): void {
+  private start(event: RequestSent, lost?: BodyLost): void {
     const actor = this.lines.actor();
     const request = lost === undefined ? this.open(event) : this.bodyLost(event, lost);
     if (request !== undefined) this.requests.set(event.requestId, { ...request, actor });
   }
 
   /**
-   * The tap could not get the request body of `event`, at `time`: the body
-   * of `PerformAction` or of the stream request. The request gives a
-   * not-available gap line with this time and its endpoint, and with no
-   * thread ID. The gap line takes the place of the lines that need the body:
-   * a prompt line, or a gap line of a body that the reader cannot read. The
-   * reader reads no more of the request: it reads no event of the stream.
-   * The request of `PerformAction` can be a prompt, and the stream can have
-   * an answer, so their failure still gives its error line.
+   * The tap could not get the request body of `event`: the body of
+   * `PerformAction` or of the stream request. The request gives a
+   * not-available gap line with the time of `lost`, the message of its cause
+   * (ticket ER22) and the endpoint, and with no thread ID. The gap line
+   * takes the place of the lines that need the body: a prompt line, or a gap
+   * line of a body that the reader cannot read. The reader reads no more of
+   * the request: it reads no event of the stream. The request of
+   * `PerformAction` can be a prompt, and the stream can have an answer, so
+   * their failure still gives its error line.
    */
-  private bodyLost(event: RequestSent, time: string): OpenRequest | undefined {
+  private bodyLost(event: RequestSent, lost: BodyLost): OpenRequest | undefined {
     const endpoint = `${event.method} ${event.url}`;
-    this.lines.write(RequestGap.lostRequest.line(this.lines.stamp(time), endpoint));
+    this.lines.write(RequestGap.lostRequest(lost.cause).line(this.lines.stamp(lost.time), endpoint));
     const kind = this.requestKind(event.method, event.url);
     return kind === "action" || kind === "stream" ? { exchange: new LinkedRequest({}), errorEndpoint: endpoint } : undefined;
   }

@@ -104,19 +104,36 @@ interface RequestFailed extends RequestEvent {
 }
 
 /**
- * The tap could not get a body that the reader names, because its CDP
- * command failed or did not end in 5 seconds. For a request whose bodies the
- * reader reads as bytes, the request body is also lost when the tap cannot
- * remove its content encoding: see `ReadBodies.bytes`. For the request body,
- * this event comes right after the request event, which then has no body.
- * For the response body, it comes after the response event, and no data of
- * the response comes. The end of the request comes as usual. When the
- * capture stops for a cause other than "quit" before the tap has the body,
- * this event does not come: see `NetworkReader.captureStopped()`.
+ * Why the tap could not get a body (ticket ER22). The cause is a fact of the
+ * browser, the same for each AI product:
+ *
+ * - `timeout`: a CDP command of the body did not end in its time limit, 5
+ *   seconds. For a response body, also when the command for the stream did
+ *   not end in time, and then the browser did not give all of the body.
+ * - `browser`: the browser refused the CDP command of the body, or gave no
+ *   body.
+ * - `encoding`: the request body has a content encoding that the tap cannot
+ *   remove, or gzip that is not correct.
+ * - `size`: the request body is more than 16 MiB with gzip removed.
+ *
+ * The tap gives `encoding` and `size` only for a request body that the
+ * reader reads as bytes: see `ReadBodies.bytes`.
  */
-interface BodyLost extends RequestEvent {
+export type LostCause = "timeout" | "browser" | "encoding" | "size";
+
+/**
+ * The tap could not get a body that the reader names, for the cause
+ * `cause`. For the request body, this event comes right after the request
+ * event, which then has no body. For the response body, it comes after the
+ * response event, and no data of the response comes. The end of the request
+ * comes as usual. When the capture stops for a cause other than "quit"
+ * before the tap has the body, this event does not come: see
+ * `NetworkReader.captureStopped()`.
+ */
+export interface BodyLost extends RequestEvent {
   readonly kind: "lost";
   readonly body: "request" | "response";
+  readonly cause: LostCause;
 }
 
 /** The page received a text frame on a WebSocket. `requestId` is the ID of the WebSocket. */
