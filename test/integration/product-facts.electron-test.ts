@@ -159,3 +159,65 @@ test("The traffic recorder removes the compression of a frame in the runtime of 
   );
   assert.deepEqual(harness.errors, []);
 });
+
+test("The traffic recorder reads a response of the type application/connect+proto in the runtime of the app: the traffic file has the tree of each message of a response in two pieces, and the trees of the frames that came before the page aborted a second response (ticket T40)", async (t) => {
+  // Given a test product that lists a path with protobuf bodies
+  const streamPath = `${TestWebProduct.apiPath}stream`;
+  const folder = TemporaryFolder.create(t);
+  const harness = await ProductPageHarness.record(t, protobufProduct(streamPath), folder);
+  const frame = (text: string): Uint8Array => ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, text)));
+  const first = frame("Once");
+  const body = ProtobufBytes.frames(first, frame(" upon a time"), ProtobufBytes.frame(2, new TextEncoder().encode("{}")));
+  // The second piece starts in the first 5 bytes of the second frame.
+  const cut = first.length + 3;
+  const cutFrame = frame(" there").subarray(0, 7);
+  const abortedBody = ProtobufBytes.frames(frame("Hello"), cutFrame);
+  let answers = 0;
+  harness.site.answer(streamPath, (response) => {
+    answers += 1;
+    response.writeHead(200, { "content-type": "application/connect+proto" });
+    if (answers === 1) {
+      response.write(body.subarray(0, cut));
+      setTimeout(() => response.end(body.subarray(cut)), 300);
+    } else {
+      // The response does not end: the page aborts it.
+      response.write(abortedBody);
+    }
+  });
+  const request = ProtobufBytes.message(ProtobufBytes.varint(1, 1));
+
+  // When the page gets a response of the type application/connect+proto in two pieces, with a pause between them
+  await harness.post(streamPath, { "content-type": "application/proto" }, request);
+  // And the page aborts a second such request before its end
+  await harness.postAndAbort(streamPath, { "content-type": "application/proto" }, request, abortedBody.length);
+  const stream = harness.site.page(streamPath).href;
+  const responses = async (): Promise<RecordedLine[]> => {
+    const { lines } = await TrafficRecordFile.read(folder);
+    const ids = new Set(lines.filter((line) => line.kind === "request" && line.url === stream).map((line) => line.id));
+    return lines.filter((line) => line.kind === "response" && ids.has(line.id));
+  };
+  await Poll.until("response lines of the two requests", async () => ((await responses()).length === 2 ? true : undefined));
+  await harness.quit();
+
+  // Then the traffic file has the tree of each message of the first response, and the trees of the frames of the second response that came
+  assert.deepEqual(
+    (await responses()).map(({ contentType, errorText, bytes, truncated, protobuf }) => ({ contentType, errorText, bytes, truncated, protobuf })),
+    [
+      {
+        contentType: "application/connect+proto",
+        errorText: undefined,
+        bytes: body.length,
+        truncated: undefined,
+        protobuf: [{ "1": "Once" }, { "1": " upon a time" }, { unread: "frame flag 2", bytes: 2 }],
+      },
+      {
+        contentType: "application/connect+proto",
+        errorText: "net::ERR_ABORTED",
+        bytes: abortedBody.length,
+        truncated: undefined,
+        protobuf: [{ "1": "Hello" }, { unread: "frame not complete", bytes: cutFrame.length }],
+      },
+    ],
+  );
+  assert.deepEqual(harness.errors, []);
+});

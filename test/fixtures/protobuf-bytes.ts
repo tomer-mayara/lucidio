@@ -46,6 +46,11 @@ export class ProtobufBytes {
     return frame;
   }
 
+  /** The body of a response of the type `application/connect+proto`: the bytes of these frames, one after the other. */
+  static frames(...frames: readonly Uint8Array[]): Uint8Array {
+    return ProtobufBytes.join(frames);
+  }
+
   /** The bytes as base64, with the padding `=`. One character for each byte: Node.js does not accept a call with 512 KiB of arguments. */
   static base64(bytes: Uint8Array): string {
     return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
