@@ -73,6 +73,7 @@ Feature: Capture of the Claude web app in the Lucidio app
     When the employee signs out of Claude
     Then the event log has a gap line with the reason "not-available"
     And the gap line is the only gap line, for the sign-out of Claude, and names the user "alex@example.org"
+    And the gap line has the message "The browser did not give the response body."
     When the employee sends the prompt "Hello" in Claude
     Then the prompt line names the user "unknown"
 

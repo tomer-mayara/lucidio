@@ -1000,11 +1000,26 @@ for (const problem of bodyProblems) {
 // A gap line of a lost body tells the correct cause (ticket ER22). The tap puts the cause of each lost body on the lost
 // event, and a reader of the app writes the fixed message of that cause on its not-available gap line. These tests also
 // give the events of the tap to the reader of Claude, at the address of the binary backend. That reader reads the
-// request body of PerformAction, and both bodies of the stream, as bytes. Only a real timeout names a time. No message
-// of a gap line, and no error that the tap reports, has data of the body.
+// request body of PerformAction, and both bodies of the stream, as bytes. Only a real timeout names a time. No line of
+// the reader has data of the body, also when the error of the browser has it. The tap gives the error of the browser to
+// its error callback as it is: the tap does not promise that this error has no data of the body. The console of the app
+// must not print the message of an error (ticket ER24).
 
-/** A text in each request body of these tests. No message and no error has it. */
+/** A text in each request body of these tests. No line of the reader has it. */
 const bodyText = "Expense note 7c2d9a";
+/** An error of the browser that has the text of the body. */
+const refusalWithBody = new Error(bodyText);
+
+/**
+ * A release for `DebuggerProbe.holdNext()` that rejects with `error`: the
+ * probe does not send the command, and the command fails with this error.
+ * The probe waits for the release only when the page sends the request.
+ */
+function refusedWith(error: Error): Promise<void> {
+  const refused = Promise.reject(error);
+  refused.catch(() => {});
+  return refused;
+}
 const performAction: BinaryPost = { path: `${ClaudeReader.conversationService}/PerformAction`, body: bytesInPage(new TextEncoder().encode(bodyText)) };
 /** The stream of a conversation, with the frame that opens it as the request body. The reader reads the conversation ID in it. */
 const streamTimeline: BinaryPost = { path: `${ClaudeReader.conversationService}/StreamTimeline`, body: bytesInPage(ClaudeFixtures.body("stream-open.request.frame.json")) };
@@ -1042,11 +1057,21 @@ interface LostClaudeBody {
   readonly post: BinaryPost;
   /** Makes the browser not give the body, when the body of the POST itself is not the cause. */
   readonly make?: (probe: DebuggerProbe) => void;
+  /** The error of the browser that `make` gives, if the test checks it: the tap reports this error as it is. */
+  readonly browserError?: Error;
 }
 
 const lostClaudeBodies: readonly LostClaudeBody[] = [
   ...bodyProblems.map(({ name, make, cause }): LostClaudeBody => ({ name: `the browser ${name}`, body: "request", cause, post: performAction, make: (probe) => make(probe, "Network.getRequestPostData") })),
   { name: "the browser gives no body", body: "request", cause: "browser", post: performAction, make: (probe) => probe.giveResult("Network.getRequestPostData", {}) },
+  {
+    name: "the browser refuses it with an error that has the text of the body",
+    body: "request",
+    cause: "browser",
+    post: performAction,
+    make: (probe) => probe.holdNext("Network.getRequestPostData", refusedWith(refusalWithBody)),
+    browserError: refusalWithBody,
+  },
   { name: "it has a content encoding that the tap cannot remove", body: "request", cause: "encoding", post: { ...performAction, headers: { "Content-Encoding": "br" } } },
   {
     name: "it has gzip that is not correct",
@@ -1079,6 +1104,16 @@ const lostClaudeBodies: readonly LostClaudeBody[] = [
       probe.fail("Network.getResponseBody");
     },
   },
+  {
+    name: "the browser refuses the stream, and then does not give all of the body in time",
+    body: "response",
+    cause: "timeout",
+    post: streamTimeline,
+    make: (probe) => {
+      probe.fail("Network.streamResourceContent");
+      probe.hold("Network.getResponseBody", never);
+    },
+  },
 ];
 
 for (const lost of lostClaudeBodies) {
@@ -1096,7 +1131,8 @@ for (const lost of lostClaudeBodies) {
     const message = LostBodyMessages[lost.body][lost.cause];
     assert.deepEqual(gaps, [["not-available", message]]);
     assert.equal(/\bseconds?\b/.test(message), lost.cause === "timeout", "Only a timeout names a time");
-    assert.doesNotMatch(page.harness.errors.map(String).join("\n"), /7c2d9a/);
+    assert.doesNotMatch(JSON.stringify(page.sink.records), /7c2d9a/);
+    if (lost.browserError !== undefined) assert.deepEqual(page.harness.errors, [lost.browserError]);
   });
 }
 
