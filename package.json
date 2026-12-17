@@ -29,7 +29,7 @@
     "boundaries": "depcruise --config .dependency-cruiser.json src test",
     "unused": "knip",
     "duplication": "jscpd",
-    "whitespace": "git --no-pager diff --check $(git hash-object -t tree /dev/null)",
+    "whitespace": "git --no-pager -c core.whitespace=blank-at-eol,blank-at-eof,space-before-tab diff --check \"$(git hash-object -t tree /dev/null)^{tree}\" --",
     "habits": "habit-hooks --all",
     "check": "bun run whitespace && bun run test && bun run typecheck && bun run lint && bun run boundaries && bun run unused && bun run duplication",
     "contracts": "bun run generate contracts/lucidio-app/capture-record.tsp --emit @typespec/json-schema && bun run generate contracts/lucidio-app/policy-file.tsp --emit @typespec/json-schema && bun run generate contracts/macos-release/release-list.tsp --emit @typespec/json-schema"
