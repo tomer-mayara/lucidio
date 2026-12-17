@@ -48,8 +48,9 @@ export class WindowStartup {
 
   private static async discoverMacApps(options: WindowStartupOptions): Promise<MacApps | undefined> {
     const { platform, recordsTraffic, development, macCatalog } = options;
-    // As for web products, a packaged app looks only for the released Mac apps. A development build looks for all of them.
-    const apps = macCatalog.filter(({ availability }) => development || availability === "released");
+    const apps = macCatalog.filter(({ availability }) =>
+      availability === "released" || (development && availability === "development")
+    );
     if (platform !== "darwin" || recordsTraffic || apps.length === 0) return undefined;
     try {
       return await options.discover(apps, ({ id, reason }) => options.reportError("mac-app", { id, reason }));

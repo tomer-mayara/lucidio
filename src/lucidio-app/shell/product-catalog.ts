@@ -7,8 +7,8 @@ import { ZlibMessageCompression } from "./message-compression.ts";
  * The AI products of the app, in the order of the product bar (plan of more
  * AI products, rule 1). In `src/`, only this file imports the folder of a
  * product from outside `capture/`. The other files get each product from a
- * catalog. Each ID is in a catalog one time. The app offers the released
- * products (rule 3).
+ * catalog. Each ID is in a catalog one time. Development builds offer
+ * all products by default (rule 3).
  */
 export class ProductCatalog {
   /** Throws an error when two products have the same ID. */
@@ -27,11 +27,7 @@ export class ProductCatalog {
     return new ProductCatalog([new ChatGptProduct(), new ClaudeProduct(new ZlibMessageCompression())]);
   }
 
-  /**
-   * The released products, in the order of the catalog. A packaged app
-   * offers these products. A development build offers them when
-   * `LUCIDIO_PRODUCTS` gives no other list.
-   */
+  /** The products a packaged app offers, in catalog order. */
   get released(): readonly WebProduct[] {
     return this.products.filter((product) => product.availability === "released");
   }

@@ -1,38 +1,62 @@
 # Switch AI agents from the Lucidio title bar
 
-Employees can switch agents without losing a row of conversation space. Pinning
-adds one-click shortcuts to the same title bar. A service available on the web
-and on the Mac has two clearly labeled destinations.
+Employees can switch web agents without losing a row of conversation space.
+Pinning adds one-click shortcuts to the same title bar.
 
 **16 December 2026 · TB01–TB13 implemented and [reviewed](#implementation-review)**
 
 The [Lucidio app shell](../../../../src/lucidio-app/component.yaml) owns this work.
-Ship web switching and pinning together. Enable approved Mac apps independently.
+The owner paused Mac app support in all builds. The Mac scenarios below
+document the launcher and its isolated tests for future use.
 
 Use the [Tickets appendix](#tickets) to implement one outcome at a time.
 
 ## What the employee sees
 
-The [opening scenario](../../../../test/acceptance/product-switch.feature)
-checks that the employee can look at the choices without loading a product.
+### Web-only startup
 
 ```gherkin
-Feature: Switch web agents from the window title
-
-  Scenario: See available agents without leaving the conversation
-    Given the Lucidio app offers ChatGPT and Claude
-    And the Lucidio app shows ChatGPT
-    When the employee opens the title menu
-    Then Web lists "ChatGPT" and "Claude" with a check beside "ChatGPT"
-    And the ChatGPT page stays in place
-    And Claude received no request
+Scenario: Offer only configured web agents while Mac apps are disabled
+  Given ChatGPT and Claude are installed on the Mac
+  And the development build offers ChatGPT Web and Claude Web
+  When the employee opens the title menu
+  Then Web lists ChatGPT and Claude
+  And the picker and pinned row have no Mac apps
+  And Lucidio has made no request to discover installed apps
 ```
+
+- **Behavior** — Skip disabled catalog entries before discovery in both
+  development and packaged builds. Keep the explicit Web list and its order.
+  A single Web choice uses the native title. Run the [startup tests](../../../../test/integration/mac-app-startup.test.ts)
+  and [product switching scenarios](../../../../test/acceptance/product-switch.feature)
+  with `bun run check`.
+- **Observability** — With all Mac apps disabled, expect zero discovery calls
+  and no Mac diagnostics. Audit events and service objectives stay unchanged.
+- **Architecture** — Keep eligibility in the [Mac catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts)
+  and [window startup](../../../../src/lucidio-app/shell/window-startup.ts).
+  The existing bar omits empty groups. Run `bun run boundaries`.
+- **Interface** — A disabled Mac entry is internal to the shell. Keep Web
+  settings, preferences, capture and policy formats unchanged. Run
+  `bun run contracts` and `bun run typecheck`. Use only signed test apps
+  for the launcher scenario in `bun run test:macos`.
+
+**Verification on macOS.** Before the change, startup tried to discover
+Mac apps in both development tests. After the change, the startup tests
+recorded zero discovery calls. In a separate profile with local test sites,
+the normal app entry point showed ChatGPT and Claude under **Web**.
+Switching worked from the picker and the pinned row. Starting with either
+web product alone kept the native title.
+
+### Switch web agents
+
+The [opening scenario](#development-defaults) checks that the employee
+can see both choices without loading the other product.
 
 | State | Behavior |
 | --- | --- |
 | Collapsed | Show the active service logo, name, globe, **Web** and chevron beside the native window controls. The whole title opens the picker. |
-| Open | Anchor **Switch agent** below the title. Put **Pin menu** or **Unpin menu** at the top right. Show **Web** on the left and **Mac apps** on the right. Omit empty groups. Each row shows the logo and name. A check identifies the current web page. An outward arrow identifies a separate app. |
-| Pinned | Close the picker. Keep the name and chevron, followed by each group label and its icons in the same order. Underline and highlight the active web shortcut. A filled pin unpins the row. Keep the full picker available from the title. |
+| Open | Anchor **Switch agent** below the title. Put **Pin menu** or **Unpin menu** at the top right. Show one **Web** column. Each row shows the logo and name. A check identifies the current web page. |
+| Pinned | Close the picker. Keep the name and chevron, followed by **Web** and its icons in the same order. Underline and highlight the active web shortcut. A filled pin unpins the row. Keep the full picker available from the title. |
 | Narrow | Keep room for the native controls, dragging and unpinning. Shorten the title to its logo and chevron. Replace the last N shortcuts with **+N** to open the full picker. Hide empty groups. If no shortcuts fit, keep the title and pin. Never wrap. |
 
 Start with a 36-pixel title row, 18-pixel logos in 34 × 28 shortcut buttons
@@ -40,29 +64,58 @@ and 20-pixel logos in 40-pixel picker rows. Use logical pixels. Reserve a
 stable title width so switching never moves the shortcuts. Fit the picker
 within the window, up to 406 pixels wide. Scroll long lists under visible
 headings. Keep visible focus and contrast in both system appearances. Each
-icon needs a tooltip and an accessible name such as “Claude, Web” or
-“Open Claude, Mac app”. Use initials if a logo is missing.
+icon needs a tooltip and an accessible name such as “Claude, Web”.
+Use initials if a logo is missing.
 
 ## Which destinations appear
 
-Build one ordered list before creating the first window. Start with the web
-offers from [LaunchSettings](../../../../src/lucidio-app/shell/launch-settings.ts).
-Append verified Mac apps in catalog order. Keep at least one web product.
+In development, `bun run app` offers ChatGPT Web and Claude Web by default.
+The packaged app still offers only ChatGPT Web. Mac apps remain disabled.
 
 - **One destination** keeps the native title and full page, even with a saved pin.
-- **Two or more** enable the switcher. Claude Web and Claude for Mac count as
-  two. With web products alone, show one column.
+- **Two or more** enable the switcher.
 - **Sign-in windows and traffic recording** always omit the switcher.
 
-Preserve [release eligibility](../../../../src/lucidio-app/shell/product-catalog.ts).
-The package offers ChatGPT Web. Claude Web remains available in development.
-Each entry of the [Mac app catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts)
-is also a development entry. An entry stays a development entry until the
-checks with the real vendor app pass: a cold start, VoiceOver and native
-dragging. The owner decided this on 16 December 2026. Thus only a
-development build, such as `bun run app`, offers ChatGPT and Claude for
-Mac. To release an entry later, change its `availability` in the catalog
-from `development` to `released`. Then a package offers that Mac app.
+### Development defaults
+
+On a fresh profile, opening the title menu shows both web products without
+loading Claude. The [Lucidio app shell](../../../../src/lucidio-app/component.yaml)
+owns the change.
+
+```gherkin
+Scenario: See available agents without leaving the conversation
+  Given the development app uses its default web products
+  And the Lucidio app shows ChatGPT
+  When the employee opens the title menu
+  Then Web lists "ChatGPT" and "Claude" with a check beside "ChatGPT"
+  And the ChatGPT page stays in place
+  And Claude received no request
+```
+
+- **Behavior** — In [LaunchSettings](../../../../src/lucidio-app/shell/launch-settings.ts),
+  use all web products in catalog order for a missing or empty
+  `LUCIDIO_PRODUCTS`. Keep explicit lists in the given order, the last
+  selection and lazy loading. Packaged builds use only released products.
+  Traffic recording still requires exactly one product. Check the
+  [picker](../../../../test/acceptance/product-switch.feature),
+  [settings](../../../../test/unit/launch-settings.test.ts) and
+  [catalog](../../../../test/unit/product-catalog.test.ts) with `bun run check`.
+- **Observability** — Verify the checked Web choice and zero requests to
+  Claude before selection. This development default changes no production
+  signal, audit event or service objective.
+- **Architecture** — Keep the catalog as the sole source of product order.
+  The shell uses existing [dependency rules](../../../../.dependency-cruiser.json).
+  Run `bun run boundaries`.
+- **Interface** — Only the fallback for the [development setting](multi-product-and-claude-web-app.md#rules)
+  changes. URL checks and errors stay the same. No capture, policy or
+  preference format changes. Run `bun run contracts`, `bun run typecheck`
+  and `bun run test:macos` for the packaged app.
+
+**Verification on macOS.** With the product list unset, the opening
+scenario first failed because ChatGPT had no title menu. After the
+change, the menu listed both products and Claude received no request.
+In a separate profile, selecting Claude from the pinned row and restarting
+kept Claude selected and both shortcuts visible.
 
 ## Implementation
 
@@ -154,9 +207,12 @@ saves both current values from shared state.
 ### 3. Launch Mac apps separately
 
 The [Mac app catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts)
-lists ChatGPT and Claude in that order. A packaged app looks only for the
-released entries. When no entry is released, a packaged app does not look
-for Mac apps. For each approved name, the
+marks ChatGPT and Claude as `disabled`. All builds skip these entries
+before discovery. The launcher tests supply their own eligible entries.
+Development builds can discover `development` and `released` entries.
+Packaged builds can discover only `released` entries.
+
+For each eligible name, the
 [launcher](../../../../src/lucidio-app/shell/mac-app-launcher.ts) checks
 `/Applications` and then the employee’s `Applications` folder. It uses
 the first matching bundle. The folder and the bundle must be real folders,
@@ -370,7 +426,7 @@ unstarted tickets, verify the predicted first failure during implementation.
 | Web picker | [TB01](#tb01-switch-web-agents-from-the-window-title) · [TB02](#tb02-switch-from-the-keyboard) · [TB03](#tb03-dismiss-the-picker-safely) · [TB04](#tb04-recover-from-a-failed-picker) · [TB05](#tb05-identify-services-by-logo-and-name) | Verify the title bar on a Mac before adding shortcuts. |
 | Pinned shortcuts | [TB06](#tb06-pin-the-menu-for-direct-switching) · [TB07](#tb07-inherit-the-pin-in-new-windows) · [TB08](#tb08-restore-the-pin-after-restart) · [TB09](#tb09-keep-every-shortcut-reachable-in-a-narrow-window) | Release the web switcher after TB09. |
 | Mac app behavior | [TB10](#tb10-distinguish-two-destinations-with-the-same-name) · [TB11](#tb11-explain-a-failed-mac-launch-and-allow-retry) · [TB12](#tb12-prevent-duplicate-mac-activations) | Use fixtures. Keep real Mac entries hidden. |
-| Mac activation | [TB13](#tb13-open-a-supported-mac-app) | ChatGPT and Claude for Mac in development builds. Release each one after its vendor checks. |
+| Mac activation | [TB13](#tb13-open-a-supported-mac-app) | Paused in all builds. Keep the isolated launcher tests. |
 
 **How to run each ticket**
 

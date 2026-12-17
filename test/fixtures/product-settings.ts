@@ -10,21 +10,13 @@ export type ProductAddresses = Readonly<Record<Product, URL>>;
  * not offer. Thus no test opens a real AI product.
  */
 export class ProductSettings {
-  /**
-   * The products that a test app offers by default: only ChatGPT. Thus the
-   * tests of today do not change when the catalog gets a second product.
-   */
-  static readonly onlyChatGpt: readonly [Product, ...Product[]] = ["chatgpt-webapp"];
+  /** Expected Web choices when the development app receives no product list. */
+  static readonly developmentDefaults = ["chatgpt-webapp", "claude-webapp"] as const;
 
-  /**
-   * `LUCIDIO_PRODUCTS` with the IDs of `offered`, in their order, and the
-   * address setting of each product of `addresses`. The name of an address
-   * setting has the ID in capital letters, with `_` for `-`. `offered` has at
-   * least one product: an empty `LUCIDIO_PRODUCTS` would give the default,
-   * the released products.
-   */
-  static of(addresses: ProductAddresses, offered: readonly [Product, ...Product[]] = ProductSettings.onlyChatGpt): Record<string, string> {
-    const settings: Record<string, string> = { LUCIDIO_PRODUCTS: offered.join(",") };
+  /** Set all test URLs. Omit LUCIDIO_PRODUCTS to exercise the development defaults. */
+  static of(addresses: ProductAddresses, offered?: readonly [Product, ...Product[]]): Record<string, string> {
+    const settings: Record<string, string> = {};
+    if (offered) settings.LUCIDIO_PRODUCTS = offered.join(",");
     for (const [id, address] of Object.entries(addresses)) settings[`LUCIDIO_PRODUCT_URL_${id.toUpperCase().replaceAll("-", "_")}`] = address.href;
     return settings;
   }

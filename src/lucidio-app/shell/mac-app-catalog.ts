@@ -3,13 +3,8 @@ import type { MacAppIdentity } from "./mac-app-launch.ts";
 
 /** A Mac app of the catalog, and the builds that offer it. */
 export interface MacCatalogEntry extends MacAppIdentity {
-  /**
-   * `released`: a packaged app looks for the app. `development`: only a
-   * development build looks for it. On 16 December 2026, the owner decided
-   * to keep each entry `development` until the checks with the real vendor
-   * app pass. To release an entry, change its value to `released`.
-   */
-  readonly availability: Availability;
+  /** Disabled apps are skipped in every build. */
+  readonly availability: Availability | "disabled";
 }
 
 const developerId = "anchor apple generic" +
@@ -29,7 +24,7 @@ export const supportedMacApps: readonly MacCatalogEntry[] = [
     icon: "chatgpt-webapp",
     bundleIds: ["com.openai.codex", "com.openai.chat"],
     requirement: `${developerId} and certificate leaf[subject.OU] = "2DC432GLL2"`,
-    availability: "development",
+    availability: "disabled",
   },
   {
     id: "claude-mac",
@@ -37,6 +32,6 @@ export const supportedMacApps: readonly MacCatalogEntry[] = [
     icon: "claude-webapp",
     bundleIds: ["com.anthropic.claudefordesktop"],
     requirement: `${developerId} and certificate leaf[subject.OU] = "Q6L2SF6YDW"`,
-    availability: "development",
+    availability: "disabled",
   },
 ];

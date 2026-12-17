@@ -18,7 +18,7 @@ function installedMacApps(t: TestContext, stalling?: MacAppIdentity) {
 }
 
 test("startup shares one Mac launcher across windows and adds the picker to View for one web product", async () => {
-  const startup = new MacAppStartup();
+  const startup = MacAppStartup.withEligibleApps();
   await startup.open();
   startup.newWindow();
 
@@ -35,7 +35,7 @@ test("startup shares one Mac launcher across windows and adds the picker to View
 
 for (const [platform, recordsTraffic] of [["linux", false], ["win32", false], ["darwin", true]] as const) {
   test(`startup skips Mac discovery on ${platform}${recordsTraffic ? " during traffic recording" : ""}`, async () => {
-    const startup = new MacAppStartup();
+    const startup = MacAppStartup.withEligibleApps();
     await startup.open(platform, recordsTraffic);
 
     assert.equal(startup.discoveries, 0);
@@ -47,7 +47,7 @@ for (const [platform, recordsTraffic] of [["linux", false], ["win32", false], ["
 }
 
 test("a discovery failure starts Web alone and reports no path or command output", async () => {
-  const startup = new MacAppStartup();
+  const startup = MacAppStartup.withEligibleApps();
   startup.failure = new Error("/private/Claude.app: private command output");
   await startup.open();
 
@@ -62,7 +62,7 @@ test("a discovery failure starts Web alone and reports no path or command output
 test("a Mac app whose check gives no result is reported by its ID, and the other Mac app still starts", async (t) => {
   const [chatGpt, claude] = supportedMacApps;
   const { tools, discovery } = installedMacApps(t, chatGpt);
-  const startup = new MacAppStartup();
+  const startup = MacAppStartup.withEligibleApps();
   startup.discovery = discovery;
 
   await startup.open();
@@ -77,26 +77,32 @@ test("a Mac app whose check gives no result is reported by its ID, and the other
   assert.ok(checks.every((command) => command.includes("--ignore-resources")), "Startup checked the resources.");
 });
 
-test("a packaged start with today's catalog offers no Mac app and no picker for one web product", async (t) => {
-  const startup = new MacAppStartup();
-  startup.packaged = true;
-  startup.discovery = installedMacApps(t).discovery;
+for (const { packaged, products, labels } of [
+  { packaged: false, products: ["chatgpt-webapp", "claude-webapp"], labels: ["Switch Agent…", "ChatGPT", "Claude"] },
+  { packaged: false, products: ["claude-webapp"], labels: [] },
+  { packaged: true, products: ["chatgpt-webapp"], labels: [] },
+]) {
+  test(`a ${packaged ? "packaged" : "development"} start skips installed Mac apps and offers only ${products.join(", ")}`, async (t) => {
+    const startup = new MacAppStartup();
+    startup.packaged = packaged;
+    startup.developmentProducts = products.join(",");
+    startup.discovery = installedMacApps(t).discovery;
 
-  await startup.open();
+    await startup.open();
 
-  assert.equal(startup.windows.length, 1);
-  const [{ offered, macApps, recordsTraffic }] = startup.windows;
-  assert.deepEqual(offered.map(({ product }) => product.id), ["chatgpt-webapp"]);
-  // The window decides with the same rule whether it shows the bar.
-  assert.equal(ProductBarPage.hasPicker(offered.length, macApps?.offered.length, recordsTraffic), false);
-  assert.equal(macApps, undefined);
-  assert.deepEqual(startup.viewLabels(), []);
-  assert.equal(startup.discoveries, 0);
-  assert.deepEqual(startup.diagnostics, []);
-});
+    assert.equal(startup.discoveries, 0);
+    assert.deepEqual(startup.diagnostics, []);
+    assert.equal(startup.windows.length, 1);
+    const [{ offered, macApps, recordsTraffic }] = startup.windows;
+    assert.deepEqual(offered.map(({ product }) => product.id), products);
+    assert.equal(ProductBarPage.hasPicker(offered.length, macApps?.offered.length, recordsTraffic), products.length > 1);
+    assert.equal(macApps, undefined);
+    assert.deepEqual(startup.viewLabels(), labels);
+  });
+}
 
-test("a development start offers both Mac apps of today's catalog", async (t) => {
-  const startup = new MacAppStartup();
+test("a development start offers both development and released Mac apps", async (t) => {
+  const startup = MacAppStartup.withEligibleApps();
   startup.discovery = installedMacApps(t).discovery;
 
   await startup.open();
@@ -106,10 +112,8 @@ test("a development start offers both Mac apps of today's catalog", async (t) =>
 });
 
 test("a packaged start offers a released Mac app, and not a development Mac app", async (t) => {
-  const [chatGpt, claude] = supportedMacApps;
-  const startup = new MacAppStartup();
+  const startup = MacAppStartup.withEligibleApps();
   startup.packaged = true;
-  startup.macCatalog = [{ ...chatGpt, availability: "released" }, claude];
   startup.discovery = installedMacApps(t).discovery;
 
   await startup.open();
@@ -122,7 +126,7 @@ test("a packaged start offers a released Mac app, and not a development Mac app"
 
 for (const result of ["succeeds", "fails"]) {
   test(`quit during discovery prevents the first menu and window when discovery ${result}`, async () => {
-    const startup = new MacAppStartup();
+    const startup = MacAppStartup.withEligibleApps();
     const discovery = Promise.withResolvers<void>();
     startup.discoveryWait = discovery.promise;
     if (result === "fails") startup.failure = new Error("Discovery failed");

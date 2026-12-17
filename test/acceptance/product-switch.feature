@@ -6,8 +6,8 @@ Feature: Switch web agents from the window title
   product has no switcher.
 
   The scenarios run against two local test sites: one acts as ChatGPT, and
-  one acts as Claude. A development setting gives the products that the app
-  offers. A packaged app offers only the released products.
+  one acts as Claude. A development build offers both by default. A product
+  list can override that choice. A packaged app offers only released products.
 
   The wip tag marks a scenario that has no step code yet. CI does not run
   it. Remove the tag when you start to implement the scenario.
@@ -18,7 +18,7 @@ Feature: Switch web agents from the window title
     Then the app shows the start page of Claude
 
   Scenario: See available agents without leaving the conversation
-    Given the Lucidio app offers ChatGPT and Claude
+    Given the development app uses its default web products
     And the Lucidio app shows ChatGPT
     When the employee opens the title menu
     Then Web lists "ChatGPT" and "Claude" with a check beside "ChatGPT"

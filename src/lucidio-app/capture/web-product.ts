@@ -25,9 +25,8 @@ export interface OwnRequests {
 }
 
 /**
- * `released`: a packaged app offers the product. `development`: only a
- * development build can offer it, when `LUCIDIO_PRODUCTS` names it (plan of
- * more AI products, rule 3).
+ * Development builds offer all web products by default. Packaged builds
+ * offer only `released` products (plan of more AI products, rule 3).
  */
 export type Availability = "released" | "development";
 
