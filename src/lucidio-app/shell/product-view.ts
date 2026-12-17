@@ -52,6 +52,9 @@ export interface ProductViewOptions {
  * page closes, and when the window of the page starts to close: see
  * `closeSignInWindows()`. After that, the page refuses each new sign-in
  * window, and does not send its address to the default browser.
+ *
+ * At the start of the shutdown of the app, the page keeps its document as
+ * it is until the quit ends: see `holdForQuit()`.
  */
 export class ProductView {
   /** The empty page that loads before the AI product. */
@@ -73,6 +76,8 @@ export class ProductView {
   private closing = false;
   /** True when the page opens no more sign-in windows: its window or the page closes. */
   private signInEnded = false;
+  /** True after the start of the shutdown of the app: see `holdForQuit()`. */
+  private heldForQuit = false;
 
   constructor(private readonly options: ProductViewOptions) {
     this.pageHosts = new NavigationRule([options.storage.product.host, ...options.signInHosts]);
@@ -92,6 +97,12 @@ export class ProductView {
     contents.setWindowOpenHandler(({ url }) => this.newWindow(url));
     contents.on("did-create-window", (window, { url }) => this.keepSignInWindow(window, url));
     this.pageHosts.apply(contents, (address) => this.keepOut(address, "blocked a navigation to"));
+    // After the start of the shutdown, the page keeps its document: see `holdForQuit()`.
+    const hold = (navigation: { readonly isMainFrame: boolean; preventDefault(): void }): void => {
+      if (this.heldForQuit && navigation.isMainFrame) navigation.preventDefault();
+    };
+    contents.on("will-navigate", hold);
+    contents.on("will-redirect", hold);
   }
 
   /** The view of the page, which a window shows. Only the window changes its place and whether it is visible. */
@@ -121,6 +132,10 @@ export class ProductView {
    * The page loads `address` if it is on the origin of the AI product, for
    * example the address that the page had before a crash. Else, and when
    * there is no address, it loads the address of the product.
+   *
+   * After `holdForQuit()`, the page does not load the AI product again, and
+   * the load resolves with no error, also when a load of the AI product
+   * stopped.
    */
   async load(beforeProduct?: () => Promise<void>, address?: string): Promise<void> {
     const { contents } = this;
@@ -141,6 +156,27 @@ export class ProductView {
   }
 
   /**
+   * The shutdown of the app started: the quit, or the start of a new version
+   * (ticket ER15). The page keeps its document as it is, so that the tap can
+   * still read the bodies of its requests while the capture of the page ends.
+   * Call it before the window of the page hides: a page can go to another
+   * page when it is hidden.
+   *
+   * - The page stops each top-level navigation and redirect, also to the
+   *   host of the AI product.
+   * - It opens no new window, and sends no link to the default browser.
+   * - It does not load the AI product again: not after a load that stopped,
+   *   and not after a crash. See `load()`.
+   * - Its sign-in windows close, as in `closeSignInWindows()`.
+   *
+   * The page stays open. Resolves when its sign-in windows are closed.
+   */
+  holdForQuit(): Promise<void> {
+    this.heldForQuit = true;
+    return this.closeSignInWindows();
+  }
+
+  /**
    * Closes each sign-in window of the page at once, also when its page has a
    * `beforeunload` listener, because the window of the page starts to close
    * (plan of more AI products, rule 13). Then the page opens no new sign-in
@@ -158,13 +194,17 @@ export class ProductView {
    * with ERR_FAILED. Only in this case, the page loads the AI product
    * again, up to `productLoads` loads in all. It does not load again when the
    * page shows an error page, loads another address, or crashed.
+   *
+   * After `holdForQuit()`, it does not start a load, and a load that fails
+   * gives no error: the app quits.
    */
   private async loadProduct(url: string): Promise<void> {
-    for (let load = 1; ; load += 1) {
+    for (let load = 1; !this.heldForQuit; load += 1) {
       try {
         await this.contents.loadURL(url);
         return;
       } catch (error) {
+        if (this.heldForQuit) return;
         if (load >= ProductView.productLoads || !this.staysOnBlankPage()) throw error;
       }
     }
@@ -194,7 +234,8 @@ export class ProductView {
    * window, with the presentation of the app. When the page or its window
    * closes, the page refuses it, and its address does not go to the default
    * browser: the address of a sign-in can have the state of the sign-in.
-   * Each other new window stays out of the app.
+   * Each other new window stays out of the app. After `holdForQuit()`, no
+   * address goes to the default browser.
    */
   private newWindow(address: string): WindowOpenHandlerResponse {
     if (!this.signInHosts.allows(address)) {
@@ -229,8 +270,12 @@ export class ProductView {
     this.options.log?.(`Lucidio opened a sign-in window for ${WebAddress.hostForMessage(address)}.`);
   }
 
-  /** Keeps a link out of the app. An http or https link opens in the default browser. */
+  /**
+   * Keeps a link out of the app. An http or https link opens in the default
+   * browser. After `holdForQuit()`, no link opens.
+   */
   private keepOut(address: string, action: string): void {
+    if (this.heldForQuit) return;
     const url = WebAddress.parse(address);
     if (url === undefined) {
       this.options.log?.(`Lucidio ${action} an address that is not http or https.`);

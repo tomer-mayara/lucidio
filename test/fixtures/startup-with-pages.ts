@@ -12,12 +12,13 @@ import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import type { ProductPages } from "../../src/lucidio-app/shell/window-pages.ts";
 import { DebuggerProbe } from "./debugger-probe.ts";
 import { FakeAppState } from "./fake-app-state.ts";
+import { FakeExternalLinkOpener } from "./fake-external-link-opener.ts";
 import { MacAppStartup } from "./mac-app-startup.ts";
 import { Poll } from "./poll.ts";
 import { ProductPageHarness } from "./product-page-harness.ts";
 import { ProductWindow } from "./product-window.ts";
 import { RecordingRecordSink } from "./recording-record-sink.ts";
-import { RecordingServer, ServerAnswer } from "./signed-in-requests-harness.ts";
+import { HeldAnswers, RecordingServer, ServerAnswer } from "./signed-in-requests-harness.ts";
 import { TestWebProduct } from "./test-web-product.ts";
 
 /**
@@ -54,6 +55,10 @@ interface MadePage {
   readonly product: Product;
   readonly page: ProductView;
   readonly probe: DebuggerProbe;
+  /** Each load of the page, in their order: the first load, and each load after a crash. */
+  readonly loads: Promise<void>[];
+  /** The address of each top-level navigation and redirect that the page started, in their order, also when the app stopped it. */
+  readonly navigations: string[];
 }
 
 /**
@@ -63,13 +68,17 @@ interface MadePage {
  * `RecordingServer` with a start page. Each page has the capture of the app,
  * through a `DebuggerProbe` on its debugger, so that a test can hold a
  * command of the browser. The readers write their lines to `sink`. The
- * state of the app is in memory. Each window is in the background. Runs only
- * in Electron. The windows and the servers close when the test ends.
+ * state of the app is in memory. Each page sends the links that it keeps out
+ * of the app to `opener`, a fake default browser. Each window is in the
+ * background. Runs only in Electron. The windows and the servers close when
+ * the test ends.
  */
 export class StartupWithPages {
   /** The start of the app. Its `diagnostics` also get each console error of the capture and of the pages. */
   readonly startup = new MacAppStartup();
   readonly state: FakeAppState;
+  /** The default browser of each page. */
+  readonly opener = new FakeExternalLinkOpener();
   /** The windows that the app opened, in their order, each with the pages that it made. */
   private readonly opened: { readonly window: AppWindow; readonly pages: MadePage[] }[] = [];
   /** The release of the start of the capture of the next page that a window makes, when the test holds it. See `holdNextCaptureStart()`. */
@@ -169,6 +178,66 @@ export class StartupWithPages {
   }
 
   /**
+   * The browser holds the next command with `method` of the page of
+   * `product` in the first window. Call the function that this method gives
+   * to let the command go.
+   */
+  holdNextCommand(product: Product, method: string): () => void {
+    const release = Promise.withResolvers<void>();
+    this.t.after(() => release.resolve());
+    this.pageOf(product).probe.holdNext(method, release.promise);
+    return () => release.resolve();
+  }
+
+  /**
+   * The site of `product` holds the next request for `path` until the test
+   * answers it. It answers each later request for `path` with the start page.
+   */
+  holdNextRequest(product: Product, path: string): HeldAnswers {
+    const held = new HeldAnswers();
+    let first = true;
+    this.site(product).answer(path, (response, request) => {
+      if (!first) {
+        ProductPageHarness.startPage(response);
+        return;
+      }
+      first = false;
+      held.answer(response, request);
+    });
+    return held;
+  }
+
+  /** The address of `path` on the site of `product`. */
+  address(product: Product, path: string): URL {
+    return this.site(product).page(path);
+  }
+
+  /** Runs `script` in the page of `product` in the first window, as if the employee started it. */
+  runInPage(product: Product, script: string): Promise<unknown> {
+    return this.pageOf(product).page.webContents.executeJavaScript(script, true);
+  }
+
+  /** The address of each top-level navigation and redirect that the page of `product` in the first window started, also when the app stopped it. */
+  navigationsOf(product: Product): readonly string[] {
+    return this.pageOf(product).navigations;
+  }
+
+  /** The process of the page of `product` in the first window ends, as at a crash. The capture of the page loads it again. */
+  crash(product: Product): void {
+    this.pageOf(product).page.webContents.forcefullyCrashRenderer();
+  }
+
+  /** The page of `product` in the first window stops its load, as Chromium sometimes does before the page shows a document. */
+  stopLoad(product: Product): void {
+    this.pageOf(product).page.webContents.stop();
+  }
+
+  /** Resolves when each load of the page of `product` in the first window has ended, also a load after a crash. */
+  async loadsEnded(product: Product): Promise<void> {
+    await Promise.allSettled(this.pageOf(product).loads);
+  }
+
+  /**
    * The browser holds the command that starts the capture of the next page
    * that a window makes, `Network.enable`. The page sends it on the empty
    * page, before the AI product loads. Call the function that this method
@@ -190,11 +259,11 @@ export class StartupWithPages {
     return window.select(product);
   }
 
-  /** Resolves when the page of `product` in the first window has sent a command with `method` to the browser. */
-  async sent(product: Product, method: string): Promise<void> {
+  /** Resolves when the page of `product` in the first window has sent `count` commands with `method` to the browser. */
+  async sent(product: Product, method: string, count = 1): Promise<void> {
     const [{ pages }] = this.opened;
-    await Poll.until(`${method} of ${product}`, () =>
-      pages.some((page) => page.product === product && page.probe.commands.some((command) => command.method === method)) ? true : undefined,
+    await Poll.until(`${count} ${method} of ${product}`, () =>
+      pages.some((page) => page.product === product && page.probe.commands.filter((command) => command.method === method).length >= count) ? true : undefined,
     );
   }
 
@@ -210,14 +279,40 @@ export class StartupWithPages {
 
   /** Makes a new page of `offered` with a probe on its debugger, and keeps it in `made`. */
   private newPage({ product, address }: OfferedProduct, made: MadePage[]): ProductView {
-    const page = ProductWindow.newPage(new ProductStorage(product.partition, address), { signInHosts: product.signInHosts, presentation: "background" });
+    const page = ProductWindow.newPage(new ProductStorage(product.partition, address), {
+      signInHosts: product.signInHosts,
+      externalLinks: this.opener,
+      presentation: "background",
+    });
     const probe = new DebuggerProbe(page.webContents.debugger);
     // The capture of the page gets the debugger from the page. It gets the probe in its place.
     Object.defineProperty(page.webContents, "debugger", { value: probe.debugger });
     if (this.nextCaptureStart !== undefined) probe.holdNext("Network.enable", this.nextCaptureStart);
     this.nextCaptureStart = undefined;
-    made.push({ product: product.id, page, probe });
+    const kept: MadePage = { product: product.id, page, probe, loads: [], navigations: [] };
+    // The window and the capture of the page load it. The test can wait for each load, also for a load after a crash.
+    const load = page.load.bind(page);
+    page.load = (...args) => {
+      const loading = load(...args);
+      kept.loads.push(loading);
+      return loading;
+    };
+    // These listeners come after the listeners of the page. Thus when they get a navigation, the page has already stopped it or let it go.
+    const navigation = ({ url, isMainFrame }: { readonly url: string; readonly isMainFrame: boolean }): void => {
+      if (isMainFrame) kept.navigations.push(url);
+    };
+    page.webContents.on("will-navigate", navigation);
+    page.webContents.on("will-redirect", navigation);
+    made.push(kept);
     return page;
+  }
+
+  /** The page of `product` in the first window. */
+  private pageOf(product: Product): MadePage {
+    const [{ pages }] = this.opened;
+    const made = pages.find((each) => each.product === product);
+    if (made === undefined) throw new Error(`The first window has no page of ${product}.`);
+    return made;
   }
 
   private electronWindowOf(page: ProductView): BaseWindow {

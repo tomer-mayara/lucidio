@@ -236,14 +236,17 @@ export class AppWindow implements WindowWithPages {
    * do nothing, so no page starts and no choice is saved. A page whose first
    * load started stays on the empty page: see `WindowPages`. Its pages stay
    * open, so that the tap can still read their bodies while the capture of
-   * the app ends the capture of each page. Electron closes the window at the
-   * end of the quit. Does nothing when the close of the window started.
+   * the app ends the capture of each page. Each page keeps its document: it
+   * does not navigate, open a window or a link, or load the AI product again
+   * (`ProductView.holdForQuit()`). Electron closes the window at the end of
+   * the quit. Does nothing when the close of the window started.
    */
   hideForQuit(): void {
     if (this.isClosing) return;
     // First, so that the "blur" of the hide does not load the bar again.
     this.quitStarted = true;
-    for (const page of this.pages) void page.closeSignInWindows();
+    // Before the hide: a page can go to another page when it is hidden, and then the tap cannot read its bodies.
+    for (const page of this.pages) void page.holdForQuit();
     this.window.hide();
   }
 
