@@ -11,8 +11,8 @@ import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
 // The catalog of the AI products (plan of more AI products, "The product
 // catalog" and rules 1 and 3): it lists the products, in the order of the
-// bar. The app offers the released products. Only a development build can
-// offer another list. The tests of the settings with the catalog of the app
+// bar. A packaged app offers the released products. A development build
+// defaults to the full catalog. The tests of the settings with the catalog of the app
 // compare the start page of Claude only as a value: no test opens it.
 
 /** The ID and the address of each product that the app offers with the catalog of the app, in their order. */
@@ -56,8 +56,11 @@ test("with the catalog of the app, a packaged app offers only ChatGPT, at https:
   }
 });
 
-test("with the catalog of the app and no product setting, a development build offers only ChatGPT, at https://chatgpt.com/", () => {
-  assert.deepEqual(offeredByTheApp(false, {}), [["chatgpt-webapp", "https://chatgpt.com/"]]);
+test("a development build offers ChatGPT and Claude by default at their start pages", () => {
+  assert.deepEqual(offeredByTheApp(false, {}), [
+    ["chatgpt-webapp", "https://chatgpt.com/"],
+    ["claude-webapp", "https://claude.ai/"],
+  ]);
 });
 
 test("with the catalog of the app, a development build offers Claude when LUCIDIO_PRODUCTS names it, at the address of LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP", () => {

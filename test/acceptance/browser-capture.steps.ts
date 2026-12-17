@@ -104,7 +104,7 @@ export class BrowserCaptureWorld extends World {
   /** The folder of the traffic recordings of the app, when a step asked the app to record the traffic. The scenario deletes it at its end. */
   trafficFolder?: string;
   /** How the driver starts the app. A step can set it before the app starts. */
-  private appOptions: AppOptions = {};
+  private appOptions: AppOptions = { products: ["chatgpt-webapp"] };
   /** How the AI product sends its answers. A step can set it before the AI product starts. */
   private delivery: AnswerDelivery = "conversation-stream";
   /** How the AI product uploads files. A step can set it before the AI product starts. */
@@ -172,7 +172,7 @@ export class BrowserCaptureWorld extends World {
   }
 
   /** The next start of the app offers `products`, in this order (plan of more AI products, rule 10). */
-  offer(products: readonly [Product, ...Product[]]): void {
+  offer(products?: readonly [Product, ...Product[]]): void {
     this.appOptions = { ...this.appOptions, products };
   }
 

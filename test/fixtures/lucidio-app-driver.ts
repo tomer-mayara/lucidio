@@ -39,12 +39,7 @@ export type AppWindowName = "first window" | "second window" | "new window";
 export interface AppOptions {
   /** The only Mac app this test can offer. Show a normal window to test keyboard focus on return. */
   readonly macApp?: ControlledMacApp;
-  /**
-   * The AI products that the app offers, in their order, with
-   * `LUCIDIO_PRODUCTS`. The app shows the first one (plan of more AI
-   * products, ticket T07). The default is only ChatGPT. Thus the scenarios
-   * of today do not change when the catalog gets a second product.
-   */
+  /** An explicit product list. Omit it to use the development defaults. */
   readonly products?: readonly [Product, ...Product[]];
   /** False to start the app with the capture off, with `LUCIDIO_CAPTURE=off`. The default is true. */
   readonly capture?: boolean;
@@ -504,7 +499,7 @@ export class LucidioAppDriver {
 
   /** True when the app offers more than one AI product. Then each window has a product bar (plan of more AI products, rule 7). */
   get offersMoreThanOneProduct(): boolean {
-    return (this.options.products ?? ProductSettings.onlyChatGpt).length > 1;
+    return (this.options.products ?? ProductSettings.developmentDefaults).length > 1;
   }
 
   async waitForClosedTitle(product: Product, window?: AppWindowName): Promise<void> {
@@ -821,7 +816,7 @@ export class LucidioAppDriver {
 
   /** The AI product that the window shows at the first start of the app, with a new data folder: the first product that the app offers. */
   private get firstProduct(): Product {
-    return (this.options.products ?? ProductSettings.onlyChatGpt)[0];
+    return (this.options.products ?? ProductSettings.developmentDefaults)[0];
   }
 
   /** The origin of `address`, or undefined when it is not an address with an origin. */

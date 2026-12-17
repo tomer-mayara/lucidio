@@ -15,9 +15,15 @@ Use Bun 1.4.4 and Node.js 26.13.1. With nvm, run `nvm use` from the repository r
 
 ## Run the Lucidio app
 
-`bun run app` builds Lucidio and starts it with ChatGPT Web. `bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md) describes the app. App icons live in [assets/icons](assets/icons/README.md).
+```sh
+bun run app
+```
 
-On macOS, in a development build such as `bun run app`, the [title menu](docs/tracks/phase1/multi-product/title-bar-agent-switcher.md) also lists verified installations of ChatGPT and Claude under **Mac apps**. A packaged app does not offer these Mac apps until the checks with the real vendor apps pass. Lucidio checks `/Applications` and `~/Applications` at startup. Choose a Mac app to open it or bring it forward. Your web draft stays in Lucidio. Choose **Pin menu** to keep the shortcuts visible.
+The development app offers **ChatGPT Web** and **Claude Web** by default. It opens ChatGPT on first launch and remembers the last product you selected. Use the [title menu](docs/tracks/phase1/multi-product/title-bar-agent-switcher.md) to switch, or choose **Pin menu** to keep both shortcuts visible. Lucidio loads the other product only when you select it.
+
+The packaged app currently offers only ChatGPT Web. With one web product, the window keeps its native title. Mac apps are disabled in all builds.
+
+`bun install` downloads Electron through the `postinstall` script. The [browser capture plan](docs/tracks/phase1/browser-capture/lucidio-app-browser-capture.md) describes the app. App icons live in [assets/icons](assets/icons/README.md).
 
 On a Mac, `bun run app` starts the app from a copy of Electron with the name "Lucidio". Thus the menu bar shows "Lucidio", not "Electron". The copy is in `node_modules/.cache/lucidio-development/<Electron version>/Electron.app`. When the copy for the Electron version is not there, `bun run app` makes it before it starts the app, and writes one line to the console. On APFS, the copy uses almost no space. Only the name changes in the copy. Thus the app is still not packaged, and it reads the environment variables below. The `Electron.app` of `node_modules` does not change. When `bun run app` cannot make the copy, it writes the reason to the console and stops with exit code 1. It does not start the app. If a copy is damaged, stop the app and delete the folder of that Electron version. The next `bun run app` makes the copy again. On Linux and Windows, `bun run app` starts the Electron of `node_modules`. See rule 25 of the [macOS plan](docs/tracks/phase1/macos-installer/macos-installer-and-signed-versions.md).
 
@@ -27,7 +33,7 @@ Only one app at a time can use a data folder. When a second app starts with the 
 
 When the app is not packaged, for example with `bun run app`, these environment variables change how it starts:
 
-- `LUCIDIO_PRODUCTS=<product IDs>` sets the Web choices in display order, for example `chatgpt-webapp,claude-webapp`. The default is the released web products. An empty, unknown or duplicate ID stops startup with exit code 1. Lucidio checks for supported Mac apps separately.
+- `LUCIDIO_PRODUCTS=<product IDs>` replaces the default list. For example, `LUCIDIO_PRODUCTS=claude-webapp` enables only Claude. A comma-separated list sets the display order. An unset or empty variable uses all web products in catalog order. An empty ID within a list, an unknown ID or a duplicate ID stops startup with exit code 1.
 - `LUCIDIO_PRODUCT_URL_<ID>=<address>` sets another address for one AI product. The name has the product ID in capital letters, with `_` for `-`: for ChatGPT, `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP`. An address that is not http or https stops the start of the app with exit code 1, also for a product that the app does not offer. A name of this form with an ID that the app does not have, for example `LUCIDIO_PRODUCT_URL_CHATGPT`, also stops the start. Thus a wrong name does not open the real AI product in the place of a test site.
 - `LUCIDIO_DATA_DIR` sets another data folder.
 - `LUCIDIO_EVENT_LOG` sets another folder for the event log. The single-instance lock is on the data folder, so do not give one event log folder to two apps with different data folders.

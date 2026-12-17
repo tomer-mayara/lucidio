@@ -77,7 +77,7 @@ export class AppProcess {
     const child = spawn(process.execPath, [path], {
       env: {
         ...Object.fromEntries(inherited),
-        ...ProductSettings.of(addresses),
+        ...ProductSettings.of(addresses, ["chatgpt-webapp"]),
         LUCIDIO_DATA_DIR: dataFolder,
         LUCIDIO_WINDOW: "background",
         LUCIDIO_POLICY_FILE: join(dataFolder, "policy.json"),

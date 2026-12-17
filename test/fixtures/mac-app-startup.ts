@@ -23,14 +23,21 @@ export class MacAppStartup {
   discoveryWait?: Promise<void>;
   /** Replaces the fake launcher, for example with the real launcher and fake tools. */
   discovery?: MacDiscovery;
-  /** True for the start of a packaged app, which offers the released web products. False for a development start with `LUCIDIO_PRODUCTS=claude-webapp`. */
+  developmentProducts = "claude-webapp";
   packaged = false;
-  macCatalog: readonly MacCatalogEntry[] = supportedMacApps;
+  private macCatalog: readonly MacCatalogEntry[] = supportedMacApps;
   private menu: ReturnType<AppMenu["template"]> = [];
   discoveries = 0;
 
+  static withEligibleApps(): MacAppStartup {
+    const startup = new MacAppStartup();
+    const [chatGpt, claude] = supportedMacApps;
+    startup.macCatalog = [{ ...chatGpt, availability: "released" }, { ...claude, availability: "development" }];
+    return startup;
+  }
+
   async open(platform: NodeJS.Platform = "darwin", recordsTraffic = false): Promise<void> {
-    const environment = this.packaged ? {} : { LUCIDIO_PRODUCTS: "claude-webapp" };
+    const environment = this.packaged ? {} : { LUCIDIO_PRODUCTS: this.developmentProducts };
     const settings = LaunchSettings.read(this.packaged, environment, [], ProductCatalog.ofTheApp());
     const capture = new AppCapture(this.output, (...args) => this.diagnostics.push(args));
     capture.holdQuit(this.app);

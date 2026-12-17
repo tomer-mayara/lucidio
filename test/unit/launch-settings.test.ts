@@ -40,6 +40,7 @@ const developmentEnvironment = {
 
 /** A folder for the traffic recordings (plan, item 12). */
 const trafficFolder = "/tmp/lucidio-traffic";
+const recording = { LUCIDIO_PRODUCTS: "chatgpt-webapp", LUCIDIO_TRAFFIC_RECORD: trafficFolder };
 /** A placeholder key (plan of Phase 0 task 6, rule 10), new for each run of the tests. No test writes it. */
 const placeholderKey = TestPlaceholderKey.make();
 const uuid = "5b1f0c9e-2d7a-4c1e-9a43-0f6d2b8e7a10";
@@ -48,11 +49,11 @@ const appData = "/Users/employee/Library/Application Support";
 /** The message of a packaged app that got a command-line argument (macOS plan, rule 4). */
 const refusedArguments = /A packaged app accepts no command-line arguments/;
 
-/** The released products of the catalog, in its order, each at its start page. */
-const defaultProducts = [["chatgpt-webapp", "https://chatgpt.example/"]];
+const packagedProducts = [["chatgpt-webapp", "https://chatgpt.example/"]];
+const developmentProducts = [...packagedProducts, ["claude-webapp", "https://claude.example/"]];
 
 function assertDefaultSettings(settings: LaunchSettings): void {
-  assert.deepEqual(offered(settings), defaultProducts);
+  assert.deepEqual(offered(settings), settings.development ? developmentProducts : packagedProducts);
   assert.equal(settings.products[0].product, chatGpt);
   assert.equal(settings.dataFolder, undefined);
   assert.equal(settings.eventLogFolder, undefined);
@@ -129,7 +130,7 @@ test("in development, an empty or missing setting gives the default", () => {
 });
 
 test("in development, LUCIDIO_TRAFFIC_RECORD names the folder of the traffic recordings, and the capture stays on", () => {
-  for (const environment of [{ LUCIDIO_TRAFFIC_RECORD: trafficFolder }, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_CAPTURE: "on" }]) {
+  for (const environment of [recording, { ...recording, LUCIDIO_CAPTURE: "on" }]) {
     const settings = read(false, environment, []);
 
     assert.equal(settings.trafficRecordFolder, trafficFolder);
@@ -154,7 +155,7 @@ test("with LUCIDIO_CAPTURE=off, an empty LUCIDIO_TRAFFIC_RECORD keeps the record
 test("in development, LUCIDIO_PLACEHOLDER_KEY with LUCIDIO_TRAFFIC_RECORD gives the keyed names of the key, in capital letters or not", () => {
   const keyed = KeyedPlaceholderNames.fromSetting(placeholderKey)?.name("uuid", uuid);
   for (const key of [placeholderKey, placeholderKey.toUpperCase()]) {
-    const settings = read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PLACEHOLDER_KEY: key }, []);
+    const settings = read(false, { ...recording, LUCIDIO_PLACEHOLDER_KEY: key }, []);
 
     assert.match(settings.placeholderNames?.name("uuid", uuid) ?? "", /^<uuid-k[0-9a-f]{12}>$/);
     assert.equal(settings.placeholderNames?.name("uuid", uuid), keyed);
@@ -162,7 +163,7 @@ test("in development, LUCIDIO_PLACEHOLDER_KEY with LUCIDIO_TRAFFIC_RECORD gives 
 });
 
 test("without LUCIDIO_PLACEHOLDER_KEY, or with an empty value, the traffic recording has numbered placeholders", () => {
-  for (const environment of [{ LUCIDIO_TRAFFIC_RECORD: trafficFolder }, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PLACEHOLDER_KEY: "" }]) {
+  for (const environment of [recording, { ...recording, LUCIDIO_PLACEHOLDER_KEY: "" }]) {
     assert.equal(read(false, environment, []).placeholderNames, undefined);
   }
 });
@@ -179,7 +180,7 @@ test("the placeholder key needs LUCIDIO_TRAFFIC_RECORD: without it, the start st
 
 test("a placeholder key that is not 64 hex digits stops the start, and the message has no part of it", () => {
   for (const value of TestPlaceholderKey.wrongValues(placeholderKey)) {
-    TestPlaceholderKey.assertStops(() => read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PLACEHOLDER_KEY: value }, []), `A value of ${value.length} characters`);
+    TestPlaceholderKey.assertStops(() => read(false, { ...recording, LUCIDIO_PLACEHOLDER_KEY: value }, []), `A value of ${value.length} characters`);
   }
 });
 
@@ -191,7 +192,7 @@ test("a packaged app ignores LUCIDIO_PLACEHOLDER_KEY, also a wrong key or a key 
 });
 
 test("the settings do not show the placeholder key in JSON or on the console", () => {
-  TestPlaceholderKey.assertHidden(read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PLACEHOLDER_KEY: placeholderKey }, []), placeholderKey, "the settings");
+  TestPlaceholderKey.assertHidden(read(false, { ...recording, LUCIDIO_PLACEHOLDER_KEY: placeholderKey }, []), placeholderKey, "the settings");
 });
 
 test("in development, LUCIDIO_CAPTURE=on keeps the capture on", () => {
@@ -215,7 +216,7 @@ test("the window setting must be normal or background", () => {
 });
 
 test("a relative data folder, event log folder or traffic folder starts at the working folder", () => {
-  const settings = read(false, { LUCIDIO_DATA_DIR: "lucidio-data", LUCIDIO_EVENT_LOG: "logs/event-log", LUCIDIO_TRAFFIC_RECORD: "recordings" }, []);
+  const settings = read(false, { LUCIDIO_PRODUCTS: "chatgpt-webapp", LUCIDIO_DATA_DIR: "lucidio-data", LUCIDIO_EVENT_LOG: "logs/event-log", LUCIDIO_TRAFFIC_RECORD: "recordings" }, []);
 
   assert.equal(settings.dataFolder, resolve("lucidio-data"));
   assert.equal(settings.eventLogFolder, resolve("logs/event-log"));
@@ -340,23 +341,23 @@ test("an empty LUCIDIO_PRODUCT_URL does not stop the start, because an empty set
   assertDefaultSettings(read(false, { LUCIDIO_PRODUCT_URL: "" }, []));
 });
 
-test("a catalog with no released AI product stops a packaged start, and a development start with no LUCIDIO_PRODUCTS", () => {
-  for (const products of [new ProductCatalog([]), new ProductCatalog([claude])]) {
-    for (const isPackaged of [true, false]) {
-      assert.throws(() => read(isPackaged, {}, [], products), { message: "The catalog has no released AI product." }, `isPackaged: ${isPackaged}`);
-    }
+test("an empty catalog stops any start and a packaged app also requires a released product", () => {
+  const empty = new ProductCatalog([]);
+  const developmentOnly = new ProductCatalog([claude]);
+  for (const [packaged, products] of [[false, empty], [true, empty], [true, developmentOnly]] as const) {
+    assert.throws(() => read(packaged, {}, [], products), { message: "The catalog has no released AI product." });
   }
+  assert.deepEqual(offered(read(false, {}, [], developmentOnly)), [["claude-webapp", "https://claude.example/"]]);
 });
 
-test("in development, a product of a development build is offered only when LUCIDIO_PRODUCTS names it, and a packaged app never offers it", () => {
-  assert.deepEqual(offered(read(false, {}, [])), [["chatgpt-webapp", "https://chatgpt.example/"]]);
-  assert.deepEqual(offered(read(false, { LUCIDIO_PRODUCTS: "claude-webapp" }, [])), [["claude-webapp", "https://claude.example/"]]);
-  assert.deepEqual(offered(read(true, { LUCIDIO_PRODUCTS: "claude-webapp" }, [])), [["chatgpt-webapp", "https://chatgpt.example/"]]);
-  assert.deepEqual(offered(read(false, {}, [], new ProductCatalog([claude, chatGpt]))), [["chatgpt-webapp", "https://chatgpt.example/"]]);
+test("development defaults to the whole catalog in order and a packaged app offers only released products", () => {
+  const reversed = new ProductCatalog([claude, chatGpt]);
+  assert.deepEqual(offered(read(false, {}, [], reversed)), developmentProducts.toReversed());
+  assert.deepEqual(offered(read(true, { LUCIDIO_PRODUCTS: "claude-webapp" }, [], reversed)), packagedProducts);
 });
 
 test("the traffic recorder records one AI product: LUCIDIO_TRAFFIC_RECORD with two offered products stops the start, and the message names LUCIDIO_PRODUCTS", () => {
-  for (const products of ["chatgpt-webapp,claude-webapp", "claude-webapp,chatgpt-webapp"]) {
+  for (const products of [undefined, "", "chatgpt-webapp,claude-webapp", "claude-webapp,chatgpt-webapp"]) {
     assert.throws(
       () => read(false, { LUCIDIO_TRAFFIC_RECORD: trafficFolder, LUCIDIO_PRODUCTS: products }, []),
       { message: "LUCIDIO_TRAFFIC_RECORD records the traffic of one AI product, but the app offers 2. Give one product ID in LUCIDIO_PRODUCTS." },

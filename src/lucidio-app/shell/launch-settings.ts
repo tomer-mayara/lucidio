@@ -22,10 +22,9 @@ type OfferedProducts = readonly [OfferedProduct, ...OfferedProduct[]];
  *
  * - `LUCIDIO_PRODUCTS`: the IDs of the AI products that the app offers, with
  *   commas, for example `chatgpt-webapp`, the ID of ChatGPT. The app offers
- *   these products, in this order. It can name a product of a development
- *   build, for example `claude-webapp`. The default is the released products
- *   of the catalog, in the order of the catalog (plan of more AI products,
- *   rules 3 and 10). An empty ID, an ID that the catalog does not have, or
+ *   these products in this order. By default, development builds offer
+ *   all web products in catalog order (plan of more AI products, rules 3
+ *   and 10). An empty ID, an ID that the catalog does not have, or
  *   the same ID two times stops the start of the app.
  * - `LUCIDIO_PRODUCT_URL_<ID>`: another address for one AI product. The name
  *   has the ID in capital letters, with `_` for `-`: for ChatGPT,
@@ -226,15 +225,13 @@ export class LaunchSettings {
    * address settings stop the start first, so that their message comes also
    * with a wrong value of another setting. The address setting of each
    * product of the catalog must be correct, also when the app does not offer
-   * the product. With no `LUCIDIO_PRODUCTS`, the app offers the released
-   * products.
+   * the product.
    */
   private static productsFrom(environment: Environment, catalog: ProductCatalog): OfferedProducts {
     LaunchSettings.refuseWrongAddressSettings(environment, catalog);
     const all = catalog.products.map((product) => ({ product, address: LaunchSettings.addressFrom(environment, product) }));
     const list = LaunchSettings.value(environment, "LUCIDIO_PRODUCTS");
-    const released = all.filter(({ product }) => catalog.released.includes(product));
-    return LaunchSettings.atLeastOne(list === undefined ? released : LaunchSettings.listedProducts(list, all));
+    return LaunchSettings.atLeastOne(list === undefined ? all : LaunchSettings.listedProducts(list, all));
   }
 
   /**
