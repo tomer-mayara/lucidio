@@ -149,8 +149,8 @@ export interface ResponseLine {
    * more than 4 MiB, or kept only the trees of a list that fit in 1 MiB. In
    * a response of the type `application/connect+proto`, a frame with a
    * message of more than 4 MiB also stops the list: the line keeps the trees
-   * before it. In an event stream, an event that does not end also stops the
-   * list when the recorder holds more than 4 Mi characters of it (ticket
+   * before it. In an event stream, an event whose lines have more than
+   * 4 Mi characters also stops the list, also when it does not end (ticket
    * ER25).
    */
   readonly truncated?: true;
