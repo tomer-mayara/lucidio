@@ -56,6 +56,17 @@ async function crashClaude(app: StartupWithPages): Promise<{ readonly releaseAns
   return { releaseAnswer, releaseStart };
 }
 
+/**
+ * The page of ChatGPT in the first window goes to `/after` when it becomes hidden. Resolves when the page is visible,
+ * so that the hide of its window makes it hidden. On macOS, Chromium hides each page while the display sleeps.
+ */
+async function goesAwayWhenHidden(app: StartupWithPages): Promise<void> {
+  await app.runInPage("chatgpt-webapp", `document.addEventListener("visibilitychange", () => { if (document.hidden) location.assign("/after"); })`);
+  await Poll.until("visible page of ChatGPT before the hide (is the display on?)", async () =>
+    (await app.runInPage("chatgpt-webapp", "document.visibilityState")) === "visible" ? true : undefined,
+  );
+}
+
 /** Checks that the only console error is the error of the crash. */
 function assertOnlyCrashError(app: StartupWithPages): void {
   assert.equal(app.startup.diagnostics.length, 1, `Console errors: ${JSON.stringify(app.startup.diagnostics)}`);
@@ -192,7 +203,7 @@ for (const shutdown of shutdowns) {
   test(`No page opens after the quit starts: at ${shutdown.name}, a page that goes to another page when its window hides keeps its document, and the capture writes the part of the answer that it got`, async (t) => {
     // Given the app shows ChatGPT, and its page goes to another page of ChatGPT when the page is hidden
     const app = await openApp(t);
-    await app.runInPage("chatgpt-webapp", `document.addEventListener("visibilitychange", () => { if (document.hidden) location.assign("/after"); })`);
+    await goesAwayWhenHidden(app);
     // And the capture of the page waits for a command of the browser
     const release = await app.holdAnswer();
     const requestsAtStart = app.requests();
@@ -352,7 +363,7 @@ function assertFirstWindowClosed(app: StartupWithPages, requestsAtStart: number,
 test("No page opens after the quit starts: at the close of one window, a page of that window that goes to another page when the window hides keeps its document, and the capture writes the part of the answer that it got", async (t) => {
   // Given the app has two windows, and the page of ChatGPT in the first window goes to another page when it is hidden
   const app = await openTwoWindows(t);
-  await app.runInPage("chatgpt-webapp", `document.addEventListener("visibilitychange", () => { if (document.hidden) location.assign("/after"); })`);
+  await goesAwayWhenHidden(app);
   // And the capture of that page waits for a command of the browser
   const release = await app.holdAnswer();
   const requestsAtStart = app.requests();
