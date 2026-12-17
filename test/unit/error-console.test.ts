@@ -60,6 +60,72 @@ test("The console shows no private data of an error: a system error gives its co
   assert.equal(lines.join("\n").includes("fake-person"), false);
 });
 
+test("The console shows no private data of an error: a name, a reason and a code are printed only when they are known values, so that a part of an address with letters, digits and dashes gives no text", () => {
+  const { lines, errors } = errorConsole();
+  const named = (name: string) => Object.assign(new Error("A test error."), { name });
+  const knownNames = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError", "AbortError", "TimeoutError"];
+  const knownReasons = ["save-failed", "renderer-gone", "load-failed", "unavailable", "failed", "discovery-failed"];
+  const unknown: readonly unknown[] = [
+    named("fake-thread"),
+    named("DOMException"),
+    { name: "constructor" },
+    { reason: "fake-secret" },
+    { reason: "save-failed-fake" },
+    { reason: "toString" },
+    { code: "fake-part" },
+    { code: "toString" },
+    { code: "EFAKE", errno: -28 },
+    { code: "ERR_FAKE_PART" },
+    { code: "ERR_FAKE_PART", errno: 105 },
+    { code: "ERR_FAKE_PART", errno: -105.5 },
+    { code: "ERR_fake_part", errno: -105 },
+  ];
+
+  for (const error of knownNames.map(named)) errors.report("Lucidio could not stop.", error);
+  for (const reason of knownReasons) errors.report("diagnostic", { reason });
+  errors.report("Lucidio could not stop.", { code: "ENOSPC" });
+  errors.report("Lucidio could not stop.", { code: "ERR_CONNECTION_REFUSED", errno: -102 });
+  for (const error of unknown) errors.report("Lucidio could not stop.", error);
+
+  assert.deepEqual(lines, [
+    ...knownNames.map((name) => `Lucidio could not stop. name=${name}`),
+    ...knownReasons.map((reason) => `diagnostic reason=${reason}`),
+    "Lucidio could not stop. code=ENOSPC",
+    "Lucidio could not stop. code=ERR_CONNECTION_REFUSED errno=-102",
+    "Lucidio could not stop.",
+    "Lucidio could not stop.",
+    "Lucidio could not stop.",
+    "Lucidio could not stop.",
+    "Lucidio could not stop.",
+    "Lucidio could not stop.",
+    "Lucidio could not stop.",
+    "Lucidio could not stop.",
+    "Lucidio could not stop. errno=-28",
+    "Lucidio could not stop.",
+    "Lucidio could not stop. errno=105",
+    "Lucidio could not stop.",
+    "Lucidio could not stop. errno=-105",
+  ]);
+  PrivateAddressError.assertNoPart(lines);
+});
+
+test("The console shows no private data of an error: when a value of the error cannot be read, the line is the operation and the product, and the report does not throw", () => {
+  const { lines, errors } = errorConsole();
+  const throwing = (): never => {
+    throw new Error(`The test cannot read a value of ${PrivateAddressError.address}.`);
+  };
+  const failures: readonly unknown[] = [
+    Object.defineProperty(PrivateAddressError.load(), "code", { get: throwing }),
+    Object.defineProperty(PrivateAddressError.load(), "errno", { get: throwing }),
+    Object.defineProperty({ reason: "save-failed" }, "name", { get: throwing }),
+    new Proxy(PrivateAddressError.load(), { get: throwing }),
+  ];
+
+  for (const failure of failures) errors.report("Lucidio could not open the AI product.", failure, "chatgpt-webapp");
+
+  assert.deepEqual(lines, failures.map(() => "Lucidio could not open the AI product. product=chatgpt-webapp"));
+});
+
 test("The console shows no private data of an error: a console error with no error is the text of the operation, and the product", () => {
   const { lines, errors } = errorConsole();
 

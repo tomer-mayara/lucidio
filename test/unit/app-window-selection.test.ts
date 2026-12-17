@@ -287,6 +287,16 @@ test("The console shows no private data of an error: a page whose AI product doe
   PrivateAddressError.assertNoPart(parts.consoleLines);
 });
 
+test("The console shows no private data of an error: a load error whose name, reason and code are parts of the address, such as a conversation ID or a bare query value, gives none of them to the console", async () => {
+  const { parts, pages } = windowPages();
+  parts.nextLoadFailure = Object.assign(PrivateAddressError.load(), { name: "fake-thread", reason: "fake-secret", code: "fake-part" });
+
+  await pages.start();
+
+  assert.deepEqual(parts.consoleLines, ["Lucidio could not open the AI product. product=chatgpt-webapp errno=-105"]);
+  PrivateAddressError.assertNoPart(parts.consoleLines);
+});
+
 test("A page that cannot be made does not change the selected product: when the page of the first product cannot be made, the start of the window throws, shows nothing and writes no console error, so that the windows of the app can remove the window", () => {
   const { parts, pages } = windowPages();
   const failure = new Error("The page cannot be made.");

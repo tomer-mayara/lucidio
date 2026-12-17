@@ -4,7 +4,8 @@ import { MacAppLaunch, type MacApps, type MacLaunchFailure } from "./mac-app-lau
 import { PageClose } from "./page-close.ts";
 import { ProductBarPage, type BarProduct } from "./product-bar-page.ts";
 
-type BarFailure = "renderer-gone" | "load-failed";
+/** Why the title bar failed: the reason of its diagnostic on the console (ticket ER24). */
+export type BarFailure = "renderer-gone" | "load-failed";
 
 export interface ProductBarOptions<Key extends string = Product> {
   /** The products that the app offers, in their order. */

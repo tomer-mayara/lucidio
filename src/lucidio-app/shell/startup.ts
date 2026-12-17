@@ -11,6 +11,7 @@ import { DefaultBrowser } from "./default-browser.ts";
 import { ElectronLogTransport } from "./electron-log-transport.ts";
 import { ErrorConsole } from "./error-console.ts";
 import { LaunchSettings, type OfferedProduct } from "./launch-settings.ts";
+import { LoadWarning } from "./load-warning.ts";
 import type { MacCatalogEntry } from "./mac-app-catalog.ts";
 import type { MacDiscovery } from "./mac-app-launch.ts";
 import { ProductCatalog } from "./product-catalog.ts";
@@ -18,7 +19,6 @@ import { ProductStorage } from "./product-storage.ts";
 import { ProductView } from "./product-view.ts";
 import { TrafficFile } from "./traffic-file.ts";
 import type { WindowPresentation } from "./window-presentation.ts";
-import { WarningWriter } from "./warning-writer.ts";
 import { WindowStartup } from "./window-startup.ts";
 
 // The main process of the Lucidio app. It starts the app and connects the parts.
@@ -40,6 +40,14 @@ const consoleErrors = new ErrorConsole(console);
  */
 function stopStart(error: unknown): never {
   console.error(`Lucidio did not start. ${error instanceof Error ? error.message : String(error)}`);
+  return exitStart(error);
+}
+
+/**
+ * Ends the process with code 1, before "ready" (see `stopStart()`). The
+ * console error was written before.
+ */
+function exitStart(error: unknown): never {
   app.exit(1);
   // The process ends in app.exit(). This line only tells the type check that the function gives no value.
   throw error;
@@ -63,8 +71,10 @@ function readSettings(): LaunchSettings {
  * Makes a new file for the traffic recording of this start, in the folder of
  * the development setting (plan, item 12, decisions 1 and 7). It tells the
  * path of the file, and what to do with the file, on the console. A file that
- * the app cannot make, for example with no permission, stops the start of the
- * app, as a wrong setting does.
+ * the app cannot make, for example with no permission, or when the setting
+ * names a file, stops the start of the app with code 1, as a wrong setting
+ * does. Its console error names the setting, and has only the safe cause of
+ * the file error: the message of a file error has the path (ticket ER24).
  */
 function openTrafficFile(folder: string): TrafficFile {
   try {
@@ -72,7 +82,8 @@ function openTrafficFile(folder: string): TrafficFile {
     console.warn(`Lucidio records the traffic to ${file.path}. Write the test samples, and then delete the file.`);
     return file;
   } catch (error) {
-    return stopStart(error);
+    consoleErrors.report("Lucidio did not start. It cannot make a new traffic file in the folder of LUCIDIO_TRAFFIC_RECORD.", error);
+    return exitStart(error);
   }
 }
 
@@ -148,7 +159,7 @@ function newPage({ product, address }: OfferedProduct): ProductView {
 export class AppStartup {
   static start(macCatalog: readonly MacCatalogEntry[], discover: MacDiscovery, appFolder = app.getAppPath()): void {
     // The process warning of Electron for a failed load has the full address of the page (ticket ER24).
-    WarningWriter.replaceDefault(process, consoleErrors.report);
+    LoadWarning.hideAddress(process);
     // Do not use a top-level await here. Electron emits "ready" only after this module has run.
     app
       .whenReady()
