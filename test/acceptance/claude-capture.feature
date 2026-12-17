@@ -210,6 +210,34 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the tool-response line has the output "12 note.md"
     And the response line has the complete text "Your note has 12 words."
 
+  @wip
+  Scenario: A text that the employee pastes into a prompt of Claude is in the prompt line
+    Given the Lucidio app offers only Claude
+    And the employee pasted the text "The report has four parts." into the prompt box of Claude, which the page keeps as a file with no name
+    When the employee sends the prompt "How many words has this text?" in Claude
+    Then the text of the prompt line is the typed text, one new line, and the pasted text
+    And the event log has no file-upload line and no attachment line
+
+  @wip
+  Scenario: A stream of Claude that lists the messages of a conversation gives no gap line
+    Given the Lucidio app offers only Claude
+    And Claude has a conversation with the model "claude-b"
+    When the employee opens that conversation in Claude
+    And the employee sends the prompt "One more" in that conversation
+    And Claude answers "Here is one more."
+    Then the event log has no gap line
+    And the last prompt line has the model "claude-b"
+    And the response line has the complete text "Here is one more."
+
+  @wip
+  Scenario: A prompt after a load of the page of Claude at a conversation has the model of the conversation
+    Given the Lucidio app offers only Claude
+    And Claude has a conversation with the model "claude-b"
+    When the employee loads the page of Claude at that conversation
+    And the employee sends the prompt "Go on" in that conversation
+    Then the event log has no gap line
+    And the last prompt line has the model "claude-b"
+
   @manual @wip
   Scenario: The owner signs in to Claude in the Lucidio app with Google
     Given the owner started a development build with the address of Claude, with the capture off

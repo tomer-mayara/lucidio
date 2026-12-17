@@ -1,8 +1,9 @@
+import { once } from "node:events";
 import { glob } from "node:fs/promises";
 import { join } from "node:path";
 import { run } from "node:test";
 import { spec } from "node:test/reporters";
-import { app } from "electron";
+import { app, BrowserWindow } from "electron";
 
 /**
  * Runs the `*.electron-test.js` files under its own folder with node:test, in
@@ -22,6 +23,7 @@ class ElectronTestRunner {
       console.error(`No file in ${this.folder} matches ${ElectronTestRunner.pattern}.`);
       return 1;
     }
+    await ElectronTestRunner.waitForFirstFrame();
     return new Promise((resolve) => {
       let success = false;
       let finishing = false;
@@ -43,6 +45,30 @@ class ElectronTestRunner {
       reporter.pipe(process.stdout);
       reporter.on("end", () => resolve(success ? 0 : 1));
     });
+  }
+
+  /**
+   * Waits until a hidden page draws its first frame. Pages and windows draw
+   * frames only when the GPU process of Electron runs. On a new Linux machine
+   * of CI, the first start of the GPU process can take many seconds. In that
+   * time, the autofocus of a page does not occur, and on Linux the menu bar
+   * does not take the top of a window. Thus a test that starts in that time
+   * can time out, or click at a point that moves later.
+   */
+  private static async waitForFirstFrame(): Promise<void> {
+    // With show false, the page still draws, and the window sends "ready-to-show" after the first frame.
+    // A partition with no "persist:" keeps the page in memory, out of the default session.
+    const window = new BrowserWindow({ show: false, webPreferences: { partition: "electron-test-runner" } });
+    const drawn = once(window, "ready-to-show", { signal: AbortSignal.timeout(ElectronTestRunner.testTimeout) }).catch(() => {
+      throw new Error(`A hidden page drew no frame in ${ElectronTestRunner.testTimeout} ms. Does the GPU process of Electron start?`);
+    });
+    try {
+      await Promise.all([window.loadURL("data:text/html,<p>Electron tests</p>"), drawn]);
+    } finally {
+      const closed = once(window, "closed");
+      window.destroy();
+      await closed;
+    }
   }
 
   private async testFiles(): Promise<string[]> {
