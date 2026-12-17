@@ -100,7 +100,7 @@ class WireReader {
  */
 export class ProtobufMessage {
   /** The largest field number of protobuf. */
-  private static readonly maxFieldNumber = 536_870_911n;
+  static readonly maxFieldNumber = 536_870_911n;
   /** Refuses bytes that are not UTF-8. Keeps a byte order mark, so that the text has each byte of the value. */
   private static readonly utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   /** A control character other than a tab, a line feed and a carriage return. */
