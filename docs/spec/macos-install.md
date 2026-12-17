@@ -1,8 +1,10 @@
 # Lucidio app for macOS: install, check, go back and remove
 
-Draft · Stage A · 8 December 2026
+Draft · Stage A · Updated 16 December 2026
 
-**This document is a draft for stage A. Lucidio did not build the package yet. Lucidio has no signed version of the app yet, and no customer gets a version of stage A. The first signed version comes in stage B, when Lucidio has an Apple Developer account. Then Lucidio gives you its Team ID outside the download page. Until then, this document has no Team ID.**
+**Stage A is for internal use only.** Lucidio has built packages and [checked installation, upgrade and rollback on a test Mac](../tracks/phase1/macos-installer/install-check-results.md). The app has an ad hoc signature. The package is unsigned. The [internal install guide](../../release/README.md) covers the private team release. No customer gets a Stage A build.
+
+**Stage B is planned.** The Developer ID signatures, Apple notarization, download page for signed releases and customer deployment steps below apply to that stage. Lucidio will provide its Team ID separately from the download page.
 
 This document is for IT. It tells you how to install the Lucidio app with MDM, and how to check that a version is genuine. It also tells you how to hold a version, how to go back to an earlier version, and how to remove the app. The app runs on the employee's laptop. It shows the AI products of your company in its own browser, and it records what it sees. The [macOS plan](../tracks/phase1/macos-installer/macos-installer-and-signed-versions.md) gives the reasons for each rule.
 
@@ -12,6 +14,8 @@ This document is for IT. It tells you how to install the Lucidio app with MDM, a
 - [What the package installs](#what-the-package-installs)
 - [Check a version](#check-a-version)
 - [Send the app with MDM](#send-the-app-with-mdm)
+  - [Prepare the app and policy together](#prepare-the-app-and-policy-together)
+  - [Deploy a signed version](#deploy-a-signed-version)
   - [Hold a version](#hold-a-version)
 - [Go back to an earlier version](#go-back-to-an-earlier-version)
 - [Remove the app](#remove-the-app)
@@ -22,11 +26,11 @@ This document is for IT. It tells you how to install the Lucidio app with MDM, a
 
 ## The package
 
-- The package is one file, `Lucidio-<version>.pkg`, for example `Lucidio-0.2.0.pkg`. The version has three numbers. Each version has a number that no earlier version had.
+- The package is one file, `Lucidio-<version>.pkg`, for example `Lucidio-0.2.0.pkg`. The version has three numbers. Each new release gets a distinct version number. Local test builds can reuse a release number.
 - The package is a product archive with a distribution file. It has two component packages: the app, and the policy folder. Only the policy folder component has a script, `postinstall`. The installer runs it as `root`. It only gives the folder `/Library/Application Support/Lucidio` the owner `root`, the group `wheel` and the mode `755`. It is the only code of Lucidio that runs as `root`. To read it, run `pkgutil --expand Lucidio-<version>.pkg <new folder>`, and open `<new folder>/policy-folder.pkg/Scripts/postinstall`.
 - The package installs only on the system volume, not in a home folder. It has no choices.
 - In stage B, Lucidio signs the package with its Developer ID Installer certificate, and Apple notarizes it. Lucidio also signs the app with its Developer ID Application certificate, and Apple notarizes the app. In stage A, the app has an ad hoc signature with no team, and the package has no signature.
-- The app has no update code. It never downloads or installs a version, and it never connects to the download page. Only your MDM changes the version of the app on a laptop.
+- The app never downloads or installs a version or connects to the download page. IT can install a package with MDM. In [pilot mode](#pilot-mode), the person installs it manually. A running app detects a change of the installed version and restarts.
 - The installed app does not accept command-line arguments. When a program starts it with an argument, the app writes the reason to its console and stops with exit code 1. It ignores only one argument of the form `-psn_<digits>_<digits>`, which macOS can give when Finder starts an app. Start the app with Finder, the Dock or `open -a Lucidio`.
 
 | Item | Value |
@@ -110,15 +114,24 @@ Lucidio did not test the package with an MDM yet. Lucidio will test it with your
 
 Intune installs an app "as managed" only from a package with one app in `/Applications`. The Lucidio package also has the policy folder. If you need a managed install, ask Lucidio for two packages: the app, and the policy folder.
 
-To send a version:
+### Prepare the app and policy together
+
+Check the policy against the target build **before the first start on each laptop**, in either direction. The installer leaves `policy.json` in place. A running app can restart automatically during a version change. If the new process rejects the file, it sends nothing and keeps text locally even if that file specifies `records.text: false`. A failed reload in a running process instead leaves its last valid policy active.
+
+Check field names and [product IDs](policy-file.md#product-ids-and-earlier-versions-of-the-app). The published internal release `v0.2.0` accepts `chatgpt`. The current source accepts `chatgpt-webapp` and `claude-webapp`. Both use policy format 1. A local package built from the current source can still have the version number `0.2.0`.
+
+- If the policies are incompatible, quit the app and install the target package and matching policy before the app starts again.
+- If a temporary pause in model checks is acceptable, first deploy a compatible policy with `"rules": []`. Keep the text setting, buffer limit, OTEL address and headers. Confirm that the app uses this policy before changing the package. Restore the appropriate model rules as soon as the target build is in place.
+
+### Deploy a signed version
 
 1. Get the package from the download page, and do the steps of [Check a version](#check-a-version).
 2. Add the package to your MDM. Your MDM can find the installed app with the bundle ID `ai.lucidio.app` and its version.
-3. Send the package to a small test group first.
-4. In your log tool, look at the records of the test group. Each record has `service.version`, the version of the app that wrote the line. The new version must send records. The lines that the earlier version kept must also arrive, with the earlier version. See [Records in OTEL](log-structure.md#records-in-otel).
-5. Then send the package to the other groups.
+3. Deploy to a small test group first. [Prepare the app and policy together](#prepare-the-app-and-policy-together) on each laptop.
+4. Start the target build with its final policy. Send a test prompt. Verify the decision, the expected rule if one applies, and the text setting. Check that OTEL receives new records and any buffered records from earlier runs. Use the body fields `formatVersion` and `product` to identify the line format. When run metadata is available, `service.version` identifies the app version that wrote the line. See [Records in OTEL](log-structure.md#records-in-otel).
+5. Repeat the same steps for the other groups.
 
-When a person installs the package, the installer asks the person to quit the app first. An install by MDM can occur while the app runs. Then the app finds the new version within 40 seconds, closes its event log, and starts the new version. The person loses a prompt that the person did not send yet.
+When a person installs the package, the installer asks the person to quit the app first. An MDM install can occur while the app runs. The app checks the installed version every 30 seconds. If the version number changes and stays changed on a second check 10 seconds later, the app closes its event log and restarts. Unsent drafts can be lost. A replacement with the same version number does not trigger a restart.
 
 ### Hold a version
 
@@ -126,10 +139,10 @@ The app never changes its own version. To keep a group at the version that it ha
 
 ## Go back to an earlier version
 
-Send the package of the earlier version with your MDM. The package replaces the app. The data folder of each person and the policy folder stay. Going back works only when the earlier version can read what the later version left:
+Before you send the earlier package with MDM, [prepare the app and policy together](#prepare-the-app-and-policy-together). The package replaces the app. Each person's data folder and the policy folder stay in place.
 
-- **The policy file.** The app refuses a policy file with a field that it does not know. The release notes of each version name its new policy fields. Before you go back, remove from the policy file each field that the earlier version does not know. Else the earlier version refuses the file, and has no policy. Then it sends no record, and keeps the lines on the laptop until it gets a policy file that it can use. These lines keep their text on the laptop. When the file that the app can use turns off the text, the app removes the text from these lines before it sends them. Use a new field only when each laptop of the group has a version that knows it. See [New fields and earlier versions of the app](policy-file.md#new-fields-and-earlier-versions-of-the-app).
-- **The lines on the laptop.** The earlier version sends the lines that the later version kept, as they are. Each record keeps the version of the app that wrote the line, in `service.version`. See [The files](log-structure.md#the-files).
+- **The policy file.** Remove unsupported fields and use only product IDs that the earlier build accepts. For the internal `v0.2.0` release, change any ChatGPT rule back to `chatgpt` and remove any Claude rule. Verify the final policy after a full quit and restart. See [New fields and earlier versions of the app](policy-file.md#new-fields-and-earlier-versions-of-the-app).
+- **The lines on the laptop.** The earlier version can send lines the later version left in the buffer. They keep their original format and product. With `records.text: false`, the sender removes text from outgoing copies. Existing text stays on disk until those lines leave the buffer. Check that records from both runs arrive. See [The files](log-structure.md#the-files).
 - **The sign-in.** The release notes say when a version has a new major version of Electron. When you go back over such a version, the person can be signed out. Then the person signs in again.
 - **An MDM that refuses a lower version.** Intune's line-of-business type updates only to a higher version. Jamf Pro has no option to install a lower version: remove the app first, then install the earlier package. For such an MDM, ask Lucidio for a revert release: the code of the earlier version, with a new, higher version.
 - **The signature of an old package.** A Developer ID certificate is valid for one year. Apple's pages do not agree if a package with an expired certificate still installs. Thus, when Lucidio renews its certificate, it signs the packages of the last two versions again. Each package with a new signature goes in a new release on GitHub, with a new download address, a new size and a new SHA-256. The download page and the [list of versions](#the-list-of-versions) then give the new package. Use that package.
@@ -156,7 +169,7 @@ In pilot mode, the person installs the app on the laptop, with admin rights. In 
 
 1. Download the package from the download page, and do the steps of [Check a version](#check-a-version).
 2. Open the package. If the app runs, the installer asks you to quit it. macOS asks for the name and the password of an admin account.
-3. Put the policy file of the group in its folder, with the owner `root`, the group `wheel` and the mode `644`:
+3. Check that the group's policy [matches the installed build](policy-file.md#product-ids-and-earlier-versions-of-the-app). Before opening the app, put the file in its folder with owner `root`, group `wheel` and mode `644`.
 
    ```sh
    sudo install -o root -g wheel -m 644 policy.json "/Library/Application Support/Lucidio/policy.json"
@@ -182,7 +195,7 @@ In pilot mode, the person installs the app on the laptop, with admin rights. In 
 
 ## The list of versions
 
-The download page has the file `releases.json`, the list of the signed versions. A script can read it, for example to find the newest version and its SHA-256. The format is JSON, in UTF-8. The file is one JSON object.
+The planned Stage B download page uses `releases.json` to list signed versions. The private Stage A release has no such file. A script can read the list to find the newest version and its SHA-256. The file is one JSON object in UTF-8.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -206,7 +219,7 @@ The fields from `version` to `package` are the fields of each item of `versions`
 
 Each version is in the list one time, with one package. After a new signature, the item of the version gets the download address, the size and the SHA-256 of the new package. The tag of its release is new, for example `v0.2.0-resigned-20270210`.
 
-A list with one version. Each value is an example, also the Team ID and the address. Lucidio has no Team ID yet:
+The following example uses fictional Stage B data. The published internal release `v0.2.0` has no Developer ID signature or entry in this list.
 
 ```json
 {

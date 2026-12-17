@@ -2,6 +2,12 @@
 
 Plan · 8 December 2026 · Version 19 · Items 0 to 11 done, items 5b and 6b included, with the fixes of the reviews of items 8 and 5b, and of the retro review of item 7. The live run (item 11) did not do step 5. Item 12 is done, with no live recording. Version 19 adds the finding about the late answer of `gpt-6-pro`: the reader is correct.
 
+**Current guidance · 16 December 2026.** This plan records the original ChatGPT spike.
+The dated results describe the build tested at the time. For a new run, see
+[window and launch settings](#safety) and [recorder limits](#item-12-the-traffic-recorder).
+Use only synthetic data for new recordings. The [multi-product plan](../multi-product/multi-product-and-claude-web-app.md#rules)
+covers Claude and the shared browser.
+
 ## Goal
 
 The Lucidio app opens ChatGPT in its own browser. It reads the network traffic, outside the page's code, and writes one line to a local event log for each event:
@@ -51,25 +57,25 @@ More facts decided the rules below:
 
 ### Parts
 
-The [component map](../../../../src/lucidio-app/component.yaml) gives the entry point and the artifacts. The code has three parts in `src/lucidio-app/`:
+The [component map](../../../../src/lucidio-app/component.yaml) lists the current entry point and artifacts under `src/lucidio-app/`.
 
 | Part | What it does |
 |---|---|
-| `shell/` | Electron and the input of the app. `main.ts` starts the app and connects the parts. `VendorWindow` shows the AI product. `NetworkTap` reads the network traffic through `webContents.debugger`. |
-| `capture/` | Logic with no input or output. It changes network events into lines. Its own files serve all AI products: `NetworkEvent`, `JsonObject`, `EventStreamParser` and `RequestFailure`. Each AI product has a folder. `capture/chatgpt/` has `ChatGptReader`. |
-| `audit-log/` | The output of the app. `CaptureRecord` is a line. `EventLog` is the parent class of each event log. `LocalFileEventLog` writes the lines to the local file. A later event log sends them to OTEL. |
+| `shell/` | `main.ts` calls `AppStartup`. Each `AppWindow` holds a `ProductView` for each web product opened in that window. Each captured page has a `ProductSession` with its own `NetworkTap` and reader. Hidden pages keep capturing. |
+| `capture/` | `ChatGptReader` and `ClaudeReader` turn network events into audit lines. All readers share one sequence counter per run. |
+| `policy/` | `ObserveModePolicy` applies the current policy to each line before the app writes it. |
+| `audit-log/` | All pages share one `BufferedEventLog`. `OtelSender` sends buffered lines when the policy provides an OTEL destination. |
+| `traffic-record/` | In development, `TrafficRecorder` can replace the product reader for one page. The shell writes the recording to a separate local file. |
 
-The data goes in one direction:
-
-Chromium → `NetworkTap` → `NetworkEvent` → `ChatGptReader` → `CaptureRecord` → `LocalFileEventLog`
+The original spike used one `VendorWindow` and a `LocalFileEventLog`. The historical checks below use those names.
 
 ### Stack
 
 | Need | Choice | Why |
 |---|---|---|
 | App and browser | `electron` 45.5.0 (Chromium 156, Node 24) | It includes Chromium, and it uses TypeScript. Code in `src/lucidio-app/` runs on Electron's Node 24, not on the repository's Node 26. |
-| Window | `BaseWindow` with one `WebContentsView` | `BrowserView` is deprecated. |
-| Sign-in state | The storage partition `persist:chatgpt` | It is separate from the employee's usual browser, and it stays after a restart. |
+| Window | `BaseWindow` with a `WebContentsView` for each open product and a separate view for the optional [title menu](../multi-product/title-bar-agent-switcher.md) | Switching products keeps each page and draft open. |
+| Sign-in state | `persist:chatgpt` and `persist:claude` | Windows share the sign-in for each product. Each product has its own storage, separate from the employee's usual browser. |
 | Network traffic | `webContents.debugger`, with the CDP domain `Network` | It runs inside the app. The page cannot see it or undo it. It needs no proxy, no certificate and no debug port. |
 | Contract checks | TypeSpec, JSON Schema, Ajv 2020 (`ajv/dist/2020`) and `ajv-formats` | The schemas use `unevaluatedProperties` and `date-time`. |
 | Test driver | `playwright` 1.65.1, its `_electron` API, for development only | It starts the app and acts as the employee. Playwright calls this API experimental. |
@@ -90,7 +96,7 @@ Pin exact versions. Add no other package.
 
 ### Reading the traffic
 
-1. **Observe only.** Enable only the CDP domain `Network`. Do not enable `Runtime` or `Fetch`, and add no script to the page. `VendorWindow.load()` loads `about:blank`, attaches the debugger, and waits until `Network` is on. Then it loads the AI product, so that the tap sees its first requests. It clears the history, so that the page cannot go back to `about:blank`. Without a document, Chromium keeps `Network.enable` until a page starts to load. Then the first requests can come before the domain is on, as they did on Linux CI. If `Network.enable` fails or takes more than 5 seconds, the app reports it and loads the AI product. **One exception, decided by the owner on 2 and 4 December 2026:** the app requests the final response of a subagent itself (rule 18). It sends only `GET /backend-api/flora/subagent/thread/turns`, once for each subagent that the turn's stream names, when the answer ends. It uses the page's sign-in, in memory only, and never writes a token or a header. The request never delays or changes the page. The security review of item 5b is below.
+1. **Observe only.** Enable only the CDP domain `Network`. Do not enable `Runtime` or `Fetch`, and add no script to the page. `ProductView.load()` loads `about:blank` and waits for the first attempt to attach the debugger and enable `Network`. Then it loads the AI product and clears the history. Without the blank document, the product's first requests can precede `Network.enable`, as they did on Linux CI. If the command fails or takes more than 5 seconds, the app reports it and loads the product. On 2 and 4 December 2026 the owner allowed the app to request a ChatGPT subagent's final response (rule 18). The app sends only `GET /backend-api/flora/subagent/thread/turns`, once per subagent when the answer ends. It uses the page's sign-in headers in memory only. See the security review of item 5b.
 2. **Bodies only when needed.** The reader names the requests that it reads, by method and URL. For each request, it names the bodies that it reads: the request body, the response body, both or none. It also names the WebSockets that it reads, by URL. The tap gets only these bodies. Thus the tap does not read sign-in pages or bot-check tokens, and it never reads the file in the `PUT` of an upload. Never read `GET /api/auth/session`, because its body has the session's access token. From `GET /backend-api/me`, keep only the email. To find an answer at an unknown address, the reader also names each other `POST` to the origin of the AI product, with no body (rule 13).
 3. **Only what the reader needs.** A `NetworkEvent` has the request ID, the time, the method, the URL without its query, the content type, the HTTP status and the body. For a failed request, it also has the browser's error text. A `frame` event has the ID of the WebSocket, the time and the text of a frame that the page received. The tap drops all headers, so no header or cookie gets to a line. It never gives a frame that the page sends, because such a frame can carry the sign-in. For a redirect of a request that the reader reads, the tap gives the response with the 3xx status, and then the end of the request. The new address is a new request with the same request ID.
 4. **Answers as they stream.** For each response that the reader reads, call `Network.streamResourceContent` at `Network.responseReceived`. Use the `bufferedData` that it returns, and then the data of each later `Network.dataReceived`. If the call fails because the response is already complete, use `Network.getResponseBody`. Do not ask for the body of an HTTP error, a status from 400 to 599: the reader ends the request when the status comes (rule 11). Do not wait for `loadingFinished`, because ChatGPT aborts each answer after `[DONE]`. When the stream has a `stream_handoff`, the rest of the answer comes on a WebSocket topic. The reader takes the stream items of that topic in their order: first the `catchups` of the subscribe reply, then the messages. It skips an item that it already has. It joins the `encoded_item` text of the items, and reads it as the rest of the answer stream. It ignores the other frames of the socket.
@@ -117,7 +123,13 @@ Pin exact versions. Add no other package.
 9. **Tool calls and markup.** A tool call is an assistant message whose `recipient` is a tool, not `all`. The tool is the `recipient`. A tool response is a message whose author has `role: "tool"`. The tool is the author's `name`. Each such message gives one line, with the time when the message came, also when ChatGPT sends more than one response for one call. The `input` or the `output` is the text of the message: its `content.parts`, or its `content.text` for code and its output. It is absent when the text is empty. ChatGPT's web search sends no text: its tool messages have the search in their metadata. As the owner decided on 2 December 2026, the output is then a readable list: for `search_model_queries`, the queries, one for each line; for `search_result_groups`, one line for each result: its reference, its title and its address, for example `[turn627807news0] Snow in Paris — https://…`. The reference is `turn`, the `turn_index`, the `ref_type` and the `ref_index` of the result, the same form as the references of a `[cite: …]` marker. The messages with a recipient that ends in `ThreadItem.started`, `ThreadItem.completed` or `ThreadItem.wait` are subagent markers (rule 18), not tool calls. In the text of a response line, ChatGPT's markers become readable, as the owner decided on 2 December 2026: a marker is private-use characters around a kind and its references (`\ue200cite\ue202turn0search1\ue201`), and the app writes it as `[cite: turn0search1]`. As the owner decided on 4 December 2026, the `input` of a tool call and the `output` of a tool response get the same readable form. An example is `[filecite: turn0file0, L20-L30]` in the output of `api_tool`. Other markup, for example the `:::writing{…}` blocks, stays as ChatGPT sent it.
 10. **Scratch pad.** The page shows a scratch pad while the model works, and the app writes it as `thinking` lines, as the owner approved on 2 December 2026. A `note` is an assistant message on the `commentary` channel to `all`, for example "I'll use the writing skill to draft the story." A hidden message (`is_visually_hidden_from_conversation`) is not a note. A `thought` is one summary of a `thoughts` message. Patches change a thought while the model works, so the line has the summary at the end of its message, and the time when the thought came. A scratch-pad message ends when the stream adds the next message, or when the answer ends. Its finished status is not its end, because ChatGPT can open a finished `thoughts` message again, and change or cut its thoughts. A thinking line takes its `seq` when it is written, so a cut thought uses no `seq`. A `recap` is a `reasoning_recap` message, for example "Worked for 27s". Entries with empty text give no line. The app records only what the page shows, never hidden reasoning.
 11. **Errors.** When a request that the reader reads fails, the app writes an error line, with the time of the failure and the `endpoint` of the request. The category is `auth` (HTTP 401 or 403), `rate-limit` (429), `server` (500 to 599), `other` (another status from 400 to 499) or `network` (the connection failed). An HTTP error fails the request when its status comes. The line has the `httpStatus`. The app does not read the body of the error: the tap does not ask the browser for it (rule 4). A failed connection gives the browser's error text as the `detail`. As the owner decided on 4 December 2026, the page's own abort of a request is never an error. The browser gives it the error text `net::ERR_ABORTED`. Examples are the abort of a stream after `[DONE]` and the abort of the response of `claim_and_finish`. The aborts of a stopped answer (rule 12) and at a reload are also examples. A failed conversation request ends its answer with no completion (rule 12). Its error line has the thread ID of the prompt line, and comes after the lines of the answer so far. A failed connection after the answer stream has `message_stream_complete`, or after a `stream_handoff` with a WebSocket topic that the reader follows, is not an error, as the retro review of item 7 decided (see there). The answer is complete, or it continues on the WebSocket topic, so the failure loses no part of it. A hand-off with no such topic gives a gap line (rule 13), and a later failure still gives its error line. An answer that ends with `finish_details` of the type `interrupted` is not complete: a later failure gives the error line. The error line of a stop request has the thread ID of its `conversation_id`. The error line of the account request has no thread ID. Each failed upload request also gives an error line, as the owner decided on 4 December 2026. The upload requests are the reservation, the create request, each `PUT` and the claim. An upload error line has no thread ID. The error line of a `PUT` or a claim has the `fileId` of the upload. The `endpoint` of a `PUT` has the origin and the path of the upload address, on the storage host, and never its signed query. A failed upload request does not change the file-upload line (rule 5). Thus in the create flow, a `PUT` that fails still has its file-upload line, and its error line comes after it. A redirect is never an error (rule 13). A `POST` that the reader names only to find an answer at an unknown address never gives an error line.
-12. **Stops.** The page sends `POST /backend-api/stop_conversation`, with the `conversation_id`, when the employee stops an answer. If the latest answer of that thread is not complete, the app writes a `user-stopped` error line at the time of the stop request. Its `endpoint` is the stopped conversation request. If the answer is complete, the app writes nothing more. An answer ends with no completion in three cases: the conversation request ends with no `message_stream_complete` and no hand-off; the answer message gets `finish_details` with `"type": "interrupted"`; or the topic of a hand-off sends `done` with no `message_stream_complete`. Then the app writes the response line with the text so far and `complete: false`, at the time of the first text of the answer. If no answer message came, there is no response line. The page's own abort of a stream after `[DONE]` is not an end with no completion. When the employee reloads or closes the page during an answer, the response line has `complete: false`, and there is no error line. After a hand-off, a reload closes the WebSocket before the topic ends: item 10 writes the lines that the reader holds then.
+12. **Stops.** When an employee stops a ChatGPT answer, the page sends `POST /backend-api/stop_conversation` with the `conversation_id`. If the latest answer in that thread is incomplete, the app writes a `user-stopped` error at the time of the stop request. Its `endpoint` identifies the conversation request. A stop after a complete answer adds no line.
+    - **Partial answers.** If an answer message arrived, write its text so far with `complete: false` and the time of the first text in any of the three cases below. An abort after `[DONE]` alone does not indicate an incomplete answer.
+      - The request ends with neither `message_stream_complete` nor a hand-off.
+      - The answer has `finish_details` of type `interrupted`.
+      - The topic sends `done` without `message_stream_complete`.
+    - **Reload or close.** The expected result during an answer is a partial response with no error for the cancellation. The 16 December code review found a case to verify. Reloading after the first text on a WebSocket topic but before `done` can leave the text and its `seq` in memory until capture stops. Check the log before quitting.
+    - **Broken HTTP stream.** The [16 December live run](../multi-product/multi-product-and-claude-web-app.md#an-answer-of-chatgpt-after-a-broken-stream) showed ChatGPT continuing an answer at `POST /backend-api/f/conversation/resume`. The reader can report an `unknown-request` gap and omit the resumed text. T34 tracks this case separately.
 13. **Gaps.** Each gap line has a reason and a message for people. The message is a fixed text. It names field names and URL paths only, never a value from the traffic. A gap line about a request has its `endpoint`. A failed request gives its error line (rule 11), never a gap line. Item 9 writes these gap lines:
     - **`unreadable-request`: a conversation request that the reader cannot read.** The body is missing or is not a JSON object, or it has no `messages`, no `messages[0].content.parts`, or no `conversation_id` and no `messages[0].id`. The line has the time of the request. Its thread ID is the `conversation_id`, if that is a text. The message names the first check that failed. The reader writes no prompt line, no attachment line and no line of the answer for this request. A failure of the request still gives its error line. These are not gaps: another `action`, a second message, or a part that is not a text, for example an image. The text of the prompt is the parts that are a text (fixtures README).
     - **`unknown-request`: an answer at an unknown address.** The reader names each other `POST` to the origin of the AI product, with no body (rule 2). The response of such a `POST` can have a status from 200 to 299 and the content type `text/event-stream`. Then the app writes the gap line at the time of the response, with no thread ID. `POST /backend-api/files/process_upload_stream` also streams, but it is not a prompt, so the reader does not name it.
@@ -144,9 +156,19 @@ Pin exact versions. Add no other package.
     - **The capture stops.** The page crashes, the debugger detaches, or `Network.enable` fails or does not end in time. The reader writes the lines that it holds (see "A stop" below), and then one `capture-stopped` gap line. Its time is from the clock of the app, because no browser event has it. Its message names the cause. At the stop, the tap stops at once to wait for each body command that has no result yet. Until the stop has its turn in the queue of the tap, the tap sends no new body command, because each request of the events before the stop ends at the stop. For such a body, the tap gives no `lost` event, and forgets the request, so the `capture-stopped` gap line covers it. A request that waits for its request body gets no event. A response whose body the tap does not get gives no data. Thus an answer whose stream gave no answer message gets no response line. Then the app attaches again, and enables the domain. After a detach or a failed enable, the page does not load again, so its WebSockets stay open. ChatGPT sends each later answer after a hand-off on such a WebSocket. The new `Network.enable` does not tell the tap about a WebSocket that is already open, but the browser gives its later frames with the same ID. Thus, at these stops, the tap keeps the WebSockets that it reads, with their clocks, and reads their frames again when the domain is on again. The frames that came while the domain was off are lost, and the `capture-stopped` gap line covers them. At a crash, the page loses its WebSockets, so the tap forgets them. After a crash, it first loads an empty page, enables the domain, and then loads the address that the page had at the crash, or the start page if that address is not on the host of the AI product. If that load stops before the page shows it, and the page still shows the empty page with no load, the app loads the address again, up to three loads in all. The first load at the start of the app does the same. If the attach or the enable fails, the app tries again after 1 second and after 5 seconds. After three failures, it writes a console error, and tries again only when the page loads again. While it waits, no timer runs. A crash, a detach or a load of the page starts a new series of tries. A try of an earlier series changes nothing when it ends: it gives no stop, no new try, and does not change the state of the capture.
     - **The app quits.** The tap waits for each body command that has no result yet, up to its time limit, so that the reader gets the data that the page has. The reader writes the lines that it holds, with no `capture-stopped` gap line. A detach because the page closes is part of the quit. Then the app closes the event log. A line that comes later, for example the final response of a subagent, is lost, with a console error.
     - **A stop.** At a stop, no more events come for the open requests. The reader ignores the later messages of the open WebSocket topics, also when they come on a WebSocket that the page kept open. The reader first writes each gap of a hand-off topic that is due (rule 13). Then it ends each open answer as cut off. It writes the lines that wait: the prompt and attachment lines, with a `new:` thread ID if the conversation ID did not come, the response line with the text so far, which is not complete, and the tool, thinking and subagent lines. A cut-off answer gets no gap line for "no content", and the app sends no request for the final response of a subagent. A reservation upload with a `PUT` and no claim gets a `capture-stopped` gap line with its `fileId`, because the app does not know the file name. Then the reader forgets each open request, topic and upload. Each `seq` that a held line took is written, so the `seq` values stay 1 to n.
-15. **Window defaults.** Turn off DevTools in the view of the AI product, because DevTools ends the debugger session. Refuse all permission requests, except `clipboard-sanitized-write` from the AI product's origin, which the Copy button needs. Refuse new windows, and open their links in the default browser. Top-level navigations stay in the app only for the AI product and the sign-in hosts in `main.ts`. Use Electron's default user agent, which names Lucidio and its version. Do not hide that the app is Electron. The [plan of more AI products](../multi-product/multi-product-and-claude-web-app.md#rules) adds one exception to "Refuse new windows": a sign-in window (its rule 13).
-16. **The log file.** The product name of the app is "Lucidio". Thus the log file is `~/Library/Application Support/Lucidio/event-log.jsonl`. Create it with mode `0600`, so that only the employee's account can read it. Item 2 of the [policy and OTEL plan](../policy-and-otel/policy-file-and-otel-records.md) changed this rule: the event log is now the folder `event-log/` in the data folder (its rule 8), and `LUCIDIO_EVENT_LOG` (rule 17) names that folder (its rule 13). Rule 7 of the [macOS plan](../macos-installer/macos-installer-and-signed-versions.md) changes the default data folder of an app that is not packaged to `~/Library/Application Support/Lucidio Development`. The installed app keeps `~/Library/Application Support/Lucidio`. Work item 3 of that plan made this change in the code.
-17. **Development settings.** Only when the app is not packaged, environment variables can set the AI product's address, the data folder and the event log file. `LUCIDIO_CAPTURE=off` turns the capture off (item 8). Then the app attaches no debugger, sends no request of its own, and does not open the event log. The page loads as it does with the capture on. `LUCIDIO_WINDOW=background` opens the window in the background without taking focus or showing a macOS Dock icon, while a packaged app always uses a normal window. `LUCIDIO_TRAFFIC_RECORD=<folder>` records the traffic in that folder in the place of the event log (item 12). `LUCIDIO_PLACEHOLDER_KEY` (64 hex digits) gives the placeholders of the traffic file keyed names, as in the call record of the [test relay](../../phase0/test-relay/phase0-task-6-test-relay.md) (its rule 10). It needs `LUCIDIO_TRAFFIC_RECORD`. A packaged app always captures, and never records the traffic. A wrong value of a development setting stops the start of the app: the app writes the error to the console, and exits with code 1. Tests use a new data folder for each scenario.
+15. **Window defaults.** Product pages use Electron's default user agent. DevTools are off. The only permission is `clipboard-sanitized-write` for the product origin, for the Copy button.
+    - A product page can navigate to the product host or its declared sign-in hosts. Both [ChatGPT](../../../../src/lucidio-app/capture/chatgpt/chatgpt-product.ts) and [Claude](../../../../src/lucidio-app/capture/claude/claude-product.ts) list `accounts.google.com` and `accounts.youtube.com`. ChatGPT also lists `auth.openai.com`.
+    - A product page can open a new window only for an HTTP or HTTPS address on a declared sign-in host. Other HTTP or HTTPS links that the page tries to open in a new window go to the default browser.
+    - A sign-in window shares the product's storage. It has no title menu, debugger or capture. It blocks navigation and redirects outside the sign-in hosts without sending those addresses to the browser. It sends new HTTP or HTTPS window requests to the default browser. See [rule 13](../multi-product/multi-product-and-claude-web-app.md#rules).
+16. **The event log.** The [send buffer](../../../spec/log-structure.md#the-files) is the `event-log/` folder under the app's data folder. On macOS, the packaged app uses `~/Library/Application Support/Lucidio/`. Development uses `~/Library/Application Support/Lucidio Development/` by default. The single `event-log.jsonl` file belonged to the original spike.
+17. **Development settings.** [LaunchSettings](../../../../src/lucidio-app/shell/launch-settings.ts) reads these settings only in development. Invalid values stop startup with exit code 1. The packaged app offers only ChatGPT Web, uses a normal window and runs capture without traffic recording. Both builds skip disabled Mac apps.
+    - With `LUCIDIO_PRODUCTS` unset or empty, `bun run app` offers `chatgpt-webapp` followed by `claude-webapp`. A comma-separated list replaces that order. The window loads only the last selected product if available, otherwise the first. One product keeps the native title. Two enable the title menu.
+    - For a local test site, set the matching `LUCIDIO_PRODUCT_URL_CHATGPT_WEBAPP` or `LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP` to its HTTP or HTTPS URL. A nonempty `LUCIDIO_PRODUCT_URL` now stops startup. The product ID determines the reader and recording rules even when the address changes.
+    - `LUCIDIO_DATA_DIR` sets the data folder. `LUCIDIO_EVENT_LOG` sets the event log **folder**. Use a fresh data folder for each test. `LUCIDIO_WINDOW=background` avoids taking focus and showing a macOS Dock icon.
+    - Capture is on by default. With `LUCIDIO_CAPTURE=off` and traffic recording off, the app opens the page without a debugger, app-initiated requests or an event log.
+    - [Traffic recording](#item-12-the-traffic-recorder) requires capture and exactly one product. Set `LUCIDIO_TRAFFIC_RECORD` to a private folder and set `LUCIDIO_PRODUCTS` to the single product ID. The optional `LUCIDIO_PLACEHOLDER_KEY` takes 64 hex digits and requires recording. It lets the [test relay](../../phase0/test-relay/phase0-task-6-test-relay.md) use the same placeholders.
+
+    See the [launch instructions](../../../../README.md#run-the-lucidio-app) for all settings, including policy and OTEL overrides.
 
 ### Subagents
 
@@ -163,9 +185,13 @@ Pin exact versions. Add no other package.
     - **Times.** The response line has the time of the end marker, or the end of the answer when no end marker came. It takes its `seq` when the reader writes it. The lines in the turn's thread, and the gap line, wait for the thread ID as the other lines of the answer do (rule 7).
     - **Failures.** A failed own request gives an error line in the subagent's thread, with `parentThreadId` and the categories of rule 11. The time is when the request failed. The `endpoint` is `GET` and the origin and the path of the request, with no query. A response with no `data[0]` or no `agentMessage` gives an `unreadable-response` gap line in the subagent's thread. A status that is not from 200 to 299 or from 400 to 599 gives an `unreadable-response` gap line with another message. A failed connection always gives a `network` error line. The app sends no request when it has no sign-in of the page, or does not know the turn's thread. Then it writes a `not-available` gap line in the subagent's thread.
     - **Markers that the app cannot read.** A message to a recipient that ends in `SubAgentActivityThreadItem.started` or `SubAgentActivityThreadItem.completed` is a marker. Other messages that rule 9 does not read as tool calls, for example `CollabAgentToolCallThreadItem.wait`, give no line. The app cannot read a marker when its `codex_sub_agent_activity` has no `agentPath` or no `agentThreadId`, or has another `kind` than the recipient. Then the app writes an `unreadable-response` gap line in the turn's thread, at the time of the marker. The app writes no other line for it, and sends no request. The answer still gets its other lines. The app reads the marker only in the message that the event adds, not in a later change of its metadata.
-    - **Limits.** The app sends one request for each `agentThreadId` of an answer, also when the stream names the subagent again. A later answer that names the same `agentThreadId` gets its own request, because the subagent can work again. `SignedInRequests` sends at most two own requests at the same time, and the other requests wait. It sends no request for a subagent of an answer that never ends (item 10). The page does not see the request. The page's own request for a subagent, when the employee opens it, is not read.
+    - **Limits.** The app sends one request per `agentThreadId` in each answer. It sends none for a cut-off answer (item 10). Each ChatGPT page has its own [request queue](../../../../src/lucidio-app/shell/product-session.ts). At most **two app-initiated requests per page** run at once. Two windows with ChatGPT can therefore run four. The app does not read the page's own request when an employee opens a subagent.
 
 ## The four constraints
+
+The following constraints, tests and dated results describe the original spike.
+For the current shell and capture checks, see the [component map](../../../../src/lucidio-app/component.yaml)
+and the [multi-product plan](../multi-product/multi-product-and-claude-web-app.md#the-four-constraints).
 
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
@@ -221,35 +247,71 @@ Do one scenario at a time. The manager reviews the change after each item. `bun 
 
 ### Item 12: the traffic recorder
 
-Phase 0 tasks 14 and 15 of the [product brief](../../../brief/product-brief.md) read all the browser traffic when a person uses connectors and skills. The brief lets these tasks use the app of the spike. A test build of the app records the traffic, with the rules of the brief:
+Phase 0 tasks 14 and 15 use a development build to study connectors and skills.
+Item 0 used a Chrome HAR file. The owner approved the recorder on 6 December
+2026. The procedure below includes the later changes for multiple products.
 
-- Use a test workspace or test accounts, with test prompts and test files only.
-- Keep no header value and no cookie. Replace tokens and IDs.
-- Delete the raw traffic after the test samples are written.
+**Use only synthetic test data.** Keep traffic files private and outside the
+repository. The 16 December review found two limits in the development recorder.
+These risks concern the local traffic file. The normal audit log uses a separate path.
 
-Item 0 used a HAR file from Chrome. A HAR file has the headers and the cookies, so a person removed them by hand. The traffic recorder uses the tap of the capture, which never gives a header, a cookie or a query. The recorder replaces the tokens and the IDs before it writes a line. Thus no raw traffic goes to the disk.
+- **Inline files.** Claude's upload request body is excluded. Claude can also
+  send file text inside a `PerformAction` prompt. The recorder can save that text.
+- **Embedded URLs.** The tap strips the query and fragment from the request
+  address. A URL inside a body or frame can retain later query parameters or a
+  fragment after a token is replaced. If the same protobuf bytes can be read as
+  text and as a nested message, either reading may expose part of the URL.
 
-**Decisions for the owner.** The owner accepted these decisions on 6 December 2026. The review of the work added the key words `access` and `private` with `key`, and `api-key` (decision 4). The review of the pull request made the wording of decisions 3 and 5 agree with the code, and added the limit of the escaped backslash (decision 4).
+Use local test sites with synthetic accounts, prompts, files and links until
+both cases are fixed and checked. Keep existing recordings on the owner's
+laptop. Never copy them into fixtures, reports or tickets.
 
-1. **The setting.** The development setting `LUCIDIO_TRAFFIC_RECORD` names a folder (rule 17). At each start, the app writes a new file `traffic-<start time>.jsonl` in that folder, with mode `0600`. If the folder does not exist, the app makes it, with mode `0700`. An empty value or no variable turns the recorder off. With `LUCIDIO_CAPTURE=off`, the start stops with code 1, because the recorder needs the tap. A packaged app ignores the variable.
-2. **The recorder takes the place of the reader.** With the setting, the tap gives its events to `TrafficRecorder`, not to `ChatGptReader`. The app writes no event log, and sends no request of its own (rule 18). Thus the file has only the traffic of the page. The test samples become fixtures. Then the unit tests of `ChatGptReader` show the lines that the event log gets. The other option is to record and capture at the same time. It needs a new reader that divides the events of the tap between two readers. Phase 0 does not need it.
-3. **The traffic that the recorder reads.**
-   - **The host of the AI product and its subdomains**, for example `chatgpt.com`, `ws.chatgpt.com` and `ab.chatgpt.com`: each request and its response, with the bodies. Also each frame that the page receives on a WebSocket to one of these hosts.
-   - **Other hosts**, for example the storage host of the uploads and the host of the static files: each request and its response, with no body.
-   - **The sign-in hosts in `main.ts`:** no line. The body of a sign-in request can have a password.
-   - **`GET /api/auth/session`:** a line with no body. Its body has the sign-in token of the page.
-   - **Static files.** The recorder asks for no response body of an address that ends in the type of a static file, for example `.js`, `.css`, `.woff2` or `.png`. It reads the request body, as for the other addresses of the AI product. It writes a response body only when its media type is `application/json`, a type that ends in `+json`, `text/event-stream` or `text/plain`. For another media type, the line has only the size of the body.
-   - **The size.** The recorder cuts a body or a frame of more than 1 MiB after it replaces the values, and the line has `truncated: true`.
-   - **What the tap never gives:** the headers, the cookies and the query of an address. Also the frames that the page sends, and the body of an HTTP error (400 to 599). The recorder reads no body of a request to another host. Thus it keeps no file that the page uploads to the storage host. When a fact of Phase 0 can be only in these parts, the result of the task must say so.
-   - **A product with listed paths.** The [plan of more AI products](../multi-product/multi-product-and-claude-web-app.md#rules) changes this list for a product that lists its paths with a body, and adds a form for a protobuf body (its rule 15).
-4. **The values that the recorder replaces.** The same value gets the same placeholder in one file, so a person can follow an ID from one request to the next. The recorder keeps the values only in memory.
+1. **Start one product.** Set `LUCIDIO_PRODUCTS=chatgpt-webapp` or
+   `LUCIDIO_PRODUCTS=claude-webapp` and the matching test URL (rule 17).
+   Set `LUCIDIO_TRAFFIC_RECORD` to a private folder. Keep capture on. If you
+   request a recording with two products or with `LUCIDIO_CAPTURE=off`, the
+   app exits with code 1. An empty or unset `LUCIDIO_TRAFFIC_RECORD` turns
+   recording off.
+   The packaged app ignores all these settings.
+2. **Check the output.** The shell creates one `traffic-<start time>.jsonl`
+   file per start with mode `0600`. It creates missing folders with mode `0700`.
+   The recorder replaces the reader and event log. There is no OTEL export,
+   subagent lookup, title menu or New Window command. Sign-in windows stay
+   outside the recording.
+3. **Check what the recorder includes.** The selected product declares the
+   paths and sign-in hosts. Never point ChatGPT's address at Claude to record
+   Claude. That would apply ChatGPT's broader rules.
+   - **Hosts.** The product host with its port and its subdomains are eligible
+     for bodies. Sign-in hosts produce no lines. Other hosts produce request
+     and response metadata only. The tap excludes headers, cookies, outgoing
+     WebSocket frames and HTTP error response bodies (400–599).
+   - **ChatGPT.** The recorder reads both bodies except for `/api/auth/session`
+     (neither body) and static files such as `.js` and `.png` (request only).
+     It keeps JSON, `+json`, event streams and plain text as text. Other
+     response media types give only a byte count. Incoming WebSocket text
+     frames can include their contents.
+   - **Claude.** The recorder reads only the request or response bodies
+     listed in [Claude's recording rules](../../../../src/lucidio-app/capture/claude/claude-product.ts).
+     It excludes the account response and keeps only the response of the
+     upload endpoint. Incoming WebSocket text frames give only a byte count.
+     On protobuf paths, `application/proto` gives one tree. Event streams and
+     `application/connect+proto` responses give an ordered list, one entry per
+     event or frame. Unreadable entries retain their size and reason. See
+     [rule 15](../multi-product/multi-product-and-claude-web-app.md#rules).
+   - **Size.** The recorder cuts redacted text at 1 MiB. It stops a protobuf
+     list before the first entry that would exceed 1 MiB of JSON. Both cuts
+     set `truncated: true`. A single tree over 1 MiB gives only `bytes` and
+     `unread`.
+4. **Recognized values.** The table shows the intended substitutions. The
+   recorder keeps the mapping in memory and gives the same value the same
+   placeholder within one file. The limits above still apply.
 
    | Value | Placeholder |
    |---|---|
    | A JSON string whose key contains `token`, `secret`, `password`, `authorization`, `cookie`, `credential` or `signature`, or `api`, `access` or `private` with `key`, also with `_` or `-` between them, as in `x-api-key`. In capital letters or not. | `<secret-1>` |
    | A JSON web token: `eyJ`, and two dots | `<jwt-1>` |
    | The value after `Bearer ` | `<secret-1>` |
-   | The query and the fragment of an address in a body or a frame | `?<query>`, and no fragment |
+   | A recognized embedded URL query and fragment, subject to the limits above | `?<query>` with the fragment removed |
    | An email address | `<email-1>` |
    | A UUID | `<uuid-1>` |
    | The random part of an ID with a prefix: 16 or more letters and digits after a prefix and `_` or `-`, for example `file_…` or `g-…` | `file_<id-1>`: the prefix stays |
@@ -261,17 +323,17 @@ Item 0 used a HAR file from Chrome. A HAR file has the headers and the cookies, 
 
    | Line | When | Fields |
    |---|---|---|
-   | `request` | The browser sends the request | `time`, `id`, `method`, `url`, and `body` and `truncated` when the recorder reads the body |
-   | `response` | The request ends | `time` of the status, `endTime`, `id`, `status`, `contentType`, `bytes`, and `body` and `truncated` when the recorder reads the body. When the request fails after the status, the line also has `errorText`, and `body` has the data so far. |
+   | `request` | The browser sends the request | `time`, `id`, `method`, `url`. Text can add `body` and `truncated`. Protobuf can add `bytes` with `protobuf` or `unread`. |
+   | `response` | The request ends | `time` of the status, `endTime`, `id`, `status`, `contentType`. A recorded body can add `bytes`, `body`, `protobuf`, `unread` or `truncated`. A failure after the status adds `errorText`. |
    | `failed` | The request fails before the status | `time`, `id`, `errorText` |
    | `lost` | The tap cannot get a body | `time`, `id`, `body`: `request` or `response` |
-   | `frame` | The page receives a text frame | `time`, `id` of the WebSocket, `data`, and `truncated` when the recorder cut the frame |
+   | `frame` | The page receives a text frame | `time` and WebSocket `id`. ChatGPT adds `data` and, if cut, `truncated`. Claude adds `bytes`. |
    | `capture-stopped` | The tap stops (rule 14) | `time`, `cause`. Before this line, the recorder writes each open response with the data so far and `errorText: "capture stopped"`. |
 
-6. **WRITER.** Not in item 12. The window keeps only the AI product and the ChatGPT sign-in hosts (rule 15). WRITER needs its own sign-in hosts. A later item adds them when a WRITER test workspace is available.
-7. **After a recording.** A person writes the test samples into `test/fixtures/`, with fake values, as for items 0 and 0b. Then the person deletes the file. `.gitignore` gets `traffic-*.jsonl`. At the start, the app writes a console message with the path of the file and this rule.
+6. **WRITER.** The original spike did not cover WRITER. Adding it requires its own product declaration and sign-in hosts.
+7. **After a recording.** Inspect the complete serialized output locally, including every alternate protobuf reading. A token search alone does not prove that the file is safe. Create fixtures in `test/fixtures/` with made-up values only. The owner deletes the traffic file after fixture review.
 
-**The live run of the recorder.** Tasks 14 and 15 need a test workspace with connectors and skills, in ChatGPT Enterprise. The owner has no company workspace now (item 11, step 5). Thus item 12 ends when the scenario passes. The recordings of tasks 14 and 15 come when a test workspace is available.
+**Original live check.** Item 12 ended when the scenario passed. The live checks for tasks 14 and 15 were deferred until a ChatGPT Enterprise test workspace with connectors and skills was available.
 
 ### Item 12: the four constraints
 
@@ -523,7 +585,12 @@ On 5 December 2026, the owner sent a story prompt to chatgpt.com in the app, wit
 
 ### Item 5b: the review of 6 December 2026
 
-After PR #21 merged, the team reviewed it again. The manager checked each finding against the code on main, after items 8 and 9. The fixes have their own PR. `bun run check` passed with them. They have no live check: a live run of item 11 checks the own requests again.
+This review records the single-window build after PR #21 and items 8 and 9.
+The fixes passed `bun run check`. Item 11 later covered the app's requests
+in a live run. Rows 3c and 4b below describe that earlier design. In the
+current app, each ChatGPT page has its own queue and two-request limit
+(rule 18). Closing a window can leave queued or in-flight lookups running
+while another window remains open.
 
 | # | Finding | Decision |
 |---|---|---|
@@ -652,7 +719,7 @@ On 2 December 2026, the owner stopped three answers on chatgpt.com in the app.
 On 1 December 2026, the owner signed in to chatgpt.com in the app, with "Continue with Google".
 
 1. **Sign-in works with Electron's default user agent.** Google showed its sign-in page and its 2-Step Verification in the app, and did not refuse the embedded browser. Then OpenAI asked for the code of the owner's authenticator app, because the app is a new browser to OpenAI.
-2. **The sign-in uses three hosts:** `auth.openai.com`, `accounts.google.com`, and `accounts.youtube.com`. Google goes to `accounts.youtube.com` after its 2-Step Verification. `main.ts` has these hosts.
+2. **Sign-in hosts.** The check used `auth.openai.com`, `accounts.google.com` and `accounts.youtube.com`. Google went to `accounts.youtube.com` after 2-Step Verification. At that time, `main.ts` listed the hosts. The current declarations are in rule 15.
 
 ### Item 2: the restart result
 
@@ -662,7 +729,7 @@ The first try showed the owner signed out after the restart. The partition was n
 
 ### Item 11: the live run
 
-The owner does these steps on macOS. Start the app with `bun run app` and a new data folder. Do not use Playwright, because it changes what the page sees.
+This is the historical macOS checklist. It called for `bun run app`, a new data folder, the normal event log and no Playwright. For current settings see rule 17.
 
 1. Sign in to chatgpt.com.
 2. Send a prompt. Send a prompt that makes ChatGPT search the web, and one that makes it start a subagent. Attach a small file and a file larger than 20 MB, and send a prompt that uses them. Attach an image, and send a prompt with text that uses it. Stop one answer. Copy one answer with the Copy button. At the end, ask for a long story, and quit the app while the answer streams. Then start the app again with the same data folder.
@@ -709,7 +776,7 @@ On 6 December 2026, as the owner asked, Claude did the steps on the owner's Mac,
 
 **The answer.** No. The reader writes the lines at the correct time, with the full answer. The model takes more than 30 seconds before its first visible text. The screenshot showed an old picture of the window.
 
-**How Claude checked it.** On 8 December 2026, Claude started the app with `LUCIDIO_TRAFFIC_RECORD` and `LUCIDIO_PRODUCT_URL=https://chatgpt.com/?model=gpt-6-pro&q=Hello`. The page put "Hello" in the prompt box, and Claude clicked Send. Claude did this two times, each time in a new chat. A script in the scratch folder gave each recording to `ChatGptReader`, in the order of the events, and kept the lines. Claude deleted the recordings after the check.
+**Historical check.** On 8 December 2026, Claude used the development recorder and the former `LUCIDIO_PRODUCT_URL` setting to open ChatGPT with `gpt-6-pro` and “Hello” in the prompt box. That setting now stops startup (rule 17). Claude clicked Send twice, each time in a new chat. A script in the scratch folder gave the events of each recording to `ChatGptReader` in order and kept the lines. Claude deleted the recordings after the check.
 
 **What the page sends and gets for 6 Pro.** The two runs had the same order of events. The times are from the prompt.
 

@@ -412,9 +412,14 @@ passed before and after the change.
   scenarios and all static checks. `bun run test:macos` passed all 36 Mac
   tests, both packaged-app scenarios and the release checks. After the
   runs, `~/Library/Preferences` had no file of a test app.
-- **Before release** — Verify native dragging with a mouse or trackpad,
-  listen to the controls in VoiceOver and check cold starts of the two
-  vendor apps. Both were already running when their activation was checked.
+- **Before releasing the web switcher** — Verify native dragging with a
+  mouse or trackpad and listen to the picker and pinned controls in
+  VoiceOver. Test the narrow layout and its overflow menu too.
+- **Before enabling either Mac app** — Check a cold start of that vendor's
+  app, focus of an existing instance and return to Lucidio. The earlier
+  activation check used two running apps. Only the controlled test app
+  demonstrated a cold start. These checks stay deferred while the
+  [Mac entries are disabled](#3-launch-mac-apps-separately).
 
 ## Tickets
 

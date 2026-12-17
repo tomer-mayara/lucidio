@@ -1,10 +1,10 @@
 # Lucidio app policy file
 
-Draft · Format version 1 · 10 December 2026
+Draft · Format version 1 · Updated 16 December 2026
 
-**This document is a draft. This version of the Lucidio app reads the policy file, adds the policy decision to each prompt line, removes the text of the records when `records.text` is `false`, keeps the lines on the laptop in the limit `records.localLimitMiB`, and sends the records to the OTEL address of the file.**
+**Before you upgrade or roll back, check the [product IDs for the target build](#product-ids-and-earlier-versions-of-the-app).** An unknown product invalidates the entire policy. If the app starts without a valid policy, it keeps text on the laptop and sends no records.
 
-This document tells the security admin how to write the policy file of the Lucidio app. The app runs on the employee's laptop. It shows the AI products of your company in its own browser, and it records what it sees. The policy file tells the app which rules to check, what the records contain, and where to send them.
+This guide is for the security admin. The Lucidio app runs on the employee's laptop. The policy file sets the model rules, the text and size settings for the local event log, and the OpenTelemetry (OTEL) destination. The app records what the rules would decide and permits each request.
 
 ## Contents
 
@@ -27,7 +27,9 @@ This document tells the security admin how to write the policy file of the Lucid
 - The format is JSON, in UTF-8. The file is one JSON object.
 - The size of the file must be 1 MiB or less. The app cannot use a larger file.
 - The app never writes to the file.
-- The app reads the file at the start, and again each 60 seconds. A new file that the app can use takes the place of the old policy at once. When the app cannot use a new file, it keeps the last policy that it read, and writes an error in its console.
+- The app reads the file at startup and every 60 seconds. Each valid change takes effect when the app reads it. A missing or invalid file causes a console error.
+- **At startup**, the app has no previous policy. If it cannot use the file, it saves records with their text in the local send buffer, up to the default limit of 100 MiB. Prompt lines have no policy decision. The app sends nothing until it reads a valid file. This applies even if the rejected file says `records.text: false`.
+- **While running**, the app keeps the last valid policy from this run if a later read fails. This includes its text setting, rules and OTEL destination. Restarting clears that policy from memory.
 
 ## Where the file is
 
@@ -47,12 +49,12 @@ The package of the app makes the folder `/Library/Application Support/Lucidio`, 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
 | `formatVersion` | number | Always | The version of the file format. Now `1`. The app refuses a file with another version. |
-| `id` | string | Always | The name of this policy: 1 to 64 letters, digits, `.`, `_` or `-`. Each policy decision on a line has it, as `policyId`. Change it each time that you change the file. Then the lines tell you which version of the policy decided. |
+| `id` | string | Always | The name of this policy, with 1 to 64 letters, digits, `.`, `_` or `-`. Each policy decision includes it as `policyId`. Use a distinct ID for each revision so that a prompt identifies the policy in effect. |
 | `records.text` | boolean | Optional | `false` removes the text from the records. The default is `true`. See [Text in the records](#text-in-the-records). |
 | `records.localLimitMiB` | number | Optional | The size limit, in MiB, of the lines that the laptop keeps until your log tool accepts them. A whole number from 1 to 1024. The default is 100. When the lines reach the limit, the app keeps the earlier lines, and does not keep the new lines. Then it writes a gap line with the reason `log-full`, which tells how many lines it did not keep. |
 | `otel.logsEndpoint` | string | Always | The full address of the OTLP/HTTP logs endpoint of your OpenTelemetry (OTEL) collector or log tool, for example `https://otel.example.com/v1/logs`. The app uses the address as it is, and adds no path. It must be `https`. Only an address on the laptop itself (`localhost`, `127.0.0.1` or `[::1]`) can be `http`, for a collector that runs on the laptop. The app refuses an address with a user name or a password (`user:password@`), because then the secret is in the address. Put the key in `otel.headers`. |
 | `otel.headers` | object | Optional | The headers of each request to the logs endpoint, as names and values, for example the key. The app refuses the names that it sets itself: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host` and `User-Agent`, in each case of the letters. It also refuses two names that differ only in case, and a name that is not a valid HTTP header name. A value can have only tabs, spaces and visible ASCII characters (U+0009, and U+0020 to U+007E). See [The key](#the-key). |
-| `rules` | array | Always | The rules of the group. It can be empty. In this format version, each rule is a model rule. See [Model rules](#model-rules). |
+| `rules` | array | Always | The group's [model rules](#model-rules). An empty list disables model checks. A rule with an unknown product invalidates the entire file. |
 
 The app refuses a file with a field that this document does not name.
 
@@ -64,11 +66,11 @@ When `records.text` is `false`, the app removes this text from each line before 
 - the `input` of tool-call lines,
 - the `output` of tool-response lines.
 
-When the app removes the text from a line, the line has `textRemoved: true`, also when the text was empty. A line with none of these fields does not change, for example the tool-call line of a ChatGPT web search. The other fields stay, for example the model of a prompt, and the names, sizes and media types of files. Error and gap lines have no text from the traffic. Thus these lines do not change. This text does not go to the laptop's disk or to your log tool.
+The app sets `textRemoved: true` when it removes a field, even if the field was empty. It leaves lines without these fields unchanged. Other fields remain, including the model of a prompt, file names, sizes, media types and account email. These settings apply to the event log. The separate development traffic recorder does not use this policy.
 
-When `records.text` is `false`, the app also removes this text from each line before it sends the line to your log tool. This includes the lines that the app wrote before it read the file: with no policy file, or with a policy that kept the text. On the laptop, these lines keep their text until your log tool accepts them. Your log tool gets them with no text. A line that lost a text has `textRemoved: true`. With no policy file, the app sends no line.
+The sender uses the text setting in effect when it starts each OTEL request. With `records.text: false`, it also removes these fields from outgoing copies of earlier lines, including lines written without a policy. It adds `textRemoved: true` when it removes a field. **The original lines keep their text on disk until they leave the buffer.** A policy change cannot remove text from a request already in progress or add a missing policy decision to an earlier prompt.
 
-When a new file keeps the text again, the lines that the app wrote with no text stay with no text.
+If a later policy turns text back on, records written without text stay that way. A line that still contains text in the buffer can go out with that text under the later policy.
 
 ### Model rules
 
@@ -77,8 +79,8 @@ A model rule tells which models the group can use in one AI product. The policy 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
 | `id` | string | Always | The name of the rule: 1 to 64 letters, digits, `.`, `_` or `-`. A policy decision on a line names the rule that gave it. |
-| `product` | string | Always | The ID of the AI product, as the `product` field of the lines names it: `"chatgpt-webapp"` for the ChatGPT web app, or `"claude-webapp"` for the Claude web app. The app refuses `"chatgpt"`, which the versions of the app up to 0.2.0 use. See [Product IDs and earlier versions of the app](#product-ids-and-earlier-versions-of-the-app). |
-| `models` | array | Always | The models that the group can use, by the ID that the request sends, for example `"gpt-6-2"`. It has one item or more. |
+| `product` | string | Always | The product ID for the target build. The current source accepts `"chatgpt-webapp"` and `"claude-webapp"`. See [Product IDs and earlier versions of the app](#product-ids-and-earlier-versions-of-the-app). |
+| `models` | array | Always | One or more permitted model IDs, as they appear on prompt lines, for example `"gpt-6-2"`. |
 
 For each prompt, the app compares the model of the prompt with the model rule of its AI product:
 
@@ -86,24 +88,37 @@ For each prompt, the app compares the model of the prompt with the model rule of
 - If the rule does not list the model, the decision is `would-block`.
 - If the policy has no model rule for the AI product, or the prompt has no model, the decision is `permit`, with no rule.
 
-The comparison is exact, with the same case. The app does not block. It permits each request, and records what the policy would decide.
+The comparison is exact and case-sensitive. For Claude, a prompt that omits the model can use the last model the page named for that conversation. If the app has no model for the conversation, the prompt has no model to check.
 
 ## New fields and earlier versions of the app
 
-A later version of the app can know more fields. The release notes of each version name its new fields. The [list of versions](macos-install.md#the-list-of-versions) also names them, in `newPolicyFields`. An earlier version refuses a file with a field that it does not know.
+Check both field names and permitted values before you change versions. An unknown field or an unsupported product ID invalidates the whole file. The [list of signed versions](macos-install.md#the-list-of-versions) uses `newPolicyFields` for new field names. A change to the values of `product` can leave that list empty. Check the release notes and the policy schema for the target build.
 
-- Use a new field only when each laptop of the group has a version that knows it.
-- Before you go back to an earlier version of the app, remove from the file each field that the earlier version does not know. Then send the earlier version. See [Go back to an earlier version](macos-install.md#go-back-to-an-earlier-version).
-
-When the app refuses the file at the start, it has no policy. Then it sends no line, and keeps the lines on the laptop until it gets a file that it can use. These lines keep their text on the laptop. When the file that the app can use turns off the text, the app removes the text from these lines before it sends them.
+Use a new field in a shared file only when every laptop in the group accepts it. Before a [rollback](macos-install.md#go-back-to-an-earlier-version), prepare a file without fields that the earlier build rejects.
 
 ### Product IDs and earlier versions of the app
 
-The app refuses a model rule for an AI product that it does not know. The versions of the app up to 0.2.0 know only the product `"chatgpt"`. The later versions know `"chatgpt-webapp"` and `"claude-webapp"`, and refuse `"chatgpt"`. Thus no file with a model rule is correct for version 0.2.0 and for a later version. A file with no model rule is correct for each version. The format version of the file stays `1`.
+The policy file keeps `formatVersion: 1` in both builds. The [event log format](log-structure.md#changes-from-format-version-1) changes separately.
+
+| Build | Accepted `rules[].product` values | Event log format |
+|---|---|---|
+| Published internal release `v0.2.0` | `chatgpt` | 1 |
+| Current source after the product ID change | `chatgpt-webapp`, `claude-webapp` | 2 |
+
+A local build can still report version `0.2.0`. Check which source or release produced the package. A rule for Claude does not enable Claude in the packaged app. Only the development build currently offers Claude.
+
+**For an upgrade**, change the ChatGPT rule to `chatgpt-webapp`. **For a rollback to the published release**, change it back to `chatgpt` and remove any Claude rule. Including both spellings in one file makes both builds reject it.
+
+Use one of these approaches on each laptop.
+
+1. **Keep model checks active.** Quit the app. Install the target build and its matching policy before anyone starts it again. This avoids an automatic restart with an incompatible policy.
+2. **Allow a temporary pause in model checks.** Before changing the app, install a policy that both builds accept. Set `"rules": []` and keep the existing `records` and `otel` settings, including the headers. You can keep the policy ID, but then `policyId` alone cannot identify this transition. Verify that a test prompt reaches the log tool with `permit` and no `rule`. Change the app, then apply the target rules once each affected laptop runs the matching build.
+
+After either change, start the app from a full quit with the final policy. Check a test prompt for the intended decision, rule and `policyId`. Verify the text setting in the local buffer and in OTEL separately. A successful reload alone cannot confirm that the next start will load the file.
 
 ## Examples
 
-The policy `finance-2026-12-07` keeps the text, and keeps up to 100 MiB of lines on the laptop. It sends the records to `https://otel.example.com/v1/logs` with a key. In ChatGPT, it permits only the model `gpt-6-2`:
+The first example uses the current source's ChatGPT product ID. The policy `finance-2026-12-07` keeps text, buffers up to 100 MiB on the laptop and sends records to `https://otel.example.com/v1/logs` with a key. It records `would-block` when a ChatGPT prompt names a model other than `gpt-6-2`.
 
 ```json
 {
@@ -146,7 +161,7 @@ Each program on the laptop can read the policy file. Thus each program can read 
 
 The [log structure](log-structure.md) shows the result of the policy on the lines of the event log:
 
-- Each prompt line has a `policy` field, with the decision, the rule and the `id` of the policy.
+- Each prompt written with an active policy has a `policy` field with the decision and the policy ID. It includes `rule` only when a rule applied.
 - When the policy removes the text, a line has `textRemoved: true`.
 - A gap line with the reason `log-full` tells how many lines the app did not keep.
 

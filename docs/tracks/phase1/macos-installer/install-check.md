@@ -1,14 +1,19 @@
 # Items 5 and 9: the install check on the owner's Mac
 
-Steps · 9 December 2026 · Work items 5 and 9 of [The Lucidio app for macOS](macos-installer-and-signed-versions.md). The result of item 5 is in [install-check-results.md](install-check-results.md). For item 9, step 6 has a new part for decision P12 of the policy plan, and steps 4 and 9 check the `postinstall` script of decision I19.
+Steps · Updated 16 December 2026 · Work items 5 and 9 of [The Lucidio app for macOS](macos-installer-and-signed-versions.md).
 
-The owner and the manager do these steps on the owner's Mac. They install the two test packages of stage A, and check what the installer did. A program that runs as the employee tries to change the app and the policy file. At the end, the Mac is as it was before the check. The manager writes the results in the plan.
+The owner and the manager run this check on an isolated test Mac. They install two Stage A packages, check the resulting files and permissions, then restore the original state. The manager records the results in the plan. Step 6 checks the removal of text before export (P12). Steps 4 and 9 check the `postinstall` script (I19).
+
+**Historical results.** The [9 December runs](install-check-results.md) used `0.1.0` and `0.1.1`. Work item 9 used the PR 48 branch `claude/macos-installer-item5-results`. Those names and checksums apply only to those runs.
+
+**For a new run**, build both packages from the revision under test. The helper labels them version 1 and version 2. They contain the same code, so this procedure tests installer behavior and restart. Use the [separate product ID check](#check-a-change-of-product-ids) to test a policy migration across two different revisions.
 
 The check takes about 90 minutes. Most of that time is waits. The app reads its bundle each 30 seconds (rule 8). After a failed send to OTEL, it waits up to 5 minutes before the next send (rule 11 of the [policy plan](../policy-and-otel/policy-file-and-otel-records.md)).
 
 ## Contents
 
 - [What the check covers](#what-the-check-covers)
+- [Check a change of product IDs](#check-a-change-of-product-ids)
 - [Before you start](#before-you-start)
 - [The sudo commands](#the-sudo-commands)
 - [1. Check the permissions of the helper app](#1-check-the-permissions-of-the-helper-app)
@@ -46,8 +51,25 @@ The check takes about 90 minutes. Most of that time is waits. The app reads its 
 | Scenario "Going back to the previous version keeps the sign-in, the policy and the lines" | 10 |
 | Rule 10: the installer does not remove an ACL from the policy folder | 10 |
 
+## Check a change of product IDs
+
+Run this check separately on a disposable Mac or VM with test data and a local Collector. Use the published internal `v0.2.0` build and a build from the current source. Record the source revision and package checksum for each. The two builds may report the same version, so quit the app before each change and start it manually afterward.
+
+Use the copy of `test/fixtures/policy/usable/install-check.json` from each revision. The release fixture names `chatgpt` and the current fixture names `chatgpt-webapp`. Both use policy format 1 and `records.text: false`. Keep the Collector address and headers unchanged. For each row, quit the app, install the indicated policy and start the build. Pause the test Collector **before** sending a synthetic prompt with a known model. The owner checks the local prompt line, resumes the Collector and checks delivery. Repeat with the other build. Record only the results.
+
+| Policy at startup | Local prompt line | Collector result |
+|---|---|---|
+| Matching fixture | `would-block` with `install-check-models`, `textRemoved: true`, no prompt text | Same decision and no prompt text |
+| Other build's fixture | Prompt text present, no `policy` | Nothing until a valid policy loads |
+| Matching fixture with `"rules": []` | `permit` without a rule, `textRemoved: true`, no prompt text | Same decision and no prompt text |
+
+After the incompatible case, restore the matching fixture. The earlier prompt must arrive without text or a policy decision. Also try the incompatible file **after** a valid one has loaded. On the next check the running app keeps its previous policy. A restart with the incompatible file exposes the local text risk again.
+
+Finally, pause the Collector and leave a test prompt buffered. Change the package and policy as described in [Product IDs and earlier versions of the app](../../../spec/policy-file.md#product-ids-and-earlier-versions-of-the-app). Send a second test prompt, resume the Collector and check delivery from both runs. Repeat in the reverse direction. The owner checks the original `product` and event `formatVersion` in each record body and uses the run ID and `seq` to identify duplicates. The live helper's summary alone cannot verify those body fields.
+
 ## Before you start
 
+- Use a test Mac with no installed Lucidio app or package receipts. Steps 5 and 8 try to modify the installation. Step 12 removes only the app, receipts and files created by this run. Use a private local Docker environment. The Collector helper removes an existing `lucidio-collector-live` container and earlier helper folders at startup. Check that neither is in use and no other Collector check is active.
 - Use test prompts only, for example "Hello". Do not type a secret.
 - Only the owner types a password or a one-time code. The owner signs in to ChatGPT. An agent never does.
 - macOS can show a prompt or a notification during the check, for example about App Management or the keychain. For each one, write down the time, the text, the app that it names, and the button that you clicked. Do not click "Allow" in a prompt of App Management.
@@ -55,11 +77,11 @@ The check takes about 90 minutes. Most of that time is waits. The app reads its 
   - **Terminal 1, the helper.** It runs the helper and the other commands with no `sudo`, as the employee. The manager can run these commands for the owner. Never type `sudo` in terminal 1.
   - **Terminal 2, the owner.** The owner's own terminal, only for the `sudo` commands. The owner types the password there. `sudo` keeps the password only in that terminal. Thus the helper in terminal 1 never gets `sudo`.
   - **Terminal 3, the Collector.** It shows the records that the app sends.
-- In each terminal, go to the folder of the repository, on the branch of PR 48 (`claude/macos-installer-item5-results`). On the owner's Mac, that is the worktree `.claude/worktrees/laughing-shamir-a9b2a8`.
-- In terminals 1 and 2, set `PACKAGES` to the folder of the two packages. The manager gives the folder:
+- In each terminal, open the same checkout of the revision under test. Record the commit. Use the helper, policy fixture and packages from that checkout throughout steps 1 to 13.
+- In terminals 1 and 2, set `PACKAGES` to the same absolute path. Use a new or empty folder.
 
   ```bash
-  PACKAGES="<the folder of the two packages>"
+  PACKAGES="<absolute path of the test package folder>"
   ```
 
 - The terminals must have no `LUCIDIO_` variable. In terminals 1 and 3, this command must write nothing:
@@ -81,16 +103,23 @@ The check takes about 90 minutes. Most of that time is waits. The app reads its 
   bun run build
   ```
 
-- In terminal 1, check the two packages. Expected: `Lucidio-0.1.0.pkg: OK` and `Lucidio-0.1.1.pkg: OK`. Write down the two SHA-256 values:
+- In terminal 1, build the two test packages without `sudo`. Version 1 uses the version in `package.json`. Version 2 adds one to its patch number. The helper leaves `package.json` unchanged.
+
+  ```bash
+  node dist/test/manual/macos-install-packages.js --out "$PACKAGES"
+  ```
+
+- Continue only after both builds pass their release checks. In terminal 1, verify the two packages and record the filenames and SHA-256 values. Both files must show `OK`.
 
   ```bash
   (cd "$PACKAGES" && shasum -a 256 -c SHA256SUMS && cat SHA256SUMS)
   ```
 
-  If the folder is not there, the manager builds the packages again, with no `sudo`, after `bun run build`. Version 2 is the version of `package.json`, with 1 added to the last number. The command does not change `package.json`:
+- In terminal 2, replace the placeholders with the two verified filenames, including `.pkg`. Use the version numbers from those names for all checks below.
 
   ```bash
-  node dist/test/manual/macos-install-packages.js --out "<a new folder>"
+  PACKAGE_1="<filename for version 1>"
+  PACKAGE_2="<filename for version 2>"
   ```
 
 The helper `test/manual/macos-install-check.ts` runs as the employee, with no `sudo`. It refuses to run as `root`. It never reads a cookie, a key or a line of the event log. It shows no text of a conversation and no email. In its output, `~` is the home folder. `<account>` is the name of the account, and `<host>` is the name of the Mac. Each command gives the exit code 0 when it worked, and 1 when it failed or refused.
@@ -108,7 +137,7 @@ The owner types each `sudo` command in terminal 2. No other step uses `sudo`. Th
 | 9 | `sudo installer` of version 2 | It installs version 2 while version 1 runs. |
 | 10 | `sudo chmod +a` of the policy folder | It adds an ACL entry that changes nothing for the app. Rule 10 says that the next install keeps it. |
 | 10 | `sudo installer` of version 1 | It installs version 1 again, to go back. |
-| 12 | `sudo rm` and `sudo pkgutil --forget` | The four commands of "Remove the app" in `macos-install.md`. |
+| 12 | `sudo rm`, `sudo rmdir` and `sudo pkgutil --forget` | Remove the test app, its receipts, the test policy and the empty test policy folder. |
 | 12 | `sudo mv` of the policy folder | Only when step 3 renamed a policy folder. It puts the folder back. |
 
 ## 1. Check the permissions of the helper app
@@ -137,7 +166,7 @@ node dist/test/manual/macos-install-check.js state
 - `/Applications` has the owner `root`, the group `admin`, the mode `775` and no ACL.
 - "/Applications/Lucidio.app: not there."
 - Each `pkgutil --pkg-info` gives exit 1 and "No receipt".
-- "/Library/Application Support/Lucidio: not there."
+- Record whether `/Library/Application Support/Lucidio` exists. If it does, protect it in step 3.
 - "Lucidio processes: none."
 
 **Who:** the owner. Open Keychain Access, and search for "Lucidio". Write down the name of each item. Do not open an item.
@@ -158,13 +187,11 @@ node dist/test/manual/macos-install-check.js aside
 
 When there is no data folder, the helper writes that in the record. The helper refuses, and changes nothing, when a Lucidio app runs. It also refuses when an entry has the new name.
 
-**Who:** the owner, in terminal 2. Do this only if step 2 showed `/Library/Application Support/Lucidio`. The command renames the policy folder:
+If the policy folder was absent in step 2, skip the next command. Otherwise the owner checks that the backup path is unused. Stop if it exists. In terminal 2, the owner renames the original policy folder before installing either test package.
 
 ```bash
 sudo mv "/Library/Application Support/Lucidio" "/Library/Application Support/Lucidio (before the install check)"
 ```
-
-On 8 December 2026, the Mac had no policy folder. Then skip this command.
 
 **Record:** the output of the helper, and if the owner renamed the policy folder.
 
@@ -181,7 +208,8 @@ Scenario "The installer puts the app and the policy folder in place".
 2. **Who:** the owner, in terminal 2. `installer` installs the package as `root`, as an MDM tool does. Then `echo` shows the exit code:
 
    ```bash
-   sudo installer -pkg "$PACKAGES/Lucidio-0.1.0.pkg" -target /; echo "exit $?"
+   sudo installer -pkg "$PACKAGES/$PACKAGE_1" -target /
+   echo "exit $?"
    ```
 
 3. **Who:** the helper, in terminal 1. The first command shows the lines of the install log after the mark. Then it puts the mark at the end again. The second command shows the state:
@@ -197,17 +225,17 @@ Scenario "The installer puts the app and the policy folder in place".
 **Expected:**
 
 - `installer` gives exit 0.
-- The install log has `Installed "Lucidio" (0.1.0)`, with the version (M15). Write down the exact line, and each line of the `postinstall` script. The script writes nothing when it works.
+- The install log shows `Installed "Lucidio"` followed by the version number from `PACKAGE_1` in parentheses (M15). Record that line and any output from `postinstall`. The script writes nothing when it succeeds.
 - `/Applications/Lucidio.app` has the owner `root`, the group `wheel` and the mode `755`. The line of the counts has "Owner not root: 0. Group not wheel: 0. Write for the group or the others: 0."
 - `/Applications` still has the owner `root`, the group `admin`, the mode `775` and no ACL.
-- "Names that start with ._: 0" and "ACL entries in the app (ls -leR): 0". The payload has 599 entries `._<name>` (M12). The line "Extended attributes" shows what the installer made of them.
+- "Names that start with ._: 0" and "ACL entries in the app (ls -leR): 0". The historical payload had 599 entries `._<name>` (M12). The line "Extended attributes" shows what the installer made of them.
 - The check after the install of `macos-install.md` gives the results of stage A:
   - `codesign --verify --deep --strict --verbose=2` gives exit 0, "valid on disk" and "satisfies its Designated Requirement".
   - `spctl --assess -vv` gives "rejected", because Apple did not notarize the app.
   - `codesign -dv` gives `Signature=adhoc` and `TeamIdentifier=not set`.
   - The check of the MDM inventory gives "not valid", because the app has no Developer ID signature.
-  - `defaults read` gives `0.1.0`.
-- Each of the two receipts has the version `0.1.0`.
+  - `defaults read` gives the version number from `PACKAGE_1`.
+- Both receipts show the same version number as `PACKAGE_1`.
 - `/Library/Application Support/Lucidio` has the owner `root`, the group `wheel`, the mode `755` and no ACL. Under it: "The folder is empty." Thus there is no policy file.
 - The only entry of `/Library/Application Support` with the name Lucidio is `Lucidio`. There is no `._Lucidio` (M10).
 
@@ -272,7 +300,7 @@ Decision P12 of the [policy plan](../policy-and-otel/policy-file-and-otel-record
    node dist/test/manual/macos-install-check.js state
    ```
 
-   **Expected:** the event log has a run of version `0.1.0` with one or more line files. Terminal 3 shows no record.
+   The event log must have a run of version 1 with at least one line file. Terminal 3 must show no record.
 
 4. **Who:** the owner, in terminal 2. This is the command of the pilot mode in `macos-install.md`. It copies the policy file of the check with the owner `root`, the group `wheel` and the mode `644`:
 
@@ -280,7 +308,7 @@ Decision P12 of the [policy plan](../policy-and-otel/policy-file-and-otel-record
    sudo install -o root -g wheel -m 644 test/fixtures/policy/usable/install-check.json "/Library/Application Support/Lucidio/policy.json"
    ```
 
-   The policy `install-check` sends the records to the Collector. It removes the text from the records (`records.text` is `false`). Its rule permits only the model `model-to-replace`, which is not a real model. Thus each prompt gets the decision `would-block`.
+   The current `install-check` fixture uses `chatgpt-webapp`. It sends records to the local Collector and removes text (`records.text` is `false`). Its rule lists only the placeholder `model-to-replace`. Each new prompt that names a real model gets the decision `would-block`.
 
 5. **Who:** the owner. Wait up to 2 minutes. The app reads the policy file each 60 seconds. **Expected in terminal 3:** the records of the run of sub-step 3. They have no text, and the prompt line has `textRemoved: true` (P12). The prompt line has no decision, because the app wrote it before the policy.
 
@@ -314,7 +342,7 @@ Scenario "The installed app does not use the development settings". The app made
    4. Send the prompt "Hello". Wait for the answer.
    5. Quit the app with Command-Q.
 
-**Expected in terminal 1:** "PASS: the app made nothing in the folder of the development settings." Under it, the event log of the check has a run with the version `0.1.0`. The run can have no line file, because the app deletes a line file when OTEL accepts its lines.
+Terminal 1 must show "PASS: the app made nothing in the folder of the development settings." The event log must show a run of version 1. The run can have no line file because the app deletes each file when OTEL accepts its lines.
 
 **Expected in terminal 3:** the records of the prompt, with `decision: would-block`, `rule: install-check-models` and `textRemoved: true`. Thus the app used the policy of the system, not the development policy with port 9.
 
@@ -388,14 +416,15 @@ Scenarios "A new version keeps the policy file" and "The app starts the new vers
 4. **Who:** the owner, in terminal 2. Install version 2 while version 1 runs:
 
    ```bash
-   sudo installer -pkg "$PACKAGES/Lucidio-0.1.1.pkg" -target /; echo "exit $?"
+   sudo installer -pkg "$PACKAGES/$PACKAGE_2" -target /
+   echo "exit $?"
    ```
 
-   The package has `must-close` for the app. The plan does not know what `sudo installer` does with it. If `installer` stops because the app runs, write down the output. Then quit the app with Command-Q. Run the same command again. Then open the app in terminal 2 with `open /Applications/Lucidio.app`. In that case, the scenario "The app starts the new version after IT installs it" has no result.
+   The package has `must-close` for the app. In the [9 December checks](install-check-results.md), `sudo installer` continued while the app ran. If it stops because the app is running, record the output. Quit the app with Command-Q, repeat the install and open the app with `open /Applications/Lucidio.app`. In this case, record the automatic restart scenario as untested.
 
 5. **Who:** the owner. Look at the watch in terminal 1, and at the app:
 
-   - Expected: "Version on the disk: 0.1.1." Then, in 10 to 45 seconds: "Lucidio stopped: PID ..." and "Lucidio runs: PID ..." with a new PID.
+   - The watch must show the version number from `PACKAGE_2` on disk, then a new Lucidio PID in 10 to 45 seconds.
    - Write down if macOS asks for the keychain password for version 2. If it asks, write down the text. Then type the password of the account. Click "Always Allow". The plan says that the owner allows it for each version of stage A.
    - Check that the app shows the ChatGPT of the person, with no sign-in page.
    - When the new PID shows, press Control-C in terminal 1.
@@ -412,13 +441,13 @@ Scenarios "A new version keeps the policy file" and "The app starts the new vers
 
    **Expected:**
 
-   - `installer` gave exit 0. The install log has `Installed "Lucidio" (0.1.1)`, and no error of the `postinstall` script.
+   - `installer` gave exit 0. The install log shows the version number from `PACKAGE_2` and no error from `postinstall`.
    - The policy folder has the owner `root`, the group `wheel`, the mode `755` and no ACL again (rule 9, decision I19).
    - `policy.json` has the same owner, group, mode, inode, size, time and SHA-256 as in step 6.
-   - The app has the version `0.1.1`, and `codesign --verify` gives exit 0. Its code hash is not the code hash of step 4. "Names that start with ._: 0".
+   - The app has the version number from `PACKAGE_2`, and `codesign --verify` gives exit 0. Its code hash differs from step 4. "Names that start with ._: 0".
    - `/Applications` has the owner `root`, the group `admin`, the mode `775` and no ACL.
-   - Each of the two receipts has the version `0.1.1`.
-   - The event log of the check has a run of version `0.1.1`. Thus version 2 started with the same data folder. A run of version `0.1.0` shows only while it has line files.
+   - Both receipts show the version number from `PACKAGE_2`.
+   - The event log shows a run of version 2 in the same data folder. A run of version 1 appears only while it has line files.
    - A Lucidio process runs. Thus version 2 did not stop because another app held the data folder.
 
 7. **Who:** the owner. Send the prompt "Hello" in the app. **Expected in terminal 3:** the records of a new run, with `decision: would-block` and `rule: install-check-models`. Thus version 2 used the policy at once.
@@ -449,7 +478,7 @@ Scenario "Going back to the previous version keeps the sign-in, the policy and t
    node dist/test/manual/macos-install-check.js state
    ```
 
-   **Expected:** the policy folder has "ACL 0: user:nobody deny add_file". The run of version `0.1.1` has one or more line files.
+   The policy folder must show "ACL 0: user:nobody deny add_file". The run of version 2 must have at least one line file.
 
 5. **Who:** the helper, in terminal 1. Show the new lines of the install log, and put the mark at the end. Then watch the app:
 
@@ -464,12 +493,13 @@ Scenario "Going back to the previous version keeps the sign-in, the policy and t
 6. **Who:** the owner, in terminal 2. Install version 1 again:
 
    ```bash
-   sudo installer -pkg "$PACKAGES/Lucidio-0.1.0.pkg" -target /; echo "exit $?"
+   sudo installer -pkg "$PACKAGES/$PACKAGE_1" -target /
+   echo "exit $?"
    ```
 
 7. **Who:** the owner:
 
-   - Expected in the watch: "Version on the disk: 0.1.0." Then, in 10 to 45 seconds, a new PID.
+   - The watch must show the version number from `PACKAGE_1` on disk, then a new Lucidio PID in 10 to 45 seconds.
    - If no new PID shows in 2 minutes, open the app in terminal 2 with `open /Applications/Lucidio.app`. Write that down.
    - Write down if macOS asks for the keychain password.
    - Check that the person is still signed in.
@@ -487,11 +517,11 @@ Scenario "Going back to the previous version keeps the sign-in, the policy and t
 
    **Expected:**
 
-   - `installer` gave exit 0. The install log has `Installed "Lucidio" (0.1.0)`. The app has the version `0.1.0`, and `codesign --verify` gives exit 0.
+   - `installer` gave exit 0. The install log and the app both show the version number from `PACKAGE_1`, and `codesign --verify` gives exit 0.
    - `/Applications` has the owner `root`, the group `admin`, the mode `775` and no ACL.
    - `policy.json` has the same owner, group, mode, inode, size, time and SHA-256 as in step 6.
    - The policy folder has the owner `root`, the group `wheel` and the mode `755`. Write down if it still has the ACL entry. Rule 10 says that the installer does not remove it.
-   - The run of version `0.1.1` still has its line files. There is a new run of version `0.1.0`.
+   - The run of version 2 still has its line files. There is a new run of version 1.
 
 9. **Who:** the owner. Send the prompt "Hello" in version 1.
 
@@ -509,7 +539,7 @@ Scenario "Going back to the previous version keeps the sign-in, the policy and t
     node dist/test/manual/macos-install-check.js state
     ```
 
-    **Expected:** the run of version `0.1.1` is not there. The app sent its lines, and deleted its files.
+    The run of version 2 should be gone. The app sent its lines and deleted its files.
 
 **Record:** the outputs, the lines of the watch, each prompt of the keychain, if the person was still signed in, and if the ACL entry stayed.
 
@@ -520,7 +550,7 @@ Scenario "Going back to the previous version keeps the sign-in, the policy and t
 
 **Expected in the summary:**
 
-- The runs of version `0.1.0` of steps 6, 7 and 8, the run of version `0.1.1` of steps 9 and 10, and the run of version `0.1.0` of step 10.
+- The runs of version 1 from steps 6, 7 and 8, the run of version 2 from steps 9 and 10, and the new run of version 1 from step 10.
 - No run has a hole in `seq` that a gap line does not explain. Thus version 1 lost no line when version 2 started in step 9.
 
 **Record:** the summary.
@@ -533,16 +563,17 @@ Scenario "Going back to the previous version keeps the sign-in, the policy and t
    node dist/test/manual/macos-install-check.js state
    ```
 
-2. **Who:** the owner, in terminal 2. These commands remove the app, forget the two receipts, and remove the policy folder. They are the commands of "Remove the app" in `macos-install.md`. The last command also removes the policy file of the check and the ACL entry of step 10:
+2. In terminal 2, the owner compares the paths and receipts with the state recorded in steps 2 and 3. Remove only items created for this check. If any path contains other files, or the original policy folder was present and its backup is missing, stop before running the commands below. The last command removes the test policy and ACL entry.
 
    ```bash
    sudo rm -rf /Applications/Lucidio.app
    sudo pkgutil --forget ai.lucidio.app.pkg.app
    sudo pkgutil --forget ai.lucidio.app.pkg.policy-folder
-   sudo rm -rf "/Library/Application Support/Lucidio"
+   sudo rm "/Library/Application Support/Lucidio/policy.json"
+   sudo rmdir "/Library/Application Support/Lucidio"
    ```
 
-   Only if the owner renamed a policy folder in step 3, put it back:
+   If the folder is still present, stop and inspect the remaining items. Restore the original folder only if the owner renamed it in step 3 and the original path is now free.
 
    ```bash
    sudo mv "/Library/Application Support/Lucidio (before the install check)" "/Library/Application Support/Lucidio"
@@ -592,4 +623,4 @@ Copy these into the conversation. The helper and the Collector show no text of t
 - A command of the helper refuses because a Lucidio app runs: quit the app with Command-Q. Then run the command again.
 - The output of `try-app` or `try-policy` has "THE UNDO FAILED", "NOT AS BEFORE" or "THESE CHANGED": stop. Do not open Lucidio. Tell the manager. The output tells what stays.
 - `dev-settings` writes "FAIL": the helper keeps its folder in the temporary folder. Tell the manager.
-- To stop the check before the end, do steps 11 and 12. The command `back` needs the record of step 3.
+- To stop early, undo only steps already taken. Stop the app and Collector if started (step 11). Use the relevant parts of step 12 only for resources created or moved by this check. The command `back` needs the record of step 3.
