@@ -50,7 +50,7 @@ A packaged app ignores these variables. It also refuses each command-line argume
 ## Run the checks
 
 - `bun run test` builds with SWC, compiles the contracts, and runs the tests in `test/` with Node, Bun, Electron and Cucumber. `bun run test:electron` runs only the tests that need Electron. Cucumber does not run the scenarios with the tag `@wip` or `@macos`. The `@macos` scenarios run on a Mac: `bun run test:macos` (work item 4 of the macOS plan) runs the scenarios with `@macos-app`, and the owner does the `@manual` scenarios by hand.
-- `bun run check` runs the tests, tsrs, Oxlint, ESLint, dependency-cruiser, Knip and jscpd. GitHub Actions runs this command on pull requests.
+- `bun run check` first runs `bun run whitespace`, which checks each tracked file with the rules of `git diff --check`. Then it runs the tests, tsrs, Oxlint, ESLint, dependency-cruiser, Knip and jscpd. GitHub Actions runs this command on pull requests.
 - `bun run habits` runs Habit Hooks locally. With `uv` and `jq` on your path, install it with `uv tool install 'habit-hooks[typescript]==1.3.1'`.
 
 The tests use Ajv 8 and `ajv-formats` to check event log lines against the JSON Schema. `better-sqlite3` is for future database work. To generate OpenAPI 3.1 and JSON Schema from a TypeSpec file, pass its path to `bun run generate`.

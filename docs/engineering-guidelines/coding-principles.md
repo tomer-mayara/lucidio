@@ -77,7 +77,7 @@ test("reads the input tokens recorded for a session", (t) => {
 
 Finish the scenario by running the acceptance test and its supporting tests together.
 
-## Refactor code with limited test coverage 
+## Refactor code with limited test coverage
 
 For a refactor of untested code, first capture its current behavior in a passing test.
 
