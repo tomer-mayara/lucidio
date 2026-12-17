@@ -35,13 +35,14 @@ export interface MessageTree {
  * - A JSON string: a value with a length that is text, after the redaction.
  * - A `MessageTree`: a value with a length that is a message.
  * - `{ "text": …, "message": … }`: a value with a length that has the two
- *   readings. A reading stays only when it shows no token and no ID that the
- *   redaction finds in one of the two readings, at any place, and when the
- *   redaction removes a query in it as many times as in the other reading, or
- *   more. The text reading shows its text after the redaction. The message
- *   reading shows the bytes of the value, with each text in it after the
- *   redaction. When only one reading stays, the tree has only that reading.
- *   When no reading stays, the tree has `{ "bytes": … }`.
+ *   readings. A reading stays only when it shows no token, no ID, no query and
+ *   no fragment that the redaction finds or removes in one of the two
+ *   readings, at any place, and when the redaction removes in it each query
+ *   and each fragment that it removes in the other reading (ticket ER02). The
+ *   text reading shows its text after the redaction. The message reading
+ *   shows the bytes of the value, with each text in it after the redaction.
+ *   When only one reading stays, the tree has only that reading. When no
+ *   reading stays, the tree has `{ "bytes": … }`.
  * - `{ "bytes": 32 }`: another value with a length, as the count of its
  *   bytes. A value of 0 bytes is `{ "bytes": 0 }`. A field that the product
  *   leaves out of a request body also has this form, and so does a value on

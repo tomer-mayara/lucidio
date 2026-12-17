@@ -23,6 +23,16 @@ export class NumberedPlaceholderNames implements PlaceholderNames {
 }
 
 /**
+ * The port that gets each query and each fragment that rule 1 of a
+ * redaction removes, as the rule finds it in the text, for example
+ * `?code=abc#top`, or `#state=abc` (ticket ER02). The rule gives no
+ * placeholder with the value, so the port `PlaceholderNames` does not get it.
+ */
+export interface RemovedParts {
+  removed(part: string): void;
+}
+
+/**
  * Replaces the tokens and the IDs in a text of the traffic with placeholders
  * (plan, item 12, decision 4). The same value gets the same placeholder for
  * the life of the redaction, so that a person can follow an ID from one
@@ -36,16 +46,19 @@ export class NumberedPlaceholderNames implements PlaceholderNames {
  *
  * The rules apply in this order. A placeholder matches no later rule.
  *
- * 1. The string value of a JSON key that contains `token`, `secret`,
+ * 1. All of the query and the fragment of an http, https, ws or wss address:
+ *    `?<query>`, and no fragment. This rule is the first (ticket ER02): a
+ *    placeholder starts with `<`, which ends an address. Thus a placeholder
+ *    of an earlier rule, in the path or in the query, or in the place of the
+ *    scheme, would end the address before its query or its fragment.
+ * 2. The string value of a JSON key that contains `token`, `secret`,
  *    `password`, `authorization`, `cookie`, `credential`, `signature`, or
  *    `api`, `access` or `private` with `key`, also with `_` or `-` between
  *    them, as in `x-api-key`. In capital letters or not: `<secret-1>`. An
  *    empty string stays.
- * 2. A JSON web token: `eyJ`, and two dots or more: `<jwt-1>`.
- * 3. The value after `Bearer `, when it has 8 characters or more:
+ * 3. A JSON web token: `eyJ`, and two dots or more: `<jwt-1>`.
+ * 4. The value after `Bearer `, when it has 8 characters or more:
  *    `<secret-1>`. A short word, as in "Bearer tokens", stays.
- * 4. The query and the fragment of an http, https, ws or wss address:
- *    `?<query>`, and no fragment.
  * 5. An email address, also with `%40` in the place of `@`: `<email-1>`.
  * 6. A UUID: `<uuid-1>`.
  * 7. The random part of an ID with a prefix: letters, `_` or `-`, and then
@@ -84,8 +97,14 @@ export class Redaction {
   private static readonly address =
     String.raw`(?:[Hh][Tt][Tt][Pp][Ss]?|[Ww][Ss][Ss]?):(?:\\*\/){2}` + Redaction.run(String.raw`[^\s"'<>\x60\\?#]`, Redaction.addressEscape);
 
+  /** Rule 1: an address up to its path, and its query or its fragment, which is not empty. */
+  private static readonly query = new RegExp(
+    String.raw`(${Redaction.address})([?#](?=[^\s"'<>\x60\\]|${Redaction.addressEscape})${Redaction.run(String.raw`[^\s"'<>\x60\\]`, Redaction.addressEscape)})`,
+    "g",
+  );
+
   /**
-   * Rule 1: a JSON key that names a secret, and its string value. Group 1 is
+   * Rule 2: a JSON key that names a secret, and its string value. Group 1 is
    * the backslashes before each quote of the key, at its depth of JSON in
    * JSON strings. The value ends at the first quote with the same
    * backslashes. An escaped quote or backslash in the value has more. The
@@ -100,23 +119,17 @@ export class Redaction {
     "gi",
   );
 
-  /** Rule 2: a JSON web token: `eyJ`, and two dots or more. */
+  /** Rule 3: a JSON web token: `eyJ`, and two dots or more. */
   private static readonly jwt = new RegExp(String.raw`${Redaction.start(String.raw`\w-`)}eyJ[\w-]*\.[\w-]*\.[\w.-]*`, "g");
 
   /**
-   * Rule 3: `Bearer`, and the value after it, of 8 characters or more. A
+   * Rule 4: `Bearer`, and the value after it, of 8 characters or more. A
    * slash in it can be escaped. The pattern has no `i` flag, because the
    * flag would also apply to `start()`: then a value would not start after
    * an escaped backslash, as in `C:\\Bearer …`.
    */
   private static readonly bearer = new RegExp(
     String.raw`${Redaction.start("A-Za-z0-9")}([Bb][Ee][Aa][Rr][Ee][Rr]\s+)((?=(?:[\w.~+/-]|\\+\/){8})${Redaction.run(String.raw`[\w.~+/-]`, String.raw`\\+\/`)}=*)`,
-    "g",
-  );
-
-  /** Rule 4: an address up to its path, and its query or its fragment, which is not empty. */
-  private static readonly query = new RegExp(
-    String.raw`(${Redaction.address})([?#](?=[^\s"'<>\x60\\]|${Redaction.addressEscape})${Redaction.run(String.raw`[^\s"'<>\x60\\]`, Redaction.addressEscape)})`,
     "g",
   );
 
@@ -166,18 +179,28 @@ export class Redaction {
     hex: new Map(),
   };
 
-  /** `names` names each placeholder. The default gives the numbered names of item 12, for example `<uuid-1>`. */
-  constructor(private readonly names: PlaceholderNames = new NumberedPlaceholderNames()) {}
+  /**
+   * `names` names each placeholder. The default gives the numbered names of
+   * item 12, for example `<uuid-1>`. `removedParts`, when there is one, gets
+   * each query and each fragment that rule 1 removes.
+   */
+  constructor(
+    private readonly names: PlaceholderNames = new NumberedPlaceholderNames(),
+    private readonly removedParts?: RemovedParts,
+  ) {}
 
   /** The text with each token and each ID replaced with its placeholder. */
   text(value: string): string {
     return value
+      .replaceAll(Redaction.query, (_match, address: string, rest: string) => {
+        this.removedParts?.removed(rest);
+        return rest.startsWith("?") ? `${address}?<query>` : address;
+      })
       .replaceAll(Redaction.secretKey, (match, quote: string, key: string, colon: string, secret: string) =>
         secret === "" ? match : `${quote}"${key}${quote}"${colon}${quote}"${this.placeholder("secret", Redaction.unescaped(secret))}${quote}"`,
       )
       .replaceAll(Redaction.jwt, (token) => this.placeholder("jwt", token))
       .replaceAll(Redaction.bearer, (_match, bearer: string, token: string) => bearer + this.placeholder("secret", Redaction.unescaped(token)))
-      .replaceAll(Redaction.query, (_match, address: string, rest: string) => (rest.startsWith("?") ? `${address}?<query>` : address))
       .replaceAll(Redaction.email, (email) => this.placeholder("email", email.toLowerCase().replace("%40", "@")))
       .replaceAll(Redaction.uuid, (uuid) => this.placeholder("uuid", uuid.toLowerCase()))
       .replaceAll(Redaction.prefixedId, (_match, prefix: string, random: string) => prefix + this.placeholder("id", random))

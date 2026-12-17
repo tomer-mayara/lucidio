@@ -686,7 +686,7 @@ test("a value with two readings keeps only the message when the text reading sho
 // 40 bytes: a query with no address before it. Its length is the byte "(".
 const lonelyQuery = `?k=two ${"and more words".padEnd(33, ".")}`;
 
-test("a value with two readings keeps a reading only when the rules remove a query in it as many times as in the other reading", () => {
+test("a value with two readings keeps a reading only when the rules remove in it each query that they remove in the other reading", () => {
   // In the text reading, the address of the second query goes on across the tag "*" and the length "(" of field 5.
   const twoQueries = treeOfField7(ProtobufBytes.text(1, "https://h.test/a?k=one https://h.test/b"), ProtobufBytes.text(5, lonelyQuery));
   const oneQuery = treeOfField7(ProtobufBytes.text(1, "https://h.test/a?k=one and some words"));
@@ -695,9 +695,66 @@ test("a value with two readings keeps a reading only when the rules remove a que
   assert.deepEqual(oneQuery, { "7": { text: "\n%https://h.test/a?<query> and some words", message: { "1": "https://h.test/a?<query> and some words" } } });
 });
 
-test("a value that has only the count of its bytes keeps the larger count of the queries of its two readings, so the outer message can still stay", () => {
+/**
+ * The request line of "/rpc/Send" for a body whose field 7 is these parts, from a new recorder, as the JSON text of a
+ * line of the file. The text is valid JSON, and it gives the line again.
+ */
+function recordedField7(...parts: readonly Uint8Array[]): string {
+  const { sink, feed } = listedRecording();
+  feed.requestBytes("r1", "POST", "/rpc/Send", ProtobufBytes.message(ProtobufBytes.length(7, ProtobufBytes.message(...parts))));
+  const [line] = sink.lines;
+  assert.ok(line?.kind === "request");
+  const recorded = JSON.stringify(line);
+  assert.deepEqual(JSON.parse(recorded), line);
+  return recorded;
+}
+
+// 40 bytes: a fragment with a fake private value and no address before it. Its length is the byte "(".
+const lonelyFragment = `#fragmentprivate ${"and more words".padEnd(23, ".")}`;
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: a value with two readings keeps no reading that shows a fragment that the rules remove in the other reading", () => {
+  // In the text reading, the address of the fragment goes on across the tag "*" and the length "(" of field 5.
+  const recorded = recordedField7(ProtobufBytes.text(1, "https://h.test/a?k=one https://h.test/b"), ProtobufBytes.text(5, lonelyFragment));
+
+  assert.equal(recorded.includes("fragmentprivate"), false, recorded);
+  assert.deepEqual((JSON.parse(recorded) as { protobuf: unknown }).protobuf, { "7": `\n'https://h.test/a?<query> https://h.test/b*(${lonelyFragment.slice(16)}` });
+});
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: a value with two readings keeps no reading that shows a part of a query or a fragment that the rules remove across two fields in the other reading", () => {
+  // 40 bytes, with the length "(". In the text reading, the query or the fragment of field 1 goes on across the tag "*" and
+  // the length "(" of field 5, into "privatetwo". In the message reading, the rules remove only the end of field 1.
+  const rest = "privatetwo and more words".padEnd(40, ".");
+  for (const sign of ["#", "?"]) {
+    // 37 bytes: the length "%".
+    const start = `https://h.test/a/b/c/d/e/f${sign}privateone`;
+
+    const recorded = recordedField7(ProtobufBytes.text(1, start), ProtobufBytes.text(5, rest));
+
+    assert.deepEqual(["privateone", "privatetwo"].filter((part) => recorded.includes(part)), [], recorded);
+    const query = sign === "?" ? "?<query>" : "";
+    assert.deepEqual((JSON.parse(recorded) as { protobuf: unknown }).protobuf, { "7": `\n%https://h.test/a/b/c/d/e/f${query}${rest.slice(10)}` }, sign);
+  }
+});
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: a value with two readings keeps no reading that shows a query or a fragment that the rules remove at another place of the value", () => {
+  // Field 1 has 46 bytes, with the length ".". In the text reading, the address of field 1 goes on across the tag "*" and the
+  // length "(" of field 5, so the rules remove the same query or fragment two times. In the message reading, they remove it
+  // only in field 1.
+  for (const sign of ["?", "#"]) {
+    const part = `${sign}k=privateone`;
+    const rest = `${part} and more words`.padEnd(40, ".");
+
+    const recorded = recordedField7(ProtobufBytes.text(1, `https://h.test/a${part} https://h.test/b`), ProtobufBytes.text(5, rest));
+
+    assert.equal(recorded.includes("privateone"), false, recorded);
+    const query = sign === "?" ? "?<query>" : "";
+    assert.deepEqual((JSON.parse(recorded) as { protobuf: unknown }).protobuf, { "7": `\n.https://h.test/a${query} https://h.test/b*(${query}${rest.slice(part.length)}` }, sign);
+  }
+});
+
+test("a value that has only the count of its bytes keeps the queries that its two readings remove, so the outer message can still stay", () => {
   // 119 bytes. The text reading shows the UUID after "b0". In it, the address goes on across the tag "*" and the length "!" of
-  // field 5, so it removes one query more than the message reading.
+  // field 5, so it removes a query that the message reading does not remove.
   const inner = ProtobufBytes.message(ProtobufBytes.text(12, `${messageUuid} ${"x".repeat(11)}`), ProtobufBytes.text(13, "and then https://h.test/bb/cc/dd"), ProtobufBytes.text(5, lonelyQuery.slice(0, 33)));
   assert.equal(inner.length, 119);
 

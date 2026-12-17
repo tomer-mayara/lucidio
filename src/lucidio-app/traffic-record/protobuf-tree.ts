@@ -1,5 +1,5 @@
 import { type MessageCompression, type ProtobufField, ProtobufFrame, ProtobufMessage } from "../capture/protobuf-message.ts";
-import { type PlaceholderNames, Redaction } from "./redaction.ts";
+import { type PlaceholderNames, Redaction, type RemovedParts } from "./redaction.ts";
 import type { MessageTree, ProtobufTree, UnreadEvent, ValueTree } from "./traffic-line.ts";
 
 /**
@@ -69,60 +69,70 @@ class ShownText {
   }
 }
 
-/**
- * The port of the placeholder names of the finder. It keeps each value that
- * the rules of the redaction find, in its form (see `ShownText`), with no
- * kind: the same value can have one kind in a text and another kind in
- * another text. It does not keep an empty value: each text has the empty
- * text, and an empty value shows nothing. The rules give a secret of only
- * backslashes as an empty value, for example the escaped backslash in
- * `{"token":"\\"}`.
- */
-class FoundValues implements PlaceholderNames {
-  private found = new Set<string>();
-
-  name(kind: string, value: string, number: number): string {
-    const form = ShownText.form(value);
-    if (form !== "") this.found.add(form);
-    return `<${kind}-${number}>`;
-  }
-
-  /** The values that the rules found since the last call. */
-  take(): Set<string> {
-    const found = this.found;
-    this.found = new Set();
-    return found;
-  }
-}
-
 /** What the rules of the redaction do to one text of a tree. */
 interface TextFinding {
-  /** The values that the rules find in the text, each in its form. */
+  /**
+   * The values that the rules find in the text, and the queries and the
+   * fragments that they remove in it, each in its form.
+   */
   readonly found: ReadonlySet<string>;
-  /** How many times the rules write `?<query>` in the text. */
-  readonly queries: number;
+  /** The queries and the fragments that the rules remove in the text, each in its form. */
+  readonly removed: ReadonlySet<string>;
   /** The text after the rules, with the placeholders of the finder. */
   readonly redacted: string;
 }
 
 /**
+ * The ports of the finder. It keeps each value that the rules of the
+ * redaction find, and each query and each fragment that they remove (ticket
+ * ER02), in its form (see `ShownText`), with no kind: the same value can
+ * have one kind in a text and another kind in another text. It does not keep
+ * an empty value: each text has the empty text, and an empty value shows
+ * nothing. The rules give a secret of only backslashes as an empty value, for
+ * example the escaped backslash in `{"token":"\\"}`.
+ */
+class FoundValues implements PlaceholderNames, RemovedParts {
+  private found = new Set<string>();
+  private removedParts = new Set<string>();
+
+  name(kind: string, value: string, number: number): string {
+    this.add(value);
+    return `<${kind}-${number}>`;
+  }
+
+  removed(part: string): void {
+    this.removedParts.add(this.add(part));
+  }
+
+  /** The values and the removed parts since the last call, and the text after the rules. */
+  take(redacted: string): TextFinding {
+    const finding = { found: this.found, removed: this.removedParts, redacted };
+    this.found = new Set();
+    this.removedParts = new Set();
+    return finding;
+  }
+
+  /** Keeps the value as a found value, when its form is not empty. A removed part is never empty. Returns the form. */
+  private add(value: string): string {
+    const form = ShownText.form(value);
+    if (form !== "") this.found.add(form);
+    return form;
+  }
+}
+
+/**
  * Finds the values that the rules of the redaction replace in a text: each
- * value that gets a placeholder, and the count of the queries that the rules
- * remove. It has its own redaction, so it gives no number of the
+ * value that gets a placeholder, and each query and each fragment that the
+ * rules remove. It has its own redaction, so it gives no number of the
  * placeholders of the line.
  */
 class ValueFinder {
-  /** What the rules write in the place of a query. They give no value for it. */
-  private static readonly query = "?<query>";
-
-  private readonly names = new FoundValues();
-  private readonly rules = new Redaction(this.names);
+  private readonly values = new FoundValues();
+  private readonly rules = new Redaction(this.values, this.values);
 
   /** What the rules do to the text, which they see as a tree text. */
   in(text: string): TextFinding {
-    const redacted = TreeText.redacted(this.rules, text);
-    const queries = Math.max(0, redacted.split(ValueFinder.query).length - text.split(ValueFinder.query).length);
-    return { found: this.names.take(), queries, redacted };
+    return this.values.take(TreeText.redacted(this.rules, text));
   }
 }
 
@@ -132,10 +142,15 @@ abstract class TreeNode {
   protected static readonly nothing = new Uint8Array(0);
 
   constructor(
-    /** The values that the rules find in this value, each in its form: in each reading, also in a reading that does not stay. */
+    /**
+     * The values that the rules find in this value, and the queries and the
+     * fragments that they remove in it, each in its form: in each reading,
+     * also in a reading that does not stay. No reading of a value with two
+     * readings may show one of them.
+     */
     readonly found: ReadonlySet<string>,
-    /** How many times the rules write `?<query>` in what this value shows. */
-    readonly queries: number,
+    /** The queries and the fragments that the rules remove in what this value shows, each in its form. */
+    readonly removed: ReadonlySet<string>,
   ) {}
 
   /** The tree of the value, with each text after the redaction. */
@@ -154,9 +169,9 @@ class PlainNode extends TreeNode {
   constructor(
     private readonly value: ValueTree,
     found: ReadonlySet<string> = new Set(),
-    queries = 0,
+    removed: ReadonlySet<string> = new Set(),
   ) {
-    super(found, queries);
+    super(found, removed);
   }
 
   tree(): ValueTree {
@@ -177,7 +192,7 @@ class TextNode extends TreeNode {
     private readonly text: string,
     readonly finding: TextFinding,
   ) {
-    super(finding.found, finding.queries);
+    super(finding.found, finding.removed);
   }
 
   tree(redaction: Redaction): string {
@@ -205,7 +220,7 @@ class MessageNode extends TreeNode {
     private readonly bytes: Uint8Array,
     private readonly values: readonly MessageValue[],
   ) {
-    super(new Set(values.flatMap(({ node }) => [...node.found])), values.reduce((sum, { node }) => sum + node.queries, 0));
+    super(new Set(values.flatMap(({ node }) => [...node.found])), new Set(values.flatMap(({ node }) => [...node.removed])));
   }
 
   tree(redaction: Redaction): MessageTree {
@@ -257,7 +272,7 @@ class OneReading extends TreeNode {
     private readonly reading: TreeNode,
     found: ReadonlySet<string>,
   ) {
-    super(found, reading.queries);
+    super(found, reading.removed);
   }
 
   tree(redaction: Redaction): ValueTree {
@@ -279,36 +294,47 @@ class TwoReadings extends TreeNode {
     private readonly message: MessageNode,
     found: ReadonlySet<string>,
   ) {
-    super(found, text.queries);
+    super(found, text.removed);
   }
 
   /**
    * The value with the readings that the line can have. The found values
-   * are the values that the rules find in the text, and in each text of the
-   * message at each level, also in a reading of a value that does not stay.
-   * A reading stays only when what it shows has none of the found values,
-   * and when the rules write `?<query>` in it as many times as in the other
-   * reading, or more.
+   * are the values that the rules find, and the queries and the fragments
+   * that they remove, in the text and in each text of the message at each
+   * level, also in a reading of a value that does not stay. A reading stays
+   * only when what it shows has none of the found values, and when each
+   * query and each fragment that the rules remove in the other reading is a
+   * part of a query or a fragment that they remove in this reading (ticket
+   * ER02). Thus a reading does not stay when it shows a part of a query or of
+   * a fragment that the rules remove in the other reading, for example when
+   * the query goes on across the bytes of a tag in the text reading.
    *
    * The text reading shows its text after the redaction. The message reading
    * shows the bytes of the value, with each value with a length replaced with
    * what that value shows (see `shown()`). Thus a reading that stays shows no
    * found value at any place: not after the bytes of a tag, where the rules
    * do not find it, not in 64-bit values, and not across two fields. When no
-   * reading can stay, the line has the count of the bytes, and the value has
-   * the larger count of the queries of the two readings.
+   * reading can stay, the line has the count of the bytes, and the value
+   * removes the queries and the fragments of the two readings.
    *
    * The time of this check grows with the size of the value times the count
-   * of its found values. The code has no limit for it.
+   * of its found values, and with the product of the counts of the queries
+   * and the fragments of the two readings. The code has no limit for it.
    */
   static of(text: TextNode, message: MessageNode, bytes: number): TreeNode {
     const found = new Set([...text.found, ...message.found]);
-    const keepText = text.queries >= message.queries && new ShownText(text.finding.redacted).showsNone(found);
-    const keepMessage = message.queries >= text.queries && new ShownText(TwoReadings.utf8.decode(message.shown())).showsNone(found);
+    const keepText = TwoReadings.removesEach(text.removed, message.removed) && new ShownText(text.finding.redacted).showsNone(found);
+    const keepMessage = TwoReadings.removesEach(message.removed, text.removed) && new ShownText(TwoReadings.utf8.decode(message.shown())).showsNone(found);
     if (keepText && keepMessage) return new TwoReadings(text, message, found);
     if (keepText) return new OneReading(text, found);
     if (keepMessage) return new OneReading(message, found);
-    return new PlainNode({ bytes }, found, Math.max(text.queries, message.queries));
+    return new PlainNode({ bytes }, found, new Set([...text.removed, ...message.removed]));
+  }
+
+  /** True when each part that the other reading removes is a part of a query or a fragment that this reading removes. */
+  private static removesEach(removed: ReadonlySet<string>, otherRemoved: ReadonlySet<string>): boolean {
+    for (const part of otherRemoved) if (![...removed].some((own) => own.includes(part))) return false;
+    return true;
   }
 
   tree(redaction: Redaction): ValueTree {
@@ -382,10 +408,11 @@ export class LeftOutFields {
  * goes through the redaction of the recording as a JSON string (see
  * `TreeText`), so the same value gets the same placeholder in a tree and in
  * the other lines. A value with two readings keeps only the readings that
- * show no token and no ID that the rules find in one of the two readings
- * (see `TwoReadings`). The message of a frame with the flag 1 is
- * compressed: the `MessageCompression` removes the compression, and the tree
- * names it (ticket T29). A frame comes in a body of one frame, as base64 in
+ * show no token and no ID that the rules find, and no part of a query or of
+ * a fragment that they remove, in one of the two readings (see
+ * `TwoReadings`). The message of a frame with the flag 1 is compressed: the
+ * `MessageCompression` removes the compression, and the tree names it
+ * (ticket T29). A frame comes in a body of one frame, as base64 in
  * an event of a stream, or as bytes in a response of the type
  * `application/connect+proto` (ticket T40).
  */

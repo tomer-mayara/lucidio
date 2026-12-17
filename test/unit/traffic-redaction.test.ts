@@ -109,6 +109,57 @@ test("the query of an address in JSON form, with \\/ and \\u0026, is replaced, a
   assert.equal(redacted("Is it https://example.com/a? Yes."), "Is it https://example.com/a? Yes.");
 });
 
+// Ticket ER02. A placeholder starts with "<", which ends an address. Thus no rule may put a placeholder in an address before
+// the rule of the query and the fragment. These private values are fake.
+const privateValue = "plainprivatevalue";
+const privateFragment = "fragmentprivate";
+
+/** The private values that the text shows. */
+function privateParts(text: string): string[] {
+  return [privateValue, privateFragment].filter((part) => text.includes(part));
+}
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: a query that starts with a JSON web token, and a path with a JSON web token", () => {
+  const cases = [
+    [`See https://example.test/cb?code=${jwt}&state=${privateValue}#${privateFragment} now.`, "See https://example.test/cb?<query> now."],
+    [`{"u":"https://example.test/cb?code=${jwt}&state=${privateValue}#${privateFragment}"}`, '{"u":"https://example.test/cb?<query>"}'],
+    [`https://example.test/${jwt}/cb?state=${privateValue}#${privateFragment}`, "https://example.test/<jwt-1>/cb?<query>"],
+  ];
+
+  for (const [text, expected] of cases) {
+    const result = redacted(text);
+
+    assert.equal(result, expected, text);
+    assert.deepEqual(privateParts(result), [], text);
+  }
+});
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: in JSON in a JSON string at each depth, and with \\/ and \\u0026", () => {
+  for (const depth of [0, 1, 2]) {
+    const result = redacted(nested({ u: `https://example.test/cb?code=${jwt}&state=${privateValue}#${privateFragment}` }, depth));
+
+    assert.equal(result, nested({ u: "https://example.test/cb?<query>" }, depth), `depth ${depth}`);
+  }
+  const escaped = redacted(String.raw`{"u":"https:\/\/example.test\/cb?code=${jwt}&state=${privateValue}#${privateFragment}","next":"x"}`);
+  assert.equal(escaped, String.raw`{"u":"https:\/\/example.test\/cb?<query>","next":"x"}`);
+  assert.deepEqual(privateParts(escaped), []);
+});
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: a URL with only a fragment that starts with a JSON web token", () => {
+  for (const depth of [0, 1, 2]) {
+    const result = redacted(nested({ u: `https://example.test/cb#access_token=${jwt}&state=${privateValue}` }, depth));
+
+    assert.equal(result, nested({ u: "https://example.test/cb" }, depth), `depth ${depth}`);
+  }
+});
+
+test("A redaction removes all of the query and the fragment of a URL inside a body: a value after Bearer that goes on into the scheme of the URL", () => {
+  // The value after Bearer ends at ":". Before the fix, its placeholder took the scheme, so the rules found no address.
+  const result = redacted(`Authorization: Bearer abcdefgh123456https://example.test/cb?state=${privateValue}#${privateFragment}`);
+
+  assert.equal(result, "Authorization: Bearer <secret-1>://example.test/cb?<query>");
+});
+
 test("an email address becomes an email placeholder, and the same address in capital letters or with %40 gets the same placeholder", () => {
   assert.equal(
     redacted("alex@example.com, Alex@Example.COM, alex%40example.com and sam.lee+test@mail.example.org."),
@@ -207,7 +258,7 @@ test("the port names each placeholder from its kind, the value in the one form t
   ]);
 });
 
-// Rule 1 replaces each value of a key that names a secret, also a placeholder. Thus the text has no such key.
+// Rule 2 replaces each value of a key that names a secret, also a placeholder. Thus the text has no such key.
 test("a keyed placeholder of each kind matches no rule, so a second redaction does not change the text, and the JSON still parses", () => {
   const text = nested({ jwt, header: "Bearer abcdefgh123456", by: "alex@example.com", id: uuid, file: "file_0123456789abcdefXYZ", hex: "0123456789abcdef", blob: "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" }, 1);
 
