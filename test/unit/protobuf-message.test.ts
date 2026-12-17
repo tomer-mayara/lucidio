@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ProtobufFrame, ProtobufMessage } from "../../src/lucidio-app/capture/protobuf-message.ts";
+import { ProtobufFrame, ProtobufFrameCutter, ProtobufMessage } from "../../src/lucidio-app/capture/protobuf-message.ts";
 
 // The fields of a protobuf message, from its bytes (plan of more AI products,
 // rule 15, ticket T28). The bytes are written here in hex, so that the test
@@ -163,4 +163,58 @@ test("a frame whose length is not the count of its bytes, or with fewer than 5 b
     { bytes: "", cause: "frame shorter than 5 bytes" },
   ];
   for (const { bytes, cause } of cases) assert.deepEqual(ProtobufFrame.read(hex(bytes)), { cause }, bytes);
+});
+
+// The frames of a body of the type application/connect+proto, from the pieces of its bytes (plan of more AI products,
+// rule 15, ticket T40).
+
+/** The bytes of each frame that the cutter gives for these pieces, as hex digits, and the count of the bytes that are not a complete frame. */
+function cut(...pieces: readonly string[]): { readonly frames: string[]; readonly incompleteBytes: number } {
+  const cutter = new ProtobufFrameCutter();
+  const frames = pieces.flatMap((piece) => cutter.push(hex(piece)));
+  return { frames: frames.map((frame) => Array.from(frame, (byte) => byte.toString(16).padStart(2, "0")).join(" ")), incompleteBytes: cutter.incompleteBytes };
+}
+
+test("ProtobufFrameCutter cuts one piece into its frames, with the flag and the length of each frame: one frame, two frames, and a frame with a message of 0 bytes", () => {
+  assert.deepEqual(cut("00 00 00 00 02 08 01"), { frames: ["00 00 00 00 02 08 01"], incompleteBytes: 0 });
+  assert.deepEqual(cut("00 00 00 00 02 08 01 02 00 00 00 02 7b 7d"), { frames: ["00 00 00 00 02 08 01", "02 00 00 00 02 7b 7d"], incompleteBytes: 0 });
+  assert.deepEqual(cut("01 00 00 00 00"), { frames: ["01 00 00 00 00"], incompleteBytes: 0 });
+});
+
+test("ProtobufFrameCutter reads no flag: it gives a frame with each flag", () => {
+  assert.deepEqual(cut("ff 00 00 00 01 0b 05 00 00 00 00"), { frames: ["ff 00 00 00 01 0b", "05 00 00 00 00"], incompleteBytes: 0 });
+});
+
+test("ProtobufFrameCutter gives a frame in two pieces when the cut is in the first 5 bytes of the frame, or in its message", () => {
+  const body = "00 00 00 00 02 08 01 00 00 00 00 03 10 96 01".split(" ");
+  // Each cut: before the first byte, in the 5 first bytes of the two frames, in the two messages, and after the last byte.
+  for (let at = 0; at <= body.length; at += 1) {
+    const pieces = [body.slice(0, at).join(" "), body.slice(at).join(" ")];
+    assert.deepEqual(cut(...pieces), { frames: ["00 00 00 00 02 08 01", "00 00 00 00 03 10 96 01"], incompleteBytes: 0 }, `cut at ${at}`);
+  }
+
+  const cutter = new ProtobufFrameCutter();
+  assert.deepEqual(cutter.push(hex("00 00 00")), [], "the first 3 bytes of a frame");
+  assert.deepEqual(cutter.push(hex("00 02 08")), [], "the length and a part of the message");
+  assert.deepEqual(cutter.push(hex("01 00")), [hex("00 00 00 00 02 08 01")], "the end of the message, and the first byte of the next frame");
+});
+
+test("at the end of the body, ProtobufFrameCutter gives the count of the bytes that are not a complete frame", () => {
+  assert.deepEqual(cut(""), { frames: [], incompleteBytes: 0 });
+  assert.deepEqual(cut("00 00"), { frames: [], incompleteBytes: 2 });
+  assert.deepEqual(cut("00 00 00 00 02 08 01 00 00 00", "00 05 08 01"), { frames: ["00 00 00 00 02 08 01"], incompleteBytes: 7 });
+});
+
+test("ProtobufFrameCutter keeps at most 4 MiB of the message of a frame that is not complete: a frame with a longer length stops it, and it gives no later frame", () => {
+  const mebibytes4 = 4 * 1_048_576;
+  const longest = new ProtobufFrameCutter();
+  assert.deepEqual(longest.push(hex("00 00 40 00 00")), []);
+  const [frame] = longest.push(new Uint8Array(mebibytes4));
+  assert.deepEqual({ frameBytes: frame?.length, stopped: longest.stopped }, { frameBytes: mebibytes4 + 5, stopped: false });
+
+  const cutter = new ProtobufFrameCutter();
+  assert.deepEqual(cutter.push(hex("00 00 00 00 02 08 01 00 00 40 00 01 08")), [hex("00 00 00 00 02 08 01")]);
+  assert.equal(cutter.stopped, true);
+  assert.deepEqual(cutter.push(hex("00 00 00 00 02 08 01")), [], "a correct frame after the stop");
+  assert.equal(cutter.incompleteBytes, 0, "the cutter keeps no byte after the stop");
 });

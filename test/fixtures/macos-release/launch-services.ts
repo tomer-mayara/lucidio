@@ -52,6 +52,16 @@ export class LaunchServices {
     return name === undefined || bundlePath === undefined ? undefined : { pid, name, bundlePath };
   }
 
+  /**
+   * True while LaunchServices knows a running app with the bundle ID
+   * `bundleId`, from `lsappinfo find`. An app is known from its launch,
+   * before it can write a PID file.
+   */
+  static async hasApp(bundleId: string): Promise<boolean> {
+    const { stdout } = await LaunchServices.run("lsappinfo", ["find", `bundleid=${bundleId}`]);
+    return stdout.includes("ASN:");
+  }
+
   /** True while the process `pid` runs. */
   static runs(pid: number): boolean {
     try {

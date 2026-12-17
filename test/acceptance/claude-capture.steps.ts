@@ -10,7 +10,7 @@ import type { ReceivedRequest } from "../fixtures/test-site/received-requests.ts
 import { GapScenario } from "./browser-capture-gaps.steps.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
-// The capture of Claude (plan of more AI products, tickets T07, T14 to T23 and T31). The test site of Claude acts as
+// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31 and T32). The test site of Claude acts as
 // Claude.
 
 /** The state of a scenario of Claude. */
@@ -33,12 +33,22 @@ When("the page of {product} sends a request that the app does not know", async f
   await page.getByRole("button", { name: ClaudeTestSite.sendButton }).click();
 });
 
-// The step ends when the page shows the end of the stream: then the app has read the response.
+// The page sends POST /v1/toolbox/shttp/mcp/<connector ID>, with a fake ID (ticket T32). If no step before started the AI
+// products and the app, the start page starts them.
+When("the page of {product} sends a request to a connector", async function (this: BrowserCaptureWorld, product: Product) {
+  assertClaude(product);
+  const page = await this.startPage(product);
+  await page.getByRole("button", { name: ClaudeTestSite.connectorButton }).click();
+});
+
+// The page shows the end of the stream. Then the step waits until the event log has not changed for a short time, so
+// that a later "the event log has no … line" step is meaningful: the app read the response (ticket T32).
 When("{product} answers the request with a stream", async function (this: BrowserCaptureWorld, product: Product) {
   assertClaude(product);
   await this.runningClaudeSite.answerWithStream();
   const page = await this.runningApp.startPage(product);
   await page.getByText(ClaudeTestSite.streamEndedText, { exact: true }).waitFor();
+  await GapScenario.waitForQuietLog(this.runningApp.eventLog);
 });
 
 // The page of Claude sends the change of the model (ticket T14). The step ends when the test Claude saved it. If no step

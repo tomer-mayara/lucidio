@@ -140,6 +140,13 @@
       "to": { "path": "(^|node_modules/)@electron/asar(/|$)" }
     },
     {
+      "name": "lucidio-app-runs-processes-only-in-mac-app-launcher",
+      "comment": "Only the Mac app launcher can run system tools to verify and open installed apps.",
+      "severity": "error",
+      "from": { "path": "^src/lucidio-app/", "pathNot": "^src/lucidio-app/shell/mac-app-launcher[.]ts$" },
+      "to": { "dependencyTypes": ["core"], "path": "^(node:)?child_process$" }
+    },
+    {
       "name": "macos-release-runs-processes-only-in-command-runner",
       "comment": "Only the class CommandRunner starts a process. The other classes of the release tool run the Apple tools through it, so that their tests can use a fake command runner.",
       "severity": "error",

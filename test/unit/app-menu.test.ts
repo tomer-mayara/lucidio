@@ -15,16 +15,25 @@ import type { BarProduct } from "../../src/lucidio-app/shell/product-bar-page.ts
 
 const chatGpt: BarProduct = { id: "chatgpt-webapp", name: "ChatGPT" };
 const claude: BarProduct = { id: "claude-webapp", name: "Claude" };
+const claudeMac = { id: "claude-mac", name: "Claude" };
+const defaultViewItems = ["reload", "-", "resetZoom", "zoomIn", "zoomOut"];
 
 /**
  * A menu of the app that offers `products`, on `platform`, with the traffic
- * recorder on or off. Each click on a product item goes to `selections`, and
- * each click on New Window adds one to `openedWindows`.
+ * recorder on or off. Record each product selection, new window and picker.
  */
-function appMenu(platform: NodeJS.Platform, products: readonly BarProduct[] = [chatGpt, claude], recordsTraffic = false) {
+function appMenu(platform: NodeJS.Platform, products: readonly BarProduct[] = [chatGpt, claude], recordsTraffic = false, macApps?: readonly BarProduct<string>[]) {
   const selections: Product[] = [];
-  const opened = { windows: 0 };
-  const menu = new AppMenu({ platform, products, select: (product) => selections.push(product), openWindow: () => (opened.windows += 1), recordsTraffic });
+  const opened = { windows: 0, pickers: 0 };
+  const menu = new AppMenu({
+    platform,
+    products,
+    macApps,
+    select: (product) => selections.push(product),
+    openWindow: () => (opened.windows += 1),
+    openPicker: () => (opened.pickers += 1),
+    recordsTraffic,
+  });
   return { selections, opened, template: menu.template() };
 }
 
@@ -60,18 +69,15 @@ function click(item: MenuItemConstructorOptions | undefined): void {
 }
 
 for (const platform of ["darwin", "linux"] satisfies NodeJS.Platform[]) {
-  test(`on ${platform}, the View menu has one item for each product that the app offers, in their order, with the shortcuts CommandOrControl+1 and CommandOrControl+2, and then Reload and the zoom items`, () => {
+  test(`on ${platform}, the View menu starts with Switch Agent… and the products in offer order`, () => {
     const { template } = appMenu(platform);
 
     assert.deepEqual(itemsOf(template, "viewMenu").map(seen), [
+      "Switch Agent…",
       "ChatGPT (CommandOrControl+1)",
       "Claude (CommandOrControl+2)",
       "-",
-      "reload",
-      "-",
-      "resetZoom",
-      "zoomIn",
-      "zoomOut",
+      ...defaultViewItems,
     ]);
   });
 
@@ -98,9 +104,64 @@ for (const platform of ["darwin", "linux"] satisfies NodeJS.Platform[]) {
   });
 }
 
+test("Switch Agent… opens the picker once without selecting a product or opening a window", () => {
+  const { template, opened, selections } = appMenu("darwin");
+  const command = itemsOf(template, "viewMenu").find((item) => item.label === "Switch Agent…");
+  assert.ok(command, "View has no Switch Agent… command.");
+
+  click(command);
+
+  assert.deepEqual(opened, { windows: 0, pickers: 1 });
+  assert.deepEqual(selections, []);
+});
+
+test("with both Claude destinations, View opens the picker and offers only Claude Web directly", () => {
+  const { template, opened, selections } = appMenu("darwin", [claude], false, [claudeMac]);
+  const items = itemsOf(template, "viewMenu");
+  assert.deepEqual(items.map(seen), ["Switch Agent…", "Claude (Web) (CommandOrControl+1)", "-", ...defaultViewItems]);
+
+  click(items[0]);
+  assert.deepEqual(opened, { windows: 0, pickers: 1 });
+  assert.deepEqual(selections, []);
+
+  click(items[1]);
+  assert.deepEqual(selections, [claude.id]);
+});
+
+test("Mac offers keep the web shortcuts in web offer order", () => {
+  const { template } = appMenu("darwin", [chatGpt, claude], false, [claudeMac]);
+  const choices = itemsOf(template, "viewMenu").filter((item) => item.accelerator !== undefined);
+  assert.deepEqual(choices.map(seen), ["ChatGPT (Web) (CommandOrControl+1)", "Claude (Web) (CommandOrControl+2)"]);
+});
+
+test("Mac offers alone or during recording do not enable switching", () => {
+  const macApps = [claudeMac, { id: "chatgpt-mac", name: "ChatGPT" }];
+  for (const { template } of [appMenu("darwin", [], false, macApps), appMenu("darwin", [claude], true, macApps)]) {
+    assert.deepEqual(itemsOf(template, "viewMenu").map(seen), defaultViewItems);
+  }
+});
+
+test("traffic recording omits the picker and direct product choices", () => {
+  const { template } = appMenu("linux", [chatGpt, claude], true);
+
+  assert.deepEqual(itemsOf(template, "viewMenu").map(seen), defaultViewItems);
+});
+
+test("a tenth product remains selectable without a number shortcut", () => {
+  const products = [...Array<BarProduct>(9).fill(chatGpt), claude];
+  const { template, selections } = appMenu("linux", products);
+  const choices = itemsOf(template, "viewMenu").filter(({ label }) => label === chatGpt.name || label === claude.name);
+  const shortcuts = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((digit) => `CommandOrControl+${digit}`);
+  assert.deepEqual(choices.map(({ accelerator }) => accelerator), [...shortcuts, undefined]);
+
+  click(choices[9]);
+
+  assert.deepEqual(selections, [claude.id]);
+});
+
 test("a click on a product item selects its product", () => {
   const { template, selections } = appMenu("darwin");
-  const [first, second] = itemsOf(template, "viewMenu");
+  const [first, second] = itemsOf(template, "viewMenu").filter((item) => item.accelerator !== undefined);
 
   click(second);
   click(first);
@@ -123,7 +184,7 @@ test("a click on New Window opens a new window, and selects no product", () => {
 test("with one product, the menu has no product item, and still has New Window", () => {
   const { template } = appMenu("darwin", [claude]);
 
-  assert.deepEqual(itemsOf(template, "viewMenu").map(seen), ["reload", "-", "resetZoom", "zoomIn", "zoomOut"]);
+  assert.deepEqual(itemsOf(template, "viewMenu").map(seen), defaultViewItems);
   assert.deepEqual(
     allItems(template)
       .filter((item) => item.click !== undefined)

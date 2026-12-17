@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import type { WebContents } from "electron";
+import type { Point, WebContents } from "electron";
 import { Poll } from "./poll.ts";
 import { ChatPage } from "./test-site/chat-page.ts";
 
@@ -34,6 +34,34 @@ export class TestSitePage {
     const loaded = once(this.contents, "did-finish-load");
     await this.runInPage(`document.querySelector('form[action="/sign-in"]').submit()`);
     await loaded;
+  }
+
+  /** Place the click target beyond the picker. Return its center in window coordinates. */
+  async prepareDraft(text: string, origin: Point, target: "Send" | "draft"): Promise<Point> {
+    const selector = target === "Send" ? "#composer button" : "textarea";
+    await this.contents.insertCSS(`${selector} { position: fixed; right: 24px; bottom: 24px; }`);
+    const point = await this.runInPage(`(() => {
+      document.querySelector("textarea").value = ${JSON.stringify(text)};
+      const element = document.querySelector("${selector}");
+      const box = element.getBoundingClientRect();
+      const x = Math.round(box.x + box.width / 2);
+      const y = Math.round(box.y + box.height / 2);
+      if (element.matches("button") && element.innerText !== "Send") throw new Error("Expected Send.");
+      if (document.elementFromPoint(x, y) !== element) throw new Error("${target} is not visible.");
+      return [x, y];
+    })()`);
+    if (!Array.isArray(point) || !point.every(Number.isInteger) || point.length !== 2) throw new Error(`Missing ${target} coordinates.`);
+    return { x: origin.x + point[0], y: origin.y + point[1] };
+  }
+
+  draft(): Promise<unknown> {
+    return this.runInPage('document.querySelector("textarea").value');
+  }
+
+  async typeInDraft(character: string, expected: string): Promise<void> {
+    await Poll.until("draft focus", async () => (await this.runInPage('document.activeElement.matches("textarea")')) === true ? true : undefined);
+    this.contents.sendInputEvent({ type: "char", keyCode: character });
+    await Poll.until("edited draft", async () => (await this.draft()) === expected ? true : undefined);
   }
 
   /** Sends a prompt with the chat of the start page. */

@@ -11,9 +11,9 @@ import { MacosTestBuild } from "./fixtures/macos-release/macos-test-build.ts";
  * this file from dist/test/ after `bun run build`. The runner makes the app
  * and the package in a new temporary folder, with no Apple account, no key
  * and no sudo, and runs the release checks (rule 16). Then it runs the
- * Mac-only interface tests (`*.macos-test.js`) and the scenarios with the
- * tag `@macos-app`. They start the app only from the temporary folder, and
- * the app stops before it opens a data folder. At the end, the runner deletes
+ * Mac-only tests (`*.macos-test.js`), including the two temporary windows
+ * in the switcher test. The scenarios with the tag `@macos-app` stop the
+ * packaged app before it opens a data folder. At the end, the runner deletes
  * the folder. It never installs the package. `bun run check` does not run
  * this command, because it makes an app of about 250 MB.
  */
@@ -34,7 +34,8 @@ class MacosTestRunner {
       for (const line of built.results.flatMap((result) => result.report())) console.log(line);
       const checks = built.results.every((result) => result.passed);
       const env = { ...process.env, ...MacosTestBuild.variables(built.app, built.packagePath) };
-      const tests = this.part("The Mac-only interface tests", ["--test", "dist/test/**/*.macos-test.js"], env);
+      // Two tests that open separate apps cannot both own keyboard focus.
+      const tests = this.part("The Mac-only tests", ["--test", "--test-concurrency=1", "dist/test/**/*.macos-test.js"], env);
       const scenarios = this.part(
         "The scenarios with the tag @macos-app",
         [MacosTestRunner.cucumber, "--tags", "@macos-app and not @wip", "--import", "dist/test/acceptance/macos-app.steps.js", "test/acceptance/macos-app.feature"],
@@ -42,7 +43,7 @@ class MacosTestRunner {
       );
       console.log("");
       console.log(`The release checks: ${checks ? "passed" : "FAILED"}.`);
-      console.log(`The Mac-only interface tests: ${tests ? "passed" : "FAILED"}.`);
+      console.log(`The Mac-only tests: ${tests ? "passed" : "FAILED"}.`);
       console.log(`The scenarios with the tag @macos-app: ${scenarios ? "passed" : "FAILED"}.`);
       return checks && tests && scenarios ? 0 : 1;
     } finally {

@@ -90,6 +90,9 @@ export class BrowserCaptureWorld extends World {
   /** The test site that acts as Claude. The app gets its address also when it does not offer Claude. */
   claudeSite?: ClaudeTestSite;
   app?: LucidioAppDriver;
+  draft?: string;
+  shortcutBounds?: Awaited<ReturnType<LucidioAppDriver["shortcutBounds"]>>;
+  layoutBeforeOpening?: Awaited<ReturnType<LucidioAppDriver["pageLayout"]>>;
   /** The lines that the last "the event log has" step found, in their order. */
   lines?: LogLine[];
   /** The answer that the AI product sends now. It resolves when the AI product has ended the answer. */
@@ -129,7 +132,7 @@ export class BrowserCaptureWorld extends World {
     return this.claudeSite;
   }
 
-  /** The ID of the AI product with this name, for example the name of a product in the product bar. */
+  /** The ID of the AI product with this name, for example the name of a product in the title menu. */
   productNamed(name: string): Product {
     return productNamed(name);
   }
@@ -163,13 +166,9 @@ export class BrowserCaptureWorld extends World {
     return { "chatgpt-webapp": chatGpt.url, "claude-webapp": this.claudeSite.url };
   }
 
-  /**
-   * When the app offers more than one AI product, checks that the product
-   * bar marks `product` (plan of more AI products, ticket T11). The bar marks
-   * the product that the window shows, also after a selection in the menu.
-   */
-  async checkProductBarMark(product: Product): Promise<void> {
-    if (this.runningApp.offersMoreThanOneProduct) await this.runningApp.waitForProductBarMark(product);
+  async checkShownProduct(product: Product): Promise<void> {
+    assert.deepEqual(await this.runningApp.shownProducts(), [product]);
+    if (this.runningApp.offersMoreThanOneProduct) await this.runningApp.waitForClosedTitle(product);
   }
 
   /** The next start of the app offers `products`, in this order (plan of more AI products, rule 10). */
@@ -396,9 +395,7 @@ Then("the app shows the start page of {product}", async function (this: BrowserC
   assert.equal(await page.title(), title);
   assert.equal(await page.locator("h1").textContent(), heading);
   assert.equal(await this.runningApp.visibleWindowCount(), 1);
-  // The window shows the page of the product, and no page of another product.
-  assert.deepEqual(await this.runningApp.shownProducts(), [product]);
-  await this.checkProductBarMark(product);
+  await this.checkShownProduct(product);
 });
 
 // Each test site has the same sign-in. Only the storage partition of each AI product keeps the sign-in of one product

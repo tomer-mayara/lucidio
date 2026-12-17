@@ -187,7 +187,7 @@ export class ProtobufMessage {
  */
 export class ProtobufFrame {
   /** The flag byte and the 4 bytes of the length. */
-  private static readonly headerBytes = 5;
+  static readonly headerBytes = 5;
   /** The first bit of the flag: the message is compressed. */
   private static readonly compressedBit = 0b01;
   /** The second bit of the flag: the frame ends a response stream. */
@@ -218,8 +218,108 @@ export class ProtobufFrame {
   static read(bytes: Uint8Array): ProtobufFrame | NotRead {
     const [flag] = bytes;
     if (flag === undefined || bytes.length < ProtobufFrame.headerBytes) return { cause: "frame shorter than 5 bytes" };
-    const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(1);
-    if (length !== bytes.length - ProtobufFrame.headerBytes) return { cause: "frame length not the count of its bytes" };
+    if (ProtobufFrame.messageLength(bytes) !== bytes.length - ProtobufFrame.headerBytes) return { cause: "frame length not the count of its bytes" };
     return new ProtobufFrame(flag, bytes.subarray(ProtobufFrame.headerBytes));
+  }
+
+  /** The length of the message of a frame: the 4 bytes after the flag, big-endian. The bytes start with the 5 first bytes of the frame. */
+  static messageLength(bytes: Uint8Array): number {
+    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(1);
+  }
+}
+
+/**
+ * Cuts the bytes of a body into the frames of the Connect protocol, when the
+ * bytes come in pieces (plan of more AI products, rule 15, ticket T40). A
+ * response of the type `application/connect+proto` has such a body: its
+ * frames, one after the other, with no base64 and no event. A cut between two
+ * pieces can be at each place of a frame.
+ *
+ * The class reads only the length of each frame. It does not read the flag:
+ * `ProtobufFrame` reads the flag and the message of each frame that the class
+ * gives. The class keeps the bytes of one frame that is not complete, and at
+ * most 4 MiB of its message. A frame with a longer length stops the class.
+ * Thus a body cannot fill the memory. The class has no input or output, and
+ * imports nothing.
+ */
+export class ProtobufFrameCutter {
+  /** The longest message of a frame that the class keeps: 4 MiB. */
+  private static readonly maxMessageBytes = 4_194_304;
+
+  /** The bytes after the last complete frame, in pieces, in their order. */
+  private pieces: Uint8Array[] = [];
+  /** The count of the bytes of `pieces`. */
+  private count = 0;
+  /** The length of the message of the next frame, when its 5 first bytes came. */
+  private nextLength: number | undefined;
+  private isStopped = false;
+
+  /** True when a frame had a length of more than 4 MiB. Then the class keeps no byte, and gives no later frame. */
+  get stopped(): boolean {
+    return this.isStopped;
+  }
+
+  /** The count of the bytes after the last complete frame. At the end of the body, these bytes are not a complete frame. */
+  get incompleteBytes(): number {
+    return this.count;
+  }
+
+  /**
+   * The bytes of each frame that this piece completes, in their order. Each
+   * has the 5 first bytes of the frame and its message, for
+   * `ProtobufFrame.read()`. The bytes of a frame can be a view of a piece, so
+   * do not change a piece after the call.
+   */
+  push(piece: Uint8Array): Uint8Array[] {
+    if (this.isStopped) return [];
+    this.pieces.push(piece);
+    this.count += piece.length;
+    const frames: Uint8Array[] = [];
+    for (let frame = this.next(); frame !== undefined; frame = this.next()) frames.push(frame);
+    return frames;
+  }
+
+  /** The bytes of the next frame, when all of them came. Undefined when they did not, or when the length of the frame stops the class. */
+  private next(): Uint8Array | undefined {
+    if (this.nextLength === undefined) {
+      if (this.count < ProtobufFrame.headerBytes) return undefined;
+      const length = ProtobufFrame.messageLength(this.joined());
+      if (length > ProtobufFrameCutter.maxMessageBytes) {
+        this.stop();
+        return undefined;
+      }
+      this.nextLength = length;
+    }
+    const frameBytes = ProtobufFrame.headerBytes + this.nextLength;
+    if (this.count < frameBytes) return undefined;
+    const bytes = this.joined();
+    this.nextLength = undefined;
+    this.keep(bytes.subarray(frameBytes));
+    return bytes.subarray(0, frameBytes);
+  }
+
+  /** The bytes of the pieces as one piece. The class copies them only when it has more than one piece. */
+  private joined(): Uint8Array {
+    const [first] = this.pieces;
+    if (first !== undefined && this.pieces.length === 1) return first;
+    const joined = new Uint8Array(this.count);
+    let offset = 0;
+    for (const piece of this.pieces) {
+      joined.set(piece, offset);
+      offset += piece.length;
+    }
+    this.pieces = [joined];
+    return joined;
+  }
+
+  /** Keeps only these bytes, after the last complete frame. */
+  private keep(rest: Uint8Array): void {
+    this.pieces = rest.length > 0 ? [rest] : [];
+    this.count = rest.length;
+  }
+
+  private stop(): void {
+    this.isStopped = true;
+    this.keep(new Uint8Array(0));
   }
 }

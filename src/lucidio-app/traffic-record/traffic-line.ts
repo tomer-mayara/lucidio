@@ -68,15 +68,21 @@ interface CompressedTree {
 }
 
 /**
- * The tree of a protobuf body of one message or one frame, or of one event
- * of a stream: a message, or a compressed message of a frame with the flag 1.
+ * The tree of a protobuf body of one message or one frame, of one event of a
+ * stream, or of one frame of a response of the type
+ * `application/connect+proto`: a message, or a compressed message of a frame
+ * with the flag 1.
  */
 export type ProtobufTree = MessageTree | CompressedTree;
 
 /**
- * An event of a stream that the recorder cannot read, in the list of the
- * trees: the cause, and the count of the bytes that the recorder did not
- * read. For example `{ "unread": "frame flag 2", "bytes": 2 }`.
+ * An event of a stream, or a frame of a response of the type
+ * `application/connect+proto`, that the recorder cannot read, in the list of
+ * the trees: the cause, and the count of the bytes that the recorder did not
+ * read. For example `{ "unread": "frame flag 2", "bytes": 2 }`. The bytes at
+ * the end of a response of the type `application/connect+proto` that are not
+ * a complete frame are the last item: `{ "unread": "frame not complete",
+ * "bytes": 7 }`. A request that the page aborted can have them (ticket T40).
  */
 export interface UnreadEvent {
   readonly unread: string;
@@ -122,14 +128,22 @@ export interface ResponseLine {
   readonly bytes?: number;
   /** The body, or the data so far, when the recorder reads the body as text and keeps its media type. */
   readonly body?: string;
-  /** True when the recorder cut the body at 1 MiB, or kept only the trees of a stream that fit in 1 MiB. */
+  /**
+   * True when the recorder cut the body at 1 MiB, or kept only the trees of
+   * a list that fit in 1 MiB. In a response of the type
+   * `application/connect+proto`, a frame with a message of more than 4 MiB
+   * also stops the list: the line keeps the trees before it.
+   */
   readonly truncated?: true;
   /**
    * The tree of a protobuf body, or of the data so far (plan of more AI
    * products, rule 15). For an event stream, the list of the trees of its
    * events, in their order, with an `UnreadEvent` in the place of each event
-   * that the recorder cannot read. The message of a frame with the flag 1
-   * has the form of a compressed message (`CompressedTree`).
+   * that the recorder cannot read. For a response of the type
+   * `application/connect+proto`, whose body is the frames one after the
+   * other, the list of the trees of its frames, in the same form (ticket
+   * T40). The message of a frame with the flag 1 has the form of a
+   * compressed message (`CompressedTree`).
    */
   readonly protobuf?: ProtobufTree | readonly (ProtobufTree | UnreadEvent)[];
   /** Why the recorder cannot read a protobuf body of one message or one frame. Then the line has the size of the body, and no part of it. */

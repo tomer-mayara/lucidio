@@ -117,6 +117,27 @@ export class ProductPageHarness {
     await page.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, ${init}).then((response) => response.arrayBuffer())`, true);
   }
 
+  /**
+   * Sends a POST from the page to the path, with these headers and this body
+   * of bytes. The page reads the response body until it has `bytes` bytes, or
+   * until the body ends, and then aborts the request. Resolves after the
+   * abort.
+   */
+  async postAndAbort(path: string, headers: Readonly<Record<string, string>>, body: Uint8Array, bytes: number): Promise<void> {
+    const script = `(async () => {
+      const controller = new AbortController();
+      const init = { method: "POST", headers: ${JSON.stringify(headers)}, body: new Uint8Array(${JSON.stringify([...body])}), signal: controller.signal };
+      const reader = (await fetch(${JSON.stringify(path)}, init)).body.getReader();
+      for (let count = 0; count < ${bytes}; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        count += value.length;
+      }
+      controller.abort();
+    })()`;
+    await this.window.page.webContents.executeJavaScript(script, true);
+  }
+
   /** Ends the traffic recording as the app does at quit, and closes the traffic file. A second call does not end it again. */
   quit(): Promise<void> {
     return this.endCapture();

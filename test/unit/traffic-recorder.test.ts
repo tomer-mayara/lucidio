@@ -1107,3 +1107,183 @@ test("the limits of 1 MiB apply to the tree of a compressed message: a body whos
     { compressed: "gzip", message: { "1": half } },
   ]);
 });
+
+// A response of the type application/connect+proto (plan of more AI products, rule 15, ticket T40): its body is the
+// bytes of the frames, one after the other, with no base64 and no event. All values here are fake.
+
+test("A response of the type application/connect+proto is recorded as a list of trees: the response line has the tree of each of the two messages, in the order of the frames, the tree of the second message names the compression gzip, and the third frame is in its place in the list, as a frame that the recorder did not read", () => {
+  // Given a product that lists the path "/rpc/Stream" with protobuf bodies
+  const { sink, feed } = listedRecording(streamRules);
+
+  // When the page gets a response of the type "application/connect+proto" with three frames: a message, a message with gzip, and a frame that ends the stream
+  const message = ProtobufBytes.message(ProtobufBytes.varint(1, 4), ProtobufBytes.text(2, "Hello"));
+  const compressed = gzipSync(ProtobufBytes.message(ProtobufBytes.text(2, " world"), ProtobufBytes.text(3, uuid)));
+  const body = ProtobufBytes.frames(ProtobufBytes.frame(0, message), ProtobufBytes.frame(1, compressed), ProtobufBytes.frame(2, new TextEncoder().encode("{}")));
+  feed.requestBytes("r1", "POST", "/rpc/Stream");
+  const time = feed.response("r1", 200, "application/connect+proto");
+  feed.bytes("r1", body);
+  const endTime = feed.finished("r1");
+
+  // Then the response line has the tree of each of the two messages, in the order of the frames
+  // And the tree of the second message names the compression "gzip"
+  // And the third frame is in its place in the list, as a frame that the recorder did not read
+  assert.deepEqual(sink.lines[1], {
+    kind: "response",
+    time,
+    endTime,
+    id: "r1",
+    status: 200,
+    contentType: "application/connect+proto",
+    bytes: body.length,
+    protobuf: [
+      { "1": 4, "2": "Hello" },
+      { compressed: "gzip", message: { "2": " world", "3": "<uuid-1>" } },
+      { unread: "frame flag 2", bytes: 2 },
+    ],
+  });
+  assert.doesNotMatch(JSON.stringify(sink.lines), new RegExp(uuid));
+});
+
+/** The response line of a response of the type application/connect+proto on "/rpc/Stream", whose body comes in these pieces. */
+function connectLine(...pieces: readonly Uint8Array[]): ResponseLine {
+  const { sink, feed } = listedRecording(streamRules);
+  feed.requestBytes("r1", "POST", "/rpc/Stream");
+  feed.response("r1", 200, "application/connect+proto");
+  for (const piece of pieces) feed.bytes("r1", piece);
+  feed.finished("r1");
+  const line = sink.lines[1];
+  assert.ok(line?.kind === "response");
+  return line;
+}
+
+test("the same ID in two frames of a response of the type application/connect+proto gets the same placeholder", () => {
+  const body = ProtobufBytes.frames(
+    ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, uuid), ProtobufBytes.text(2, "Once"))),
+    ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, otherUuid))),
+    ProtobufBytes.frame(1, zstdCompressSync(ProtobufBytes.message(ProtobufBytes.text(1, uuid)))),
+  );
+
+  assert.deepEqual(connectLine(body).protobuf, [{ "1": "<uuid-1>", "2": "Once" }, { "1": "<uuid-2>" }, { compressed: "zstd", message: { "1": "<uuid-1>" } }]);
+});
+
+test("a response of the type application/connect+proto gives the same line with each cut of its pieces", () => {
+  const body = ProtobufBytes.frames(
+    ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "Once"), ProtobufBytes.varint(2, 300))),
+    ProtobufBytes.frame(1, gzipSync(ProtobufBytes.message(ProtobufBytes.text(1, " upon a time")))),
+    ProtobufBytes.frame(0, new Uint8Array(0)),
+    ProtobufBytes.frame(2, new TextEncoder().encode("{}")),
+  );
+  // The body fields of the line. The end time of the line changes with the count of the pieces.
+  const bodyOf = (...pieces: readonly Uint8Array[]) => {
+    const { bytes, truncated, protobuf } = connectLine(...pieces);
+    return { bytes, truncated, protobuf };
+  };
+  const whole = bodyOf(body);
+  assert.deepEqual(whole, {
+    bytes: body.length,
+    truncated: undefined,
+    protobuf: [{ "1": "Once", "2": 300 }, { compressed: "gzip", message: { "1": " upon a time" } }, {}, { unread: "frame flag 2", bytes: 2 }],
+  });
+
+  for (let at = 0; at <= body.length; at += 1) assert.deepEqual(bodyOf(body.subarray(0, at), body.subarray(at)), whole, `cut at ${at}`);
+  assert.deepEqual(bodyOf(...Array.from(body, (byte) => Uint8Array.of(byte))), whole, "one byte in each piece");
+});
+
+test("each frame of a response of the type application/connect+proto that the recorder cannot read stays in its place in the list, with the cause and its size: the flags 3 and 5, the flag 1 with none of the three compressions, a message that is not correct, and bytes at the end that are not a complete frame", () => {
+  const hello = ProtobufBytes.message(ProtobufBytes.text(1, "Hello"));
+  const compressedTrailers = gzipSync(new TextEncoder().encode("{}"));
+  const otherFlag = gzipSync(hello);
+  const noCompression = Uint8Array.of(0x0a, 0x05, 0x48, 0x65, 0x6c, 0x6c, 0x6f);
+  const notAMessage = Uint8Array.of(0x0b, 0x01, 0x02);
+  const cutFrame = ProtobufBytes.frame(0, hello).subarray(0, 6);
+  const body = ProtobufBytes.frames(
+    ProtobufBytes.frame(3, compressedTrailers),
+    ProtobufBytes.frame(0, hello),
+    ProtobufBytes.frame(5, otherFlag),
+    ProtobufBytes.frame(1, noCompression),
+    ProtobufBytes.frame(0, notAMessage),
+    cutFrame,
+  );
+
+  assert.deepEqual(connectLine(body).protobuf, [
+    { unread: "frame flag 3", bytes: compressedTrailers.length },
+    { "1": "Hello" },
+    { unread: "frame flag 5", bytes: otherFlag.length },
+    { unread: "compression: bytes not gzip, zstd or br", bytes: noCompression.length },
+    { unread: "frame message: wire type not 0, 1, 2 or 5", bytes: notAMessage.length },
+    { unread: "frame not complete", bytes: cutFrame.length },
+  ]);
+  assert.deepEqual(connectLine(Uint8Array.of(0x00, 0x00)).protobuf, [{ unread: "frame not complete", bytes: 2 }], "fewer than 5 bytes at the end");
+});
+
+test("a response of the type application/connect+proto that the page aborted has the trees of the frames that came, and the bytes at the end that are not a complete frame", () => {
+  const { sink, feed } = listedRecording(streamRules);
+  const first = ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "Once")));
+  const cutFrame = ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, " upon a time"))).subarray(0, 9);
+  feed.requestBytes("r1", "POST", "/rpc/Stream");
+  const time = feed.response("r1", 200, "application/connect+proto");
+  feed.bytes("r1", ProtobufBytes.frames(first, cutFrame));
+  const endTime = feed.failed("r1", "net::ERR_ABORTED");
+
+  assert.deepEqual(sink.lines[1], {
+    kind: "response",
+    time,
+    endTime,
+    id: "r1",
+    status: 200,
+    contentType: "application/connect+proto",
+    errorText: "net::ERR_ABORTED",
+    bytes: first.length + cutFrame.length,
+    protobuf: [{ "1": "Once" }, { unread: "frame not complete", bytes: 9 }],
+  });
+});
+
+test("a response of the type application/connect+proto whose list is more than 1 MiB keeps the trees that fit, in their order, and has truncated", () => {
+  const frame = (text: string): Uint8Array => ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, text)));
+  const half = "y".repeat(mebibyte / 2);
+
+  // The second half does not fit, so the line keeps the first two trees, and no later tree: also not the bytes at the end.
+  const line = connectLine(ProtobufBytes.frames(frame("first"), frame(half), frame(half), frame("last"), Uint8Array.of(0x00, 0x00)));
+  assert.deepEqual({ truncated: line.truncated, protobuf: line.protobuf }, { truncated: true, protobuf: [{ "1": "first" }, { "1": half }] });
+
+  // The list [{"1":"k…k"}] has 10 bytes and the text. The item of the bytes at the end, with its comma, has 42 bytes.
+  // "k" is 0x6b: the wire type 3, so the text is not also a message.
+  const fits = "k".repeat(mebibyte - 52);
+  assert.deepEqual(connectLine(ProtobufBytes.frames(frame(fits), Uint8Array.of(0x00, 0x00))).protobuf, [{ "1": fits }, { unread: "frame not complete", bytes: 2 }], "the list with the item has 1 MiB");
+  const tooLarge = "k".repeat(mebibyte - 51);
+  const cut = connectLine(ProtobufBytes.frames(frame(tooLarge), Uint8Array.of(0x00, 0x00)));
+  assert.deepEqual({ truncated: cut.truncated, protobuf: cut.protobuf }, { truncated: true, protobuf: [{ "1": tooLarge }] }, "the list with the item has 1 MiB and 1 byte");
+});
+
+test("a frame of a response of the type application/connect+proto with a length of more than 4 MiB stops the list: the line has truncated, and no later tree", () => {
+  const frame = (text: string): Uint8Array => ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, text)));
+  const longFrame = Uint8Array.of(0x00, 0x00, 0x40, 0x00, 0x01, 0x0a, 0x05);
+
+  const line = connectLine(ProtobufBytes.frames(frame("first"), longFrame), frame("last"));
+  assert.deepEqual({ bytes: line.bytes, truncated: line.truncated, protobuf: line.protobuf }, { bytes: frame("first").length + longFrame.length + frame("last").length, truncated: true, protobuf: [{ "1": "first" }] });
+});
+
+test("a response of the type application/connect+proto of a product that lists no path has only its size, as before", () => {
+  const data = "\u0000\u0000\u0000\u0000\u0002\b\u0001";
+  const { line, base } = recordResponse("https://chatgpt.com/backend-api/stream", 200, "application/connect+proto", [data]);
+
+  assert.deepEqual(line, { ...base, bytes: 7 });
+});
+
+test("a response of the type application/connect+proto on a path that the product does not list has no size and no body, and on a path listed with a text response body it has only its size", () => {
+  const { sink, feed } = listedRecording();
+  const body = ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "Hello")));
+  feed.requestBytes("r1", "POST", "/rpc/Other");
+  const status = feed.response("r1", 200, "application/connect+proto");
+  feed.bytes("r1", body);
+  const end = feed.finished("r1");
+  feed.request("r2", "POST", "/api/org-1/upload");
+  const uploadStatus = feed.response("r2", 200, "application/connect+proto");
+  feed.bytes("r2", body);
+  const uploadEnd = feed.finished("r2");
+
+  assert.deepEqual(withoutRequests(sink.lines), [
+    { kind: "response", time: status, endTime: end, id: "r1", status: 200, contentType: "application/connect+proto" },
+    { kind: "response", time: uploadStatus, endTime: uploadEnd, id: "r2", status: 200, contentType: "application/connect+proto", bytes: body.length },
+  ]);
+});

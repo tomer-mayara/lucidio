@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
+import { FakeMacApps } from "../fixtures/fake-mac-apps.ts";
 import { FakePageCaptures } from "../fixtures/fake-page-captures.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { SelectionWindow } from "../fixtures/selection-window.ts";
@@ -229,6 +230,19 @@ test("a page with two open sign-in windows closes: the two windows close", async
   await harness.page.close();
 
   assert.deepEqual([first.isDestroyed(), second.isDestroyed()], [true, true]);
+});
+
+test("a sign-in window has no product bar even when the parent offers a Mac app", async (t) => {
+  const host = await SignInHost.start();
+  t.after(() => host.close());
+  const product = new TestWebProduct("claude-webapp", "Claude", "https://claude.test.example/");
+  product.signInHosts = [host.url.host];
+  const parent = await SelectionWindow.open(t, undefined, [product], () => undefined, "hidden", product.id, new FakeMacApps());
+  assert.ok(parent.bar());
+
+  const signIn = await SignInHost.openWindowFrom(parent.page(product.id).webContents, host.signInPage);
+
+  assert.equal(signIn.contentView.children.length, 0);
 });
 
 test("when the window of a page starts to close, the sign-in windows of its pages close at once, before the capture of the pages ends", async (t) => {
