@@ -77,6 +77,13 @@ Each path is on `https://claude.ai`. `<org>` is the organization ID.
 | `POST /api/auth/logout` | None. | JSON. |
 | `GET /edge-api/bootstrap/<org>/app_start` | None. | JSON with the account (F7). The recorder does not keep it. |
 | `GET /edge-api/bootstrap` | None. | JSON. The page sent it after the sign-out. The recorder does not keep it. |
+| `POST /v1/toolbox/shttp/mcp/<connector ID>` | Not known. | `text/event-stream`. Not known. See the next paragraph. |
+
+**The requests to a connector.** The page sends `POST /v1/toolbox/shttp/mcp/<connector ID>` to the connectors of the account. The ID is one segment of the path that is not empty, and nothing comes after it. The response is an event stream. The reader does not name this address: it reads no body of it, and writes no line for it (ticket T32). A request to a connector is not a prompt, and its response is not an answer of Claude. Each other `POST` under `/v1/toolbox/` is still a `POST` that the reader does not know. A streamed answer to it gives an `unknown-request` gap line.
+
+- **Where the fact comes from.** The live run of 16 December 2026 (G2). At each load of the page, before a prompt, the page sent two such requests for each connector of the account. Before T32, each gave an `unknown-request` gap line. The recording of the fourth sample, of the same day, also has four such requests, between the answer of step 2 and the upload of step 3 (see [The fourth sample](#the-fourth-sample-g2c)).
+- **No sample has such a request.** The tests use a fake ID of a connector.
+- **The content of these requests is not known.** The recorder keeps no body of them, and the reader reads none. Thus we do not know what the page sends to a connector, or what the connector sends back.
 
 The recorder also keeps the bodies of `GetNewConversationDefaults` and `ReadConversation` (rule 15). The page sent `GetNewConversationDefaults` at each load of the page, and before a new conversation. Its response is a message of about 90 bytes, with no field that the reader uses. In the second sample, the page sent no `ReadConversation`: it opened a conversation again with `StreamTimeline`. In the third sample, the page sent one `ReadConversation` at the load after the sign-in, for another conversation of the account. Its request has the conversation ID in `1`. Its response has the conversation in `2` and a list of messages in `3`. There is no sample, because the steps did not use that conversation.
 

@@ -8,14 +8,14 @@ import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import type { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07, T14, T15, T16, T17, T18, T19, T23 and T31 of the plan of more AI products). It
-// reads the prompts with their files, the changes of the model, the answers, the stops, the account and the sign-out,
-// and writes an error line for a failed prompt request, for a failed change of the model in field 27, for a failed stop
-// and for a failed stream request. A stop of an open answer gives a user-stopped error line.
+// The reader of Claude (tickets T07, T14, T15, T16, T17, T18, T19, T23, T31 and T32 of the plan of more AI products).
+// It reads the prompts with their files, the changes of the model, the answers, the stops, the account and the
+// sign-out, and writes an error line for a failed prompt request, for a failed change of the model in field 27, for a
+// failed stop and for a failed stream request. A stop of an open answer gives a user-stopped error line.
 // A request that it cannot read, and a body that the tap could not get, give a gap line. It names each other POST to
 // the origin of Claude with no body, to find an answer at an address that it does not know (rule 13 of the browser
-// capture plan). The tests give the reader a test address: no test opens Claude. The README of the fixtures of Claude
-// gives the paths and the field numbers.
+// capture plan), but not a request of the page to a connector (ticket T32). The tests give the reader a test address:
+// no test opens Claude. The README of the fixtures of Claude gives the paths and the field numbers.
 
 /** The address of Claude that the reader gets. */
 const { product } = ClaudeReaderHarness;
@@ -31,6 +31,22 @@ const appStartPath = "/edge-api/bootstrap/00000000-0000-4000-8000-0000000d0001/a
 const bootstrapPath = "/edge-api/bootstrap";
 /** The path of the sign-out. */
 const logoutPath = "/api/auth/logout";
+/** A fake ID of a connector of the account (ticket T32). */
+const connectorId = "00000000-0000-4000-8000-0000000c0001";
+/** The path of a request of the page to a connector (ticket T32). */
+const connectorPath = `/v1/toolbox/shttp/mcp/${connectorId}`;
+/**
+ * Paths near the path of a connector that the reader still names (ticket
+ * T32): the path with no ID, the path with one more segment after the ID,
+ * and another path under `/v1/toolbox/`.
+ */
+const nearConnectorPaths = [
+  "/v1/toolbox/shttp/mcp",
+  "/v1/toolbox/shttp/mcp/",
+  `${connectorPath}/other`,
+  `${connectorPath}/`,
+  `/v1/toolbox/shttp/other/${connectorId}`,
+] as const;
 const endpoint = `POST ${product.origin}${path}`;
 const unknownMessage = "The response is an event stream, but the app does not read this address.";
 
@@ -39,16 +55,43 @@ function claudeReader(): ClaudeReaderHarness {
   return new ClaudeReaderHarness();
 }
 
-/** The gap line of a streamed answer to the POST to `path`, with the product of Claude. */
-function unknownRequestGap(time: string, seq: number): object {
-  return { formatVersion: 2, time, seq, product: "claude-webapp", source: "browser", user: "unknown", type: "gap", reason: "unknown-request", message: unknownMessage, endpoint };
+/** The gap line of a streamed answer to a POST with this endpoint, with the product of Claude. The default is the POST to `path`. */
+function unknownRequestGap(time: string, seq: number, gapEndpoint = endpoint): object {
+  return { formatVersion: 2, time, seq, product: "claude-webapp", source: "browser", user: "unknown", type: "gap", reason: "unknown-request", message: unknownMessage, endpoint: gapEndpoint };
 }
 
-test("the reader of Claude names each other POST to the origin of Claude with no body", () => {
+test("the reader of Claude names each other POST to the origin of Claude with no body, but not POST /v1/toolbox/shttp/mcp/<connector ID>", () => {
   const { reader } = claudeReader();
+  const others = [path, "/", "/api/organizations/o1/chat_conversations", ...nearConnectorPaths];
 
-  for (const address of [`${product.origin}${path}`, `${product.origin}/`, `${product.origin}/api/organizations/o1/chat_conversations`]) {
+  for (const address of others.map((other) => `${product.origin}${other}`)) {
     assert.deepEqual(reader.reads("POST", address), { requestBody: false, responseBody: false }, address);
+  }
+  assert.equal(reader.reads("POST", `${product.origin}${connectorPath}`), undefined);
+});
+
+// The tap gives no event of a request that the reader does not name. These events check that the reader still writes no
+// line for them.
+test("a request of the page to a connector, and its streamed response, give no line", () => {
+  const { sink, feed } = claudeReader();
+
+  feed.request("m1", "POST", connectorPath);
+  feed.response("m1", 200, "text/event-stream");
+  feed.data("m1", 'data: {"text":"Secret answer"}\n\n');
+  feed.finished("m1");
+
+  assert.deepEqual(sink.records, []);
+});
+
+test("a streamed answer to the path of a connector with no ID, with one more segment after the ID, or to another path under /v1/toolbox/ gives the unknown-request gap line", () => {
+  for (const near of nearConnectorPaths) {
+    const { sink, feed } = claudeReader();
+    feed.request("m1", "POST", near);
+
+    const answered = feed.response("m1", 200, "text/event-stream");
+    feed.finished("m1");
+
+    assert.deepEqual(sink.records, [unknownRequestGap(answered, 1, `POST ${product.origin}${near}`)], near);
   }
 });
 

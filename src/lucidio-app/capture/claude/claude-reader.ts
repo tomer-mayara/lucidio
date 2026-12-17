@@ -60,7 +60,7 @@ interface PromptLine {
 
 /**
  * The reader of Claude (plan of more AI products, tickets T07, T14, T15, T16,
- * T17, T18, T19, T22, T23 and T31).
+ * T17, T18, T19, T22, T23, T31 and T32).
  * The README of the fixtures of Claude gives the paths and the field numbers
  * that it reads. It reads these requests of the page, each with only the
  * body that it needs:
@@ -103,6 +103,14 @@ interface PromptLine {
  *   at an address that it does not know, a streamed answer to such a request
  *   gives an unknown-request gap line (see `UnknownRequest`, and rule 13 of
  *   the browser capture plan).
+ *
+ * The reader does not name `POST /v1/toolbox/shttp/mcp/<connector ID>`, a
+ * request of the page to a connector of the account (ticket T32). The ID is
+ * one segment of the path that is not empty, and nothing comes after it.
+ * The page sends such requests at each load, and the response is an event
+ * stream, but such a request is not a prompt. Thus the reader reads no body
+ * of it and writes no line for it. Another POST under `/v1/toolbox/` is
+ * still a POST that the reader does not know.
  *
  * Each line names the email of the account, or "unknown" until the first
  * response of the account request. After a sign-out, the lines name
@@ -154,6 +162,8 @@ export class ClaudeReader implements NetworkReader {
   private static readonly signOutPath = "/api/auth/logout";
   /** The path of the upload of a file, with the organization ID in it (fact F8). */
   private static readonly uploadPath = /^\/api\/[^/]+\/upload$/;
+  /** The path of a request of the page to a connector, with the ID of the connector as its last segment (ticket T32). */
+  private static readonly connectorPath = /^\/v1\/toolbox\/shttp\/mcp\/[^/]+$/;
 
   private readonly origin: string;
   private readonly lines: LineWriter;
@@ -543,6 +553,7 @@ export class ClaudeReader implements NetworkReader {
     if (method === "GET" && ClaudeReader.accountPath.test(path)) return "account";
     if (method === "POST" && path === ClaudeReader.signOutPath) return "signOut";
     if (method === "POST" && ClaudeReader.uploadPath.test(path)) return "upload";
+    if (ClaudeReader.connectorPath.test(path)) return undefined;
     return method === "POST" ? "unknown" : undefined;
   }
 }
