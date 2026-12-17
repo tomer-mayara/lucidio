@@ -20,13 +20,16 @@ export type PromptFailure = { readonly status: number } | "close-connection";
 
 /**
  * A local web site that acts as the Claude web app (plan of more AI products,
- * tickets T07, T14, T15, T16, T17, T18, T19, T20 and T22). It listens on 127.0.0.1, on a
+ * tickets T07, T14, T15, T16, T17, T18, T19, T20, T22 and T32). It listens on 127.0.0.1, on a
  * free port. It uses the server code of the test site of ChatGPT:
  * `LocalServer`, the sign-in of `SiteSignIn` and the pages of `SitePage`.
  *
  * The start page has the sign-in, the account, the chat of `ClaudeChatPage`,
- * and a button that sends a POST to an address that the app does not know:
- * see `unknownStreamPath`. The site holds that request until
+ * and two buttons that each send a POST that the site answers with an event
+ * stream. The first sends it to an address that the app does not know: see
+ * `unknownStreamPath`. The second sends it to a connector, at
+ * `POST /v1/toolbox/shttp/mcp/<connector ID>`, with a fake ID (ticket T32):
+ * see `connectorButton`. The site holds each such request until
  * `answerWithStream()`.
  *
  * The account has the part of Claude that ticket T16 needs, in the form of
@@ -80,7 +83,9 @@ export class ClaudeTestSite {
   static readonly unknownStreamPath = "/test-api/unknown-stream";
   /** The name of the button on the start page that sends the POST to `unknownStreamPath`. */
   static readonly sendButton = "Send a request";
-  /** The text that the start page shows when the stream of `unknownStreamPath` has ended. */
+  /** The name of the button on the start page that sends the POST to `connectorPath`. */
+  static readonly connectorButton = "Call a connector";
+  /** The text that the start page shows when the stream of the POST of a button has ended. */
   static readonly streamEndedText = "The stream ended.";
   /** The path of each action on a conversation (README of the fixtures of Claude, "The paths"). */
   static readonly performActionPath = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction";
@@ -98,12 +103,14 @@ export class ClaudeTestSite {
   private static readonly bootstrapPath = "/edge-api/bootstrap";
   /** The path of the sign-out. */
   private static readonly logoutPath = "/api/auth/logout";
+  /** The path of a request of the page to a connector, with a fake ID of a connector (ticket T32). */
+  private static readonly connectorPath = "/v1/toolbox/shttp/mcp/00000000-0000-4000-8000-0000000c0001";
   /** The name of the sign-out button on the start page. */
   private static readonly signOutButton = "Sign out";
   /** The events of the stream: each one is the data of one event. */
   private static readonly streamEvents = ['{"text":"Hello"}', '{"text":" from the test Claude."}', "[DONE]"];
 
-  /** The responses of the requests to `unknownStreamPath` that wait for `answerWithStream()`, in the order of the requests. */
+  /** The responses of the requests to `unknownStreamPath` and to `connectorPath` that wait for `answerWithStream()`, in the order of the requests. */
   private readonly waiting: ServerResponse[] = [];
   /** The method and the target of each request that the site received, in their order. */
   private readonly received: string[] = [];
@@ -131,12 +138,12 @@ export class ClaudeTestSite {
   }
 
   /**
-   * Answers the next request to `unknownStreamPath` with an event stream, and
-   * waits for the request if it has not come yet. Resolves when the site has
-   * sent the whole stream.
+   * Answers the next request to `unknownStreamPath` or to `connectorPath`
+   * with an event stream, and waits for the request if it has not come yet.
+   * Resolves when the site has sent the whole stream.
    */
   async answerWithStream(): Promise<void> {
-    const response = await Poll.until("request to the stream address that the app does not know", () => this.waiting.shift());
+    const response = await Poll.until("request to the stream address that the app does not know, or to a connector", () => this.waiting.shift());
     response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
     for (const event of ClaudeTestSite.streamEvents) response.write(`data: ${event}\n\n`);
     await new Promise<void>((resolve) => response.end(resolve));
@@ -252,7 +259,7 @@ export class ClaudeTestSite {
    * Answers a request: the sign-in, the start page, the account request, the
    * sign-out, an action of the chat, the answer stream of a conversation, the
    * change of the model, the upload of a file, or a request to the stream
-   * address that the app does not know, which waits.
+   * address that the app does not know or to a connector, which waits.
    */
   private respond(request: IncomingMessage, response: ServerResponse): void {
     this.received.push(`${request.method ?? ""} ${request.url ?? ""}`);
@@ -264,7 +271,7 @@ export class ClaudeTestSite {
       const signedIn = SiteSignIn.signedIn(request);
       const { performActionPath, streamPath, modelPath, uploadPath } = ClaudeTestSite;
       const chat = ClaudeChatPage.html({ performActionPath, streamPath, modelPath, uploadPath }, this.streams.stored);
-      const content = SiteSignIn.state(request) + ClaudeTestSite.accountPart(signedIn) + chat + ClaudeTestSite.unknownRequest();
+      const content = SiteSignIn.state(request) + ClaudeTestSite.accountPart(signedIn) + chat + ClaudeTestSite.streamRequests();
       SitePage.send(response, ClaudeTestSite.startPageTitle, ClaudeTestSite.startPageText, content);
       return;
     }
@@ -296,7 +303,7 @@ export class ClaudeTestSite {
       ClaudeTestSite.answerUpload(request, response).catch(() => response.destroy());
       return;
     }
-    if (request.method === "POST" && pathname === ClaudeTestSite.unknownStreamPath) {
+    if (request.method === "POST" && (pathname === ClaudeTestSite.unknownStreamPath || pathname === ClaudeTestSite.connectorPath)) {
       // The site does not use the body. The response waits for answerWithStream().
       this.waiting.push(response);
       return;
@@ -412,23 +419,30 @@ document.getElementById("sign-out")?.addEventListener("click", async () => {
   }
 
   /**
-   * The HTML of the button that sends a POST with a small JSON body to
-   * `unknownStreamPath`, and of the text that the start page shows when the
-   * stream has ended.
+   * The HTML of the two buttons that each send a POST with a small JSON body:
+   * one to `unknownStreamPath`, and one to `connectorPath`. The content of a
+   * request of the page to a connector is not known (README of the fixtures
+   * of Claude). The start page shows a text when the stream has ended.
    */
-  private static unknownRequest(): string {
+  private static streamRequests(): string {
+    const paths = { "send-request": ClaudeTestSite.unknownStreamPath, "call-connector": ClaudeTestSite.connectorPath };
     const script = `"use strict";
-document.getElementById("send-request").addEventListener("click", async () => {
-  const state = document.getElementById("stream-state");
-  state.textContent = "";
-  const response = await fetch(${JSON.stringify(ClaudeTestSite.unknownStreamPath)}, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify({ text: "Hello" }),
+for (const [id, path] of Object.entries(${JSON.stringify(paths)})) {
+  document.getElementById(id).addEventListener("click", async () => {
+    const state = document.getElementById("stream-state");
+    state.textContent = "";
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify({ text: "Hello" }),
+    });
+    await response.text();
+    state.textContent = ${JSON.stringify(ClaudeTestSite.streamEndedText)};
   });
-  await response.text();
-  state.textContent = ${JSON.stringify(ClaudeTestSite.streamEndedText)};
-});`;
-    return `<button type="button" id="send-request">${ClaudeTestSite.sendButton}</button><p id="stream-state"></p><script>${script}</script>`;
+}`;
+    const buttons =
+      `<button type="button" id="send-request">${ClaudeTestSite.sendButton}</button>` +
+      `<button type="button" id="call-connector">${ClaudeTestSite.connectorButton}</button>`;
+    return `${buttons}<p id="stream-state"></p><script>${script}</script>`;
   }
 }
