@@ -42,3 +42,23 @@ test("reads the name and the data of each event in pieces of 3 characters, with 
     );
   }
 });
+
+test("The recorder has a limit of memory: the parser gives the count of the characters that it holds of the event that is not complete, and it gives the same events", () => {
+  const parser = new EventStreamParser();
+  assert.equal(parser.heldCharacters, 0);
+
+  // The name "delta", the data "abc", and the line "data:" with no line end.
+  assert.deepEqual(parser.push("event: delta\ndata: abc\ndata:"), []);
+  assert.equal(parser.heldCharacters, 5 + 3 + 5);
+
+  // The line ends with a carriage return: the data "de" has no "data:".
+  assert.deepEqual(parser.push("de\r"), []);
+  assert.equal(parser.heldCharacters, 5 + 3 + 2);
+
+  // The event ends, a comment goes, and the next event has the line "data: x" with no line end.
+  assert.deepEqual(parser.push("\n\n: a comment\ndata: x"), [{ name: "delta", data: "abc\nde" }]);
+  assert.equal(parser.heldCharacters, 7);
+
+  assert.deepEqual(parser.push("\n\n"), [{ name: "message", data: "x" }]);
+  assert.equal(parser.heldCharacters, 0);
+});

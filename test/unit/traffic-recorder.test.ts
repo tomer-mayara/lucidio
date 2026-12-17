@@ -1628,3 +1628,151 @@ test("A redaction removes all of the query and the fragment of a URL inside a bo
 
   assert.deepEqual(trees, [{ "2": { "15": { "4": { bytes: 8 }, "1": "https://h.test/a?<query> and more" } } }, { "2": { "15": { bytes: across.length } } }]);
 });
+
+// The limits of memory of the recorder (ticket ER25). The recorder checks the size of a body before it makes its text or its
+// tree. Above a limit, the line has only the size, in the form that the recorder uses for a body that is too large. A UUID at
+// the start of a body shows if the redaction got the body: then it takes the placeholder <uuid-1>, and the UUID of a later
+// line takes <uuid-2>. All values here are fake.
+
+const fourMebibytes = 4 * mebibyte;
+
+/** A text of this count of bytes: `uuid`, a space and "x". */
+function textWithUuid(bytes: number): string {
+  return `${uuid} ${"x".repeat(bytes - uuid.length - 1)}`;
+}
+
+/** The response line of a JSON body in pieces of 1 MiB, and the request line of a later request with `otherUuid` in its body. */
+function textResponseAndLaterRequest(body: string) {
+  const { sink, feed } = recording();
+  feed.request("r1", "GET", "/backend-api/conversation/c1");
+  const time = feed.response("r1", 200, "application/json");
+  for (let start = 0; start < body.length; start += mebibyte) feed.data("r1", body.slice(start, start + mebibyte));
+  const endTime = feed.finished("r1");
+  const sent = feed.request("r2", "POST", "/backend-api/x", JSON.stringify({ id: otherUuid }));
+  return {
+    lines: sink.lines.slice(1),
+    response: { kind: "response", time, endTime, id: "r1", status: 200, contentType: "application/json" },
+    later: { kind: "request", time: sent, id: "r2", method: "POST", url: "https://chatgpt.com/backend-api/x" },
+  };
+}
+
+test("The recorder has a limit of memory: a text response body of more than 4 MiB has only its size, with truncated and an empty body, and the redaction gets no part of it; a body of 4 MiB gives the line of before", () => {
+  const atLimit = textResponseAndLaterRequest(textWithUuid(fourMebibytes));
+  assert.deepEqual(atLimit.lines, [
+    { ...atLimit.response, bytes: fourMebibytes, truncated: true, body: `<uuid-1> ${"x".repeat(mebibyte - 9)}` },
+    { ...atLimit.later, body: '{"id":"<uuid-2>"}' },
+  ]);
+
+  const over = textResponseAndLaterRequest(textWithUuid(fourMebibytes + 1));
+  assert.deepEqual(over.lines, [
+    { ...over.response, bytes: fourMebibytes + 1, truncated: true, body: "" },
+    { ...over.later, body: '{"id":"<uuid-1>"}' },
+  ]);
+});
+
+test("The recorder has a limit of memory: a text request body of more than 4 MiB in UTF-8 has truncated and an empty body, and the redaction gets no part of it, also when the tap gives the body as bytes; a body of 4 MiB gives the line of before", () => {
+  // `uuid` and 2,097,134 characters "é" are 4 MiB in UTF-8, and fewer than 4 Mi characters.
+  const atLimit = `${uuid}${"é".repeat((fourMebibytes - uuid.length) / 2)}`;
+  const cut = { truncated: true, body: `<uuid-1>${"é".repeat((mebibyte - 8) / 2)}` } as const;
+  const tooLarge = { truncated: true, body: "" } as const;
+  const later = ProtobufBytes.message(ProtobufBytes.text(1, otherUuid));
+  // A path whose request body is text and whose response body is protobuf: the tap gives the request body as bytes.
+  const textAsBytes: RecordingRules = { pathsWithNoBody: [], pathsWithBody: [{ path: "/rpc/Text", requestBody: "text", responseBody: "protobuf" }, ...(listedRules.pathsWithBody ?? [])] };
+
+  for (const [text, body, laterUuid] of [
+    [atLimit, cut, "<uuid-2>"],
+    [`${atLimit}a`, tooLarge, "<uuid-1>"],
+  ] as const) {
+    const { sink, feed } = recording();
+    const sent = feed.request("r1", "POST", "/backend-api/f/conversation", text);
+    const laterSent = feed.request("r2", "POST", "/backend-api/x", JSON.stringify({ id: otherUuid }));
+    assert.deepEqual(sink.lines, [
+      { kind: "request", time: sent, id: "r1", method: "POST", url: "https://chatgpt.com/backend-api/f/conversation", ...body },
+      { kind: "request", time: laterSent, id: "r2", method: "POST", url: "https://chatgpt.com/backend-api/x", body: `{"id":"${laterUuid}"}` },
+    ]);
+
+    const fromBytes = listedRecording(textAsBytes);
+    const bytesSent = fromBytes.feed.requestBytes("r1", "POST", "/rpc/Text", new TextEncoder().encode(text));
+    const laterBytesSent = fromBytes.feed.requestBytes("r2", "POST", "/rpc/Send", later);
+    assert.deepEqual(fromBytes.sink.lines, [
+      { kind: "request", time: bytesSent, id: "r1", method: "POST", url: "https://product.example/rpc/Text", ...body },
+      { kind: "request", time: laterBytesSent, id: "r2", method: "POST", url: "https://product.example/rpc/Send", bytes: later.length, protobuf: { "1": laterUuid } },
+    ]);
+  }
+});
+
+test("The recorder has a limit of memory: a protobuf body of one message of more than 4 MiB has only its size and the cause body larger than 4 MiB, in the request line and in the response line, and the recorder makes no tree of it; a body of 4 MiB gives the lines of before", () => {
+  // Field 1 has `uuid`. Field 2 has bytes that are not text and not a message, so the tree is small. The tag of field 2 has
+  // 1 byte, and its length has 4 bytes.
+  const bodyOf = (bytes: number): Uint8Array => {
+    const first = ProtobufBytes.text(1, uuid);
+    const body = ProtobufBytes.message(first, ProtobufBytes.length(2, new Uint8Array(bytes - first.length - 5).fill(0xff)));
+    assert.equal(body.length, bytes);
+    return body;
+  };
+  const later = ProtobufBytes.message(ProtobufBytes.text(1, otherUuid));
+
+  for (const [body, read, laterUuid] of [
+    [bodyOf(fourMebibytes), { protobuf: { "1": "<uuid-1>", "2": { bytes: fourMebibytes - 43 } } }, "<uuid-2>"],
+    [bodyOf(fourMebibytes + 1), { unread: "body larger than 4 MiB" }, "<uuid-1>"],
+  ] as const) {
+    const { sink, feed } = listedRecording();
+    const sent = feed.requestBytes("r1", "POST", "/rpc/Send", body);
+    const status = feed.response("r1", 200, "application/proto");
+    for (let start = 0; start < body.length; start += mebibyte) feed.bytes("r1", body.subarray(start, start + mebibyte));
+    const end = feed.finished("r1");
+    const laterSent = feed.requestBytes("r2", "POST", "/rpc/Send", later);
+
+    assert.deepEqual(sink.lines, [
+      { kind: "request", time: sent, id: "r1", method: "POST", url: "https://product.example/rpc/Send", bytes: body.length, ...read },
+      { kind: "response", time: status, endTime: end, id: "r1", status: 200, contentType: "application/proto", bytes: body.length, ...read },
+      { kind: "request", time: laterSent, id: "r2", method: "POST", url: "https://product.example/rpc/Send", bytes: later.length, protobuf: { "1": laterUuid } },
+    ]);
+  }
+});
+
+test("The recorder has a limit of memory: an event of a stream that does not end stops the list when the recorder holds more than 4 Mi characters of it, as a frame of more than 4 MiB does: the line has truncated and the trees before it; an event of 4 Mi characters gives the list of before", () => {
+  const hello = ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "Hello"))));
+  const later = ProtobufBytes.base64(ProtobufBytes.frame(0, ProtobufBytes.message(ProtobufBytes.text(1, "later"))));
+  const encoder = new TextEncoder();
+  /** The list of the response line of a stream: the event "Hello", these pieces of a long event, its end, and the event "later". */
+  const listOf = (...longEvent: readonly string[]) => {
+    const { line } = streamLine([`data: ${hello}\n\n`, ...longEvent, "\n", `data: ${later}\n\n`].map((piece) => encoder.encode(piece)));
+    assert.ok(line?.kind === "response");
+    return { truncated: line.truncated, protobuf: line.protobuf };
+  };
+  const helloTree = { "1": "Hello" };
+  const laterTree = { "1": "later" };
+  const stopped = { truncated: true, protobuf: [helloTree] };
+
+  // One data line with no line end: "data:" and characters that are not base64.
+  const oneLine = (characters: number): string => `data:${"!".repeat(characters - 5)}`;
+  assert.deepEqual(listOf(oneLine(fourMebibytes), "\n"), { truncated: undefined, protobuf: [helloTree, { unread: "not base64", bytes: fourMebibytes - 5 }, laterTree] });
+  assert.deepEqual(listOf(oneLine(fourMebibytes + 1), "\n"), stopped);
+
+  // Four data lines of 1 Mi characters, and no empty line. The recorder holds the four data values.
+  const dataLines = Array.from({ length: 4 }, () => `data:${"!".repeat(mebibyte)}\n`);
+  assert.deepEqual(listOf(...dataLines), { truncated: undefined, protobuf: [helloTree, { unread: "not base64", bytes: fourMebibytes + 3 }, laterTree] });
+  assert.deepEqual(listOf(...dataLines, "d"), stopped);
+});
+
+test("The recorder has a limit of memory: a value with two readings whose size in bytes times the count of its found values is more than 64 Mi has only the count of its bytes; at 64 Mi it keeps its two readings as before", () => {
+  // Field 7 has 1,024 texts, each with its own UUID. A text starts with "k": the wire type 3, so it is not also a message.
+  // Each text has 62 bytes, so field 1 has 64 bytes with its tag "\n" and its length ">", and the value has 64 KiB.
+  const idOf = (index: number): string => `${index.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
+  const padding = "x".repeat(23);
+  const indexes = Array.from({ length: 1024 }, (_, index) => index);
+  const atLimit = indexes.map((index) => ProtobufBytes.text(1, `k ${idOf(index)} ${padding}`));
+  assert.equal(ProtobufBytes.message(...atLimit).length * indexes.length, 64 * mebibyte);
+
+  assert.deepEqual(treeOfField7(...atLimit), {
+    "7": {
+      text: indexes.map((index) => `\n>k <uuid-${index + 1}> ${padding}`).join(""),
+      message: { "1": indexes.map((index) => `k <uuid-${index + 1}> ${padding}`) },
+    },
+  });
+
+  // One more byte in the last text: the value has 64 KiB and 1 byte.
+  const over = [...atLimit.slice(0, -1), ProtobufBytes.text(1, `k ${idOf(1023)} ${padding}x`)];
+  assert.deepEqual(treeOfField7(...over), { "7": { bytes: 64 * 1024 + 1 } });
+});

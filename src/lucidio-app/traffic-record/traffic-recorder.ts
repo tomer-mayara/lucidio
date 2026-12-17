@@ -95,6 +95,8 @@ class LineTexts {
   /** The most UTF-8 bytes of a text or a tree in a line: 1 MiB. */
   static readonly maxBytes = 1_048_576;
   static readonly encoder = new TextEncoder();
+  /** The fields of a line for a text body larger than the limit of `BodyLimit`: `truncated: true`, and no text (ticket ER25). */
+  static readonly tooLarge = { truncated: true, body: "" } as const;
 
   constructor(private readonly redaction: Redaction) {}
 
@@ -130,6 +132,31 @@ class LineTexts {
 type BodyFields = Pick<ResponseLine, "bytes" | "body" | "truncated" | "protobuf" | "unread">;
 
 /**
+ * The limit of memory of the recorder for a body that it reads whole: as
+ * text, or as the tree of one message (ticket ER25). It is 4 MiB, as for the
+ * message of a frame. The recorder checks the size of a body before it makes
+ * the text or the tree of the body, and it keeps no piece of a larger body.
+ * The line of a larger body has only the size.
+ */
+class BodyLimit {
+  static readonly maxBytes = 4_194_304;
+
+  /** True when a body of this count of bytes is larger than the limit. */
+  static exceeds(bytes: number): boolean {
+    return bytes > BodyLimit.maxBytes;
+  }
+
+  /** True when the text has more UTF-8 bytes than the limit. The check encodes at most 4 MiB of the text. */
+  static exceedsText(text: string): boolean {
+    // A UTF-16 code unit is 1 UTF-8 byte or more, and 3 or fewer.
+    if (text.length > BodyLimit.maxBytes) return true;
+    if (text.length * 3 <= BodyLimit.maxBytes) return false;
+    // encodeInto() writes only whole characters, and `read` counts the UTF-16 code units of these characters.
+    return LineTexts.encoder.encodeInto(text, new Uint8Array(BodyLimit.maxBytes)).read < text.length;
+  }
+}
+
+/**
  * The response body of an open request whose body the recorder reads. It
  * counts the size of the body, and keeps the part that the line has. A piece
  * is text from a data event, or bytes from a bytes event.
@@ -140,12 +167,12 @@ abstract class ResponseBody {
 
   take(piece: string | Uint8Array): void {
     this.size += typeof piece === "string" ? LineTexts.bytes(piece) : piece.length;
-    this.keep(piece);
+    this.keep(piece, this.size);
   }
 
   /** The fields of the response line for the body so far. */
   fields(): BodyFields {
-    return { bytes: this.size, ...this.kept() };
+    return { bytes: this.size, ...this.kept(this.size) };
   }
 
   /** The bytes of a piece: a text from a data event is UTF-8. */
@@ -153,11 +180,11 @@ abstract class ResponseBody {
     return typeof piece === "string" ? LineTexts.encoder.encode(piece) : piece;
   }
 
-  /** Keeps the piece, when the line has the body. */
-  protected abstract keep(piece: string | Uint8Array): void;
+  /** Keeps the piece, when the line has the body. `size` is the size of the body with the piece. */
+  protected abstract keep(piece: string | Uint8Array, size: number): void;
 
-  /** The fields of the response line for the part of the body that it keeps. */
-  protected abstract kept(): BodyFields;
+  /** The fields of the response line for the part of the body that it keeps. `size` is the size of the body so far. */
+  protected abstract kept(size: number): BodyFields;
 }
 
 /** A body whose line has only the size, for a media type that the line does not keep. */
@@ -169,40 +196,67 @@ class SizedBody extends ResponseBody {
   }
 }
 
-/** A body that the line keeps as text. It makes text of bytes with a UTF-8 decoder. */
-class TextBody extends ResponseBody {
-  private readonly pieces: string[] = [];
-  private readonly decoder = new TextDecoder();
+/**
+ * A body that the line keeps whole: as text, or as the tree of one message.
+ * The recorder keeps its pieces until the end of the request. Above the
+ * limit of `BodyLimit`, it keeps no piece, and the line has only the size
+ * (ticket ER25).
+ */
+abstract class WholeBody<Piece> extends ResponseBody {
+  private readonly pieces: Piece[] = [];
 
-  constructor(private readonly texts: LineTexts) {
+  /** `tooLarge` is the fields of the line for a body larger than the limit. */
+  constructor(private readonly tooLarge: BodyFields) {
     super();
   }
 
-  protected keep(piece: string | Uint8Array): void {
-    this.pieces.push(typeof piece === "string" ? piece : this.decoder.decode(piece, { stream: true }));
+  protected keep(piece: string | Uint8Array, size: number): void {
+    if (BodyLimit.exceeds(size)) this.pieces.length = 0;
+    else this.pieces.push(this.pieceOf(piece));
   }
 
-  protected kept(): BodyFields {
-    return this.texts.body(this.pieces.join("") + this.decoder.decode());
+  protected kept(size: number): BodyFields {
+    return BodyLimit.exceeds(size) ? this.tooLarge : this.whole(this.pieces);
+  }
+
+  /** The piece in the form that the body keeps. */
+  protected abstract pieceOf(piece: string | Uint8Array): Piece;
+
+  /** The fields of the line for the whole body, from its pieces in their order. */
+  protected abstract whole(pieces: readonly Piece[]): BodyFields;
+}
+
+/** A body that the line keeps as text. It makes text of bytes with a UTF-8 decoder. */
+class TextBody extends WholeBody<string> {
+  private readonly decoder = new TextDecoder();
+
+  constructor(private readonly texts: LineTexts) {
+    super(LineTexts.tooLarge);
+  }
+
+  protected pieceOf(piece: string | Uint8Array): string {
+    return typeof piece === "string" ? piece : this.decoder.decode(piece, { stream: true });
+  }
+
+  protected whole(pieces: readonly string[]): BodyFields {
+    return this.texts.body(pieces.join("") + this.decoder.decode());
   }
 }
 
 /** A protobuf body of one message or one frame, which the line keeps as a tree. */
-class ProtobufBody extends ResponseBody {
-  private readonly pieces: Uint8Array[] = [];
-
+class ProtobufBody extends WholeBody<Uint8Array> {
   constructor(private readonly bodies: LineBodies) {
-    super();
+    super(LineBodies.tooLarge);
   }
 
-  protected keep(piece: string | Uint8Array): void {
-    this.pieces.push(ResponseBody.bytes(piece));
+  protected pieceOf(piece: string | Uint8Array): Uint8Array {
+    return ResponseBody.bytes(piece);
   }
 
-  protected kept(): BodyFields {
-    const bytes = new Uint8Array(this.pieces.reduce((size, piece) => size + piece.length, 0));
+  protected whole(pieces: readonly Uint8Array[]): BodyFields {
+    const bytes = new Uint8Array(pieces.reduce((size, piece) => size + piece.length, 0));
     let offset = 0;
-    for (const piece of this.pieces) {
+    for (const piece of pieces) {
       bytes.set(piece, offset);
       offset += piece.length;
     }
@@ -268,10 +322,16 @@ class TreeList {
 /**
  * A protobuf body of an event stream, in which each data is base64 of a
  * frame. The line keeps the list of the trees, in the order of the events.
- * It reads each event when the event is complete.
+ * It reads each event when the event is complete. When the parser holds more
+ * than 4 Mi characters of an event that is not complete, the list stops, as
+ * for a frame with a message of more than 4 MiB (ticket ER25).
  */
 class ProtobufStream extends ResponseBody {
-  private readonly parser = new EventStreamParser();
+  /** The most characters of an event that is not complete that the recorder holds: the limit of a body, as a count of characters. */
+  private static readonly maxHeldCharacters = BodyLimit.maxBytes;
+
+  /** The parser of the events. Undefined when the list stopped: then the recorder keeps no text of the stream. */
+  private parser: EventStreamParser | undefined = new EventStreamParser();
   private readonly decoder = new TextDecoder();
   private readonly trees = new TreeList();
 
@@ -280,12 +340,14 @@ class ProtobufStream extends ResponseBody {
   }
 
   protected keep(piece: string | Uint8Array): void {
-    if (this.trees.truncated) return;
+    if (this.parser === undefined) return;
     const text = typeof piece === "string" ? piece : this.decoder.decode(piece, { stream: true });
     for (const event of this.parser.push(text)) {
       this.trees.add(this.protobuf.event(event.data));
-      if (this.trees.truncated) return;
+      if (this.trees.truncated) break;
     }
+    if (this.parser.heldCharacters > ProtobufStream.maxHeldCharacters) this.trees.stop();
+    if (this.trees.truncated) this.parser = undefined;
   }
 
   protected kept(): BodyFields {
@@ -326,6 +388,8 @@ class ProtobufFrames extends ResponseBody {
 
 /** Makes the body fields of the lines: a text body with the redaction and the cut, and a protobuf body as a tree. */
 class LineBodies {
+  /** The fields of a line for a protobuf body of one message larger than the limit of `BodyLimit`: the cause, and no part of the body (ticket ER25). */
+  static readonly tooLarge = { unread: "body larger than 4 MiB" } as const;
   private static readonly decoder = new TextDecoder();
 
   constructor(
@@ -347,13 +411,22 @@ class LineBodies {
     switch (forms.request) {
       case undefined:
         return {};
-      case "text": {
-        const text = event.body ?? (event.bytes === undefined ? undefined : LineBodies.decoder.decode(event.bytes));
-        return text === undefined ? {} : this.texts.body(text);
-      }
+      case "text":
+        return this.requestText(event);
       case "protobuf":
         return event.bytes === undefined ? {} : this.protobuf(event.bytes, forms.requestLeftOut ?? LeftOutFields.none);
     }
+  }
+
+  /**
+   * The body fields of a request line for a text body: the text of the
+   * event, or its bytes as UTF-8. The recorder checks the size of the body
+   * before it decodes the bytes or redacts the text (ticket ER25).
+   */
+  private requestText({ body, bytes }: RequestSent): Pick<RequestLine, "body" | "truncated"> {
+    if (body !== undefined) return BodyLimit.exceedsText(body) ? LineTexts.tooLarge : this.texts.body(body);
+    if (bytes === undefined) return {};
+    return BodyLimit.exceeds(bytes.length) ? LineTexts.tooLarge : this.texts.body(LineBodies.decoder.decode(bytes));
   }
 
   /**
@@ -361,9 +434,11 @@ class LineBodies {
    * frame: the size of the body, and its tree, with no value of the fields
    * that `leftOut` names. When the recorder cannot read the body, or its
    * tree has more than 1 MiB in JSON, the line has the cause in `unread`, and
-   * no part of the body.
+   * no part of the body. The recorder makes no tree of a body larger than
+   * the limit of `BodyLimit` (ticket ER25).
    */
   protobuf(bytes: Uint8Array, leftOut: LeftOutFields): Pick<RequestLine, "bytes" | "protobuf" | "unread"> {
+    if (BodyLimit.exceeds(bytes.length)) return { bytes: bytes.length, ...LineBodies.tooLarge };
     const read = this.trees.body(bytes, leftOut);
     const tooLarge = "protobuf" in read && LineTexts.bytes(JSON.stringify(read.protobuf)) > LineTexts.maxBytes;
     return { bytes: bytes.length, ...(tooLarge ? { unread: "tree larger than 1 MiB" } : read) };
@@ -470,6 +545,15 @@ class OpenRequest {
  *
  * The recorder writes no line for an event of a request that it does not
  * know, for example a request to a sign-in host after a redirect.
+ *
+ * The recorder has a limit of memory (ticket ER25). It reads a body of
+ * 4 MiB or less as text or as the tree of one message: the line of a larger
+ * body has only its size. In an event stream, an event that does not end
+ * stops the list when the recorder holds more than 4 Mi characters of it. A
+ * value with two readings has only the count of its bytes when its size
+ * times the count of its found values is more than 64 Mi. The other bodies
+ * already have a limit: a frame of `application/connect+proto` has 4 MiB or
+ * less, and a list of trees has 1 MiB or less in JSON.
  */
 export class TrafficRecorder implements NetworkReader {
   /** A path that ends in the type of a static file. */

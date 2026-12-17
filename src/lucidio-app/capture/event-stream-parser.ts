@@ -22,8 +22,20 @@ export class EventStreamParser {
   private name = "";
   /** The data lines of an event that has no empty line yet. */
   private data: string[] = [];
+  /** The count of the characters of `data`. */
+  private dataCharacters = 0;
   /** True when the last piece ended with a carriage return, which can be the first half of CRLF. */
   private afterCarriageReturn = false;
+
+  /**
+   * The count of the characters that the parser holds of the event that is
+   * not complete: its name, its data, and the line with no line end yet. The
+   * traffic recorder uses it to limit its memory (ticket ER25). The count
+   * does not change the events.
+   */
+  get heldCharacters(): number {
+    return this.line.length + this.name.length + this.dataCharacters;
+  }
 
   /** Takes the next piece of the stream. Gives each event that the piece completes. */
   push(piece: string): StreamEvent[] {
@@ -53,7 +65,10 @@ export class EventStreamParser {
     const rest = colon === -1 ? "" : line.slice(colon + 1);
     const value = rest.startsWith(" ") ? rest.slice(1) : rest;
     if (field === "event") this.name = value;
-    if (field === "data") this.data.push(value);
+    if (field === "data") {
+      this.data.push(value);
+      this.dataCharacters += value.length;
+    }
     return undefined;
   }
 
@@ -62,6 +77,7 @@ export class EventStreamParser {
     const { name, data } = this;
     this.name = "";
     this.data = [];
+    this.dataCharacters = 0;
     if (data.length === 0) return undefined;
     return { name: name === "" ? EventStreamParser.defaultName : name, data: data.join("\n") };
   }
