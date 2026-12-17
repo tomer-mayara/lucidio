@@ -19,7 +19,8 @@ export type UserChange = (email: string) => void;
  *
  * When a response or a confirmed sign-out changes the account of the page,
  * the order calls `changed` (ticket ER07). The first account of the page is
- * not a change. See `LineWriter.setUser()`.
+ * not a change. A sign-out is always a change, also before the first
+ * account. See `LineWriter.setUser()`.
  */
 export class AccountOrder {
   /** The number of the last account request. */

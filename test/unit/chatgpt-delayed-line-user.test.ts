@@ -236,6 +236,37 @@ test(`${scenario}: in ChatGPT, a turn before the first account of the page asks 
   assert.equal(page.lines().at(-1), "response unknown");
 });
 
+// The review of PR 124: the page can send its own requests before the reader knows the first email. A sign-out is a
+// change of the account also when the user is still "unknown", and after it the first sign-in is a change too. With no
+// sign-out before it, the first account of the page is not a change.
+test(`${scenario}: in ChatGPT, a sign-out before the first account of the page is a change, and so is the sign-in after it, but the first account with no sign-out is not`, async () => {
+  const paths: readonly (readonly [string, (page: ChatGptTurns) => void, number])[] = [
+    [
+      "the page signs out, and sam signs in",
+      (page) => {
+        page.signIn("m1", "");
+        page.signIn("m2", sam);
+      },
+      2,
+    ],
+    ["sam signs in", (page) => page.signIn("m1", sam), 0],
+  ];
+  for (const [name, change, accountChanges] of paths) {
+    // Two turns before the first account. The first turn asks for the result of its subagent. The second turn has not ended.
+    const page = new ChatGptTurns();
+    page.sendAnswer("r0", followUp, "conversation-subagent.response.sse");
+    turnBeforeEnd(page);
+
+    change(page);
+    const [ended] = page.stream("r1", answerEnd);
+    await nextTurn();
+
+    assert.equal(page.requests.accountChanges, accountChanges, `${name}: the reader asks the shell to cancel the requests that wait at each change`);
+    const notAsked = page.sink.records.flatMap((record) => (record.type === "gap" && record.message === accountChangedMessage ? [`${record.user} ${record.time}`] : []));
+    assert.deepEqual([page.requests.addresses.length, notAsked], accountChanges === 0 ? [2, []] : [1, [`unknown ${ended}`]], name);
+  }
+});
+
 test(`${scenario}: in ChatGPT, the file-upload line at the claim names the user at the first PUT, and so does the gap line of an upload that no claim names`, () => {
   for (const [name, change] of changes) {
     const claimed = alexPage();

@@ -33,7 +33,7 @@ export class LineWriter {
   private user = LineWriter.unknownUser;
   /** The count of the changes of the account of the page. */
   private account = 0;
-  /** True after the first account of the page. */
+  /** True after the first account or the first sign-out of the page. */
   private accountKnown = false;
 
   constructor(
@@ -44,18 +44,21 @@ export class LineWriter {
   ) {}
 
   /**
-   * The email of the account. An empty email gives "unknown". Gives true when
-   * the account of the page changes: when the user changes, but not at the
-   * first account of the page (owner's decision of 17 December 2026). A
-   * sign-out is a change to "unknown". A sign-in after a sign-out is a
-   * change, also of the same account, because the page knew an account
-   * before.
+   * The email of the account. An empty email is a sign-out: the page shows
+   * no account, and the user is "unknown". Gives true when the account of
+   * the page changes: when the user changes, but not at the first account of
+   * the page (owner's decision of 17 December 2026). A sign-out is always a
+   * change, also when the user is already "unknown", for example before the
+   * first account of the page (review of PR 124). The user "unknown" before
+   * the first account or sign-out only means that the reader does not know
+   * the account yet. A sign-in after a sign-out is a change, also of the same
+   * account, because the page showed an account or a sign-out before.
    */
   setUser(email: string): boolean {
     const user = email === "" ? LineWriter.unknownUser : email;
-    const changed = user !== this.user && this.accountKnown;
+    const changed = email === "" || (user !== this.user && this.accountKnown);
     if (changed) this.account += 1;
-    if (user !== LineWriter.unknownUser) this.accountKnown = true;
+    this.accountKnown = true;
     this.user = user;
     return changed;
   }
