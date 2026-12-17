@@ -88,7 +88,9 @@ export interface PageWindow<Page> {
    * Shows `page`, the page of `product`, and hides the other pages of the
    * window. `AppWindow` also marks `product` in its bar, and makes the name of
    * `product` its title. The pages call it only when the page exists (ticket
-   * ER16).
+   * ER16). `AppWindow` throws when it cannot attach the view of a new page:
+   * then it closed that page, and its bar, its title and its other pages do
+   * not change.
    */
   show(page: Page, product: Product): void;
   /** Gives the keyboard focus to `page`, when the window gives the focus to its pages. `AppWindow` does so only in a `normal` window. */
@@ -115,9 +117,10 @@ export interface PageWindow<Page> {
  * it (ticket T10).
  *
  * The window shows a product, in its bar, its title and its page, and the
- * state saves it, only when the page of the product exists. When the page
- * cannot be made, the window keeps the product that it showed before (ticket
- * ER16).
+ * state saves it, only when the page of the product exists, and the window
+ * shows it and gives it the focus. When the page cannot be made, or the
+ * window cannot show it, the window keeps the product that it showed before
+ * (ticket ER16).
  */
 export class WindowPages<Page extends WindowPage> {
   /** The product that the window shows first: the product that the employee selected last when the window opened. */
@@ -152,8 +155,8 @@ export class WindowPages<Page extends WindowPage> {
    * Shows the page of the product that the window shows first, as `select()`
    * does. The employee did not select it, so it does not save the product.
    * Resolves when the load of the page has ended. Never rejects. Throws when
-   * the page cannot be made: then the window shows no page and cannot open
-   * (ticket ER16).
+   * the page cannot be made, or the window cannot show it: then the window
+   * shows no page and cannot open (ticket ER16).
    */
   start(): Promise<void> {
     return this.showProduct(this.first) ?? Promise.resolve();
@@ -170,10 +173,11 @@ export class WindowPages<Page extends WindowPage> {
    * the AI product loads, the load did not fail, so it writes no console
    * error. A product that the app does not offer changes nothing.
    *
-   * When the page cannot be made, it writes a console error, and saves
-   * nothing. The window shows again the product and the page that it showed
-   * before, and gives the focus to that page (ticket ER16). The next
-   * selection of the product tries to make its page again.
+   * When the page cannot be made, or the window cannot show it or give it
+   * the focus, it writes a console error, and saves nothing. The window
+   * shows again the product and the page that it showed before, and gives
+   * the focus to that page (ticket ER16). The next selection of the product
+   * makes a new page, and loads it.
    */
   select(product: Product): Promise<void> {
     let loaded: Promise<void> | undefined;
@@ -230,8 +234,9 @@ export class WindowPages<Page extends WindowPage> {
    * that resolves when the first load ends. The first call for `product` makes
    * the page, shows the page, opens the capture of the page, and loads the
    * page. Gives undefined, and does nothing, when the app does not offer the
-   * product. Throws when the page cannot be made: then the window shows the
-   * same product and page as before (ticket ER16).
+   * product. Throws when the page cannot be made, or the window cannot show
+   * it or give it the focus: then the pages of the window, and the product
+   * and the page that it showed before, do not change (ticket ER16).
    */
   private showProduct(product: Product): Promise<void> | undefined {
     const selected = this.pages.get(product);
@@ -272,10 +277,16 @@ export class WindowPages<Page extends WindowPage> {
     }
   }
 
-  /** Shows `page`, the page of `product`, in the window, and asks the window to give it the keyboard focus. */
+  /**
+   * Shows `page`, the page of `product`, in the window, and asks the window
+   * to give it the keyboard focus. The window shows `product` from now on
+   * only when both succeed. When one throws, `shown` still gives the product
+   * and the page that the window showed before, so that a selection can show
+   * them again (ticket ER16).
+   */
   private show(product: Product, page: Page): void {
-    this.shown = { product, page };
     this.window.show(page, product);
     this.window.focus(page);
+    this.shown = { product, page };
   }
 }

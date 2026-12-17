@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import { BaseWindow, WebContentsView, webContents, type Rectangle } from "electron";
+import { BaseWindow, WebContentsView, webContents, type Rectangle, type Session, type WebContents } from "electron";
 import { AppIcon } from "../../src/lucidio-app/shell/app-icon.ts";
 import { AppWindow, type WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
+import { ProductBar } from "../../src/lucidio-app/shell/product-bar.ts";
 import type { ProductStorage } from "../../src/lucidio-app/shell/product-storage.ts";
 import type { ProductView } from "../../src/lucidio-app/shell/product-view.ts";
 import { ScreenPresentation, type WindowPresentation } from "../../src/lucidio-app/shell/window-presentation.ts";
@@ -588,13 +589,20 @@ test("each of two windows has the name of its own product as its title: a select
 // A page that cannot be made does not change the selected product (ticket ER16). The bar, the title and the saved choice
 // change together, only after the page of the product exists.
 
-test("A page that cannot be made does not change the selected product: after a click in the picker, the bar, the title and the saved choice keep ChatGPT, the picker closes, and the window still shows the page of ChatGPT", async (t) => {
+/**
+ * Opens a window that offers ChatGPT and Claude, and shows ChatGPT, with the
+ * picker open. Then `fail` makes the page of Claude fail, and the employee
+ * clicks Claude in the picker. Checks that the bar, the title and the saved
+ * choice keep ChatGPT, that the picker closes, and that Claude got no
+ * request. Gives the window, and its console errors.
+ */
+async function clickFailingClaude(t: TestContext, fail: (window: SelectionWindow) => void): Promise<{ readonly window: SelectionWindow; readonly errors: string[] }> {
   const errors: string[] = [];
   const window = await openSelectionWindow(t, errors);
   const bar = window.bar();
   await ProductBarHarness.waitForTitle(bar, "ChatGPT", false);
   await ProductBarHarness.toggleTitleIn(bar);
-  window.failNextPage(new Error("The page cannot be made."));
+  fail(window);
 
   // The click resolves when the bar loaded its page again.
   await ProductBarHarness.clickIn(bar, "Claude");
@@ -602,18 +610,73 @@ test("A page that cannot be made does not change the selected product: after a c
   assert.deepEqual(await ProductBarHarness.titleOf(bar), { name: "ChatGPT", expanded: false });
   assert.equal(window.electronWindow().getTitle(), "ChatGPT");
   assert.deepEqual(window.savedProducts(), []);
-  assert.deepEqual(window.shownProducts(), ["chatgpt-webapp"]);
   assert.deepEqual(window.site("claude-webapp").received, []);
+  return { window, errors };
+}
+
+test("A page that cannot be made does not change the selected product: after a click in the picker, the bar, the title and the saved choice keep ChatGPT, the picker closes, and the window still shows the page of ChatGPT", async (t) => {
+  const { window, errors } = await clickFailingClaude(t, (failing) => failing.failNextPage(new Error("The page cannot be made.")));
+
+  assert.deepEqual(window.shownProducts(), ["chatgpt-webapp"]);
   assert.deepEqual(errors, ["Lucidio could not open the AI product. Error: The page cannot be made."]);
 });
 
-test("A page that cannot be made does not change the selected product: when the page of the first product cannot be made, the window throws, and removes its Electron window and its bar", async (t) => {
+test("A page that cannot be made does not change the selected product: when the window cannot attach the page of Claude, the window closes that page, the bar, the title and the saved choice keep ChatGPT, ChatGPT gets the focus back, and the next selection loads Claude once", async (t) => {
+  const failure = new Error("The view of the page cannot be attached.");
+  const { window, errors } = await clickFailingClaude(t, (failing) => {
+    // The window asks for the keyboard focus of its pages, as a `normal` window does. The test counts each request.
+    t.mock.getter(ScreenPresentation.prototype, "givesFocus", () => true);
+    t.mock.method(failing.electronWindow().contentView, "addChildView").mock.mockImplementationOnce(() => {
+      throw failure;
+    });
+  });
+  const failed = window.page("claude-webapp");
+
+  assert.deepEqual(window.focusRequests(), ["chatgpt-webapp"]);
+  assert.equal(window.page("chatgpt-webapp").view.getVisible(), true);
+  assert.equal(window.electronWindow().contentView.children.includes(failed.view), false);
+  assert.deepEqual(errors, [`Lucidio could not open the AI product. ${String(failure)}`]);
+  await Poll.until("close of the page that the window could not attach", () => (failed.webContents.isDestroyed() ? true : undefined));
+
+  await window.select("claude-webapp");
+
+  assert.notEqual(window.page("claude-webapp"), failed);
+  assert.deepEqual(window.shownProducts(), ["claude-webapp"]);
+  assert.equal(window.site("claude-webapp").receivedAt("/").length, 1);
+  assert.equal(window.electronWindow().getTitle(), "Claude");
+  assert.deepEqual(window.savedProducts(), ["claude-webapp"]);
+  assert.deepEqual(window.focusRequests(), ["chatgpt-webapp", "claude-webapp"]);
+  assert.equal(errors.length, 1);
+});
+
+/** The Electron windows and pages that a test makes after this call. */
+interface MadeWindows {
+  /** The windows that the test made, and that are not destroyed. */
+  windows(): BaseWindow[];
+  /** The pages, of products and of bars, that the test made, and that are not destroyed. */
+  contents(): WebContents[];
+}
+
+/**
+ * Watches the Electron windows and pages that the test makes from now on.
+ * When the test ends, destroys each window that the test made and left: such
+ * a window fails the tests after it, because they share the Electron app.
+ */
+function watchMadeWindows(t: TestContext): MadeWindows {
   const windowsBefore = new Set(BaseWindow.getAllWindows());
   const contentsBefore = new Set(webContents.getAllWebContents());
-  // A window that the test leaves fails the tests after it: they share the Electron app.
+  const made: MadeWindows = {
+    windows: () => BaseWindow.getAllWindows().filter((window) => !windowsBefore.has(window)),
+    contents: () => webContents.getAllWebContents().filter((contents) => !contentsBefore.has(contents)),
+  };
   t.after(() => {
-    for (const window of BaseWindow.getAllWindows()) if (!windowsBefore.has(window)) window.destroy();
+    for (const window of made.windows()) window.destroy();
   });
+  return made;
+}
+
+test("A page that cannot be made does not change the selected product: when the page of the first product cannot be made, the window throws, and removes its Electron window and its bar", async (t) => {
+  const made = watchMadeWindows(t);
   const failure = new Error("The page cannot be made.");
   const errors: unknown[] = [];
   const pages = {
@@ -626,13 +689,66 @@ test("A page that cannot be made does not change the selected product: when the 
   };
 
   assert.throws(() => new AppWindow({ presentation: "background", products: twoProducts, pages }), failure);
-  const madeContents = webContents.getAllWebContents().filter((contents) => !contentsBefore.has(contents));
+  const madeContents = made.contents();
 
-  assert.deepEqual(BaseWindow.getAllWindows().filter((window) => !windowsBefore.has(window)), []);
+  assert.deepEqual(made.windows(), []);
   await Poll.until("close of the bar", () => (madeContents.every((contents) => contents.isDestroyed()) ? true : undefined));
   // The windows of the app write the console error: see `AppWindows`.
   assert.deepEqual(errors, []);
   assert.deepEqual(pages.state.saved, []);
+});
+
+test("A page that cannot be made does not change the selected product: when the window cannot attach the page of its first product, the window throws, and closes that page, its Electron window and its bar", async (t) => {
+  const made = watchMadeWindows(t);
+  const failure = new Error("The view of the page cannot be attached.");
+  const newPages: ProductView[] = [];
+  const pages = {
+    newPage: ({ address }: OfferedProduct): ProductView => {
+      // The window and its bar exist now. Thus the next view that the window attaches is this page.
+      for (const window of made.windows()) {
+        t.mock.method(window.contentView, "addChildView", () => {
+          throw failure;
+        });
+      }
+      const page = ProductWindow.newPage(ProductWindow.newStorage(address));
+      newPages.push(page);
+      return page;
+    },
+    capture: undefined,
+    state: new FakeAppState("chatgpt-webapp"),
+    reportError: () => assert.fail("The windows of the app write the console error: see `AppWindows`."),
+  };
+
+  assert.throws(() => new AppWindow({ presentation: "background", products: twoProducts, pages }), failure);
+  const madeContents = made.contents();
+
+  assert.equal(newPages.length, 1);
+  assert.deepEqual(made.windows(), []);
+  await Poll.until("close of the page that the window could not attach", () => (newPages.every((page) => page.webContents.isDestroyed()) ? true : undefined));
+  await Poll.until("close of the bar", () => (madeContents.every((contents) => contents.isDestroyed()) ? true : undefined));
+  assert.deepEqual(pages.state.saved, []);
+});
+
+test("A page that cannot be made does not change the selected product: when the bar of a new window cannot be made, the new window throws and removes its Electron window, and only the first window, its page and its bar stay", async (t) => {
+  const errors: string[] = [];
+  const window = await openSelectionWindow(t, errors);
+  const made = watchMadeWindows(t);
+  const failure = new Error("The session of the bar cannot be made.");
+  t.mock.method(ProductBar as unknown as { session(): Session }, "session", () => {
+    throw failure;
+  });
+
+  // As New Window does. The windows of the app write the console error: see `AppWindows`.
+  await assert.rejects(window.openNewWindow(), failure);
+
+  assert.deepEqual(made.windows(), []);
+  assert.deepEqual(made.contents(), []);
+  assert.equal(window.electronWindow().isDestroyed(), false);
+  assert.deepEqual(window.shownProducts(), ["chatgpt-webapp"]);
+  assert.equal(window.page("chatgpt-webapp").webContents.isDestroyed(), false);
+  assert.equal(window.bar().isDestroyed(), false);
+  assert.deepEqual(window.savedProducts(), []);
+  assert.deepEqual(errors, []);
 });
 
 // A closed window stops only its own capture (plan of more AI products, rule 9, ticket T13). When the employee closes a

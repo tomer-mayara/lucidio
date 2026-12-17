@@ -38,8 +38,9 @@ export interface AppWindowsOptions<Window extends WindowWithPages> {
    * Makes a new window of the app, which opens at once. The first window and
    * each new window come from this one function, so they open in the same
    * way: in the background or not, with the same pages and the same state.
-   * Throws when the window cannot open, for example when the page of its
-   * first product cannot be made. Then it removed what it made (ticket ER16).
+   * Throws when the window cannot open, for example when its bar, or the
+   * page of its first product, cannot be made. Then it removed what it made
+   * (ticket ER16).
    */
   readonly newWindow: () => Window;
   /** Quits the app. The windows call it when the last window closes. */
