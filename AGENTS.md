@@ -24,3 +24,20 @@ comments, following ASD-STE100 where practical.
 When the user requests a PR, open a draft with the problem, result, contract
 changes, and check results. If asked to mark it ready, review the full diff
 first. If asked to merge, verify the required checks and reviews have passed.
+
+# Ticket board
+
+Track each ticket, including tickets from plans, on the
+[Lucidio board](https://github.com/users/tomer-mayara/projects/1/views/1).
+Use one GitHub issue in `tomer-mayara/lucidio` per ticket. Reuse the existing
+issue or create one if needed. Add it to the board if it is missing.
+
+- When you create a ticket, set its status to `Todo`.
+- When you pick it up, move it to `In Progress`.
+- When the work is complete, move it to `Done`. GitHub then closes the issue.
+
+Link PRs to the issue. Never add PRs to the board. Opening a PR alone does
+not complete a ticket.
+
+Verify each board update. If the GitHub CLI lacks project access, use the
+board in the browser. Report any update you cannot make or verify.
