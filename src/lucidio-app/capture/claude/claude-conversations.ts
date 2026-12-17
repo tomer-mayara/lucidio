@@ -1,6 +1,6 @@
 import type { RecordBase } from "../../audit-log/capture-record.ts";
 import { RequestGap } from "../gap-line.ts";
-import type { LineWriter } from "../line-writer.ts";
+import type { Actor, LineWriter } from "../line-writer.ts";
 import type { AnswerEvent } from "./claude-answer-stream.ts";
 import { ClaudeThinkingLines } from "./claude-thinking-lines.ts";
 import { ClaudeToolLines } from "./claude-tool-lines.ts";
@@ -28,6 +28,12 @@ import { ClaudeToolLines } from "./claude-tool-lines.ts";
  * other lines of the event. At each end of the answer, the answer writes the
  * thinking lines that wait, then the tool lines that wait, and then its
  * response line or the gap line that takes its place.
+ *
+ * The answer starts at its prompt request. Each line of the answer names the
+ * user of its prompt line, also when the reader writes the line after a change
+ * of the account or a sign-out (ticket ER07): the response line, the
+ * thinking lines, the tool lines, and the gap lines that end the answer. The
+ * user-stopped error line names the user at the stop request.
  *
  * The employee can stop the answer (ticket T17). No field of the stream
  * marks a stopped answer (F23), so the answer knows a stop only from the
@@ -75,9 +81,11 @@ export class ClaudeAnswer {
     /** The method, the origin and the path of the prompt request: the endpoint of the user-stopped error line. */
     private readonly endpoint: string,
     private readonly lines: LineWriter,
+    /** The user of the prompt line of the answer: the user at the prompt request, or the user of the last prompt line when the page sent that prompt again (ticket ER07). */
+    private readonly actor: Actor,
   ) {
-    this.tools = new ClaudeToolLines(conversationId, lines);
-    this.thinking = new ClaudeThinkingLines(conversationId, lines);
+    this.tools = new ClaudeToolLines(conversationId, lines, this.actor);
+    this.thinking = new ClaudeThinkingLines(conversationId, lines, this.actor);
   }
 
   /** True when an event of the answer message came. */
@@ -126,7 +134,7 @@ export class ClaudeAnswer {
     if (this.firstEvent === undefined) return;
     this.thinking.end();
     this.tools.end();
-    const stamp = this.textStamp ?? this.lines.stamp(this.firstEvent);
+    const stamp = this.textStamp ?? this.lines.stamp(this.firstEvent, this.actor);
     const text = [...this.texts.values()].filter((blockText) => blockText !== "").join("\n\n");
     this.lines.write({ ...stamp, type: "response", threadId: this.conversationId, text, complete: complete && this.stops === 0 });
   }
@@ -181,7 +189,7 @@ export class ClaudeAnswer {
     }
     if (this.streamEndpoint === undefined || this.streamFailed || this.stops > 0) return;
     const gap = this.answerId === undefined ? ClaudeAnswer.noId : ClaudeAnswer.unnamed;
-    this.lines.write(gap.line(this.lines.stamp(time), this.streamEndpoint, { threadId: this.conversationId }));
+    this.lines.write(gap.line(this.lines.stamp(time, this.actor), this.streamEndpoint, { threadId: this.conversationId }));
   }
 
   /**
@@ -195,13 +203,13 @@ export class ClaudeAnswer {
   endWithGap(time: string): RecordBase {
     this.thinking.end();
     this.tools.end();
-    return this.textStamp === undefined ? this.lines.stamp(time) : { ...this.textStamp, time };
+    return this.textStamp === undefined ? this.lines.stamp(time, this.actor) : { ...this.textStamp, time };
   }
 
   /** The block has this text now. The first text that is not empty gives the time and the seq of the response line. */
   private setText(time: string, blockId: string, text: string): void {
     this.texts.set(blockId, text);
-    if (text !== "") this.textStamp ??= this.lines.stamp(time);
+    if (text !== "") this.textStamp ??= this.lines.stamp(time, this.actor);
   }
 }
 
@@ -277,15 +285,16 @@ export class ClaudeConversations {
    * with no ID of its answer message opens an answer with no ID, and never
    * keeps an open answer (ticket T19). Gives the open answer of the prompt.
    * In a conversation with a lost stream, the prompt opens no answer, and
-   * the method gives undefined (see `lostStreamGap()`).
+   * the method gives undefined (see `lostStreamGap()`). Each line of a new
+   * answer names `actor` (ticket ER07).
    */
-  prompt(conversationId: string, answerId: string | undefined, endpoint: string, time: string): ClaudeAnswer | undefined {
+  prompt(conversationId: string, answerId: string | undefined, endpoint: string, time: string, actor: Actor): ClaudeAnswer | undefined {
     const conversation = this.of(conversationId);
     conversation.unreadable = false;
     const { answer } = conversation;
     if (answer !== undefined && answerId !== undefined && answer.answerId === answerId) return answer;
     answer?.endAtNextPrompt(time);
-    conversation.answer = conversation.lostStream === undefined ? new ClaudeAnswer(answerId, conversationId, endpoint, this.lines) : undefined;
+    conversation.answer = conversation.lostStream === undefined ? new ClaudeAnswer(answerId, conversationId, endpoint, this.lines, actor) : undefined;
     return conversation.answer;
   }
 
@@ -371,13 +380,15 @@ export class ClaudeConversations {
    * ends, and gives no response line: it writes the thinking lines that
    * wait (ticket T21), then the tool lines that wait (ticket T20), and then
    * the gap line. The reader writes no second such gap line for the
-   * conversation before its next prompt.
+   * conversation before its next prompt. The gap line names the user of the
+   * prompt of the open answer, or `actor`, the user at the stream request,
+   * when the conversation has no open answer (ticket ER07).
    */
-  unreadableEvent(conversationId: string, endpoint: string, time: string, cause: string): void {
+  unreadableEvent(conversationId: string, endpoint: string, time: string, cause: string, actor: Actor): void {
     const conversation = this.of(conversationId);
     if (conversation.unreadable) return;
     conversation.unreadable = true;
-    const stamp = conversation.answer?.endWithGap(time) ?? this.lines.stamp(time);
+    const stamp = conversation.answer?.endWithGap(time) ?? this.lines.stamp(time, actor);
     this.lines.write(new RequestGap("unreadable-response", cause).line(stamp, endpoint, { threadId: conversationId }));
     conversation.answer = undefined;
   }

@@ -1,4 +1,4 @@
-import type { LineWriter } from "../line-writer.ts";
+import type { Actor, LineWriter } from "../line-writer.ts";
 import type { BlockFact, PartFact } from "./claude-answer-stream.ts";
 
 /** What an answer knows of one of its thinking blocks. */
@@ -31,9 +31,10 @@ interface ThinkingBlock {
  * The reader writes the line when the block is complete, and the line takes
  * its seq then (rules 6 and 10 of the browser capture plan). A block that is
  * not complete at the end of the answer gives its line then, with the parts
- * so far. The line has the time of the first event of the block. A block
- * with no text gives no line, and takes no seq. A later event of a block
- * that has its line gives no second line.
+ * so far. The line has the time of the first event of the block, and names
+ * the user of the prompt of the answer (ticket ER07). A block with no text
+ * gives no line, and takes no seq. A later event of a block that has its
+ * line gives no second line.
  *
  * In one event, the thinking comes first: the event that makes a thinking
  * block complete can also start a tool block, or give the first text of the
@@ -52,6 +53,8 @@ export class ClaudeThinkingLines {
     /** The conversation ID: the thread ID of each thinking line. */
     private readonly threadId: string,
     private readonly lines: LineWriter,
+    /** The user at the prompt of the answer. */
+    private readonly actor: Actor,
   ) {}
 
   /**
@@ -85,6 +88,6 @@ export class ClaudeThinkingLines {
     block.ended = true;
     if (block.parts.length === 0) return;
     const text = block.parts.join(ClaudeThinkingLines.newLine);
-    this.lines.write({ ...this.lines.stamp(block.time), type: "thinking", threadId: this.threadId, kind: "thought", text });
+    this.lines.write({ ...this.lines.stamp(block.time, this.actor), type: "thinking", threadId: this.threadId, kind: "thought", text });
   }
 }

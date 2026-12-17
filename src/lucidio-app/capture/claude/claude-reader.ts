@@ -3,7 +3,7 @@ import { AccountOrder } from "../account-order.ts";
 import { type Exchange, LinkedRequest, ResponseHead, UnknownRequest } from "../exchange.ts";
 import { RequestGap, StopGap } from "../gap-line.ts";
 import { HeldRequest } from "../held-request.ts";
-import { LineWriter } from "../line-writer.ts";
+import { type Actor, LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import type { MessageCompression } from "../protobuf-message.ts";
 import { RequestFailure } from "../request-failure.ts";
@@ -48,6 +48,8 @@ interface OpenRequest {
   readonly answer?: ClaudeAnswer;
   /** The open answer that a stop request stopped. A failure of the request no longer counts as a stop of the answer (ticket T17). */
   readonly stopped?: ClaudeAnswer;
+  /** The user at the request event: the error line names it (ticket ER07). */
+  readonly actor?: Actor;
 }
 
 /**
@@ -67,6 +69,8 @@ interface PromptLine {
    * only the field, the name and the file ID of each file.
    */
   readonly files: readonly PromptFile[];
+  /** The user at the prompt request. The reader does not compare it. The answer of a try that gives no new prompt line names the user of the last prompt line (ticket ER07). */
+  readonly actor: Actor;
 }
 
 /**
@@ -324,7 +328,8 @@ export class ClaudeReader implements NetworkReader {
    * knows it (tickets T15, T17, T18, T19, T22 and T31): a prompt request, a
    * request of `PerformAction` with an unreadable-request gap line, a request
    * of `PerformAction` whose body is lost, the upload of a file, a change of
-   * the model in field 27, the stream request, and a stop.
+   * the model in field 27, the stream request, and a stop. The error line
+   * names the user at the request event (ticket ER07).
    * The error line of an upload has no thread ID and no file ID. The reader
    * writes nothing more when the page aborted the request (`failure` is
    * undefined), when the failure loses no data (`failureLosesNoData` of the
@@ -339,7 +344,7 @@ export class ClaudeReader implements NetworkReader {
     if (request.stream !== undefined) this.conversations.streamFailed(request.stream.threadId);
     request.stopped?.stopFailed();
     if (request.errorEndpoint === undefined || losesNoData) return;
-    this.lines.write(failure.line(this.lines.stamp(time), request.errorEndpoint, request.exchange));
+    this.lines.write(failure.line(this.lines.stamp(time, request.actor), request.errorEndpoint, request.exchange));
   }
 
   /**
@@ -348,8 +353,9 @@ export class ClaudeReader implements NetworkReader {
    * body, `lost` is the time of the lost event (see `bodyLost()`).
    */
   private start(event: RequestSent, lost?: string): void {
+    const actor = this.lines.actor();
     const request = lost === undefined ? this.open(event) : this.bodyLost(event, lost);
-    if (request !== undefined) this.requests.set(event.requestId, request);
+    if (request !== undefined) this.requests.set(event.requestId, { ...request, actor });
   }
 
   /**
@@ -448,7 +454,10 @@ export class ClaudeReader implements NetworkReader {
    * (fact F9). Such a try gives no new prompt line only when the line would
    * say the same as the last prompt line, with the same files (see
    * `isLastPrompt()`). Then it also gives no attachment line and no
-   * file-upload line. Another text, another model or other files give a new
+   * file-upload line, and a new answer of the try names the user of the
+   * last prompt line, also after a change of the account (ticket ER07). The
+   * error line of each try names the user at its own request event. Another
+   * text, another model or other files give a new
    * prompt line, so that the log and the model rule see it, and then the
    * lines of the files.
    * The reader compares the line after it sets the last model from the
@@ -463,9 +472,10 @@ export class ClaudeReader implements NetworkReader {
   private prompt(event: RequestSent, prompt: ClaudePromptRequest, endpoint: string): OpenRequest {
     const { conversationId, messageId, text, files } = prompt;
     if (prompt.model !== undefined) this.conversations.setModel(conversationId, prompt.model);
-    const answer = this.conversations.prompt(conversationId, prompt.answerId, endpoint, event.time);
-    const line: PromptLine = { conversationId, messageId, text, model: this.conversations.model(conversationId), files };
-    if (!this.isLastPrompt(line)) {
+    const line: PromptLine = { conversationId, messageId, text, model: this.conversations.model(conversationId), files, actor: this.lines.actor() };
+    const logged = this.isLastPrompt(line) ? this.lastPrompt : undefined;
+    const answer = this.conversations.prompt(conversationId, prompt.answerId, endpoint, event.time, (logged ?? line).actor);
+    if (logged === undefined) {
       this.writePrompt(event.time, line);
       this.conversations.lostStreamGap(conversationId, event.time);
     }

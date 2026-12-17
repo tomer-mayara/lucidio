@@ -12,6 +12,45 @@ export interface ProductRequests {
    * when the request waits.
    */
   get(address: string): Promise<ProductResponse>;
+
+  /**
+   * The reader saw a change of the account of the page (ticket ER07): an
+   * account response set another user, or the page signed out. The first
+   * account of the page is not a change, but a sign-out always is. Each
+   * request that waits and did not go does not go: it resolves with
+   * `not-sent` and the reason `account-changed`. A request that went is not
+   * changed. The shell cannot tell a change of the account from a newer
+   * sign-in of the same account, so only the reader starts this.
+   */
+  accountChanged(): void;
+
+  /**
+   * The reader starts to check the account of the page: the page sent its
+   * account request (review of PR 124). The shell keeps the sign-in of the
+   * request at once, but it cannot tell a newer sign-in of the same account
+   * from a sign-in of another account. Thus, until each check ends, no
+   * request goes: a request that waits stays in the queue, and a new request
+   * also waits. The reader ends the check after it read the response, and
+   * after it told a change of the account (see `accountChanged()`). Then
+   * each request that still waits goes as usual, with the newest sign-in of
+   * the page.
+   *
+   * Gives the end of the check. The reader calls it when the account
+   * request ends in any way: its response ends, it fails, it gets a
+   * redirect, or the capture stops. A second call does nothing.
+   */
+  startAccountCheck(): () => void;
+
+  /**
+   * The capture of the page stopped (owner's decision of 17 December 2026).
+   * Each request that waits and did not go does not go, also a request that
+   * an account check holds: it resolves with `not-sent` and the reason
+   * `capture-stopped`. A request that went is not changed. The reader calls
+   * this before it ends the account checks of the page, so that no request
+   * that waited goes after the stop. A request after this call goes as
+   * usual.
+   */
+  captureStopped(): void;
 }
 
 /** The end of a request that the app sends itself. */
@@ -44,6 +83,10 @@ interface ProductRequestNotSent extends ProductResult {
    * `no-sign-in`: the app has no sign-in of the page. The page sent none
    * yet, or the AI product refused the sign-in and the page sent no new one.
    * `not-allowed`: the address is not one that the app may request.
+   * `account-changed`: the request waited when the account of the page
+   * changed (see `ProductRequests.accountChanged()`).
+   * `capture-stopped`: the request waited when the capture of the page
+   * stopped (see `ProductRequests.captureStopped()`).
    */
-  readonly reason: "no-sign-in" | "not-allowed";
+  readonly reason: "no-sign-in" | "not-allowed" | "account-changed" | "capture-stopped";
 }

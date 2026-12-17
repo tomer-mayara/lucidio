@@ -21,31 +21,89 @@ type SignIn = Readonly<Record<string, string>>;
 /** Why the app sent no request. */
 type NotSentReason = Extract<ProductResponse, { kind: "not-sent" }>["reason"];
 
+/** Why a request that waits in the queue does not go. */
+type CancelReason = Extract<NotSentReason, "account-changed" | "capture-stopped">;
+
+/** A request in the queue. */
+interface QueuedRequest {
+  /** Starts the request now. */
+  readonly go: () => void;
+  /** Ends the request with no start, for this reason. */
+  readonly cancel: (reason: CancelReason) => void;
+}
+
 /**
  * Lets only a set number of requests be open at the same time. The other
  * requests wait in a queue. When a request ends, the first request in the
- * queue goes.
+ * queue goes. The requests that wait can be cancelled.
+ *
+ * A request leaves the queue only when it starts, in the same call (review
+ * of PR 124). Thus a request that waits stays in the queue until the moment
+ * that it starts, and `cancelWaiting()` cancels it at each time before that
+ * moment. While a hold did not end, no request starts (see `hold()`).
  */
 class RequestQueue {
-  /** The number of open requests. A request that leaves the queue is open at once. */
+  /** The number of open requests. */
   private open = 0;
-  /** The requests that wait, first in, first out. A call of a function lets its request go. */
-  private readonly waiting: (() => void)[] = [];
+  /** The number of holds that did not end. */
+  private holds = 0;
+  /** The requests that wait, first in, first out. */
+  private readonly waiting: QueuedRequest[] = [];
 
   /** `most` is the number of requests that can be open at the same time. */
   constructor(private readonly most: number) {}
 
-  /** Sends the request when fewer than `most` requests are open. Resolves with its result, or rejects with its error. */
-  async send<T>(request: () => Promise<T>): Promise<T> {
-    if (this.open < this.most) this.open += 1;
-    else await new Promise<void>((go) => this.waiting.push(go));
-    try {
-      return await request();
-    } finally {
-      // The first request in the queue takes the place of this request. Then the number of open requests stays the same.
+  /**
+   * Sends the request when fewer than `most` requests are open. Resolves
+   * with its result, or rejects with its error. A request that waits and is
+   * cancelled (see `cancelWaiting()`) does not go: it resolves with the
+   * result of `cancelled` for the reason of the cancel.
+   */
+  send<T>(request: () => Promise<T>, cancelled: (reason: CancelReason) => T): Promise<T> {
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    const go = (): void => {
+      this.open += 1;
+      // The executor calls `request` at once, and makes an error that it throws a rejection.
+      new Promise<T>((start) => start(request()))
+        .finally(() => {
+          this.open -= 1;
+          this.startNext();
+        })
+        .then(resolve, reject);
+    };
+    this.waiting.push({ go, cancel: (reason) => resolve(cancelled(reason)) });
+    this.startNext();
+    return promise;
+  }
+
+  /** Cancels each request that waits, for this reason. An open request is not changed. */
+  cancelWaiting(reason: CancelReason): void {
+    for (const { cancel } of this.waiting.splice(0)) cancel(reason);
+  }
+
+  /**
+   * Holds the queue: no request starts until the hold ends. Each request
+   * waits, also when fewer than `most` requests are open. An open request is
+   * not changed. Gives the end of the hold. When the last hold ends, the
+   * requests that wait start as usual. A second call of the end does nothing.
+   */
+  hold(): () => void {
+    this.holds += 1;
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      this.holds -= 1;
+      this.startNext();
+    };
+  }
+
+  /** Starts the requests that wait, in their order, while no hold is on and fewer than `most` requests are open. */
+  private startNext(): void {
+    while (this.holds === 0 && this.open < this.most) {
       const next = this.waiting.shift();
-      if (next === undefined) this.open -= 1;
-      else next();
+      if (next === undefined) return;
+      next.go();
     }
   }
 }
@@ -87,7 +145,12 @@ class RequestQueue {
  * - At most two own requests are open at the same time. The other requests
  *   wait in a queue, first in, first out. An address that the app may not
  *   request gets its result immediately. A waiting request reads the kept
- *   headers only when it goes.
+ *   headers only when it goes, and it leaves the queue only then. When the
+ *   reader tells that the account of the page changed, each waiting request
+ *   does not go (see `accountChanged()`). While the reader checks the
+ *   account of the page, no request goes (see `startAccountCheck()`). When
+ *   the capture of the page stops, each waiting request does not go (see
+ *   `captureStopped()`).
  * - Each request has a time limit, which starts when the request goes. The
  *   timer of the time limit does not keep the event loop of Node.js open.
  * - The request has the cookies and the user agent of the session of the
@@ -167,7 +230,14 @@ export class SignedInRequests implements ProductRequests {
    */
   static forPage(pageDebugger: Debugger, session: Pick<Session, "fetch">, options: SignedInRequestsOptions): ProductRequests {
     const { product, ownRequests, timeLimit } = options;
-    if (ownRequests === undefined) return { get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")) };
+    if (ownRequests === undefined) {
+      return {
+        get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")),
+        accountChanged: () => {},
+        startAccountCheck: () => () => {},
+        captureStopped: () => {},
+      };
+    }
     return new SignedInRequests(pageDebugger, session, product, ownRequests, timeLimit);
   }
 
@@ -175,14 +245,53 @@ export class SignedInRequests implements ProductRequests {
    * Sends `GET` to the address with the sign-in of the page, and resolves
    * with the result when the request ends. While two own requests are open,
    * the request waits until one of them ends. Sends nothing when the app may
-   * not request the address, and then resolves immediately. Sends nothing
-   * when the app has no sign-in at the time when the request goes. Never
-   * rejects, also when the request waits.
+   * not request the address, and then resolves immediately. Waits while the
+   * reader checks the account of the page. Sends nothing when the app has no
+   * sign-in at the time when the request goes, or when the account changes
+   * or the capture stops while the request waits. Never rejects, also when
+   * the request waits.
    */
   async get(address: string): Promise<ProductResponse> {
     const url = this.allowedAddress(address);
     if (url === undefined) return SignedInRequests.notSent("not-allowed");
-    return this.queue.send(() => this.#send(url));
+    return this.queue.send(
+      () => this.#send(url),
+      (reason) => SignedInRequests.notSent(reason),
+    );
+  }
+
+  /**
+   * The reader saw a change of the account of the page (ticket ER07). Each
+   * request that waits in the queue does not go, and resolves with
+   * `not-sent` and the reason `account-changed`. An open request is not
+   * changed. The app does not do this when the page sends a newer sign-in:
+   * the headers cannot tell a change of the account from a newer token of
+   * the same account.
+   */
+  accountChanged(): void {
+    this.queue.cancelWaiting("account-changed");
+  }
+
+  /**
+   * The reader starts to check the account of the page (review of PR 124).
+   * Until the check ends, no request goes. Then a request that waits goes
+   * with the newest sign-in, unless the reader told a change of the account
+   * before the end. Gives the end of the check. See
+   * `ProductRequests.startAccountCheck()`.
+   */
+  startAccountCheck(): () => void {
+    return this.queue.hold();
+  }
+
+  /**
+   * The capture of the page stopped (owner's decision of 17 December 2026).
+   * Each request that waits in the queue does not go, also while an account
+   * check holds the queue, and resolves with `not-sent` and the reason
+   * `capture-stopped`. An open request is not changed. See
+   * `ProductRequests.captureStopped()`.
+   */
+  captureStopped(): void {
+    this.queue.cancelWaiting("capture-stopped");
   }
 
   /** Keeps the sign-in of a request that the page sends to the API of the AI product. */

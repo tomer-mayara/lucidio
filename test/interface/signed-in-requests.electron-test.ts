@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { inspect } from "node:util";
 import type { ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
@@ -31,6 +31,21 @@ const ownPath = "/api/v2/own";
 const otherOwnRequests: OwnRequests = { apiPath: "/api/v2/", paths: [ownPath], tokenHeader: "x-api-token", signInHeaders: ["x-api-account"], signInHeaderStarts: ["api-"] };
 /** The headers of the sign-in of that product, as its page writes them. */
 const otherHeaderNames = { token: "X-Api-Token", account: "X-Api-Account", device: "Api-Device" };
+
+/**
+ * Opens the harness. The page of the account sends the sign-in `first`, and
+ * the server holds each request for the turns. Gives the page of the account,
+ * the sign-ins `first` and `newer`, and the held requests.
+ */
+async function holdTurns(t: TestContext) {
+  const harness = await SignedInRequestsHarness.open(t);
+  const account = harness.product.page(accountPath);
+  const [first, newer] = [new FakeSignIn(), new FakeSignIn()];
+  await harness.sendFromPage(account, first.headers());
+  const held = new HeldAnswers();
+  harness.product.answer(turnsPath, held.answer);
+  return { harness, account, first, newer, held };
+}
 
 /** The result with no time, after a check of the format of the time. */
 function withoutTime(result: ProductResponse): object {
@@ -247,6 +262,33 @@ test("with another start of the API paths, other header names and another reques
   assert.deepEqual(sentNames, [kept.headerNames()]);
 });
 
+// The owner's decision of 17 December 2026: a request that waits when the capture of the page stops does not go.
+test("after the reader tells a stop of the capture, a waiting request does not go, also while the reader checks the account, the request that went ends as usual, and a later request goes", async (t) => {
+  const { harness, first, held } = await holdTurns(t);
+  const one = harness.requests.get(harness.turnsAddress().href);
+  await held.waitFor(1);
+  const endCheck = harness.requests.startAccountCheck();
+  // The check holds the second request, and the third waits after it in the queue.
+  const waiting = [harness.requests.get(harness.turnsAddress().href), harness.requests.get(harness.turnsAddress().href)];
+
+  harness.requests.captureStopped();
+  endCheck();
+
+  const cancelled = await Promise.race([Promise.all(waiting), delay(1_000, "still waiting" as const)]);
+  assert.deepEqual(cancelled === "still waiting" ? cancelled : cancelled.map(withoutTime), [
+    { kind: "not-sent", reason: "capture-stopped" },
+    { kind: "not-sent", reason: "capture-stopped" },
+  ]);
+  held.release(turns);
+  assert.equal((await one).kind, "response");
+  // In this time, a request that waited would come.
+  await delay(200);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 1);
+  harness.product.answer(turnsPath, turns);
+  assert.equal((await harness.requests.get(harness.turnsAddress().href)).kind, "response");
+  assert.deepEqual(harness.signInsOfRequests({ first }), ["first", "first"]);
+});
+
 test("a product with no own requests: the app keeps no header of the page, and each request gives not-sent with the reason not-allowed", async (t) => {
   const harness = await SignedInRequestsHarness.open(t, { declaration: {} });
   await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());
@@ -382,12 +424,7 @@ test("sends at most two requests at the same time, and the other requests wait i
 });
 
 test("a waiting request goes with the sign-in that the app has when the request goes", async (t) => {
-  const harness = await SignedInRequestsHarness.open(t);
-  const account = harness.product.page(accountPath);
-  const [first, newer] = [new FakeSignIn(), new FakeSignIn()];
-  await harness.sendFromPage(account, first.headers());
-  const held = new HeldAnswers();
-  harness.product.answer(turnsPath, held.answer);
+  const { harness, account, first, newer, held } = await holdTurns(t);
 
   const results = Promise.all([1, 2, 3].map(() => harness.requests.get(harness.turnsAddress().href)));
   await held.waitFor(2);
@@ -403,6 +440,69 @@ test("a waiting request goes with the sign-in that the app has when the request 
     ["response", "response", "response"],
   );
   assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["first", "first", "newer"]);
+});
+
+// Ticket ER07: the shell cannot tell a change of the account from a newer sign-in of the same account (the test before),
+// so only the reader starts the cancel.
+test("after the reader tells a change of the account, a waiting request does not go, and the requests that went end as usual", async (t) => {
+  const { harness, account, first, newer, held } = await holdTurns(t);
+
+  const [one, two, waiting] = [1, 2, 3].map(() => harness.requests.get(harness.turnsAddress().href));
+  await held.waitFor(2);
+  // The page signs in to another account, and the reader sees the change.
+  await harness.sendFromPage(account, newer.headers());
+  harness.requests.accountChanged();
+
+  const cancelled = await Promise.race([waiting, delay(1_000, "still waiting" as const)]);
+  assert.deepEqual(cancelled === "still waiting" ? cancelled : withoutTime(cancelled), { kind: "not-sent", reason: "account-changed" });
+  held.release(turns);
+  held.release(turns);
+  assert.deepEqual(
+    (await Promise.all([one, two])).map(({ kind }) => kind),
+    ["response", "response"],
+  );
+  // In this time, the request that waited would come.
+  await delay(200);
+  assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["first", "first"]);
+  // A request after the change goes, with the newer sign-in.
+  harness.product.answer(turnsPath, turns);
+  assert.equal((await harness.requests.get(harness.turnsAddress().href)).kind, "response");
+  assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["first", "first", "newer"]);
+});
+
+// The review of PR 124: the shell keeps the sign-in of the account request of the page at once, but only the reader
+// knows when the response tells the account.
+test("while the reader checks the account, no request goes, also when fewer than two requests are open, and after the end of the check the requests go with the newest sign-in", async (t) => {
+  const { harness, account, first, newer, held } = await holdTurns(t);
+  const endCheck = harness.requests.startAccountCheck();
+
+  const one = harness.requests.get(harness.turnsAddress().href);
+  await harness.sendFromPage(account, newer.headers());
+  // In this time, the request would come.
+  await delay(200);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 0);
+  // A second call of the end changes nothing: the next check still holds the requests, and its end lets them go.
+  endCheck();
+  endCheck();
+  await held.waitFor(1);
+  const endNext = harness.requests.startAccountCheck();
+  const [two, three] = [harness.requests.get(harness.turnsAddress().href), harness.requests.get(harness.turnsAddress().href)];
+  await delay(200);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 1);
+  endNext();
+  // The first request is open, so only the second request goes. The third goes when the first ends.
+  await held.waitFor(2);
+  held.release(turns);
+  await held.waitFor(2);
+  held.release(turns);
+  held.release(turns);
+
+  assert.deepEqual(
+    (await Promise.all([one, two, three])).map(({ kind }) => kind),
+    ["response", "response", "response"],
+  );
+  assert.equal(held.most, 2);
+  assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["newer", "newer", "newer"]);
 });
 
 test("the time limit of a waiting request starts when the request goes", async (t) => {

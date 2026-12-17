@@ -1,5 +1,5 @@
 import type { RecordBase } from "../../audit-log/capture-record.ts";
-import type { LineWriter } from "../line-writer.ts";
+import type { Actor, LineWriter } from "../line-writer.ts";
 import type { ToolFact, ToolOutputFact } from "./claude-answer-stream.ts";
 
 /** What an answer knows of one of its tool blocks. */
@@ -36,6 +36,8 @@ interface ToolBlock {
  * gives one line for each page, with the title, ` — ` and the address. A page
  * with no title gives its address, and a page with no address gives no line.
  * Each other form of the output, and a list with no line, gives no output.
+ *
+ * Each tool line names the user of the prompt of the answer (ticket ER07).
  */
 export class ClaudeToolLines {
   /** The tool blocks of the answer, by their block ID, in the order of their first event. */
@@ -45,16 +47,18 @@ export class ClaudeToolLines {
     /** The conversation ID: the thread ID of each tool line. */
     private readonly threadId: string,
     private readonly lines: LineWriter,
+    /** The user at the prompt of the answer. */
+    private readonly actor: Actor,
   ) {}
 
   /** An event at `time` has the tool block `blockId` of the answer, with these facts of its tool. */
   take(time: string, blockId: string, tool: ToolFact): void {
     let block = this.blocks.get(blockId);
     if (block === undefined) {
-      block = { tool: tool.name, call: this.lines.stamp(time), done: undefined, responded: false };
+      block = { tool: tool.name, call: this.lines.stamp(time, this.actor), done: undefined, responded: false };
       this.blocks.set(blockId, block);
     }
-    if (tool.done) block.done ??= this.lines.stamp(time);
+    if (tool.done) block.done ??= this.lines.stamp(time, this.actor);
     if (tool.input !== undefined || tool.done) this.writeCall(block, tool.input);
     if (block.done !== undefined && tool.output !== undefined) this.writeResponse(block, { ...block.done, time }, tool.output);
   }
