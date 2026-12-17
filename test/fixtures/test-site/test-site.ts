@@ -142,6 +142,15 @@ export class TestSite {
     return this.backend.startAnswer(firstPart);
   }
 
+  /**
+   * Writes an event over the limit of the app for one event to the
+   * conversation stream of the answer that the site sends now (ticket ER28).
+   * Resolves when the site has written it.
+   */
+  sendTooLargeEvent(): Promise<void> {
+    return this.backend.sendTooLargeEvent();
+  }
+
   /** Resolves when the site has answered the first stop request, `POST /backend-api/stop_conversation`. */
   stopRequested(): Promise<void> {
     return this.backend.stopRequested();

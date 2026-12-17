@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { ChatGptStreamEvents } from "../chatgpt/chatgpt-stream-events.ts";
 import { ChatGptSubagentMarkers, type SubagentMarkerKind } from "../chatgpt/chatgpt-subagent-markers.ts";
+import { EventLimitPieces } from "../event-limit-pieces.ts";
 import { Poll } from "../poll.ts";
 import type { ChatForm } from "./chat-form.ts";
 import { TurnTopic, type ChatSocket, type SocketMessage } from "./chat-socket.ts";
@@ -106,6 +107,9 @@ interface AnswerEvents {
  *   sends no more text of the answer of that conversation. After a
  *   hand-off, it sends the last item of a stopped answer, as in
  *   conversation-handoff-stopped.frames.json.
+ * - `sendTooLargeEvent()` writes an event over the limit of the app for one
+ *   event to the conversation stream of each answer that the backend sends
+ *   now (ticket ER28).
  * - After `refusePrompts()` or `dropPrompts()`, the backend fails each next
  *   prompt. No sample shows the body of an HTTP error of ChatGPT, so the
  *   backend sends a short JSON body. The capture never reads it.
@@ -132,6 +136,8 @@ export class ChatBackend {
   private readonly firstStopRequest = Promise.withResolvers<void>();
   /** The stop of the answer that the backend sends now, for each conversation. A stop request resolves it. */
   private readonly stops = new Map<string, PromiseWithResolvers<void>>();
+  /** The conversation stream of the answer that the backend sends now, for each conversation. */
+  private readonly answerStreams = new Map<string, ServerResponse>();
   private delivery: AnswerDelivery = "conversation-stream";
   /** How the backend fails each next prompt. Undefined when it answers the prompts. */
   private failure: PromptFailure | undefined;
@@ -221,6 +227,20 @@ export class ChatBackend {
   }
 
   /**
+   * Writes an event whose lines have one character more than the limit of
+   * the app for one event (ticket ER28) to the conversation stream of each
+   * answer that the backend sends now. The event is one comment line, so
+   * the page ignores it. Resolves when the backend has written it. Rejects
+   * when no answer runs.
+   */
+  async sendTooLargeEvent(): Promise<void> {
+    const streams = [...this.answerStreams.values()];
+    if (streams.length === 0) throw new Error("The test AI product sends no answer now.");
+    const event = EventLimitPieces.tooLargeEvent();
+    await Promise.all(streams.map((response) => new Promise<void>((resolve) => response.write(event, () => resolve()))));
+  }
+
+  /**
    * Sends the answer to the next prompt, with the tool use, the scratch pad
    * of `options` and the subagents of the answer first. After its first text,
    * it waits for `rest`, or for the stop of the employee.
@@ -231,6 +251,7 @@ export class ChatBackend {
     const answer = this.answerEvents(prompt, text, options, subagents);
     const stop = Promise.withResolvers<void>();
     this.stops.set(prompt.conversationId, stop);
+    this.answerStreams.set(prompt.conversationId, prompt.response);
     const stopped = Promise.race([stop.promise.then(() => true), rest.then(() => false)]);
     try {
       // ChatGPT keeps the connection open after [DONE]. The page aborts the request.
@@ -241,6 +262,7 @@ export class ChatBackend {
       return sent;
     } finally {
       this.stops.delete(prompt.conversationId);
+      this.answerStreams.delete(prompt.conversationId);
     }
   }
 

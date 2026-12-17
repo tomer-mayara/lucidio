@@ -374,10 +374,11 @@ class ConversationExchange implements Exchange {
 
   /**
    * Takes a stream item of the topic of the hand-off, with the time of its
-   * frame. Skips an item that the exchange already has.
+   * frame. Skips an item that the exchange already has. After an event over
+   * the limit, the exchange reads no item and keeps no new ID (ticket ER28).
    */
   streamItem(time: string, id: string, text: string): void {
-    if (this.streamItems.has(id)) return;
+    if (this.parser.stopped || this.streamItems.has(id)) return;
     this.streamItems.add(id);
     this.data(time, text);
   }
@@ -449,9 +450,14 @@ class ConversationExchange implements Exchange {
    * It also gets an unreadable-response gap line with this time, if it has no
    * gap line. As the gap line of a late topic, the line takes its seq when it
    * is written, and it does not take the place of the response line. An
-   * answer that ended gets no line.
+   * answer that ended gets no line. After a hand-off, the topics forget the
+   * topic of the answer and its wait, also when the answer ended: no later
+   * item of the topic can end it, and after a stop the page sends no `done`
+   * (see `AnswerTopics.release()`).
    */
   private eventTooLarge(time: string): void {
+    const topic = this.stream.handoffTopic;
+    if (this.handedOff && topic !== undefined) this.topics.release(topic, this);
     if (this.ending !== undefined) return;
     if (this.gap === undefined) {
       const line = (threadId: string) => RequestGap.tooLargeEvent.line(this.lines.stamp(time, this.actor), this.request.endpoint, { threadId });
@@ -675,7 +681,9 @@ interface TopicWait {
  * answer finish_details of the type "interrupted" also ends the topic: after
  * a stop, ChatGPT sends no more of the answer, the page unsubscribes, and no
  * `done` comes (ticket ER17). The reader reads the topic until that item,
- * also after the stop request. The reply to a subscribe command
+ * also after the stop request. An event over the limit of the app also ends
+ * the topic: the exchange reads no later item, also not that last item (see
+ * `release()`, ticket ER28). The reply to a subscribe command
  * has the messages that came before the subscription, in its `catchups`. The
  * topics ignore the other messages, for example heartbeats, presence replies
  * and the messages of other topics.
@@ -740,8 +748,9 @@ export class AnswerTopics {
 
   /**
    * The answer of the exchange continues on the topic, after the hand-off at
-   * `time`. The topic stays until its `done` message, or until the stream
-   * item that interrupts the answer, also after the request ends.
+   * `time`. The topic stays until its `done` message, until the stream
+   * item that interrupts the answer, or until an event over the limit of the
+   * app (see `release()`), also after the request ends.
    * `document` is the number of the document of the page at the
    * request. If the page replaced that document, the topic waits as a topic
    * at the last new document (see `documentReplaced()`), from the time of
@@ -881,6 +890,16 @@ export class AnswerTopics {
         exchange.topicDone(time);
         return;
     }
+  }
+
+  /**
+   * The exchange reads no more of its answer, because an event over the limit
+   * of the app stopped its parser (ticket ER28). The topic ends: the topics
+   * forget it and its wait, as at the stream item that interrupts the answer.
+   * A topic of another exchange stays.
+   */
+  release(topic: string, exchange: ConversationExchange): void {
+    if (this.exchanges.get(topic) === exchange) this.forget(topic);
   }
 
   /** The topic ended: the topics forget it and its exchange. */

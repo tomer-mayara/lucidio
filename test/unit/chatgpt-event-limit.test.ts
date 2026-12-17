@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
+import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
 import { ChatGptGapLines, GapLineHarnesses } from "../fixtures/chatgpt-gap-lines.ts";
-import type { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
+import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
 import { EventLimitPieces, type OverLimit } from "../fixtures/event-limit-pieces.ts";
 
 // The ticket "An event with no end and a long WebSocket text frame have a limit of memory" (ER28), for the reader of
@@ -34,6 +36,13 @@ const { limit, tooLarge } = EventLimitPieces;
 const title = "An event with no end and a long WebSocket text frame have a limit of memory";
 /** The index of the frame of conversation-handoff.frames.json that appends the text "OK" of the answer. */
 const okFrame = 12;
+/**
+ * The frames of the Stop flow after a hand-off: the last stream item has finish_details of the type interrupted, and
+ * then only the reply to the unsubscribe command comes, with no done.
+ */
+const stoppedFrames = ChatGptFixtures.frames("conversation-handoff-stopped.frames.json");
+const stoppedTopic = "conversation-turn-33333333-3333-4333-8333-333333333302";
+const interruptedFrame = stoppedFrames.findIndex((frame) => frame.includes("interrupted"));
 
 const harnesses = new GapLineHarnesses();
 
@@ -57,6 +66,11 @@ function response(time: string, seq: number, text: string, complete: boolean): o
 /** For each line, its type, or the completion of a response line. */
 function typesAndCompletions(harness: ChatGptReaderHarness): unknown[] {
   return harness.sink.records.map((record) => (record.type === "response" ? record.complete : record.type));
+}
+
+/** The event of the conversation stream that hands the answer off to this WebSocket topic. */
+function handOffTo(topic: string): string {
+  return ChatGptStreamEvents.data({ type: "stream_handoff", conversation_id: threadId, options: [{ type: "subscribe_ws_topic", topic_id: topic }] });
 }
 
 /** Sends an event of the answer stream of the request `r1` with one character more than the limit, in three pieces (see `EventLimitPieces`). */
@@ -133,6 +147,51 @@ test(`${title}: after a hand-off, a stream item with an event over the limit sto
 
   assert.deepEqual(harness.sink.types(), ["prompt", "thinking", "gap", "response"]);
   assert.deepEqual(harness.sink.records.slice(2), [gap(over, 4, "unreadable-response", tooLarge, conversationEndpoint, { threadId }), response(okTime, 3, "OK", false)]);
+});
+
+test(`${title}: in the Stop flow of conversation-handoff-stopped.frames.json, with no done, a stream item over the limit frees the topic of the answer and its wait; an event over the limit in the conversation stream after the hand-off does the same`, () => {
+  const onTopic = harnesses.create();
+  onTopic.sendHandoff("r1", "conversation-handoff-stopped.response.sse");
+  onTopic.receiveFrames(stoppedFrames.slice(0, interruptedFrame));
+  assert.equal(onTopic.topics.size, 1);
+
+  onTopic.receiveFrames([ChatGptReaderHarness.topicFrame(stoppedTopic, { type: "stream-item", encoded_item: appendOfSize(limit + 1), stream_item_id: "item-long" })]);
+  assert.equal(onTopic.topics.size, 0);
+  // The interrupted item and the reply to the unsubscribe command come, and no done.
+  onTopic.receiveFrames(stoppedFrames.slice(interruptedFrame));
+
+  assert.equal(onTopic.topics.size, 0);
+  assert.equal(onTopic.answers.size, 0);
+  assert.deepEqual(typesAndCompletions(onTopic).slice(-2), ["gap", false]);
+
+  // The page aborts the request after the hand-off, so no stream item comes on the topic.
+  const inStream = harnesses.create();
+  answer(inStream, [encoding("v1"), answerMessage("Once upon"), handOffTo(stoppedTopic)]);
+  sendOverLimit(inStream);
+  inStream.feed.failed("r1", "net::ERR_ABORTED");
+
+  assert.equal(inStream.topics.size, 0);
+  assert.deepEqual(typesAndCompletions(inStream), ["prompt", "gap", false]);
+});
+
+test(`${title}: after 5 turns of one thread, each on its own WebSocket topic, that the employee stopped after a stream item over the limit, with no done, the reader keeps no topic and no answer`, () => {
+  const harness = harnesses.create();
+  for (let turn = 0; turn < 5; turn += 1) {
+    const requestId = `r${turn}`;
+    const topic = `conversation-turn-33333333-3333-4333-8333-00000000000${turn}`;
+    harness.sendPrompt(requestId, followUp);
+    harness.feed.response(requestId);
+    harness.stream(requestId, [encoding("v1"), answerMessage("Once upon"), handOffTo(topic)]);
+    harness.feed.failed(requestId, "net::ERR_ABORTED");
+    harness.receiveFrames([
+      ChatGptReaderHarness.topicFrame(topic, { type: "stream-item", encoded_item: appendOfSize(limit + 1), stream_item_id: "item-long" }),
+      (stoppedFrames[interruptedFrame] ?? "").replaceAll(stoppedTopic, topic),
+    ]);
+  }
+
+  assert.equal(harness.topics.size, 0);
+  assert.equal(harness.answers.size, 0);
+  assert.deepEqual(typesAndCompletions(harness), Array.from({ length: 5 }, () => ["prompt", "gap", false]).flat());
 });
 
 test(`${title}: an event over the limit after the end of the answer stops the reading of the response, and gives no line`, () => {

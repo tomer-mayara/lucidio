@@ -274,11 +274,11 @@ export class ClaudeAnswer {
 }
 
 /**
- * A stream of a conversation whose events the reader does not read, until
- * the next stream request of the conversation: its endpoint, and the gap
- * line of each prompt of the conversation (see `lostStreamGap()`).
+ * A stream of a conversation whose events the reader does not read: its
+ * endpoint, and the gap line of a prompt whose answer can come only in it
+ * (see `ClaudeConversations.lostStreamGap()`).
  */
-interface LostStream {
+export interface LostStream {
   readonly endpoint: string;
   readonly gap: RequestGap;
 }
@@ -289,16 +289,22 @@ interface Conversation {
   model: string | undefined;
   /** The open answer of the conversation. */
   answer: ClaudeAnswer | undefined;
-  /** The count of the open streams of the conversation. */
+  /** The count of the open streams of the conversation whose events the reader reads. */
   streams: number;
+  /**
+   * The open streams of the conversation whose events the reader does not
+   * read any more (ticket ER28, see `streamUnreadable()`). Each stays here
+   * until its end, for the rule of a stop of the capture (ticket T19).
+   */
+  unreadStreams: Set<LostStream>;
   /** The endpoint of the last stream request of the conversation, or undefined before its first stream request. */
   streamEndpoint: string | undefined;
   /**
    * The stream of the conversation that was open at the last stop of the
-   * capture (ticket T19), or that an event over the limit of the app stopped
-   * (ticket ER28), until the next stream request of the conversation: a lost
-   * stream. When both happen, the newer one is the lost stream. Else
-   * undefined.
+   * capture (ticket T19), or an open stream whose events the reader does not
+   * read when no readable stream of the conversation is left (ticket ER28),
+   * until the next stream request of the conversation: a lost stream. When
+   * both happen, the newer one is the lost stream. Else undefined.
    */
   lostStream: LostStream | undefined;
   /** True when the reader wrote the gap line of an event that it cannot read after the last prompt of the conversation (ticket T19). */
@@ -308,12 +314,12 @@ interface Conversation {
 /**
  * What the reader of Claude knows of each conversation, by its conversation
  * ID (ticket T15): the last model, the open answer, and the count of its open
- * streams. A stop finds the open answer by the ID of its answer message
- * (ticket T17). The reader keeps the last model for each conversation (the
- * owner's decision 1 after T30). An open answer ends with no completion in three
- * cases: an event of its answer message came, and then its conversation has
- * no open stream any more; the next prompt of its conversation comes; or the
- * capture stops. Then its response line has the text so far and is not
+ * streams that the reader reads. A stop finds the open answer by the ID of
+ * its answer message (ticket T17). The reader keeps the last model for each
+ * conversation (the owner's decision 1 after T30). An open answer ends with
+ * no completion in three cases: an event of its answer message came, and
+ * then its conversation has no open stream that the reader reads any more;
+ * the next prompt of its conversation comes; or the capture stops. Then its response line has the text so far and is not
  * complete. An answer with no event of its answer message gives no response
  * line, and stays open when a stream ends: the page can open a new stream
  * before the answer starts. At the next prompt, such an answer can give a
@@ -325,23 +331,17 @@ interface Conversation {
  * capture stopped is a lost stream: the reader cannot read the answers in
  * it (see `lostStreamGap()`). An event over the limit of the app ends the
  * open answer with its response line, and gives a gap line (ticket ER28,
- * see `tooLargeEvent()`). Its stream is then also a lost stream, with a gap
- * line of its own for each prompt.
+ * see `tooLargeEvent()`). The reader reads no more event of its stream, so
+ * the stream no longer counts as a readable stream of the conversation (see
+ * `streamUnreadable()`). When no readable stream of the conversation is
+ * left, the stream is a lost stream, with a gap line of its own for each
+ * prompt.
  */
 export class ClaudeConversations {
   /** The gap line of a prompt in a conversation with a lost stream (ticket T19). */
   private static readonly lostStream = new RequestGap(
     "not-available",
     "The answer stream of the conversation was open when the app stopped reading. The app cannot read this answer.",
-  );
-  /**
-   * The gap line of a prompt in a conversation whose stream an event over the
-   * limit of the app stopped (ticket ER28, owner's decision of 17 December
-   * 2026). The page keeps the stream, and the answers can come in it.
-   */
-  private static readonly stoppedStream = new RequestGap(
-    "unreadable-response",
-    "An earlier event of the answer stream was larger than 4 MiB. The app cannot read this answer.",
   );
 
   private readonly conversations = new Map<string, Conversation>();
@@ -501,12 +501,11 @@ export class ClaudeConversations {
    * open answer. As for an event that the reader cannot read, the reader
    * writes no second such gap line for the conversation before its next
    * prompt (see `unreadableEvent()`). The page keeps the stream, and the
-   * next answers can come in it: the stream is a lost stream from now on,
-   * also after such a gap line (see `lostStreamGap()`).
+   * next answers can come in it: the stream request then tells that the
+   * stream is not readable (see `streamUnreadable()`).
    */
   tooLargeEvent(conversationId: string, endpoint: string, time: string, actor: Actor): void {
     const conversation = this.of(conversationId);
-    conversation.lostStream = { endpoint, gap: ClaudeConversations.stoppedStream };
     if (conversation.unreadable) return;
     conversation.unreadable = true;
     const stamp = conversation.answer?.endAtLimit(time) ?? this.lines.stamp(time, actor);
@@ -519,13 +518,36 @@ export class ClaudeConversations {
     this.conversations.get(conversationId)?.answer?.failedStream();
   }
 
-  /** A stream of the conversation ended, failed or was aborted. When it was the last open stream, an answer that started ends with no completion. */
-  streamEnded(conversationId: string): void {
+  /**
+   * The reader reads no more event of the open stream `lost` of the
+   * conversation: an event over the limit of the app stopped it (ticket
+   * ER28). The stream request tells this one time. The stream no longer
+   * counts as a readable stream, but it stays open until its end, for the
+   * rule of a stop of the capture (see `captureStopped()`). When no readable
+   * stream of the conversation is left, the conversation has a lost stream
+   * (see `readableStreamGone()`).
+   */
+  streamUnreadable(conversationId: string, lost: LostStream): void {
     const conversation = this.of(conversationId);
     conversation.streams = Math.max(0, conversation.streams - 1);
-    if (conversation.streams > 0 || conversation.answer?.started !== true) return;
-    conversation.answer.end(false);
-    conversation.answer = undefined;
+    conversation.unreadStreams.add(lost);
+    this.readableStreamGone(conversation);
+  }
+
+  /**
+   * A stream of the conversation ended, failed or was aborted. `unread` is
+   * the stream when the reader did not read its events any more (see
+   * `streamUnreadable()`): its end changes nothing else. The end of a
+   * readable stream can leave no readable stream (see `readableStreamGone()`).
+   */
+  streamEnded(conversationId: string, unread?: LostStream): void {
+    const conversation = this.of(conversationId);
+    if (unread !== undefined) {
+      conversation.unreadStreams.delete(unread);
+      return;
+    }
+    conversation.streams = Math.max(0, conversation.streams - 1);
+    this.readableStreamGone(conversation);
   }
 
   /**
@@ -537,23 +559,44 @@ export class ClaudeConversations {
    * `Network.enable`, the page can keep its stream, but the tap and the
    * reader forget its request, and the reader reads none of its events.
    * Thus a conversation with an open stream has a lost stream from now on
-   * (ticket T19, see `lostStreamGap()`). After a crash, the page loads again
-   * and opens a new stream before a prompt. The reader keeps the last model
-   * of each conversation.
+   * (ticket T19, see `lostStreamGap()`), also when the reader did not read
+   * the events of that stream any more (ticket ER28). After a crash, the page
+   * loads again and opens a new stream before a prompt. The reader keeps the
+   * last model of each conversation.
    */
   captureStopped(): void {
     for (const conversation of this.conversations.values()) {
       conversation.answer?.end(false);
       conversation.answer = undefined;
-      if (conversation.streams > 0 && conversation.streamEndpoint !== undefined) conversation.lostStream = { endpoint: conversation.streamEndpoint, gap: ClaudeConversations.lostStream };
+      const open = conversation.streams > 0 || conversation.unreadStreams.size > 0;
+      if (open && conversation.streamEndpoint !== undefined) conversation.lostStream = { endpoint: conversation.streamEndpoint, gap: ClaudeConversations.lostStream };
       conversation.streams = 0;
+      conversation.unreadStreams.clear();
     }
+  }
+
+  /**
+   * A readable stream of the conversation ended, or the reader stopped
+   * reading it. When it was the last readable stream, the answers of the
+   * conversation can come only in an open stream whose events the reader
+   * does not read, or in a new stream. Then an answer that started ends with
+   * no completion. When an open stream is not readable, the newest such
+   * stream is the lost stream of the conversation, until its next stream
+   * request (see `lostStreamGap()`).
+   */
+  private readableStreamGone(conversation: Conversation): void {
+    if (conversation.streams > 0) return;
+    const unread = [...conversation.unreadStreams].at(-1);
+    if (unread !== undefined) conversation.lostStream = unread;
+    if (conversation.answer?.started !== true) return;
+    conversation.answer.end(false);
+    conversation.answer = undefined;
   }
 
   private of(conversationId: string): Conversation {
     let conversation = this.conversations.get(conversationId);
     if (conversation === undefined) {
-      conversation = { model: undefined, answer: undefined, streams: 0, streamEndpoint: undefined, lostStream: undefined, unreadable: false };
+      conversation = { model: undefined, answer: undefined, streams: 0, unreadStreams: new Set(), streamEndpoint: undefined, lostStream: undefined, unreadable: false };
       this.conversations.set(conversationId, conversation);
     }
     return conversation;

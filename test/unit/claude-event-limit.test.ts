@@ -12,7 +12,8 @@ import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 // When an event of the stream goes over the limit, the reader stops reading the stream (owner's decision of
 // 17 December 2026). The open answer of the conversation ends as at the end of its stream: its response line has the
 // text so far and is not complete. Then one unreadable-response gap line comes. The stream stays open, so the next
-// answers of the conversation can come in it: each later prompt of the conversation gets its own gap line, until a new
+// answers of the conversation can come in it, but it is no longer a readable stream of the conversation. When no
+// readable stream of the conversation is left, each later prompt of the conversation gets its own gap line, until a new
 // stream request of the conversation (owner's decision of 17 December 2026, as for the lost stream of ticket T19). The
 // README of the fixtures of Claude gives the paths and the samples. All values here are fake.
 
@@ -36,6 +37,9 @@ const endWithNoBlock = ((): string => {
   delete tree.message[1][1]["5"];
   return ClaudeFixtures.eventsOf([tree as unknown as MessageTree])[0] ?? "";
 })();
+/** The answer of prompt-after-model-change, and the index of its first text ("Guten Tag!"). */
+const answerAfterModelChange = ClaudeFixtures.events("answer-after-model-change.response.events.json");
+const firstTextAfterModelChange = 10;
 const fields = { formatVersion: 2, product: "claude-webapp", source: "browser", user: "unknown" } as const;
 /** The message of the gap line of a prompt after an event over the limit stopped the stream of its conversation. */
 const stoppedStream = "An earlier event of the answer stream was larger than 4 MiB. The app cannot read this answer.";
@@ -147,9 +151,47 @@ test(`${title}: after an answer of Claude that went over the limit, a new stream
 
   openStream(harness.feed, "s2", "stream-resume.request.frame.json");
   sendAction(harness.feed, "p2", "prompt-after-model-change.request.message.json");
-  send(harness.feed, "s2", ClaudeFixtures.events("answer-after-model-change.response.events.json"));
+  send(harness.feed, "s2", answerAfterModelChange);
 
   assert.deepEqual(typesAndCompletions(harness), ["prompt", false, "gap", "prompt", true]);
+});
+
+test(`${title}: when an older stream of a Claude conversation goes over the limit while a newer stream of the conversation is open, the newer stream stays readable: the next prompt and its complete answer in the newer stream get their lines as usual, with no gap line of a stopped stream, also when the older stream closes first`, () => {
+  for (const older of ["closes", "stays open"] as const) {
+    const harness = new ClaudeReaderHarness();
+    startAnswer(harness, firstTextEvent + 1);
+    openStream(harness.feed, "s2", "stream-resume.request.frame.json");
+    sendOverLimit(harness);
+    if (older === "closes") harness.feed.finished("s1");
+
+    sendAction(harness.feed, "p2", "prompt-after-model-change.request.message.json");
+    send(harness.feed, "s2", answerAfterModelChange);
+
+    assert.deepEqual(typesAndCompletions(harness), ["prompt", false, "gap", "prompt", true], older);
+  }
+});
+
+test(`${title}: when the last readable stream of a Claude conversation closes while a stream that went over the limit is still open, the answer that started in it ends at once with its response line, not complete; a later prompt then gets the gap line of the stopped stream, and the later end of the stopped stream writes nothing more`, () => {
+  const harness = new ClaudeReaderHarness();
+  startAnswer(harness, firstTextEvent + 1);
+  sendOverLimit(harness);
+  // The page keeps the stopped stream s1 open, and opens a replacement stream.
+  openStream(harness.feed, "s2", "stream-resume.request.frame.json");
+  sendAction(harness.feed, "p2", "prompt-after-model-change.request.message.json");
+  const firstText = send(harness.feed, "s2", answerAfterModelChange.slice(0, firstTextAfterModelChange + 1))[firstTextAfterModelChange] ?? "";
+
+  // The replacement closes with no completion event.
+  harness.feed.finished("s2");
+
+  assert.deepEqual(typesAndCompletions(harness), ["prompt", false, "gap", "prompt", false]);
+  assert.deepEqual(harness.sink.records[4], responseLine(firstText, 5, "Guten Tag!", false));
+
+  // Only the stopped stream is open, so the answer of a later prompt can come only in it.
+  const third = sendBody(harness.feed, "p3", promptOfConversation1("0003", "Third"));
+  harness.feed.finished("s1");
+
+  assert.deepEqual(typesAndCompletions(harness), ["prompt", false, "gap", "prompt", false, "prompt", "gap"]);
+  assert.deepEqual(harness.sink.records[6], tooLargeGap(third, 7, stoppedStream));
 });
 
 test(`${title}: an event over the limit before the first event of the answer message of Claude ends the answer with only the gap line, so the next prompt gives no second gap line; a stream with no open answer also gives the gap line`, () => {

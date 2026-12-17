@@ -17,6 +17,14 @@ export class EventLimitPieces {
   /** The message of the gap line of an event over the limit. */
   static readonly tooLarge = "An event of the answer stream is larger than 4 MiB.";
 
+  /**
+   * An event whose lines have one character more than the limit, for the test sites. It is one comment line, so that
+   * it is cheap to make, and the pages ignore it. The parser counts a comment line (see `EventStreamLimit`).
+   */
+  static tooLargeEvent(): string {
+    return `:${"x".repeat(EventLimitPieces.limit)}\n\n`;
+  }
+
   /** The count of the characters of the lines of an event, with no line ends. */
   static lineCharacters(event: string): number {
     return event.replaceAll("\n", "").length;

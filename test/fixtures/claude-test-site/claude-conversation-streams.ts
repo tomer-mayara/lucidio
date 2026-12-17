@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { ProtobufFrame, ProtobufMessage } from "../../../src/lucidio-app/capture/protobuf-message.ts";
+import { EventLimitPieces } from "../event-limit-pieces.ts";
 import { ClaudeStreamEvents, type SearchPage, type StreamConversation, type StreamPrompt } from "./claude-stream-events.ts";
 
 /** A conversation of the test Claude. */
@@ -90,6 +91,8 @@ class SiteFields {
  * the open stream of its conversation. `answer()` writes the answer. The
  * answer can also come in two steps (ticket T17): `startAnswer()` writes its
  * start with a first part, and `endAnswer()` writes a last part and its end.
+ * `sendTooLargeEvent()` writes an event over the limit of the app for one
+ * event (ticket ER28).
  * At a stop of the page, the action of field 3, the site writes the events
  * after a stop to the open stream of the conversation of the stop. A
  * conversation has one open stream at most: a new stream of the conversation
@@ -279,6 +282,19 @@ export class ClaudeConversationStreams {
     const { conversation, prompt, text } = last;
     if (text === undefined) throw new Error("The test Claude did not start the answer of the last prompt.");
     await this.writeAll(stream, [...ClaudeStreamEvents.answerPart(conversation, prompt, part), ...ClaudeStreamEvents.answerEnd(conversation, prompt, text + part)]);
+  }
+
+  /**
+   * Writes an event whose lines have one character more than the limit of
+   * the app for one event (ticket ER28) to the open stream of the
+   * conversation of the last prompt. The event is one comment line, so the
+   * page only counts it. Resolves as `startAnswer()` does. Rejects as
+   * `answer()` does.
+   */
+  async sendTooLargeEvent(): Promise<number> {
+    const { stream } = this.answering();
+    await this.writeAll(stream, [EventLimitPieces.tooLargeEvent()]);
+    return this.written.get(stream) ?? 0;
   }
 
   /**
