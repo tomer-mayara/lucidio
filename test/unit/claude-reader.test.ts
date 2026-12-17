@@ -1832,9 +1832,10 @@ test("A failed try of a Claude prompt does not end the answer of another try: an
       "the failure of the first try, the first event of the answer, and then the abort of the second try",
       (feed) => {
         feed.failed("p1", "net::ERR_CONNECTION_RESET");
-        sendEvents(feed, "s1", answerComplete, 14, 16);
+        // Event 14 names the answer message and has no text: the first text comes in event 15, after the abort.
+        sendEvents(feed, "s1", answerComplete, 14, 15);
         feed.failed("p2", "net::ERR_ABORTED");
-        return 16;
+        return 15;
       },
       ["prompt", "error", `response complete: ${helloText}`],
     ],
