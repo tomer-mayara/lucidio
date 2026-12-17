@@ -161,3 +161,45 @@ test(`${scenario}: in ChatGPT, a sign-out at each point after the end of a reque
   }
   assert.ok(cancelled > 0, "No sign-out came before the request that waited went");
 });
+
+// The owner's decision of 17 December 2026: a request for a subagent that waits when the capture of the page stops
+// does not go, also when it waits for an account check. It gives no line of its own: the capture-stopped gap line of
+// the stop covers it, as for each other work of the page that did not end. A request that went ends as usual.
+test(`${scenario}: in ChatGPT, a request for a subagent that waits when the capture stops does not go, in the queue or while the page checks its account, and the requests after the stop go as usual`, async (t) => {
+  const signIns = { alex: new FakeSignIn() };
+  const waits: readonly (readonly [string, (page: ChatGptPage) => void, readonly number[]])[] = [
+    ["in the queue", () => {}, [0, 1]],
+    [
+      "while the page checks its account",
+      (page) => {
+        page.startAccount("m2", signIns.alex);
+        page.fetches.answer(0, turnsBody);
+      },
+      [1],
+    ],
+  ];
+  for (const [name, wait, open] of waits) {
+    const page = await threeRequests(t, signIns.alex);
+    wait(page);
+    await ChatGptPage.settle();
+
+    const before = page.sink.records.length;
+    page.feed.captureStopped("detach");
+    for (const index of open) page.fetches.answer(index, turnsBody);
+    await ChatGptPage.settle();
+
+    assert.equal(page.fetches.count, 2, `${name}: the request that waited went after the stop`);
+    // The lines after the stop: the capture-stopped gap line, and the result of each request that went.
+    const afterStop = page.sink.records.slice(before).map((record) => (record.type === "gap" ? record.reason : record.type));
+    assert.deepEqual(afterStop, ["capture-stopped", ...open.map(() => "response")], name);
+    assert.deepEqual(page.subagentResults(), [alex, alex], name);
+    // After the stop, three answers: two requests go at the same time, and the third goes when one of them ends.
+    for (const requestId of ["r4", "r5", "r6"]) page.answer(requestId);
+    await ChatGptPage.settle();
+    assert.equal(page.fetches.count, 4, name);
+    page.fetches.answer(2, turnsBody);
+    await ChatGptPage.settle();
+    assert.equal(page.fetches.count, 5, name);
+    assert.deepEqual(page.errors, [], name);
+  }
+});

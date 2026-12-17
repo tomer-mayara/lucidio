@@ -853,7 +853,10 @@ export class ChatGptReader implements NetworkReader {
    * ignores the later messages of the topics that it forgets here, and reads
    * the topic of each new hand-off. The reader first starts the request that
    * waits for the next event, and writes the gap line of each hand-off topic
-   * that is late. Then it cuts off each open answer, and writes the lines
+   * that is late. Then it tells the shell, so that no own request that waits
+   * goes (see `ProductRequests.captureStopped()`). It does this before the
+   * account checks end, because the end of a check lets the requests that
+   * wait go. Then it cuts off each open answer, and writes the lines
    * that it holds (see `ConversationExchange.captureStopped()` and
    * `ChatGptUploads.captureStopped()`). It forgets the open requests, the
    * topics and the uploads. Then, for each cause other than a quit, it
@@ -863,6 +866,7 @@ export class ChatGptReader implements NetworkReader {
   captureStopped(time: string, cause: CaptureStop): void {
     this.held.release();
     this.topics.checkLimit(time);
+    this.ownRequests.captureStopped();
     for (const { exchange } of this.requests.values()) exchange?.captureStopped(time);
     this.requests.clear();
     this.topics.captureStopped(time);

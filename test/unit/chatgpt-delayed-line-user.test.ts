@@ -304,6 +304,19 @@ test(`${scenario}: in ChatGPT, the reader ends the account check of the shell wh
   }
 });
 
+// The owner's decision of 17 December 2026: no request for a subagent that waits goes after the stop of the capture.
+// The reader tells the shell before it ends the account checks, because the end of a check lets the requests go.
+test(`${scenario}: in ChatGPT, at the stop of the capture the reader tells the shell before it ends an open account check`, () => {
+  for (const cause of ["detach", "quit"] as const) {
+    const page = alexPage();
+    page.feed.request("m2", "GET", ChatBackend.accountPath);
+
+    page.feed.captureStopped(cause);
+
+    assert.deepEqual([page.requests.checksAtStops, page.requests.openAccountChecks], [[1], 0], cause);
+  }
+});
+
 test(`${scenario}: in ChatGPT, the file-upload line at the claim names the user at the first PUT, and so does the gap line of an upload that no claim names`, () => {
   for (const [name, change] of changes) {
     const claimed = alexPage();

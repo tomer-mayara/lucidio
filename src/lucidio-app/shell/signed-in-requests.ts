@@ -21,12 +21,15 @@ type SignIn = Readonly<Record<string, string>>;
 /** Why the app sent no request. */
 type NotSentReason = Extract<ProductResponse, { kind: "not-sent" }>["reason"];
 
+/** Why a request that waits in the queue does not go. */
+type CancelReason = Extract<NotSentReason, "account-changed" | "capture-stopped">;
+
 /** A request in the queue. */
 interface QueuedRequest {
   /** Starts the request now. */
   readonly go: () => void;
-  /** Ends the request with no start. */
-  readonly cancel: () => void;
+  /** Ends the request with no start, for this reason. */
+  readonly cancel: (reason: CancelReason) => void;
 }
 
 /**
@@ -54,9 +57,9 @@ class RequestQueue {
    * Sends the request when fewer than `most` requests are open. Resolves
    * with its result, or rejects with its error. A request that waits and is
    * cancelled (see `cancelWaiting()`) does not go: it resolves with the
-   * result of `cancelled`.
+   * result of `cancelled` for the reason of the cancel.
    */
-  send<T>(request: () => Promise<T>, cancelled: () => T): Promise<T> {
+  send<T>(request: () => Promise<T>, cancelled: (reason: CancelReason) => T): Promise<T> {
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     const go = (): void => {
       this.open += 1;
@@ -68,14 +71,14 @@ class RequestQueue {
         })
         .then(resolve, reject);
     };
-    this.waiting.push({ go, cancel: () => resolve(cancelled()) });
+    this.waiting.push({ go, cancel: (reason) => resolve(cancelled(reason)) });
     this.startNext();
     return promise;
   }
 
-  /** Cancels each request that waits. An open request is not changed. */
-  cancelWaiting(): void {
-    for (const { cancel } of this.waiting.splice(0)) cancel();
+  /** Cancels each request that waits, for this reason. An open request is not changed. */
+  cancelWaiting(reason: CancelReason): void {
+    for (const { cancel } of this.waiting.splice(0)) cancel(reason);
   }
 
   /**
@@ -145,7 +148,9 @@ class RequestQueue {
  *   headers only when it goes, and it leaves the queue only then. When the
  *   reader tells that the account of the page changed, each waiting request
  *   does not go (see `accountChanged()`). While the reader checks the
- *   account of the page, no request goes (see `startAccountCheck()`).
+ *   account of the page, no request goes (see `startAccountCheck()`). When
+ *   the capture of the page stops, each waiting request does not go (see
+ *   `captureStopped()`).
  * - Each request has a time limit, which starts when the request goes. The
  *   timer of the time limit does not keep the event loop of Node.js open.
  * - The request has the cookies and the user agent of the session of the
@@ -226,7 +231,12 @@ export class SignedInRequests implements ProductRequests {
   static forPage(pageDebugger: Debugger, session: Pick<Session, "fetch">, options: SignedInRequestsOptions): ProductRequests {
     const { product, ownRequests, timeLimit } = options;
     if (ownRequests === undefined) {
-      return { get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")), accountChanged: () => {}, startAccountCheck: () => () => {} };
+      return {
+        get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")),
+        accountChanged: () => {},
+        startAccountCheck: () => () => {},
+        captureStopped: () => {},
+      };
     }
     return new SignedInRequests(pageDebugger, session, product, ownRequests, timeLimit);
   }
@@ -238,14 +248,15 @@ export class SignedInRequests implements ProductRequests {
    * not request the address, and then resolves immediately. Waits while the
    * reader checks the account of the page. Sends nothing when the app has no
    * sign-in at the time when the request goes, or when the account changes
-   * while the request waits. Never rejects, also when the request waits.
+   * or the capture stops while the request waits. Never rejects, also when
+   * the request waits.
    */
   async get(address: string): Promise<ProductResponse> {
     const url = this.allowedAddress(address);
     if (url === undefined) return SignedInRequests.notSent("not-allowed");
     return this.queue.send(
       () => this.#send(url),
-      () => SignedInRequests.notSent("account-changed"),
+      (reason) => SignedInRequests.notSent(reason),
     );
   }
 
@@ -258,7 +269,7 @@ export class SignedInRequests implements ProductRequests {
    * the same account.
    */
   accountChanged(): void {
-    this.queue.cancelWaiting();
+    this.queue.cancelWaiting("account-changed");
   }
 
   /**
@@ -270,6 +281,17 @@ export class SignedInRequests implements ProductRequests {
    */
   startAccountCheck(): () => void {
     return this.queue.hold();
+  }
+
+  /**
+   * The capture of the page stopped (owner's decision of 17 December 2026).
+   * Each request that waits in the queue does not go, also while an account
+   * check holds the queue, and resolves with `not-sent` and the reason
+   * `capture-stopped`. An open request is not changed. See
+   * `ProductRequests.captureStopped()`.
+   */
+  captureStopped(): void {
+    this.queue.cancelWaiting("capture-stopped");
   }
 
   /** Keeps the sign-in of a request that the page sends to the API of the AI product. */

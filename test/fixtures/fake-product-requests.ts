@@ -14,6 +14,8 @@ export class FakeProductRequests implements ProductRequests {
   accountChanges = 0;
   /** The count of the account checks that started and did not end. The fake holds no request. */
   openAccountChecks = 0;
+  /** For each call of `captureStopped()`, the count of the account checks that were open at the call. The fake cancels no request. */
+  readonly checksAtStops: number[] = [];
   private readonly results: PromiseWithResolvers<ProductResponse>[] = [];
 
   get(address: string): Promise<ProductResponse> {
@@ -25,6 +27,10 @@ export class FakeProductRequests implements ProductRequests {
 
   accountChanged(): void {
     this.accountChanges += 1;
+  }
+
+  captureStopped(): void {
+    this.checksAtStops.push(this.openAccountChecks);
   }
 
   startAccountCheck(): () => void {

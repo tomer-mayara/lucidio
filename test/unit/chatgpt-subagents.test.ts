@@ -232,6 +232,13 @@ test("when the app sent no request, a not-available gap line in the thread of th
   }
 });
 
+// The owner's decision of 17 December 2026: the capture-stopped gap line of the stop covers a request that waited.
+test("when the app sent no request because the capture stopped, the result gives no line", async () => {
+  const { lines } = await endRequest({ kind: "not-sent", time: requestEnded, reason: "capture-stopped" });
+
+  assert.deepEqual(lines, []);
+});
+
 test("when the sink cannot write the line of the result, the reader gives the error to reportError, and no promise rejects with no handler", async () => {
   const closed = new Error("The event log is closed.");
   const harness = new ChatGptReaderHarness();

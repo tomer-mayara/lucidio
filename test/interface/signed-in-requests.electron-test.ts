@@ -262,6 +262,33 @@ test("with another start of the API paths, other header names and another reques
   assert.deepEqual(sentNames, [kept.headerNames()]);
 });
 
+// The owner's decision of 17 December 2026: a request that waits when the capture of the page stops does not go.
+test("after the reader tells a stop of the capture, a waiting request does not go, also while the reader checks the account, the request that went ends as usual, and a later request goes", async (t) => {
+  const { harness, first, held } = await holdTurns(t);
+  const one = harness.requests.get(harness.turnsAddress().href);
+  await held.waitFor(1);
+  const endCheck = harness.requests.startAccountCheck();
+  // The check holds the second request, and the third waits after it in the queue.
+  const waiting = [harness.requests.get(harness.turnsAddress().href), harness.requests.get(harness.turnsAddress().href)];
+
+  harness.requests.captureStopped();
+  endCheck();
+
+  const cancelled = await Promise.race([Promise.all(waiting), delay(1_000, "still waiting" as const)]);
+  assert.deepEqual(cancelled === "still waiting" ? cancelled : cancelled.map(withoutTime), [
+    { kind: "not-sent", reason: "capture-stopped" },
+    { kind: "not-sent", reason: "capture-stopped" },
+  ]);
+  held.release(turns);
+  assert.equal((await one).kind, "response");
+  // In this time, a request that waited would come.
+  await delay(200);
+  assert.equal(harness.product.receivedAt(turnsPath).length, 1);
+  harness.product.answer(turnsPath, turns);
+  assert.equal((await harness.requests.get(harness.turnsAddress().href)).kind, "response");
+  assert.deepEqual(harness.signInsOfRequests({ first }), ["first", "first"]);
+});
+
 test("a product with no own requests: the app keeps no header of the page, and each request gives not-sent with the reason not-allowed", async (t) => {
   const harness = await SignedInRequestsHarness.open(t, { declaration: {} });
   await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());

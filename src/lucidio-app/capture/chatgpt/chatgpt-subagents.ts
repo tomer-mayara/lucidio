@@ -160,6 +160,10 @@ class SubagentThread {
  * - When the shell sent no request, a not-available gap line tells why. A
  *   request that waited when the account of the page changed does not go
  *   (ticket ER07, see `ProductRequests.accountChanged()`).
+ * - A request that waited when the capture of the page stopped does not go,
+ *   and gives no line (owner's decision of 17 December 2026, see
+ *   `ProductRequests.captureStopped()`). The capture-stopped gap line of the
+ *   stop tells that the work of the page after the stop is missing.
  * - When the account of the page changed after the prompt of the turn, the
  *   app sends no request when the answer ends, and a not-available gap line
  *   tells why: the request would go with the sign-in of another account
@@ -180,7 +184,7 @@ export class SubagentResponses {
   static readonly noThread = `The app does not know the thread of the turn, so it did not send GET ${SubagentResponses.path}.`;
   private static readonly noFinalResponse = `The response of GET ${SubagentResponses.path} has no agentMessage in data[0].items.`;
   private static readonly otherStatus = `The response of GET ${SubagentResponses.path} has an HTTP status that is not a success or an error.`;
-  private static readonly notSent: Readonly<Record<NotSentReason, string>> = {
+  private static readonly notSent: Readonly<Record<Exclude<NotSentReason, "capture-stopped">, string>> = {
     "no-sign-in": `The app has no sign-in of the page, so it did not send GET ${SubagentResponses.path}.`,
     "not-allowed": `The app may not send GET ${SubagentResponses.path}.`,
     "account-changed": "The account of the page changed before the app asked for this result.",
@@ -215,11 +219,20 @@ export class SubagentResponses {
     const thread = new SubagentThread(agentThreadId, conversationId);
     const changed: ProductResponse = { kind: "not-sent", time: asked, reason: "account-changed" };
     const result = this.lines.isCurrent(actor) ? this.requests.get(`${this.url}?${query.toString()}`) : Promise.resolve(changed);
-    void result.then((done) => this.lines.write(this.line(done, thread, ended, actor))).catch((error: unknown) => this.reportError(error));
+    void result
+      .then((done) => {
+        const line = this.line(done, thread, ended, actor);
+        if (line !== undefined) this.lines.write(line);
+      })
+      .catch((error: unknown) => this.reportError(error));
   }
 
-  /** The line of the result of the request, with its stamp, in the thread of the subagent. */
-  private line(result: ProductResponse, thread: SubagentThread, ended: string, actor: Actor): CaptureRecord {
+  /**
+   * The line of the result of the request, with its stamp, in the thread of
+   * the subagent. A request that the stop of the capture cancelled gives no
+   * line: undefined.
+   */
+  private line(result: ProductResponse, thread: SubagentThread, ended: string, actor: Actor): CaptureRecord | undefined {
     switch (result.kind) {
       case "response": {
         const succeeded = result.status >= 200 && result.status <= 299;
@@ -234,6 +247,7 @@ export class SubagentResponses {
         // The page cannot abort the app's own request. Thus each failure gives an error line, also with the text net::ERR_ABORTED.
         return RequestFailure.ofFailedConnection(result.errorText).line(this.lines.stamp(result.time, actor), this.endpoint, thread);
       case "not-sent":
+        if (result.reason === "capture-stopped") return undefined;
         return thread.gap(this.lines.stamp(result.time, actor), "not-available", SubagentResponses.notSent[result.reason]);
     }
   }

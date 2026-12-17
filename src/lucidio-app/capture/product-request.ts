@@ -40,6 +40,17 @@ export interface ProductRequests {
    * redirect, or the capture stops. A second call does nothing.
    */
   startAccountCheck(): () => void;
+
+  /**
+   * The capture of the page stopped (owner's decision of 17 December 2026).
+   * Each request that waits and did not go does not go, also a request that
+   * an account check holds: it resolves with `not-sent` and the reason
+   * `capture-stopped`. A request that went is not changed. The reader calls
+   * this before it ends the account checks of the page, so that no request
+   * that waited goes after the stop. A request after this call goes as
+   * usual.
+   */
+  captureStopped(): void;
 }
 
 /** The end of a request that the app sends itself. */
@@ -74,6 +85,8 @@ interface ProductRequestNotSent extends ProductResult {
    * `not-allowed`: the address is not one that the app may request.
    * `account-changed`: the request waited when the account of the page
    * changed (see `ProductRequests.accountChanged()`).
+   * `capture-stopped`: the request waited when the capture of the page
+   * stopped (see `ProductRequests.captureStopped()`).
    */
-  readonly reason: "no-sign-in" | "not-allowed" | "account-changed";
+  readonly reason: "no-sign-in" | "not-allowed" | "account-changed" | "capture-stopped";
 }
