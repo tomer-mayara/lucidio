@@ -59,7 +59,7 @@ async function crashClaude(app: StartupWithPages): Promise<{ readonly releaseAns
 /**
  * The page of ChatGPT in the first window goes to `/after` when it becomes hidden. Resolves when the page is visible,
  * so that the hide of its window makes it hidden. Chromium hides each page while the display sleeps on macOS, and while
- * another window covers its window on Linux Xvfb (see `StartupWithPages.bringToFront()`).
+ * another window covers its window on Linux Xvfb (see `StartupWithPages.uncover()`).
  */
 async function goesAwayWhenHidden(app: StartupWithPages): Promise<void> {
   await app.runInPage("chatgpt-webapp", `document.addEventListener("visibilitychange", () => { if (document.hidden) location.assign("/after"); })`);
@@ -365,7 +365,7 @@ test("No page opens after the quit starts: at the close of one window, a page of
   // Given the app has two windows, and the page of ChatGPT in the first window goes to another page when it is hidden
   const app = await openTwoWindows(t);
   // The second window does not cover the first window, so that the page of ChatGPT is visible before the close.
-  app.bringToFront();
+  app.uncover();
   await goesAwayWhenHidden(app);
   // And the capture of that page waits for a command of the browser
   const release = await app.holdAnswer();

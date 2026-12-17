@@ -240,15 +240,15 @@ export class StartupWithPages {
   }
 
   /**
-   * Puts a window of the app in front of the other windows, so that each
-   * window that opened after it does not cover it. `window` is as in
-   * `runInPage()`. On Linux Xvfb with no window manager, a new window opens
-   * on the windows before it, and the browser then makes their pages hidden.
+   * Moves each other window of the app below a window, so that no other
+   * window covers it. `window` is as in `runInPage()`. On Linux Xvfb with no
+   * window manager, a new window opens at the same place as the windows
+   * before it, and the browser then makes their pages hidden. No window gets
+   * the focus.
    */
-  bringToFront(window = 0): void {
-    const page = this.opened.at(window)?.pages.find((each) => !each.page.isClosed)?.page;
-    if (page === undefined) throw new Error(`The app has no open page in window ${window}.`);
-    this.electronWindowOf(page).moveTop();
+  uncover(window = 0): void {
+    const { x, y, height } = this.electronWindowAt(window).getBounds();
+    for (const index of this.opened.keys()) if (index !== window) this.electronWindowAt(index).setPosition(x, y + height);
   }
 
   /**
@@ -371,6 +371,13 @@ export class StartupWithPages {
 
   private electronWindowOf(page: ProductView): BaseWindow {
     return ProductWindow.electronWindowOf(page);
+  }
+
+  /** The Electron window of a window of the app, from one of its open pages. `window` is as in `runInPage()`. */
+  private electronWindowAt(window: number): BaseWindow {
+    const page = this.opened.at(window)?.pages.find((each) => !each.page.isClosed)?.page;
+    if (page === undefined) throw new Error(`The app has no open page in window ${window}.`);
+    return this.electronWindowOf(page);
   }
 
   private site(product: Product): RecordingServer {
