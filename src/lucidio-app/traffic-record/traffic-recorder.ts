@@ -322,16 +322,15 @@ class TreeList {
 /**
  * A protobuf body of an event stream, in which each data is base64 of a
  * frame. The line keeps the list of the trees, in the order of the events.
- * It reads each event when the event is complete. When the parser holds more
- * than 4 Mi characters of an event that is not complete, the list stops, as
- * for a frame with a message of more than 4 MiB (ticket ER25).
+ * It reads each event when the event is complete. When the lines of an event
+ * have more than 4 Mi characters, the list stops, as for a frame with a
+ * message of more than 4 MiB (ticket ER25). The parser stops while it reads
+ * the event, so the recorder does not join, decode or read the event, and
+ * the list is the same for each cut of the pieces.
  */
 class ProtobufStream extends ResponseBody {
-  /** The most characters of an event that is not complete that the recorder holds: the limit of a body, as a count of characters. */
-  private static readonly maxHeldCharacters = BodyLimit.maxBytes;
-
-  /** The parser of the events. Undefined when the list stopped: then the recorder keeps no text of the stream. */
-  private parser: EventStreamParser | undefined = new EventStreamParser();
+  /** The parser of the events, with the limit of a body as a count of characters. Undefined when the list stopped: then the recorder keeps no text of the stream. */
+  private parser: EventStreamParser | undefined = new EventStreamParser({ maxEventCharacters: BodyLimit.maxBytes });
   private readonly decoder = new TextDecoder();
   private readonly trees = new TreeList();
 
@@ -346,7 +345,7 @@ class ProtobufStream extends ResponseBody {
       this.trees.add(this.protobuf.event(event.data));
       if (this.trees.truncated) break;
     }
-    if (this.parser.heldCharacters > ProtobufStream.maxHeldCharacters) this.trees.stop();
+    if (this.parser.stopped) this.trees.stop();
     if (this.trees.truncated) this.parser = undefined;
   }
 
@@ -548,8 +547,8 @@ class OpenRequest {
  *
  * The recorder has a limit of memory (ticket ER25). It reads a body of
  * 4 MiB or less as text or as the tree of one message: the line of a larger
- * body has only its size. In an event stream, an event that does not end
- * stops the list when the recorder holds more than 4 Mi characters of it. A
+ * body has only its size. In an event stream, an event whose lines have
+ * more than 4 Mi characters stops the list, also when it does not end. A
  * value with two readings has only the count of its bytes when its size
  * times the count of its found values is more than 64 Mi. The other bodies
  * already have a limit: a frame of `application/connect+proto` has 4 MiB or
