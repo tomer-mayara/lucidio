@@ -117,7 +117,9 @@ interface PromptLine {
  * response of the account request. After a sign-out, the lines name
  * "unknown" again, until the next response of the account request. A late
  * response of an earlier account request does not undo a sign-out or a
- * change of account (ticket ER06, see `AccountOrder`).
+ * change of account. A successful sign-out always sets "unknown": an
+ * account request that started before it does not change the user after
+ * it, and one that starts after it does (ticket ER06, see `AccountOrder`).
  *
  * The prompt line has the model of its request. A prompt with no model in
  * its request gets the last model that the page named for its conversation
@@ -366,7 +368,7 @@ export class ClaudeReader implements NetworkReader {
       case "account":
         return { exchange: ClaudeUserResponse.account(endpoint, this.lines, this.accounts.request()) };
       case "signOut":
-        return { exchange: ClaudeUserResponse.signOut(endpoint, this.lines, this.accounts.request()) };
+        return { exchange: ClaudeUserResponse.signOut(endpoint, this.lines, () => this.accounts.signedOut()) };
       case "upload":
         return { exchange: new ClaudeUploadResponse(endpoint, this.lines, event.time), errorEndpoint: endpoint };
       case "unknown":

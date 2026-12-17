@@ -6,9 +6,10 @@ import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { ClaudeReaderHarness } from "../fixtures/claude-reader-harness.ts";
 
 // The scenario "A late account response does not undo a sign-out or a change of account" (ticket ER06), for the reader
-// of Claude. Each account request and each sign-out takes a number at its request event. The body of its response sets
-// the user only when the reader set no user from a newer request before. A body that does not change the user today
-// still changes nothing. The README of the fixtures of Claude gives the paths.
+// of Claude. Each account request takes a number at its request event. The body of its response sets the user only when
+// the reader set no user from a newer account request before, and no successful sign-out came after the request. A
+// successful sign-out always sets "unknown". A body that does not change the user today still changes nothing. The
+// README of the fixtures of Claude gives the paths.
 
 const scenario = "A late account response does not undo a sign-out or a change of account";
 /** The path of the account request, with a fake organization ID. */
@@ -104,6 +105,66 @@ test(`${scenario}: in Claude, a newer response that does not change the user doe
   }
 });
 
+/**
+ * A page of Claude where A is signed in, with a prompt line that names A. Then the sign-out `s1` starts, and an account
+ * request `a1` starts while the sign-out waits, as when the page loads again. The two wait for their responses.
+ */
+function refreshWhileSignOutWaits(): ClaudePage {
+  const page = new ClaudePage();
+  page.askAccount("a0");
+  page.answerAccount("a0", alex);
+  page.prompt("p0");
+  page.send("s1", logout.method, logout.path);
+  page.askAccount("a1");
+  return page;
+}
+
+test(`${scenario}: in Claude, an account response of A that started while the sign-out waited does not stop the sign-out, before or after the end of the sign-out`, async () => {
+  for (const accountEndsFirst of [true, false]) {
+    const page = refreshWhileSignOutWaits();
+
+    if (accountEndsFirst) page.answerAccount("a1", alex);
+    page.answer("s1", logout.body);
+    if (!accountEndsFirst) page.answerAccount("a1", alex);
+    page.prompt("p1", "prompt-next.request.message.json");
+
+    const order = `the account response ends first: ${accountEndsFirst}`;
+    assert.deepEqual(page.promptUsers(), [alex, "unknown"], order);
+    assert.deepEqual(await page.promptEmails(), [alex, undefined], order);
+  }
+});
+
+test(`${scenario}: in Claude, a failed sign-out does not stop an account response that started while it waited`, () => {
+  const failures = { ...endsWithNoUser, "a body with success false": (page: AccountPage, requestId: string) => page.answer(requestId, '{"success": false}') };
+  for (const [name, fail] of Object.entries(failures)) {
+    for (const accountEndsFirst of [true, false]) {
+      const page = new ClaudePage();
+      page.send("s1", logout.method, logout.path);
+      page.askAccount("a1");
+
+      if (accountEndsFirst) page.answerAccount("a1", alex);
+      fail(page, "s1");
+      if (!accountEndsFirst) page.answerAccount("a1", alex);
+      page.prompt("p1");
+
+      assert.deepEqual(page.promptUsers(), [alex], `${name}, the account response ends first: ${accountEndsFirst}`);
+    }
+  }
+});
+
+test(`${scenario}: in Claude, after a sign-out, an account request that starts after it sets the user, and a late account response of A does not change it`, async () => {
+  const page = refreshWhileSignOutWaits();
+
+  page.answer("s1", logout.body);
+  page.askAccount("a2");
+  page.answerAccount("a2", sam);
+  page.answerAccount("a1", alex);
+  page.prompt("p1", "prompt-next.request.message.json");
+
+  assert.deepEqual(page.promptUsers(), [alex, sam]);
+  assert.deepEqual(await page.promptEmails(), [alex, sam]);
+});
+
 test(`${scenario}: in Claude, the account responses of the page of ChatGPT do not change the order of the account responses of Claude`, () => {
   const page = new ClaudePage();
   const chatGpt = new ChatGptReaderHarness();
@@ -115,4 +176,19 @@ test(`${scenario}: in Claude, the account responses of the page of ChatGPT do no
   page.prompt("p1");
 
   assert.deepEqual(page.promptUsers(), [alex]);
+});
+
+test(`${scenario}: in Claude, the account responses of a second page of Claude do not change the order of the account responses of the first page`, () => {
+  const first = new ClaudePage();
+  const second = new ClaudePage();
+  first.askAccount("a1");
+  second.askAccount("b1");
+
+  second.answerAccount("b1", sam);
+  first.answerAccount("a1", alex);
+  first.prompt("p1");
+  second.prompt("p2");
+
+  assert.deepEqual(first.promptUsers(), [alex]);
+  assert.deepEqual(second.promptUsers(), [sam]);
 });

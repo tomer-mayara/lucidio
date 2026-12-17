@@ -109,3 +109,18 @@ test(`${scenario}: in ChatGPT, the account responses of the page of Claude do no
 
   assert.deepEqual(page.promptUsers(), [alex]);
 });
+
+test(`${scenario}: in ChatGPT, the account responses of a second page of ChatGPT do not change the order of the account responses of the first page`, () => {
+  const first = new ChatGptPage();
+  const second = new ChatGptPage();
+  first.askAccount("m1");
+  second.askAccount("n1");
+
+  second.answerAccount("n1", sam);
+  first.answerAccount("m1", alex);
+  first.prompt("r1");
+  second.prompt("r2");
+
+  assert.deepEqual(first.promptUsers(), [alex]);
+  assert.deepEqual(second.promptUsers(), [sam]);
+});
