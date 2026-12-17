@@ -1804,6 +1804,56 @@ test("The recorder has a limit of memory: an event of more than 4 Mi characters 
   }
 });
 
+/**
+ * Calls `run`, and gives the largest storage that a `TextEncoder` used in one call: the bytes that `encode()` made, or the
+ * size of the place that `encodeInto()` got.
+ */
+function largestEncoderStorage(run: () => void): number {
+  const { encode, encodeInto } = TextEncoder.prototype;
+  let largest = 0;
+  TextEncoder.prototype.encode = function (this: TextEncoder, input?: string) {
+    const bytes = encode.call(this, input);
+    largest = Math.max(largest, bytes.byteLength);
+    return bytes;
+  };
+  TextEncoder.prototype.encodeInto = function (this: TextEncoder, source: string, destination: Uint8Array) {
+    largest = Math.max(largest, destination.byteLength);
+    return encodeInto.call(this, source, destination);
+  };
+  try {
+    run();
+  } finally {
+    TextEncoder.prototype.encode = encode;
+    TextEncoder.prototype.encodeInto = encodeInto;
+  }
+  return largest;
+}
+
+test("The recorder has a limit of memory: the recorder counts the UTF-8 bytes of a text piece with at most 64 KiB of storage, and the line has the exact size: one data piece of 8 MiB, and a later multibyte piece", () => {
+  const ascii = "x".repeat(8 * mebibyte);
+  // Characters of 4, 2 and 3 bytes. After the first "x", each pair of UTF-16 code units of an emoji starts at an odd index.
+  // At the end, a high surrogate with no low surrogate: an encoder writes it as U+FFFD, in 3 bytes.
+  const multibyte = `x${"😀".repeat(mebibyte)}${"é€".repeat(mebibyte)}\ud83d`;
+  const bytes = ascii.length + new TextEncoder().encode(multibyte).byteLength;
+  assert.equal(bytes, 8 * mebibyte + 1 + 4 * mebibyte + 5 * mebibyte + 3);
+
+  let lines: readonly TrafficLine[] = [];
+  const storage = largestEncoderStorage(() => {
+    const { sink, feed } = recording();
+    feed.request("r1", "GET", "/backend-api/conversation/c1");
+    feed.response("r1", 200, "application/json");
+    feed.data("r1", ascii);
+    feed.data("r1", multibyte);
+    feed.finished("r1");
+    lines = sink.lines;
+  });
+
+  const response = lines[1];
+  assert.ok(response?.kind === "response");
+  assert.deepEqual({ bytes: response.bytes, truncated: response.truncated, body: response.body }, { bytes, truncated: true, body: "" });
+  assert.ok(storage <= 64 * 1024, `the encoder used ${storage} bytes`);
+});
+
 test("The recorder has a limit of memory: a value with two readings whose size in bytes times the count of its found values is more than 64 Mi has only the count of its bytes; at 64 Mi it keeps its two readings as before", () => {
   // Field 7 has 1,024 texts, each with its own UUID. A text starts with "k": the wire type 3, so it is not also a message.
   // Each text has 62 bytes, so field 1 has 64 bytes with its tag "\n" and its length ">", and the value has 64 KiB.

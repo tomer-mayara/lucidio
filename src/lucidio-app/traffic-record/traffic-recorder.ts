@@ -97,12 +97,33 @@ class LineTexts {
   static readonly encoder = new TextEncoder();
   /** The fields of a line for a text body larger than the limit of `BodyLimit`: `truncated: true`, and no text (ticket ER25). */
   static readonly tooLarge = { truncated: true, body: "" } as const;
+  /** The count of the UTF-16 code units that `bytes()` encodes at one time. */
+  private static readonly countUnits = 16_384;
+  /** The place where `bytes()` encodes a part of a text: 3 bytes for each code unit, the most that a code unit can need. */
+  private static readonly countPlace = new Uint8Array(3 * LineTexts.countUnits);
 
   constructor(private readonly redaction: Redaction) {}
 
-  /** The size of the text in UTF-8 bytes. */
+  /**
+   * The size of the text in UTF-8 bytes. It encodes the text in parts of
+   * 16 Ki code units into one place of 48 KiB, so it makes no copy of a long
+   * text (ticket ER25). A part does not end between the two code units of a
+   * character.
+   */
   static bytes(text: string): number {
-    return LineTexts.encoder.encode(text).byteLength;
+    let bytes = 0;
+    for (let start = 0; start < text.length; ) {
+      let end = Math.min(start + LineTexts.countUnits, text.length);
+      if (end < text.length && LineTexts.isHighSurrogate(text.charCodeAt(end - 1))) end -= 1;
+      bytes += LineTexts.encoder.encodeInto(text.slice(start, end), LineTexts.countPlace).written;
+      start = end;
+    }
+    return bytes;
+  }
+
+  /** True for the first code unit of a pair, which can be the first half of a character. */
+  private static isHighSurrogate(unit: number): boolean {
+    return unit >= 0xd800 && unit <= 0xdbff;
   }
 
   /** The `body` field of a line for this text, and `truncated: true` when the cut removed a part. */
@@ -146,13 +167,10 @@ class BodyLimit {
     return bytes > BodyLimit.maxBytes;
   }
 
-  /** True when the text has more UTF-8 bytes than the limit. The check encodes at most 4 MiB of the text. */
+  /** True when the text has more UTF-8 bytes than the limit. The check makes no copy of the text. */
   static exceedsText(text: string): boolean {
-    // A UTF-16 code unit is 1 UTF-8 byte or more, and 3 or fewer.
-    if (text.length > BodyLimit.maxBytes) return true;
-    if (text.length * 3 <= BodyLimit.maxBytes) return false;
-    // encodeInto() writes only whole characters, and `read` counts the UTF-16 code units of these characters.
-    return LineTexts.encoder.encodeInto(text, new Uint8Array(BodyLimit.maxBytes)).read < text.length;
+    // A UTF-16 code unit is 1 UTF-8 byte or more.
+    return text.length > BodyLimit.maxBytes || LineTexts.bytes(text) > BodyLimit.maxBytes;
   }
 }
 
