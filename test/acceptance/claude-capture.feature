@@ -66,6 +66,16 @@ Feature: Capture of the Claude web app in the Lucidio app
     When the employee sends the prompt "Hello" in Claude
     Then the prompt line names the user "alex@example.org"
 
+  Scenario: After a sign-out whose response the app cannot read, the next prompt names no user
+    Given the Lucidio app offers only Claude
+    And the employee "alex@example.org" is signed in to Claude
+    And Claude fails the account request after the sign-out
+    When the employee signs out of Claude
+    Then the event log has a gap line with the reason "not-available"
+    And the gap line is the only gap line, for the sign-out of Claude, and names the user "alex@example.org"
+    When the employee sends the prompt "Hello" in Claude
+    Then the prompt line names the user "unknown"
+
   Scenario Outline: A failed request to Claude is recorded as an error line
     Given the Lucidio app offers only Claude
     When the employee sends a prompt in Claude, and Claude answers with <failure>
