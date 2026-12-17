@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { OfferedProduct } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { WindowPages } from "../../src/lucidio-app/shell/window-pages.ts";
 import { FakeProductPages, type FakeProductPage } from "../fixtures/fake-product-pages.ts";
+import { PrivateAddressError } from "../fixtures/private-address-error.ts";
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
 // The selection of an AI product in a window (plan of more AI products, rules
@@ -266,6 +267,34 @@ test("A page that cannot be made does not change the selected product: with no p
   assert.deepEqual(parts.events, []);
   assert.deepEqual(parts.errors, [["Lucidio could not open the AI product.", failure]]);
   assert.deepEqual(parts.state.saved, []);
+});
+
+// The console shows no private data of an error (ticket ER24). The pages give the product of the page that failed to the
+// console of the app. The console line has the operation, the product and a safe cause: see ErrorConsole.
+
+test("The console shows no private data of an error: a page whose AI product does not load, and a page that cannot be made, give the product to the console, and the line has no part of the address", async () => {
+  const { parts, pages } = windowPages();
+  parts.nextLoadFailure = PrivateAddressError.load();
+  await pages.start();
+  parts.nextPageFailure = PrivateAddressError.plain();
+
+  await pages.select("claude-webapp");
+
+  assert.deepEqual(parts.consoleLines, [
+    "Lucidio could not open the AI product. product=chatgpt-webapp name=Error code=ERR_NAME_NOT_RESOLVED errno=-105",
+    "Lucidio could not open the AI product. product=claude-webapp name=Error",
+  ]);
+  PrivateAddressError.assertNoPart(parts.consoleLines);
+});
+
+test("The console shows no private data of an error: a load error whose name, reason and code are parts of the address, such as a conversation ID or a bare query value, gives none of them to the console", async () => {
+  const { parts, pages } = windowPages();
+  parts.nextLoadFailure = Object.assign(PrivateAddressError.load(), { name: "fake-thread", reason: "fake-secret", code: "fake-part" });
+
+  await pages.start();
+
+  assert.deepEqual(parts.consoleLines, ["Lucidio could not open the AI product. product=chatgpt-webapp"]);
+  PrivateAddressError.assertNoPart(parts.consoleLines);
 });
 
 test("A page that cannot be made does not change the selected product: when the page of the first product cannot be made, the start of the window throws, shows nothing and writes no console error, so that the windows of the app can remove the window", () => {

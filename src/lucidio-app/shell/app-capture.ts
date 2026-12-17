@@ -11,6 +11,7 @@ import type { WebProduct } from "../capture/web-product.ts";
 import { ObserveModePolicy } from "../policy/observe-mode-policy.ts";
 import { Redaction } from "../traffic-record/redaction.ts";
 import { TrafficRecorder } from "../traffic-record/traffic-recorder.ts";
+import { type ConsoleOutput, type ConsoleReport, ErrorConsole } from "./error-console.ts";
 import type { LaunchSettings } from "./launch-settings.ts";
 import { ZlibMessageCompression } from "./message-compression.ts";
 import { PolicyFileSource } from "./policy-file-source.ts";
@@ -18,13 +19,9 @@ import { type PageReaders, ProductSession } from "./product-session.ts";
 import type { ProductView } from "./product-view.ts";
 import type { TrafficFile } from "./traffic-file.ts";
 
-/** Writes a console error, with the error when there is one. */
-type ReportError = (message: string, error?: unknown) => void;
-
-/** The console of the app. */
-interface CaptureConsole {
+/** The console of the app. The console errors go to it as lines of `ErrorConsole`. */
+interface CaptureConsole extends ConsoleOutput {
   warn(message: string): void;
-  error(message: string, error?: unknown): void;
 }
 
 /** The settings of this start that the capture uses. */
@@ -115,7 +112,7 @@ export class AppCapture<Page> {
   constructor(
     private readonly output: CaptureOutput<Page>,
     /** Writes a console error. */
-    private readonly reportError: ReportError,
+    private readonly reportError: ConsoleReport,
   ) {}
 
   /**
@@ -125,16 +122,18 @@ export class AppCapture<Page> {
    * off, only in development (plan of the browser capture, rule 17), and when
    * the event log cannot open, each time with a console message. Then each
    * page still opens, with no capture.
+   *
+   * Each console error of the capture, of the event log, of the sender and
+   * of the policy file is a line of `ErrorConsole`: the operation, the
+   * product of the page when one page failed, and a safe cause, with no
+   * private data of the error (ticket ER24).
    */
   static open(settings: CaptureSettings, app: AppParts): AppCapture<ProductView> | undefined {
     if (!settings.capture) {
       app.console.warn("Lucidio does not capture, because LUCIDIO_CAPTURE is off. It writes no lines to the event log.");
       return undefined;
     }
-    const reportError: ReportError = (message, error) => {
-      if (error === undefined) app.console.error(message);
-      else app.console.error(message, error);
-    };
+    const reportError = new ErrorConsole(app.console).report;
     if (app.trafficFile !== undefined) return new AppCapture(new TrafficOutput(app.trafficFile, new Redaction(settings.placeholderNames), reportError), reportError);
     try {
       const folder = settings.eventLogFolder ?? join(app.dataFolder, BufferedEventLog.folderName);
@@ -163,7 +162,7 @@ export class AppCapture<Page> {
       this.sessions.set(page, new KeptSession(session));
       return session;
     } catch (error) {
-      this.reportError("Lucidio could not start the capture.", error);
+      this.reportError("Lucidio could not start the capture.", error, product.id);
       return undefined;
     }
   }
@@ -268,7 +267,7 @@ export class EventLogOutput implements CaptureOutput<ProductView>, PageReaders {
     private readonly eventLog: BufferedEventLog,
     private readonly source: PolicyFileSource,
     private readonly sender: OtelSender,
-    private readonly reportError: ReportError,
+    private readonly reportError: ConsoleReport,
   ) {}
 
   /**
@@ -284,7 +283,7 @@ export class EventLogOutput implements CaptureOutput<ProductView>, PageReaders {
    * policy. Throws when the event log or a part after it cannot start. Then
    * the parts that started stop, and the event log closes.
    */
-  static open(start: EventLogStart, reportError: ReportError): EventLogOutput {
+  static open(start: EventLogStart, reportError: ConsoleReport): EventLogOutput {
     // Each start of the app is a new run of the send buffer, with a new random run ID.
     const run = { id: randomUUID(), start: new Date(), appVersion: start.version };
     // The app opens the event log once at each start. Thus the counter of seq starts at 1 at each start of the app.
@@ -320,7 +319,7 @@ export class EventLogOutput implements CaptureOutput<ProductView>, PageReaders {
 
   reader(product: WebProduct, address: URL, requests: ProductRequests): NetworkReader {
     return product.reader(address, this.policy, this.sequence, requests, (error) => {
-      this.reportError("Lucidio could not write a line after an own request of the reader.", error);
+      this.reportError("Lucidio could not write a line after an own request of the reader.", error, product.id);
     });
   }
 
@@ -352,7 +351,7 @@ class TrafficOutput implements CaptureOutput<ProductView>, PageReaders {
   constructor(
     private readonly file: TrafficFile,
     private readonly redaction: Redaction,
-    private readonly reportError: ReportError,
+    private readonly reportError: ConsoleReport,
   ) {}
 
   session(page: ProductView, product: WebProduct, address: URL): PageCapture {

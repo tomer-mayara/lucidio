@@ -1,4 +1,5 @@
 import type { Product } from "../audit-log/capture-record.ts";
+import type { ConsoleReport } from "./error-console.ts";
 
 /** A window with pages, as the windows of the app keep it. `AppWindow` is one. */
 export interface WindowWithPages {
@@ -47,8 +48,8 @@ export interface AppWindowsOptions<Window extends WindowWithPages> {
   readonly quit: () => void;
   /** The shutdown of the app: the quit, or the start of a new version. */
   readonly shutdown: ShutdownStart;
-  /** Writes a console error. For a window that cannot open, `error` is the error of `newWindow`. */
-  readonly reportError: (message: string, error: unknown) => void;
+  /** Writes a console error: `ErrorConsole` in the app (ticket ER24). For a window that cannot open, `error` is the error of `newWindow`. */
+  readonly reportError: ConsoleReport;
   /**
    * Stops the app with code 1 after its first window could not open (ticket
    * ER16): the shutdown starts, the capture stops, and the app releases the

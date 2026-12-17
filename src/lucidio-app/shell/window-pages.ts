@@ -1,6 +1,7 @@
 import type { Product } from "../audit-log/capture-record.ts";
 import type { WebProduct } from "../capture/web-product.ts";
 import type { PageCapture } from "./app-capture.ts";
+import type { ConsoleReport } from "./error-console.ts";
 import type { OfferedProduct } from "./launch-settings.ts";
 
 /** A page of an AI product, as the pages of a window use it. `ProductView` is one. */
@@ -67,12 +68,13 @@ export interface ProductPages<Page> {
   /** The product that the employee selected last, and the pin. A window starts with these values, and saves each choice of the employee in the state. */
   readonly state: SelectionState;
   /**
-   * Writes a console error. For a page that does not load, `error` is the
-   * error of the load. For a preference, title bar or Mac app failure,
-   * `message` is the operation, and `error` is a diagnostic with no private
-   * details.
+   * Writes a console error: `ErrorConsole` in the app (ticket ER24). For a
+   * page that does not load or cannot be made, `error` is the error, and
+   * `product` is the product of the page. For a preference, title bar or Mac
+   * app failure, `operation` is the operation, and `error` is a diagnostic
+   * with no private details.
    */
-  readonly reportError: (message: string, error: unknown) => void;
+  readonly reportError: ConsoleReport;
 }
 
 /** A page of the window, and the result of its first load. */
@@ -184,7 +186,7 @@ export class WindowPages<Page extends WindowPage> {
     try {
       loaded = this.showProduct(product);
     } catch (error) {
-      this.products.reportError(WindowPages.openFailure, error);
+      this.products.reportError(WindowPages.openFailure, error, product);
       if (this.shown !== undefined) this.show(this.shown.product, this.shown.page);
       return Promise.resolve();
     }
@@ -273,7 +275,7 @@ export class WindowPages<Page extends WindowPage> {
         if (this.window.isClosing()) throw WindowPages.stoppedLoad;
       });
     } catch (error) {
-      if (!page.isClosed && error !== WindowPages.stoppedLoad) this.products.reportError(WindowPages.openFailure, error);
+      if (!page.isClosed && error !== WindowPages.stoppedLoad) this.products.reportError(WindowPages.openFailure, error, product.id);
     }
   }
 
