@@ -1,5 +1,5 @@
 import { JsonObject } from "../json-object.ts";
-import type { ReadBodies, RequestSent } from "../network-event.ts";
+import type { LostCause, ReadBodies, RequestSent } from "../network-event.ts";
 import type { ErrorLinks } from "../request-failure.ts";
 import { type Exchange, LinkedRequest, type ResponseHead } from "../exchange.ts";
 import { RequestGap, StopGap } from "../gap-line.ts";
@@ -173,9 +173,9 @@ class UploadResponse implements Exchange {
 
   redirected(): void {}
 
-  responseLost(time: string): void {
+  responseLost(time: string, cause: LostCause): void {
     this.lost = true;
-    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time, this.actor), this.endpoint));
+    this.lines.write(RequestGap.lostResponse(cause).line(this.lines.stamp(time, this.actor), this.endpoint));
   }
 
   /**

@@ -1,5 +1,6 @@
 import { RequestGap } from "./gap-line.ts";
 import type { Actor, LineWriter } from "./line-writer.ts";
+import type { LostCause } from "./network-event.ts";
 import type { ErrorLinks } from "./request-failure.ts";
 
 /** The HTTP status and the media type of a response. */
@@ -66,10 +67,10 @@ export interface Exchange extends ErrorLinks {
    */
   redirected(time: string): void;
   /**
-   * The tap could not get the response body, at `time`. No data of the
-   * response comes. The end of the request comes as usual.
+   * The tap could not get the response body, at `time`, for `cause`. No data
+   * of the response comes. The end of the request comes as usual.
    */
-  responseLost(time: string): void;
+  responseLost(time: string, cause: LostCause): void;
   /**
    * The capture stopped at `time`. The exchange gets no more events. It
    * writes the lines that it holds (plan, rule 14).

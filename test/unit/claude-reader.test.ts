@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { LostCause } from "../../src/lucidio-app/capture/network-event.ts";
 import type { MessageTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { ClaudeReaderHarness } from "../fixtures/claude-reader-harness.ts";
+import { LostBodyMessages } from "../fixtures/lost-body-messages.ts";
 import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
@@ -959,19 +961,15 @@ test("the reader knows the actions of the fields 2, 3, 9, 15 and 27: a known act
 });
 
 // Ticket T19, row 3: the tap could not get a body that the reader names (the lost event, rule 14 of the browser capture
-// plan). The CDP command of the body failed or did not end in 5 seconds, or the tap could not remove the gzip of the
-// request body. The tap gives the same lost event in each case. A lost request body comes right after its request
-// event, which then has no body.
+// plan). The lost event has the cause of the loss, and the message of the gap line tells that cause (ticket ER22): the
+// CDP command of the body did not end in 5 seconds, the browser refused it or gave no body, the request body has a
+// content encoding that the tap cannot remove, or it is larger than 16 MiB with gzip removed. Unless a test gives
+// another cause, the cause is a timeout. A lost request body comes right after its request event, which then has no
+// body.
 
-/** The messages of the not-available gap lines. */
-const lostMessages = {
-  request: "The browser did not give the request body in 5 seconds.",
-  response: "The browser did not give the response body in 5 seconds.",
-} as const;
-
-/** A not-available gap line about the request `endpoint`, with no thread ID. */
-function lostGap(time: string, seq: number, body: keyof typeof lostMessages, endpoint: string, user = "unknown"): object {
-  return { formatVersion: 2, time, seq, product: "claude-webapp", source: "browser", user, type: "gap", reason: "not-available", message: lostMessages[body], endpoint };
+/** A not-available gap line about the request `endpoint`, with no thread ID, for a body that the tap lost for `cause`. */
+function lostGap(time: string, seq: number, body: "request" | "response", endpoint: string, user = "unknown", cause: LostCause = "timeout"): object {
+  return { formatVersion: 2, time, seq, product: "claude-webapp", source: "browser", user, type: "gap", reason: "not-available", message: LostBodyMessages[body][cause], endpoint };
 }
 
 test("a lost request body of PerformAction gives only one not-available gap line, at the time of the lost event, with the endpoint and no thread ID", () => {
@@ -2193,6 +2191,56 @@ test("a lost request body of the stream gives a not-available gap line with no t
   feed.finished("s2");
 
   assert.deepEqual(sink.records, [lostGap(lostRequest, 1, "request", streamEndpoint), { ...lostGap(lostResponse, 2, "response", streamEndpoint), threadId: conversation1 }]);
+});
+
+test("A gap line of a lost body tells the correct cause (ticket ER22): the gap line of a lost request body of PerformAction and of the stream, and of a lost response body of the stream, of the account request and of the sign-out, has the fixed message of the cause of the lost event", () => {
+  const cases: readonly { readonly name: string; readonly lose: (feed: NetworkEventFeed, cause: LostCause) => object }[] = [
+    {
+      name: "the request body of PerformAction",
+      lose: (feed, cause) => {
+        feed.requestBytes("p1", "POST", performActionPath);
+        return lostGap(feed.lost("p1", "request", cause), 1, "request", performActionEndpoint, "unknown", cause);
+      },
+    },
+    {
+      name: "the request body of the stream",
+      lose: (feed, cause) => {
+        feed.requestBytes("s1", "POST", streamPath);
+        return lostGap(feed.lost("s1", "request", cause), 1, "request", streamEndpoint, "unknown", cause);
+      },
+    },
+    {
+      name: "the response body of the stream",
+      lose: (feed, cause) => {
+        openStream(feed, "s1");
+        return { ...lostGap(feed.lost("s1", "response", cause), 1, "response", streamEndpoint, "unknown", cause), threadId: conversation1 };
+      },
+    },
+    ...([
+      ["the account request", "GET", appStartPath],
+      ["the sign-out", "POST", logoutPath],
+    ] as const).map(([name, method, requestPath]) => ({
+      name: `the response body of ${name}`,
+      lose: (feed: NetworkEventFeed, cause: LostCause) => {
+        feed.request("a1", method, requestPath);
+        feed.response("a1", 200, "application/json");
+        return lostGap(feed.lost("a1", "response", cause), 1, "response", `${method} ${product.origin}${requestPath}`, "unknown", cause);
+      },
+    })),
+  ];
+  for (const cause of LostBodyMessages.causes) {
+    for (const { name, lose } of cases) {
+      const { sink, feed } = claudeReader();
+
+      const line = lose(feed, cause);
+
+      assert.deepEqual(
+        sink.records.filter((record) => record.type === "gap"),
+        [line],
+        `${name}, ${cause}`,
+      );
+    }
+  }
 });
 
 test("the reader keeps the last model for each conversation: a prompt with no model gets the last model of its own conversation, or none", () => {

@@ -1,4 +1,10 @@
-import type { NetworkEvent, RequestSent } from "./network-event.ts";
+import type { BodyLost, NetworkEvent, RequestSent } from "./network-event.ts";
+
+/** A held request whose request body the tap could not get: its request event, and the lost event of the body. */
+interface LostRequestBody {
+  readonly request: RequestSent;
+  readonly lost: BodyLost;
+}
 
 /**
  * The request that a reader holds until the next event (plan, rule 14): a
@@ -30,16 +36,16 @@ export class HeldRequest {
 
   /**
    * Ends the wait of the held request, before `event`, or before a stop of
-   * the capture when there is no event. Gives the held request if `event` is
-   * the lost event of its request body: then the reader starts it with the
-   * gap line of the lost body. Otherwise the held request starts as usual,
-   * and this gives undefined.
+   * the capture when there is no event. Gives the held request and `event`
+   * if `event` is the lost event of its request body: then the reader starts
+   * it with the gap line of the lost body, with the cause of the lost event.
+   * Otherwise the held request starts as usual, and this gives undefined.
    */
-  release(event?: NetworkEvent): RequestSent | undefined {
+  release(event?: NetworkEvent): LostRequestBody | undefined {
     const { held } = this;
     this.held = undefined;
     if (held === undefined) return undefined;
-    if (event?.kind === "lost" && event.body === "request" && event.requestId === held.requestId) return held;
+    if (event?.kind === "lost" && event.body === "request" && event.requestId === held.requestId) return { request: held, lost: event };
     this.start(held);
     return undefined;
   }

@@ -2,15 +2,20 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
+import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
+import { ClaudeReader } from "../../src/lucidio-app/capture/claude/claude-reader.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
-import type { CaptureStop, NetworkEvent, ReadBodies, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
+import type { CaptureStop, LostCause, NetworkEvent, ReadBodies, RequestSent } from "../../src/lucidio-app/capture/network-event.ts";
+import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
 import { BinaryBackend } from "../fixtures/binary-backend.ts";
+import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import type { DebuggerProbe } from "../fixtures/debugger-probe.ts";
-import { NetworkTapHarness } from "../fixtures/network-tap-harness.ts";
+import { LostBodyMessages } from "../fixtures/lost-body-messages.ts";
+import { NetworkTapHarness, type NetworkTapOptions } from "../fixtures/network-tap-harness.ts";
 import { Poll } from "../fixtures/poll.ts";
 import { type RecordedEvent, RecordingNetworkReader } from "../fixtures/recording-network-reader.ts";
-import type { TappedPageOptions } from "../fixtures/tapped-page-harness.ts";
+import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
@@ -29,7 +34,7 @@ const fieldsOf: Readonly<Record<NetworkEvent["kind"], readonly string[]>> = {
   bytes: ["kind", "requestId", "time", "bytes"],
   finished: ["kind", "requestId", "time"],
   failed: ["kind", "requestId", "time", "errorText"],
-  lost: ["kind", "requestId", "time", "body"],
+  lost: ["kind", "requestId", "time", "body", "cause"],
   frame: ["kind", "requestId", "time", "data"],
   "document-replaced": ["kind", "time"],
 };
@@ -51,12 +56,16 @@ interface BodyProblem {
   readonly make: (probe: DebuggerProbe, method: string) => void;
   /** The error that the tap reports for a command with this method. */
   readonly error: (method: string) => string;
+  /** The cause on the lost event (ticket ER22). */
+  readonly cause: LostCause;
 }
 
 const bodyProblems: readonly BodyProblem[] = [
-  { name: "does not give it in time", make: (probe, method) => probe.hold(method, never), error: (method) => `Error: ${method} did not end in ${timeLimit} ms.` },
-  { name: "refuses it", make: (probe, method) => probe.fail(method), error: (method) => `Error: The test made ${method} fail.` },
+  { name: "does not give it in time", make: (probe, method) => probe.hold(method, never), error: (method) => `Error: ${method} did not end in ${timeLimit} ms.`, cause: "timeout" },
+  { name: "refuses it", make: (probe, method) => probe.fail(method), error: (method) => `Error: The test made ${method} fail.`, cause: "browser" },
 ];
+/** The commands with which the tap asks for a response body: first for the stream, and then for all of the body. */
+const responseBodyCommands = ["Network.streamResourceContent", "Network.getResponseBody"] as const;
 
 /** The kinds of the events, in their order. */
 function kinds(events: readonly NetworkEvent[]): string[] {
@@ -80,7 +89,7 @@ async function postBlob(harness: NetworkTapHarness, text: string): Promise<strin
  * ended. Then a problem that the test makes has an effect only on the
  * requests that the test sends.
  */
-async function openIdle(t: TestContext, options: TappedPageOptions = {}): Promise<NetworkTapHarness> {
+async function openIdle(t: TestContext, options: NetworkTapOptions = {}): Promise<NetworkTapHarness> {
   const harness = await NetworkTapHarness.open(t, { timeLimit, ...options });
   await harness.reader.waitForEnd(account);
   return harness;
@@ -204,7 +213,7 @@ interface BytesPage {
  * both bodies of each POST to the backend as bytes. Waits until the first
  * account request of the page has ended, as `openIdle()` does.
  */
-async function openForBytes(t: TestContext, options: TappedPageOptions = {}): Promise<BytesPage> {
+async function openForBytes(t: TestContext, options: NetworkTapOptions = {}): Promise<BytesPage> {
   const backend = await BinaryBackend.start(t);
   const rpc = `POST ${backend.url}`;
   const harness = await NetworkTapHarness.open(t, { requests: [rpc], bodies: { [rpc]: bothBodiesAsBytes }, ...options });
@@ -218,6 +227,8 @@ interface BinaryPost {
   readonly body: string;
   /** The headers of the request, with each name as the page writes it. */
   readonly headers?: Readonly<Record<string, string>>;
+  /** The path of the POST. The default is `BinaryBackend.path`. The backend answers each POST in the same way. */
+  readonly path?: string;
 }
 
 /** The code of a Uint8Array with these bytes in the page. */
@@ -234,7 +245,8 @@ function bytesInPage(bytes: Uint8Array): string {
  */
 async function sendFromPage(harness: NetworkTapHarness, backend: BinaryBackend, posts: readonly BinaryPost[]): Promise<void> {
   const sends = posts.map(
-    ({ body, headers = {} }) => `void (await fetch(${JSON.stringify(backend.url)}, { method: "POST", headers: ${JSON.stringify(headers)}, body: ${body} })).arrayBuffer();`,
+    ({ body, headers = {}, path = BinaryBackend.path }) =>
+      `void (await fetch(${JSON.stringify(new URL(path, backend.url).href)}, { method: "POST", headers: ${JSON.stringify(headers)}, body: ${body} })).arrayBuffer();`,
   );
   await harness.runInPage(`(async () => { ${sends.join(" ")} })()`);
 }
@@ -667,7 +679,7 @@ for (const problem of bodyProblems) {
     assert.deepEqual(kinds(request.events), ["request", "lost", "response", "data", "finished"]);
     const [sent, lost] = request.events;
     assert.deepEqual(Object.keys(sent ?? {}).toSorted(), ["kind", "method", "requestId", "time", "url"]);
-    assert.deepEqual(lost, { kind: "lost", requestId: request.requestId, time: sent?.time, body: "request" });
+    assert.deepEqual(lost, { kind: "lost", requestId: request.requestId, time: sent?.time, body: "request", cause: problem.cause });
     assert.equal(RecordingNetworkReader.body(request), response);
     assert.doesNotMatch(JSON.stringify(harness.reader.events), /5f0c1e/);
     // The tap continues with the other requests.
@@ -678,13 +690,13 @@ for (const problem of bodyProblems) {
 
   test(`gives a lost event in the place of the response body, and the end of the request, when the browser ${problem.name}`, async (t) => {
     const harness = await openIdle(t);
-    for (const method of ["Network.streamResourceContent", "Network.getResponseBody"]) problem.make(harness.probe, method);
+    for (const method of responseBodyCommands) problem.make(harness.probe, method);
 
     const events = await secondAccountRequest(harness);
 
     assert.deepEqual(kinds(events), ["request", "response", "lost", "finished"]);
     const [, response, lost] = events;
-    assert.deepEqual(lost, { kind: "lost", requestId: response?.requestId, time: response?.time, body: "response" });
+    assert.deepEqual(lost, { kind: "lost", requestId: response?.requestId, time: response?.time, body: "response", cause: problem.cause });
     assert.deepEqual(harness.errors.map(String), [problem.error("Network.getResponseBody")]);
   });
 }
@@ -946,10 +958,12 @@ test("gives the bytes of a request body with the gzip encoding removed, and a lo
     sent.map((request) => request.bytes),
     [bytes, bytes, bytes, undefined, undefined, undefined],
   );
-  for (const request of sent.slice(3)) {
+  // The cause of each lost body (ticket ER22): gzip that is not correct and another encoding, and then the size.
+  const causes = ["encoding", "encoding", "size"] as const;
+  for (const [index, request] of sent.slice(3).entries()) {
     const [, lost] = await harness.reader.waitForEnds(request.requestId, 1);
     assert.deepEqual(Object.keys(request).toSorted(), ["kind", "method", "requestId", "time", "url"]);
-    assert.deepEqual(lost, { kind: "lost", requestId: request.requestId, time: request.time, body: "request" });
+    assert.deepEqual(lost, { kind: "lost", requestId: request.requestId, time: request.time, body: "request", cause: causes[index] });
   }
   // The test sends the name of the header as the page writes it: CDP gives it so.
   const mixedCase = await harness.probe.waitForEvent("request event of the second POST", ({ method, requestId }) => method === "Network.requestWillBeSent" && requestId === sent[1]?.requestId);
@@ -965,7 +979,7 @@ for (const problem of bodyProblems) {
   test(`gives a lost event in the place of each body of a reader that reads bytes, as for text, when the browser ${problem.name}`, async (t) => {
     const { harness, backend } = await openForBytes(t, { timeLimit });
     backend.sendRest();
-    for (const method of ["Network.getRequestPostData", "Network.streamResourceContent", "Network.getResponseBody"]) problem.make(harness.probe, method);
+    for (const method of ["Network.getRequestPostData", ...responseBodyCommands]) problem.make(harness.probe, method);
 
     const [sent] = await postFromPage(harness, backend, [{ body: bytesInPage(Uint8Array.of(0x0a, 0x01, 0xff)) }]);
 
@@ -973,10 +987,116 @@ for (const problem of bodyProblems) {
     assert.deepEqual(kinds(events), ["request", "lost", "response", "lost", "finished"]);
     assert.deepEqual(Object.keys(sent ?? {}).toSorted(), ["kind", "method", "requestId", "time", "url"]);
     assert.deepEqual(
-      events.map((event) => (event.kind === "lost" ? event.body : "")).filter((body) => body !== ""),
-      ["request", "response"],
+      events.flatMap((event) => (event.kind === "lost" ? [[event.body, event.cause]] : [])),
+      [
+        ["request", problem.cause],
+        ["response", problem.cause],
+      ],
     );
     assert.deepEqual(harness.errors.map(String), [problem.error("Network.getRequestPostData"), problem.error("Network.getResponseBody")]);
+  });
+}
+
+// A gap line of a lost body tells the correct cause (ticket ER22). The tap puts the cause of each lost body on the lost
+// event, and a reader of the app writes the fixed message of that cause on its not-available gap line. These tests also
+// give the events of the tap to the reader of Claude, at the address of the binary backend. That reader reads the
+// request body of PerformAction, and both bodies of the stream, as bytes. Only a real timeout names a time. No message
+// of a gap line, and no error that the tap reports, has data of the body.
+
+/** A text in each request body of these tests. No message and no error has it. */
+const bodyText = "Expense note 7c2d9a";
+const performAction: BinaryPost = { path: `${ClaudeReader.conversationService}/PerformAction`, body: bytesInPage(new TextEncoder().encode(bodyText)) };
+/** The stream of a conversation, with the frame that opens it as the request body. The reader reads the conversation ID in it. */
+const streamTimeline: BinaryPost = { path: `${ClaudeReader.conversationService}/StreamTimeline`, body: bytesInPage(ClaudeFixtures.body("stream-open.request.frame.json")) };
+
+/** A page whose traffic the reader of Claude also reads, with the lines of that reader. */
+interface ClaudePage extends BytesPage {
+  readonly sink: RecordingRecordSink;
+}
+
+/**
+ * Starts a binary backend that sends each answer at once, and opens the start
+ * page with the reader of Claude at the address of the backend, as
+ * `openIdle()` does.
+ */
+async function openWithClaude(t: TestContext): Promise<ClaudePage> {
+  const backend = await BinaryBackend.start(t);
+  backend.sendRest();
+  const sink = new RecordingRecordSink();
+  const appReader = new ClaudeReader("claude-webapp", new URL(backend.url), sink, new RecordSequence(), new ZlibMessageCompression());
+  return { harness: await openIdle(t, { appReader }), backend, sink };
+}
+
+/** Sends the POST from the page. Resolves with its events when it has ended. */
+async function sendToClaude({ harness, backend }: ClaudePage, post: BinaryPost): Promise<RecordedEvent[]> {
+  await sendFromPage(harness, backend, [post]);
+  const [sent] = await harness.reader.waitForRequests(post.path ?? BinaryBackend.path, 1);
+  return harness.reader.waitForEnds(sent?.requestId ?? "", 1);
+}
+
+/** A way in which the tap loses a body of a POST to Claude, and the cause on the lost event. */
+interface LostClaudeBody {
+  readonly name: string;
+  readonly body: "request" | "response";
+  readonly cause: LostCause;
+  readonly post: BinaryPost;
+  /** Makes the browser not give the body, when the body of the POST itself is not the cause. */
+  readonly make?: (probe: DebuggerProbe) => void;
+}
+
+const lostClaudeBodies: readonly LostClaudeBody[] = [
+  ...bodyProblems.map(({ name, make, cause }): LostClaudeBody => ({ name: `the browser ${name}`, body: "request", cause, post: performAction, make: (probe) => make(probe, "Network.getRequestPostData") })),
+  { name: "the browser gives no body", body: "request", cause: "browser", post: performAction, make: (probe) => probe.giveResult("Network.getRequestPostData", {}) },
+  { name: "it has a content encoding that the tap cannot remove", body: "request", cause: "encoding", post: { ...performAction, headers: { "Content-Encoding": "br" } } },
+  {
+    name: "it has gzip that is not correct",
+    body: "request",
+    cause: "encoding",
+    post: { ...performAction, headers: { "Content-Encoding": "gzip" }, body: bytesInPage(gzipSync(new TextEncoder().encode(bodyText)).subarray(0, 12)) },
+  },
+  {
+    name: "it is more than 16 MiB with gzip removed",
+    body: "request",
+    cause: "size",
+    post: { ...performAction, headers: { "Content-Encoding": "gzip" }, body: bytesInPage(gzipSync(new Uint8Array(gzipLimit + 1))) },
+  },
+  ...bodyProblems.map(({ name, make, cause }): LostClaudeBody => ({
+    name: `the browser ${name}`,
+    body: "response",
+    cause,
+    post: streamTimeline,
+    make: (probe) => {
+      for (const method of responseBodyCommands) make(probe, method);
+    },
+  })),
+  {
+    name: "the stream does not start in time, and then the browser refuses all of the body",
+    body: "response",
+    cause: "timeout",
+    post: streamTimeline,
+    make: (probe) => {
+      probe.hold("Network.streamResourceContent", never);
+      probe.fail("Network.getResponseBody");
+    },
+  },
+];
+
+for (const lost of lostClaudeBodies) {
+  test(`A gap line of a lost body tells the correct cause: when ${lost.name}, the ${lost.body} body is lost with the cause ${lost.cause}, and the gap line of the reader has the message of that cause`, async (t) => {
+    const page = await openWithClaude(t);
+    lost.make?.(page.harness.probe);
+
+    const events = await sendToClaude(page, lost.post);
+
+    assert.deepEqual(
+      events.flatMap((event) => (event.kind === "lost" ? [[event.body, event.cause]] : [])),
+      [[lost.body, lost.cause]],
+    );
+    const gaps = page.sink.records.flatMap((record) => (record.type === "gap" ? [[record.reason, record.message]] : []));
+    const message = LostBodyMessages[lost.body][lost.cause];
+    assert.deepEqual(gaps, [["not-available", message]]);
+    assert.equal(/\bseconds?\b/.test(message), lost.cause === "timeout", "Only a timeout names a time");
+    assert.doesNotMatch(page.harness.errors.map(String).join("\n"), /7c2d9a/);
   });
 }
 
@@ -992,7 +1112,7 @@ for (const moment of crashMoments) {
     const page = await openForBytes(t, { timeLimit: NetworkTap.timeLimit });
     const { harness } = page;
     // The response body commands never end. Thus the events do not depend on whether the stop comes while the tap removes gzip, or right after.
-    for (const method of ["Network.streamResourceContent", "Network.getResponseBody"]) harness.probe.hold(method, never);
+    for (const method of responseBodyCommands) harness.probe.hold(method, never);
     const giveBody = Promise.withResolvers<void>();
     const requestId = await postHeldGzip(page, giveBody.promise);
     if (moment.bodyGiven) {
@@ -1179,7 +1299,8 @@ test("Each byte of a response body reaches the reader one time: when the stream 
   const events = await harness.reader.waitForEnds(requestId, 1);
   assert.deepEqual(kinds(events), ["request", "response", "lost", "finished"]);
   const [, response, lost] = events;
-  assert.deepEqual(lost, { kind: "lost", requestId, time: response?.time, body: "response" });
+  // The stream command did not end in the time limit, so the cause of the lost body is the time limit (ticket ER22).
+  assert.deepEqual(lost, { kind: "lost", requestId, time: response?.time, body: "response", cause: "timeout" });
   assert.equal(harness.probe.dataReads(requestId), 0, "The tap read the data of a streamed piece that it drops");
   // The tap reports the error of the browser for all of the body: a refusal, not the time limit. A stream command that failed is not an error.
   assert.equal(harness.errors.length, 1);

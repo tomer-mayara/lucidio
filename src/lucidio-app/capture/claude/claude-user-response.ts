@@ -3,6 +3,7 @@ import type { ResponseHead } from "../exchange.ts";
 import { JsonObject } from "../json-object.ts";
 import { JsonResponse } from "../json-response.ts";
 import type { LineWriter } from "../line-writer.ts";
+import type { LostCause } from "../network-event.ts";
 
 /**
  * A response that tells who is signed in to Claude (tickets T16 and T19):
@@ -80,8 +81,8 @@ export class ClaudeUserResponse extends JsonResponse {
   }
 
   /** Writes the not-available gap line first, so that the gap line names the user before the change. */
-  responseLost(time: string): void {
-    super.responseLost(time);
+  responseLost(time: string, cause: LostCause): void {
+    super.responseLost(time, cause);
     if (this.succeeded) this.lostAfterSuccess?.();
   }
 
