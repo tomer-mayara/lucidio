@@ -1,3 +1,4 @@
+import type { UserChange } from "../account-order.ts";
 import { JsonObject } from "../json-object.ts";
 import { JsonResponse } from "../json-response.ts";
 import type { LineWriter } from "../line-writer.ts";
@@ -13,7 +14,9 @@ import type { LineWriter } from "../line-writer.ts";
  * HTTP error end the request before its body (see `ClaudeReader`), so they
  * do not change the user. A body that the tap could not get gives a
  * not-available gap line, and does not change the user (see
- * `JsonResponse`).
+ * `JsonResponse`). A late response of an earlier request does not change
+ * the user after a newer request changed it (ticket ER06, see
+ * `AccountOrder`).
  */
 export class ClaudeUserResponse extends JsonResponse {
   private constructor(
@@ -22,6 +25,8 @@ export class ClaudeUserResponse extends JsonResponse {
     /** The method, the origin and the path of the request. */
     endpoint: string,
     lines: LineWriter,
+    /** Sets the user, in the order of the requests. */
+    private readonly setUser: UserChange,
   ) {
     super(endpoint, lines);
   }
@@ -34,23 +39,23 @@ export class ClaudeUserResponse extends JsonResponse {
    * account with no email gives the user "unknown": the reader does not know
    * who is signed in.
    */
-  static account(endpoint: string, lines: LineWriter): ClaudeUserResponse {
+  static account(endpoint: string, lines: LineWriter, setUser: UserChange): ClaudeUserResponse {
     const email = (body: JsonObject): string | undefined => {
       const account = body.field("account");
       if (account === null) return "";
       const object = JsonObject.from(account);
       return object === undefined ? undefined : (object.text("email_address") ?? "");
     };
-    return new ClaudeUserResponse(email, endpoint, lines);
+    return new ClaudeUserResponse(email, endpoint, lines, setUser);
   }
 
   /** The response of the sign-out (logout.response.json): `{"success": true}` ends the sign-in. */
-  static signOut(endpoint: string, lines: LineWriter): ClaudeUserResponse {
-    return new ClaudeUserResponse((body) => (body.field("success") === true ? "" : undefined), endpoint, lines);
+  static signOut(endpoint: string, lines: LineWriter, setUser: UserChange): ClaudeUserResponse {
+    return new ClaudeUserResponse((body) => (body.field("success") === true ? "" : undefined), endpoint, lines, setUser);
   }
 
   protected read(body: JsonObject): void {
     const email = this.email(body);
-    if (email !== undefined) this.lines.setUser(email);
+    if (email !== undefined) this.setUser(email);
   }
 }

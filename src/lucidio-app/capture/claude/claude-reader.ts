@@ -1,4 +1,5 @@
 import type { Product, RecordSink, SeqCounter } from "../../audit-log/capture-record.ts";
+import { AccountOrder } from "../account-order.ts";
 import { type Exchange, LinkedRequest, ResponseHead, UnknownRequest } from "../exchange.ts";
 import { RequestGap, StopGap } from "../gap-line.ts";
 import { HeldRequest } from "../held-request.ts";
@@ -114,7 +115,9 @@ interface PromptLine {
  *
  * Each line names the email of the account, or "unknown" until the first
  * response of the account request. After a sign-out, the lines name
- * "unknown" again, until the next response of the account request.
+ * "unknown" again, until the next response of the account request. A late
+ * response of an earlier account request does not undo a sign-out or a
+ * change of account (ticket ER06, see `AccountOrder`).
  *
  * The prompt line has the model of its request. A prompt with no model in
  * its request gets the last model that the page named for its conversation
@@ -167,6 +170,8 @@ export class ClaudeReader implements NetworkReader {
 
   private readonly origin: string;
   private readonly lines: LineWriter;
+  /** The order of the account requests and the sign-outs. */
+  private readonly accounts: AccountOrder;
   /** The requests that the reader reads after their request event and that have not ended, by the browser's request ID. */
   private readonly requests = new Map<string, OpenRequest>();
   /** The last model, the open answer and the open streams of each conversation. */
@@ -192,6 +197,7 @@ export class ClaudeReader implements NetworkReader {
   ) {
     this.origin = product.origin;
     this.lines = new LineWriter(sink, sequence, id);
+    this.accounts = new AccountOrder(this.lines);
     this.conversations = new ClaudeConversations(this.lines);
   }
 
@@ -358,9 +364,9 @@ export class ClaudeReader implements NetworkReader {
       case "stream":
         return this.stream(event, endpoint);
       case "account":
-        return { exchange: ClaudeUserResponse.account(endpoint, this.lines) };
+        return { exchange: ClaudeUserResponse.account(endpoint, this.lines, this.accounts.request()) };
       case "signOut":
-        return { exchange: ClaudeUserResponse.signOut(endpoint, this.lines) };
+        return { exchange: ClaudeUserResponse.signOut(endpoint, this.lines, this.accounts.request()) };
       case "upload":
         return { exchange: new ClaudeUploadResponse(endpoint, this.lines, event.time), errorEndpoint: endpoint };
       case "unknown":
