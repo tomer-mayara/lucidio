@@ -4,7 +4,51 @@ import { ScratchPadMessage } from "./chatgpt-scratch-pad.ts";
 import { ChatGptSearch } from "./chatgpt-search.ts";
 import { SubagentMarker } from "./chatgpt-subagents.ts";
 
-/** A message of an answer stream: its text so far, its status, and whether ChatGPT interrupted it. */
+/**
+ * One field of an object of a message, for example the `role` of its
+ * `author`, with its last value. The event that adds the message gives the
+ * first value. A later event changes it in one of these forms:
+ *
+ * - an `append` of fields to the object, for example to `/message/metadata`,
+ *   with this field;
+ * - an `add` or a `replace` of the path of the field;
+ * - a `remove` of the path of the field. Then the field has no value.
+ */
+class MessageField {
+  /** The path of the object, for example `/message/author`. */
+  private readonly objectPath: string;
+  /** The path of the field, for example `/message/author/role`. */
+  private readonly path: string;
+
+  private constructor(
+    object: string,
+    private readonly name: string,
+    private current: unknown,
+  ) {
+    this.objectPath = `/message/${object}`;
+    this.path = `${this.objectPath}/${name}`;
+  }
+
+  /** The field `name` of the object `object` of the message of an event, for example `role` of `author`. */
+  static of(message: JsonObject, object: string, name: string): MessageField {
+    return new MessageField(object, name, message.object(object)?.field(name));
+  }
+
+  get value(): unknown {
+    return this.current;
+  }
+
+  /** Takes a change at a path of the message. A change of another path, or an append with no such field, has no effect. */
+  change(path: string, op: string | undefined, value: unknown): void {
+    const fields = path === this.objectPath && op === "append" ? JsonObject.from(value) : undefined;
+    if (fields?.has(this.name) === true) this.current = fields.field(this.name);
+    if (path !== this.path) return;
+    if (op === "add" || op === "replace") this.current = value;
+    if (op === "remove") this.current = undefined;
+  }
+}
+
+/** A message of an answer stream: its text so far, its status, its last author and metadata, and whether ChatGPT interrupted it. */
 class StreamMessage {
   private stopped = false;
   /** True when the stream added a message after this one. */
@@ -13,7 +57,10 @@ class StreamMessage {
   private readonly metadata: JsonObject[] = [];
 
   private constructor(
-    private readonly role: string | undefined,
+    /** The role of the author, for example `assistant` or `tool`. */
+    private readonly author: MessageField,
+    /** The field of the metadata that hides the message from the conversation. */
+    private readonly hiddenField: MessageField,
     private readonly channel: string | undefined,
     private content: string,
     private status: string | undefined,
@@ -28,7 +75,9 @@ class StreamMessage {
     const content = message.object("content");
     const parts = content?.array("parts") ?? [];
     const text = content?.string("text") ?? parts.filter((part) => typeof part === "string").join("");
-    const added = new StreamMessage(message.object("author")?.string("role"), message.string("channel"), text, message.string("status"));
+    const author = MessageField.of(message, "author", "role");
+    const hidden = MessageField.of(message, "metadata", "is_visually_hidden_from_conversation");
+    const added = new StreamMessage(author, hidden, message.string("channel"), text, message.string("status"));
     added.appendMetadata(message.object("metadata"));
     return added;
   }
@@ -36,6 +85,17 @@ class StreamMessage {
   /** True for the answer: an assistant message on the `final` channel. */
   get isAnswer(): boolean {
     return this.role === "assistant" && this.channel === "final";
+  }
+
+  /** The role of the last author of the message, for example `assistant` or `tool`. */
+  get role(): string | undefined {
+    const role = this.author.value;
+    return typeof role === "string" ? role : undefined;
+  }
+
+  /** True when the last metadata of the message hides it from the conversation: `is_visually_hidden_from_conversation` is true. */
+  get hidden(): boolean {
+    return this.hiddenField.value === true;
   }
 
   get text(): string {
@@ -73,6 +133,12 @@ class StreamMessage {
   /** The stream added a message after this one. */
   close(): void {
     this.followed = true;
+  }
+
+  /** Takes a change of the author or of the metadata of the message, at a path of the message. */
+  changeAuthorOrMetadata(path: string, op: string | undefined, value: unknown): void {
+    this.author.change(path, op, value);
+    this.hiddenField.change(path, op, value);
   }
 
   /** Takes metadata that the stream appends to the message. */
@@ -316,14 +382,18 @@ export class ChatGptAnswerStream {
   }
 
   /**
-   * A change of the message that the stream added last. Only four changes
+   * A change of the message that the stream added last. Only these changes
    * have an effect: an append to the text, an append to the metadata, a new
-   * status, and a change of the thoughts of a thoughts message.
+   * status, a change of the role of the author or of the field of the
+   * metadata that hides the message, and a change of the thoughts of a
+   * thoughts message.
    */
   private change(path: string | undefined, op: string | undefined, value: unknown): void {
     if (op === "replace" && path === ChatGptAnswerStream.statusPath && typeof value === "string") this.last?.replaceStatus(value);
     this.lastScratchPad?.change(path, op, value);
-    if (op !== "append" || path === undefined) return;
+    if (path === undefined) return;
+    this.last?.changeAuthorOrMetadata(path, op, value);
+    if (op !== "append") return;
     if (ChatGptAnswerStream.textPaths.has(path) && typeof value === "string") this.last?.append(value);
     if (path === ChatGptAnswerStream.metadataPath) this.last?.appendMetadata(JsonObject.from(value));
   }

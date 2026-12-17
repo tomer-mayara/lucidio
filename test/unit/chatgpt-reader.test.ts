@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
 import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
+import { ChatGptSubagentMarkers } from "../fixtures/chatgpt/chatgpt-subagent-markers.ts";
 import { ChatGptGapLines } from "../fixtures/chatgpt-gap-lines.ts";
 import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
 import { ExportedLines } from "../fixtures/exported-lines.ts";
@@ -1246,6 +1247,118 @@ test("a hidden commentary message or a subagent marker gives no note, and a thou
       ["response", 4, times[8], false, false],
     ],
   );
+});
+
+const visibleSummaries = "The ChatGPT reader writes only the summaries that the page shows";
+/** The field of the metadata that hides a message from the conversation. */
+const hiddenField = "is_visually_hidden_from_conversation";
+/** The path of `hiddenField`, for a patch that adds, replaces or removes it. */
+const hiddenPath = `/message/metadata/${hiddenField}`;
+/** The event that appends these fields to the metadata of the last message. */
+const appendMetadata = (fields: object) => delta({ p: "/message/metadata", o: "append", v: fields });
+/** A finished recap of the scratch pad, from this author. */
+const recap = (text: string, author: object = { role: "assistant" }) => ({
+  author,
+  recipient: "all",
+  channel: null,
+  status: "finished_successfully",
+  content: { content_type: "reasoning_recap", content: text },
+});
+
+/** The type, the seq and the time of each line, and the text of a thinking line, in the order in which the reader wrote the lines. */
+function withThinkingText(harness: ChatGptReaderHarness): unknown[][] {
+  return harness.sink.records.map((record) => [record.type, record.seq, record.time, record.type === "thinking" ? record.text : undefined]);
+}
+
+test(`${visibleSummaries}: a hidden thoughts message and a recap from a tool give no thinking line and use no seq, also when a tool is the last author of the recap`, () => {
+  const harness = new ChatGptReaderHarness();
+  const sent = harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+
+  const times = harness.stream("r1", [
+    add({ ...thoughtsMessage(thought("Reading the file")), metadata: { [hiddenField]: true } }),
+    // The author has the role tool, so the message is a tool response, with no text. Its content type does not make it a recap.
+    add(recap("Worked for 5s", { role: "tool", name: "python" })),
+    add(thoughtsMessage(thought("Counting rows"))),
+    // A later change of the author makes a tool the author of this recap.
+    add(recap("Worked for 7s")),
+    delta({ p: "/message/author/role", o: "replace", v: "tool" }),
+    add(recap("Worked for 9s")),
+    add(answerMessage),
+    appendText("54 rows"),
+    streamComplete,
+  ]);
+
+  assert.deepEqual(withThinkingText(harness), [
+    ["prompt", 1, sent, undefined],
+    ["tool-response", 2, times[1], undefined],
+    ["thinking", 3, times[2], "Counting rows"],
+    ["thinking", 4, times[5], "Worked for 9s"],
+    ["response", 5, times[7], undefined],
+  ]);
+});
+
+test(`${visibleSummaries}: a thoughts message, a recap and a note that later metadata hides before the message ends give no thinking line and use no seq`, () => {
+  const harness = new ChatGptReaderHarness();
+  const sent = harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+
+  const times = harness.stream("r1", [
+    // An append to the metadata hides the thoughts message.
+    add(thoughtsMessage(thought("Reading the file"))),
+    appendMetadata({ [hiddenField]: true }),
+    // A patch adds the field to the metadata of the recap, and finishes it.
+    add({ ...recap("Worked for 5s"), status: "in_progress" }),
+    delta({ o: "patch", v: [{ p: hiddenPath, o: "add", v: true }, { p: "/message/status", o: "replace", v: "finished_successfully" }] }),
+    // A replace of the field hides the note.
+    add({ ...searchNote, metadata: { [hiddenField]: false } }),
+    delta({ p: hiddenPath, o: "replace", v: true }),
+    add(searchNote),
+    add(answerMessage),
+    appendText("Done"),
+    streamComplete,
+  ]);
+
+  assert.deepEqual(withThinkingText(harness), [
+    ["prompt", 1, sent, undefined],
+    ["thinking", 2, times[6], "I'll search the web."],
+    ["response", 3, times[8], undefined],
+  ]);
+});
+
+test(`${visibleSummaries}: visible summaries, a message that later metadata shows again before its end, and the markers of a subagent keep their lines and their seq`, () => {
+  const harness = new ChatGptReaderHarness();
+  const sent = harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+  const subagentThread = "44444444-4444-4444-8444-000000000201";
+
+  const times = harness.stream("r1", [
+    // A note that is hidden when it comes. A patch shows it before its end.
+    add({ ...searchNote, metadata: { [hiddenField]: true } }),
+    delta({ o: "patch", v: [{ p: hiddenPath, o: "replace", v: false }] }),
+    // The markers of a subagent are hidden messages. They are not in the scratch pad.
+    ChatGptSubagentMarkers.event("started", "/root/story_review", subagentThread, threadId),
+    // A thoughts message that later metadata hides, and then shows again: a patch removes the field.
+    add(thoughtsMessage(thought("Reading the file"))),
+    appendMetadata({ [hiddenField]: true }),
+    delta({ o: "patch", v: [{ p: hiddenPath, o: "remove" }] }),
+    ChatGptSubagentMarkers.event("completed", "/root/story_review", subagentThread, threadId),
+    add(recap("Worked for 9s")),
+    add(answerMessage),
+    appendText("54 rows"),
+    streamComplete,
+  ]);
+
+  assert.deepEqual(withThinkingText(harness), [
+    ["prompt", 1, sent, undefined],
+    ["thinking", 2, times[0], "I'll search the web."],
+    ["tool-call", 3, times[2], undefined],
+    ["gap", 4, times[2], undefined],
+    ["thinking", 5, times[3], "Reading the file"],
+    ["tool-response", 6, times[6], undefined],
+    ["thinking", 7, times[7], "Worked for 9s"],
+    ["response", 8, times[9], undefined],
+  ]);
 });
 
 test("the thinking line of a new conversation waits for the conversation ID, or gets the thread new: and the message ID when the request ends first", () => {
