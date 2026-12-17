@@ -27,17 +27,38 @@ first. If asked to merge, verify the required checks and reviews have passed.
 
 # Ticket board
 
-Track each ticket, including tickets from plans, on the
+Only the manager creates issues and updates the
 [Lucidio board](https://github.com/users/tomer-mayara/projects/1/views/1).
-Use one GitHub issue in `tomer-mayara/lucidio` per ticket. Reuse the existing
-issue or create one if needed. Add it to the board if it is missing.
+Workers report progress and blockers to the manager. Never add PRs to the board.
 
-- When you create a ticket, set its status to `Todo`.
-- When you pick it up, move it to `In Progress`.
-- When the work is complete, move it to `Done`. GitHub then closes the issue.
+Board updates with `gh` require the `project` scope. Check `gh auth status`.
+`read:project` permits reads only. If `project` is missing, ask the user
+to run `gh auth refresh -s project`. Use the board in a browser only if the
+user asks. Verify each board update and report any update you cannot make
+or verify.
 
-Link PRs to the issue. Never add PRs to the board. Opening a PR alone does
-not complete a ticket.
+## Issues
 
-Verify each board update. If the GitHub CLI lacks project access, use the
-board in the browser. Report any update you cannot make or verify.
+Use one issue in `tomer-mayara/lucidio` per ticket, including tickets in plans.
+Search open and closed issue titles for the exact ticket ID, such as `ER07`.
+Reuse the issue if it exists. Otherwise, create one with the ID at the start
+of the title. Add the issue to the board if it is missing.
+
+Keep the ticket text in Markdown and the status only on the board. In the
+issue body, link to the ticket section without copying its text.
+
+Issues are public. Include only information in the public documentation.
+Never include tokens, connector IDs or data from live runs, logs or recordings.
+
+## Ticket status
+
+- Set new tickets to `Todo`. If another issue prevents work from starting,
+  keep the ticket in `Todo`. You can mark it as `blocked by` that issue.
+- Move the ticket to `In Progress` when work starts.
+- Write `Closes #N` only in the description of the PR that completes the
+  ticket on `main`. When that PR merges into `main`, GitHub closes issue
+  `#N` and moves the card to `Done`.
+- Write `Part of #N` in all other PR descriptions for that ticket,
+  including stacked PRs that target another branch.
+- Move the card to `Done` by hand only when no PR completes the ticket,
+  for example after a decision. This also closes the issue.
