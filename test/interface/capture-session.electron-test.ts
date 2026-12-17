@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CaptureSessionHarness } from "../fixtures/capture-session-harness.ts";
 import { Poll } from "../fixtures/poll.ts";
 import type { RecordedStop } from "../fixtures/recording-network-reader.ts";
-import { FakeSignIn } from "../fixtures/signed-in-requests-harness.ts";
+import { FakeSignIn } from "../fixtures/fake-sign-in.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 import { SubagentBackend } from "../fixtures/test-site/subagent-backend.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";

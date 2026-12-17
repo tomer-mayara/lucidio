@@ -19,8 +19,8 @@ export interface CaptureSessionHarnessOptions extends TappedPageOptions {
 /**
  * A `CaptureSession` on a page that shows the test site, as in the
  * app: see `TappedPageHarness`. The session uses a `NetworkTap` on the
- * probe. `SignedInRequests` listens to the same debugger, as in the app, and
- * may request the turns of a subagent.
+ * probe. The tap gives the requests of the page to `SignedInRequests`, as in
+ * the app (ticket ER29), and these may request the turns of a subagent.
  */
 export class CaptureSessionHarness extends TappedPageHarness {
   readonly session: CaptureSession;
@@ -35,9 +35,9 @@ export class CaptureSessionHarness extends TappedPageHarness {
   private constructor(site: TestSite, options: CaptureSessionHarnessOptions) {
     super(site, options);
     const contents = this.page.webContents;
-    // As in the app, the requests listen to the debugger before the tap.
-    this.requests = SignedInRequests.forPage(contents.debugger, contents.session, { product: site.url, ownRequests: new ChatGptProduct().ownRequests });
-    const tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), options.timeLimit);
+    const requests = SignedInRequests.forPage(contents.session, { product: site.url, ownRequests: new ChatGptProduct().ownRequests });
+    this.requests = requests;
+    const tap = new NetworkTap(this.probe.debugger, this.reader, (error) => this.errors.push(error), options.timeLimit, requests);
     this.session = new CaptureSession(
       this.page,
       tap,

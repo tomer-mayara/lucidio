@@ -6,7 +6,8 @@ import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-rea
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
 import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
-import { FakeSignIn, HeldFetches, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
+import { FakeSignIn, HeldFetches } from "../fixtures/fake-sign-in.ts";
+import { SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 
 // The scenario "A line of delayed work names the user who started the work" (ticket ER07), with the reader of ChatGPT
@@ -47,12 +48,12 @@ class ChatGptPage {
 
   /**
    * The page sends GET /backend-api/me, with this sign-in, or with no sign-in
-   * after a sign-out. As in the app, the shell gets the request event first,
-   * and then the reader.
+   * after a sign-out. As in the app, the reader gets the request event first,
+   * and then the shell (ticket ER29).
    */
   startAccount(requestId: string, signIn?: FakeSignIn): void {
-    this.harness.emitRequestEvent(this.harness.product.page(ChatBackend.accountPath), signIn?.headers() ?? {});
     this.feed.request(requestId, "GET", ChatBackend.accountPath);
+    this.harness.emitRequestEvent(this.harness.product.page(ChatBackend.accountPath), signIn?.headers() ?? {});
   }
 
   /** The response of the account request ends with this email. An empty email is a sign-out. */

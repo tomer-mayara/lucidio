@@ -39,13 +39,13 @@ export interface ProductRequests {
   /**
    * The reader starts to check the account of the page: the page sent its
    * account request (review of PR 124). The shell keeps the sign-in of the
-   * request at once, but it cannot tell a newer sign-in of the same account
-   * from a sign-in of another account. Thus, until each check ends, no
-   * request goes: a request that waits stays in the queue, and a new request
-   * also waits. The reader ends the check after it read the response, and
-   * after it told a change of the account (see `accountChanged()`). Then
-   * each request that still waits goes as usual, with the newest sign-in of
-   * the page.
+   * request right after the reader got the request (ticket ER29), but it
+   * cannot tell a newer sign-in of the same account from a sign-in of
+   * another account. Thus, until each check ends, no request goes: a
+   * request that waits stays in the queue, and a new request also waits.
+   * The reader ends the check after it read the response, and after it told
+   * a change of the account (see `accountChanged()`). Then each request that
+   * still waits goes as usual, with the newest sign-in of the page.
    *
    * Gives the end of the check. The reader calls it when the account
    * request ends in any way: its response ends, it fails, it gets a

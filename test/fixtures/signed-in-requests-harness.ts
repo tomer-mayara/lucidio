@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { TestContext } from "node:test";
 import type { Session } from "electron";
@@ -7,6 +7,7 @@ import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 import { type PageRequests, SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
 import { DebuggerProbe } from "./debugger-probe.ts";
+import { FakeSignIn } from "./fake-sign-in.ts";
 import { Poll } from "./poll.ts";
 import { ProductWindow } from "./product-window.ts";
 import { LocalServer } from "./test-site/local-server.ts";
@@ -103,54 +104,6 @@ export class HeldAnswers {
 }
 
 /**
- * Takes the place of the session of the page for the app's own requests
- * (see `SignedInRequestsHarnessOptions.session`). It sends nothing. It
- * records the headers of each call of `fetch`, and a call ends only when the
- * test ends it. Thus the test controls the order in which the requests end.
- */
-export class HeldFetches {
-  /** The headers of each call, with names in lower case, in the order of the calls. */
-  private readonly calls: IncomingHttpHeaders[] = [];
-  private readonly results: PromiseWithResolvers<Response>[] = [];
-
-  /** The session of the page, for the harness. */
-  readonly session: Pick<Session, "fetch"> = {
-    fetch: (_address, init) => {
-      this.calls.push(Object.fromEntries(new Headers(init?.headers)));
-      const result = Promise.withResolvers<Response>();
-      this.results.push(result);
-      return result.promise;
-    },
-  };
-
-  /** The number of calls of `fetch`: the requests that went. */
-  get count(): number {
-    return this.calls.length;
-  }
-
-  /** The name in `signIns` of the sign-in of each call, or `none`, in the order of the calls. */
-  signIns(signIns: Readonly<Record<string, FakeSignIn>>): string[] {
-    return this.calls.map((headers) => FakeSignIn.nameIn(signIns, headers));
-  }
-
-  /** The call with this index, from 0, ends with HTTP 200 and this body. */
-  answer(index: number, body: string): void {
-    this.result(index).resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
-  }
-
-  /** The call with this index, from 0, fails, as when the connection fails. */
-  fail(index: number): void {
-    this.result(index).reject(new TypeError("net::ERR_CONNECTION_RESET"));
-  }
-
-  private result(index: number): PromiseWithResolvers<Response> {
-    const result = this.results[index];
-    if (result === undefined) throw new Error(`The app sent no request with the index ${index}.`);
-    return result;
-  }
-}
-
-/**
  * An HTTP server of a test. It listens on 127.0.0.1, on a free port, and
  * records each request that it receives. It answers each path as the test
  * sets, and each other path with an empty JSON object. A page of each origin
@@ -216,58 +169,6 @@ export class RecordingServer {
   }
 }
 
-/** The names of the headers of a fake sign-in, as the page writes them. */
-interface SignInHeaderNames {
-  /** The header with the Bearer token. */
-  readonly token: string;
-  readonly account: string;
-  readonly device: string;
-}
-
-/** A new fake sign-in of the page, for one test. The token has the form of a JWT, as the token of ChatGPT. */
-export class FakeSignIn {
-  /** The names of the sign-in headers of ChatGPT. */
-  private static readonly chatGptHeaders: SignInHeaderNames = { token: "Authorization", account: "ChatGPT-Account-Id", device: "OAI-Device-Id" };
-
-  readonly token = FakeSignIn.jwt();
-  readonly deviceId = randomUUID();
-  readonly accountId = randomUUID();
-
-  /** The names of the headers. The default is the names of ChatGPT. */
-  constructor(private readonly names: SignInHeaderNames = FakeSignIn.chatGptHeaders) {}
-
-  /** The sign-in headers of a request of the page. The names are not in lower case, so that the test checks this case. */
-  headers(): Record<string, string> {
-    return { [this.names.token]: `Bearer ${this.token}`, [this.names.device]: this.deviceId, [this.names.account]: this.accountId };
-  }
-
-  /** The names of the headers, in lower case, sorted. */
-  headerNames(): string[] {
-    return Object.values(this.names)
-      .map((name) => name.toLowerCase())
-      .toSorted();
-  }
-
-  /** The name in `signIns` of the sign-in that the headers have, or `none`. Thus a failed check shows names, and no header value. */
-  static nameIn(signIns: Readonly<Record<string, FakeSignIn>>, headers: IncomingHttpHeaders): string {
-    return Object.entries(signIns).find(([, signIn]) => signIn.isIn(headers))?.[0] ?? "none";
-  }
-
-  /** Whether the headers that a server received have this sign-in: its token, its device ID and its account ID. */
-  isIn(headers: IncomingHttpHeaders): boolean {
-    return (
-      headers[this.names.token.toLowerCase()] === `Bearer ${this.token}` &&
-      headers[this.names.device.toLowerCase()] === this.deviceId &&
-      headers[this.names.account.toLowerCase()] === this.accountId
-    );
-  }
-
-  private static jwt(): string {
-    const part = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url");
-    return [part({ alg: "RS256", typ: "JWT" }), part({ sub: randomUUID() }), randomBytes(32).toString("base64url")].join(".");
-  }
-}
-
 export interface SignedInRequestsHarnessOptions {
   /** The own requests that the AI product declares, or none. The default is the own requests of ChatGPT. */
   readonly declaration?: Pick<WebProduct, "ownRequests">;
@@ -285,9 +186,10 @@ export interface SignedInRequestsHarnessOptions {
  * of a subagent, as in the app.
  *
  * The harness attaches the debugger of the page and enables the `Network`
- * domain, as `NetworkTap` does in the app. It does this after it creates
- * `SignedInRequests`. Thus the attach fails if `SignedInRequests` attached
- * the debugger itself.
+ * domain, as `NetworkTap` does in the app. It has no tap and no reader: in
+ * the place of the tap, it gives `SignedInRequests` the request of each
+ * `Network.requestWillBeSent` event of the page at once, at the event (see
+ * `RequestObserver`).
  */
 export class SignedInRequestsHarness {
   /** The only path that the app may request: the turns of a subagent. */
@@ -316,12 +218,13 @@ export class SignedInRequestsHarness {
     product.answer(SignedInRequestsHarness.turnsPath, ServerAnswer.json(200, SignedInRequestsHarness.turns));
     this.window = new ProductWindow(ProductWindow.newStorage(product.url));
     const contents = this.window.page.webContents;
-    this.requests = SignedInRequests.forPage(contents.debugger, options.session ?? contents.session, {
+    this.requests = SignedInRequests.forPage(options.session ?? contents.session, {
       product: product.url,
       ownRequests: (options.declaration ?? new ChatGptProduct()).ownRequests,
       timeLimit: options.timeLimit,
     });
-    // The probe listens after SignedInRequests. Thus SignedInRequests has each event that the probe has.
+    // The harness listens before the probe. Thus SignedInRequests has each request that the probe has.
+    contents.debugger.on("message", (_event, method: string, params: unknown) => this.giveRequest(method, params));
     this.probe = new DebuggerProbe(contents.debugger);
   }
 
@@ -372,16 +275,17 @@ export class SignedInRequestsHarness {
     return this.product.receivedAt(path).map(({ headers }) => FakeSignIn.nameIn(signIns, headers));
   }
 
-  /** The number of listeners to the messages of the debugger of the page, other than the probe of the harness. */
-  get debuggerListeners(): number {
-    return this.window.page.webContents.debugger.listenerCount("message") - 1;
-  }
-
   /** An address of the turns of a subagent, with a new query in the form of the page's request. */
   turnsAddress(): URL {
     const url = this.product.page(SignedInRequestsHarness.turnsPath);
     url.search = new URLSearchParams({ conversationId: randomUUID(), threadId: randomUUID(), limit: "1" }).toString();
     return url;
+  }
+
+  /** Gives the request of a `Network.requestWillBeSent` event to `SignedInRequests`, in the place of the tap. */
+  private giveRequest(method: string, params: unknown): void {
+    const request = JsonObject.from(params)?.object("request");
+    if (method === "Network.requestWillBeSent" && request !== undefined) this.requests.requestSent(request);
   }
 
   private async enableNetwork(): Promise<void> {

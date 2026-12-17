@@ -237,6 +237,25 @@ type CommandResult =
   | { readonly ok: false; readonly error: unknown; readonly cause: Extract<LostCause, "timeout" | "browser"> };
 
 /**
+ * Gets each request that the page sends, from the tap (ticket ER29). The
+ * shell wires it: the own requests of the page keep the sign-in of a request
+ * here (see `SignedInRequests`). The tap knows nothing of the sign-in.
+ */
+export interface RequestObserver {
+  /**
+   * The page sent `request`: the `request` object of a CDP
+   * `Network.requestWillBeSent` event, with its address and its headers. The
+   * tap calls this at the turn of the event in its queue: after the reader
+   * got all that the event gives, and before the next event. That is the
+   * request, a redirect and the new request, or nothing when the reader does
+   * not read the address. The tap calls this also when the reader throws,
+   * and when the tap did not get the request body. After the stop for
+   * "quit", it calls this only for the events that came before the stop.
+   */
+  requestSent(request: JsonObject): void;
+}
+
+/**
  * Reads the network traffic of a page through its debugger, and gives it to
  * a reader as network events. It wraps `webContents.debugger` and the CDP
  * `Network` domain:
@@ -245,7 +264,8 @@ type CommandResult =
  * - It gives events only for the requests that the reader reads. For each of
  *   these requests, it gets only the bodies that the reader names: the
  *   request body, the response body, both or none. It keeps no header, and
- *   gives no header to the reader.
+ *   gives no header to the reader. Only the request observer gets the
+ *   headers of a request, after the reader: see `RequestObserver`.
  * - It gives the bodies as text, or as bytes when the reader asks for the
  *   bytes of a request (`ReadBodies.bytes`, plan of more AI products, rule
  *   14). The reader asks for each request, so one reader can get text for
@@ -340,6 +360,8 @@ export class NetworkTap {
     private readonly reportError: (error: unknown) => void,
     /** The longest wait for a CDP command, in ms. */
     private readonly timeLimit = NetworkTap.timeLimit,
+    /** Gets each request of the page, after the reader: see `RequestObserver`. The default ignores the requests. */
+    private readonly requestObserver: RequestObserver = { requestSent: () => {} },
   ) {
     session.on("message", this.listener);
   }
@@ -451,7 +473,8 @@ export class NetworkTap {
     if (params === undefined || requestId === undefined) return;
     switch (method) {
       case "Network.requestWillBeSent":
-        return this.requestWillBeSent(requestId, params);
+        // At the end of the turn of the event, also after an error (ticket ER29).
+        return this.requestWillBeSent(requestId, params).finally(() => this.requestSent(params));
       case "Network.webSocketCreated":
         return this.webSocketCreated(requestId, params);
       case "Network.webSocketWillSendHandshakeRequest":
@@ -476,6 +499,12 @@ export class NetworkTap {
       case "Network.loadingFailed":
         return this.end(requestId, request, { kind: "failed", requestId, time, errorText: params.string("errorText") ?? "" });
     }
+  }
+
+  /** Gives the request of a `Network.requestWillBeSent` event to the request observer: see `RequestObserver`. */
+  private requestSent(params: JsonObject): void {
+    const request = params.object("request");
+    if (request !== undefined) this.requestObserver.requestSent(request);
   }
 
   /**

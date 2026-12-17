@@ -7,7 +7,8 @@ import type { ProductResponse } from "../../src/lucidio-app/capture/product-requ
 import type { OwnRequests } from "../../src/lucidio-app/capture/web-product.ts";
 import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
 import { ProductWindow } from "../fixtures/product-window.ts";
-import { FakeSignIn, HeldAnswers, HeldFetches, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
+import { FakeSignIn, HeldFetches } from "../fixtures/fake-sign-in.ts";
+import { HeldAnswers, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
 
 // A failed check must show no token, header value, cookie or query, so the checks compare names and numbers.
 
@@ -316,7 +317,6 @@ test("A closed window sends no more requests of its own: after the stop, a waiti
 
   assert.deepEqual(await soonResults([waiting, later]), twoCaptureStopped);
   assert.equal(await Promise.race([stopped.then(() => "stopped"), delay(200, "open")]), "open");
-  assert.equal(harness.debuggerListeners, 0);
   held.release(turns);
   held.release(turns);
   await stopped;
@@ -342,7 +342,6 @@ test("A closed window sends no more requests of its own: a product with no own r
   await harness.requests.stop();
   const afterStop = await Promise.all(addresses.map((address) => harness.requests.get(address)));
 
-  assert.equal(harness.debuggerListeners, 0);
   assert.deepEqual(results.map(withoutTime), [notAllowed, notAllowed]);
   // A reader gives a gap line for not-allowed, and no line for capture-stopped (see `PageRequests.stop()`).
   assert.deepEqual(afterStop.map(withoutTime), twoCaptureStopped);
@@ -373,19 +372,17 @@ for (const { name, ownRequests } of declaredHeaders) {
   });
 }
 
-test("refuses a declaration with an empty token header, or with an API path or a path that does not start with /, and does not listen to the debugger", (t) => {
+test("refuses a declaration with an empty token header, or with an API path or a path that does not start with /", (t) => {
   const product = new URL("http://127.0.0.1/");
   const window = new ProductWindow(ProductWindow.newStorage(product));
   t.after(() => window.close());
-  const { debugger: pageDebugger, session } = window.page.webContents;
+  const { session } = window.page.webContents;
   const wrongValues: readonly Partial<OwnRequests>[] = [{ tokenHeader: "" }, { apiPath: "" }, { apiPath: "api/v2/" }, { paths: [ownPath, "api/v2/own"] }, { paths: [""] }];
 
   for (const wrong of wrongValues) {
     const ownRequests = { ...otherOwnRequests, ...wrong };
-    assert.throws(() => SignedInRequests.forPage(pageDebugger, session, { product, ownRequests }), /own requests/, `${Object.keys(wrong).join()} is not refused`);
+    assert.throws(() => SignedInRequests.forPage(session, { product, ownRequests }), /own requests/, `${Object.keys(wrong).join()} is not refused`);
   }
-
-  assert.equal(pageDebugger.listenerCount("message"), 0);
 });
 
 test("forgets a sign-in that the AI product refuses with HTTP 401 or 403, until the page sends a token again", async (t) => {

@@ -5,7 +5,7 @@ import { Poll } from "../fixtures/poll.ts";
 import { ProductPageHarness } from "../fixtures/product-page-harness.ts";
 import { ConnectCompressions } from "../fixtures/connect-compressions.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
-import { FakeSignIn } from "../fixtures/signed-in-requests-harness.ts";
+import { FakeSignIn } from "../fixtures/fake-sign-in.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
 import { type RecordedLine, TrafficRecordFile } from "../fixtures/traffic-record-file.ts";
@@ -54,9 +54,14 @@ test("The capture uses the facts that a product declares: each line has the ID o
   const signIn = new FakeSignIn(TestWebProduct.signInHeaders);
   // The page also sends the sign-in headers of ChatGPT, with other values. The own request must not have them.
   const chatGptSignIn = new FakeSignIn();
+  const headers = { ...chatGptSignIn.headers(), ...signIn.headers() };
+  // And the page sent its sign-in on a request of its API that the reader does not read. The shell keeps a sign-in
+  // only after the reader got its request (ticket ER29), so the own request of a prompt has the sign-in of an earlier
+  // request of the page.
+  await harness.post(`${TestWebProduct.apiPath}settings`, headers, "{}");
 
   // When the page of the test product sends a prompt
-  await harness.post(TestWebProduct.promptPath, { ...chatGptSignIn.headers(), ...signIn.headers() }, "Hello");
+  await harness.post(TestWebProduct.promptPath, headers, "Hello");
   // And the reader of the test product asks for an own request
   const ownResponse = await Poll.until("own request of the reader", () => product.readers[0]?.ownResponses[0]);
 
