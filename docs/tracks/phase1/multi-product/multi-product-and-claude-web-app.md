@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 24 · 16 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. No point is open. On 13 December 2026, the owner decided the two points after T30: the model of a prompt in another conversation, and the output of a tool. See "The decisions after T30" in [The Claude web app: what we know](#the-claude-web-app-what-we-know). Version 17 has the results of T30, these two decisions, and the scenarios of the second part of the reader line. It also has one new rule of T31, from the review of its pull request: a failed change of the model inside a conversation gives an error line. Version 18 has three rules from the deep review of the pull request of T15, and one more check of G2. The owner accepted them on 13 December 2026. Version 19 has the results of T15, and the corrections of T17 and T19 that follow from them. It also has one rule from the deep review of the pull request of T17. The owner accepted it on 13 December 2026. Version 20 has the result of T17, and one rule for a worker. Version 21 has the result of T19, and one rule from the manager's check of its pull request. The owner accepted the rule on 14 December 2026. Version 22 has the result of T20, and the choices of T20 that the plan did not decide. Version 23 has the result of T21, three readings of the manager, and the choices of T21 that the plan did not decide. Version 24 has the findings of the live run (G2) so far, and the work for them. T32 is for a request of the page of Claude to a connector. G2b, T33 and T34 are for an answer of ChatGPT that goes on after a broken stream. G2c and T35 to T39 are for five findings in Claude. Thinking that the page shows gives no line. The parts of a thinking line have nothing between them. A stream that lists the messages of a conversation gives a gap line. One file of a prompt with two files is not in the log. The response line of one answer has the output of a tool. On 16 December 2026, the owner decided that T24 and T25 wait for T36, T37 and T38, and that they do not wait for T34 or for T39 (see [the order](#work)). The owner recorded the fourth sample of Claude (G2c) on 16 December 2026. See [Changes since version 5](#changes-since-version-5).
+Plan · Version 25 · 16 December 2026 · The owner decided M1 to M12, and changed M7 on 12 December 2026. No point is open. On 13 December 2026, the owner decided the two points after T30: the model of a prompt in another conversation, and the output of a tool. See "The decisions after T30" in [The Claude web app: what we know](#the-claude-web-app-what-we-know). Version 17 has the results of T30, these two decisions, and the scenarios of the second part of the reader line. It also has one new rule of T31, from the review of its pull request: a failed change of the model inside a conversation gives an error line. Version 18 has three rules from the deep review of the pull request of T15, and one more check of G2. The owner accepted them on 13 December 2026. Version 19 has the results of T15, and the corrections of T17 and T19 that follow from them. It also has one rule from the deep review of the pull request of T17. The owner accepted it on 13 December 2026. Version 20 has the result of T17, and one rule for a worker. Version 21 has the result of T19, and one rule from the manager's check of its pull request. The owner accepted the rule on 14 December 2026. Version 22 has the result of T20, and the choices of T20 that the plan did not decide. Version 23 has the result of T21, three readings of the manager, and the choices of T21 that the plan did not decide. Version 24 has the findings of the live run (G2) so far, and the work for them. T32 is for a request of the page of Claude to a connector. G2b, T33 and T34 are for an answer of ChatGPT that goes on after a broken stream. G2c and T35 to T39 are for five findings in Claude. Thinking that the page shows gives no line. The parts of a thinking line have nothing between them. A stream that lists the messages of a conversation gives a gap line. One file of a prompt with two files is not in the log. The response line of one answer has the output of a tool. On 16 December 2026, the owner decided that T24 and T25 wait for T36, T37 and T38, and that they do not wait for T34 or for T39 (see [the order](#work)). The owner recorded the fourth sample of Claude (G2c) on 16 December 2026. Version 25 has the result of T35, and four rules that the owner accepted on 16 December 2026. T36, T38 and T39 now have their rules, their scenarios and their rows. T37 waits for one more sample of the owner: T40, G2d and T41 are new for it. See [Changes since version 5](#changes-since-version-5).
 
 Today the Lucidio app records the ChatGPT web app. This plan adds the Claude web app, a product bar to go between the AI products, and more than one window. It also gives the structure for the next web apps. It builds recording only. Blocking and local apps come later, and the plan names where they connect.
 
@@ -260,7 +260,7 @@ This plan builds none of this. It only keeps the place for it.
     - **A text body** is recorded as today.
     - **A protobuf body** is recorded as a tree, in the field `protobuf` of the line. A message is a JSON object, with one key for each field number. The recorder has no schema, so it cannot know the type of each value. It writes a text as text, and a message as a message. When a value can be the two, the tree has the two readings. But a reading stays only when it shows no token and no ID that the rules find in one of the two readings, and no query that the rules remove in the other reading. For example, the bytes of an ID in a text can also be the 64-bit values of a message. And in the text reading, the byte of a tag or of a length can be a letter or a digit next to an ID, and then the rules do not find the ID. When no reading can stay, the tree has only the count of the bytes. For a value that is not text and not a message, it writes only the count of the bytes. The recorder replaces the tokens and the IDs in each text, with the rules of today. It gives each text to the rules as a JSON string, so a value gets the same placeholder in a tree and in a JSON body.
     - **Each form in a tree has one meaning.** A JSON number is a varint, a JSON string is a text, and an object with field numbers is a message. Each other form is an object with a key that is a word, for example `{ "bytes": 32 }`. A word is never a field number. Thus the test code of T06 can make the bytes of a message from a tree. T28 has the table of the forms.
-    - **The forms of a protobuf body.** A request body is one message, or one frame: 1 flag byte, 4 bytes of length, and the message. A response is one message (`application/proto`), or an event stream in which each `data` is base64 of a frame. For a stream, `protobuf` is the list of the trees, in the order of the events. A response of JSON on a protobuf path is recorded as text, as today.
+    - **The forms of a protobuf body.** A request body is one message, or one frame: 1 flag byte, 4 bytes of length, and the message. A response is one message (`application/proto`), or an event stream in which each `data` is base64 of a frame. For a stream, `protobuf` is the list of the trees, in the order of the events. From T40, a response of the type `application/connect+proto` is a third form: its body is the bytes of the frames, one after the other. Its `protobuf` is the list of the trees, in the order of the frames. A frame that the recorder cannot read stays in its place in that list, as an event of a stream does. A response of JSON on a protobuf path is recorded as text, as today.
     - **A message or a frame.** No field has the number 0, so a correct message never starts with a byte from 0 to 7. A frame of the Connect protocol has a flag from 0 to 3, so it starts with such a byte. Thus the recorder reads a body as a message first. It reads the body as a frame only when the body is not a correct message.
     - **The flag of a frame.** In the Connect protocol, the flag is a set of bits. The first bit tells that the message is compressed. The second bit tells that the frame ends a response stream. Thus the flag 0 is a message, the flag 1 is a compressed message, and the flags 2 and 3 end a stream. The recorder reads the message of a frame with the flag 0 or 1. For each other flag, it writes only the flag and the size of the frame. The frame that ends a stream can have the trailers of the response, and a recording has no header.
     - **A compressed message (T29).** The second sample has frames with the flag 1 in each answer stream. The protocol names the compression of a stream in the header `Connect-Content-Encoding`, and the recorder gets no header. The protocol lists three compressions: `gzip`, `br` and `zstd`. Thus the recorder tries gzip, then zstd, then brotli, and uses the first that gives bytes with no error. Brotli is the last, because only the bytes of gzip and of zstd have a fixed start. Each frame has its own compression: the protocol keeps no state between two messages. Then the recorder reads the bytes as a message, as for a frame with the flag 0. The tree names the compression: `{ "compressed": "gzip", "message": … }`. Thus T30 can write a fixture with the same compression.
@@ -428,6 +428,40 @@ Two points were for the owner. For each, the manager gave a recommendation and o
 
 The manager decided the other points of the second part: when an answer starts and ends, a stop, an event that the reader cannot read, the tool lines and the thinking lines. They follow rule 11 and the facts F19 to F26. See "The answer of a prompt" in the rules of [the reader of Claude](#the-reader-of-claude).
 
+**The fourth traffic sample (G2c), 16 December 2026.** The worker of T35 read the recording, and reported the forms below. They have no value of the recording. The [README](../../../../test/fixtures/claude/README.md) of the fixtures has them in full, from the merge of T35.
+
+| # | Fact of the fourth sample |
+|---|---|
+| F28 | **A thinking block with its parts.** In the first answer with the thinking on, a thinking block has two parts in `1.2.6.1`. The next event makes the block complete, with the two parts in `.12`, and starts the text of the answer. |
+| F29 | **A thinking block with no text.** In the second answer with the thinking on, a thinking block starts, and it gets no part, no `.12` and no end. The next event starts the text of the answer. That event names the group and the block of the thinking in `1.1.11` and `1.1.12`. The stream has no text of the thinking for this answer. |
+| F30 | **`1.1.11` and `1.1.12`.** In the samples of the third and of the fourth recording, they name a thinking group and a thinking block that started earlier and got no text. In the samples of the second recording, the block that they name is in no event that the recorder read. The reader does not read these two fields. |
+| F31 | **The tool that reads a page.** Its block has 8 in `.28`. The block is done before the text of the answer, and its output comes in a later event, as a list of pages in `.13.4.1`. The event that ends the answer has the group of the tool, and not its block. |
+| F32 | **A file that the page uploads.** A PDF file went to `POST /api/<organization ID>/upload`. Then the page sent the action of field 15 with the file ID. The prompt names the file in `2.4`: its file ID, its name, its size and its media type. The page also asked three times for a small picture of the file, at `GET /api/<organization ID>/files/<file ID>/thumbnail`. |
+| F33 | **A file inside the prompt.** A Markdown file had no request of its own. The prompt has it in `2.15`: the name in `.1`, the size of its text in `.2`, the media type `text/markdown` in `.3`, and all its text in `.4`. It has no file ID there. The stream gives the two files back in `1.1.3.12` of the prompt message. There, the Markdown file comes first, with a file ID that the server made. |
+| F34 | **A load of the page at a conversation.** The page loaded with `GET /chat/<conversation ID>`. Its first stream request had no position. The response had the media type `application/connect+proto`: it was not an event stream. The recorder kept only its size, about 13 kB. About 3 seconds later, the page aborted that request, and opened a new stream with a position in `2.1`. The new stream is an event stream. |
+| F35 | **The server ends a stream.** About 10.5 minutes after a stream opened, the server ended it with a frame with the flag 2. The page opened a new stream at once, with its last position in `2.1`. The first event of the new stream is a heartbeat with that position. No event of the fourth sample has more than one message. |
+| F36 | **A command.** The tool block of a command has 2 in `.28`, and its input in `.16`. The event that makes the block done has the output of the command as one text in `.9`, with 3 in `.10.1`. The block has no `.13`, and no part `1.2` has this output. A text block has 2 in `.10.1`. |
+
+The result of T35 is in [T35](#the-findings-of-the-live-run-in-claude), with what the fourth sample does not have.
+
+**The decisions after T35, 16 December 2026.** The manager compared the facts of T35 with the line contract `capture-record.tsp`, and with the rules of the reader of Claude. The contract has each value that the rules below need:
+
+- A thinking line has its text. A new line is a character of that text.
+- A file-upload line has the name and the size of its file. Its file ID and its media type are optional.
+- A file of an attachment line has its name. Its file ID is optional.
+- A tool-response line has its output, as a text.
+
+Thus the line contract does not change.
+
+Four points were for the owner. For each, the manager gave a recommended rule. On 16 December 2026, the owner accepted the four: "Accept all four". The tickets have these decisions.
+
+1. **The thinking (T36). Decided.** A thinking block with no text gives no line and no gap line, as today. T36 only puts a new line between two parts of a thinking line.
+2. **A stream that lists the messages of a conversation (T37). Decided.** The facts come first. A small ticket makes the recorder read a response of the type `application/connect+proto` (T40). Then the owner records a fifth sample of about five minutes (G2d), and a worker writes its fixtures (T41). Then the manager writes the rule of T37. T37 moves to the end of the order, so T36, T38 and T39 do not wait for it. The release waits for these three steps more.
+3. **A file inside the prompt (T38). Decided.** Such a file gets a file-upload line with its name, its size and its type, and a place in the attachment line. The log does not get the text of the file, as for a file that the page uploads.
+4. **The output of a command (T39). Decided.** The response line takes text only from a block with 2 in `.10.1`. The tool-response line of the command gets the output. This adds one form to decision 2 after T30: the reader can also read an output that is one text.
+
+The manager decided the other points of these tickets: the order and the time of the new lines, and each field that the reader cannot read. Each ticket has them as readings of the manager.
+
 What the three samples change in the design:
 
 - **A prompt and its answer are two requests (F2, F3).** In ChatGPT, the answer starts in the response of the prompt request. In Claude, the reader must link the two requests. The prompt has the conversation ID and the ID of the answer message (F4), and the events of the stream have them too (F12). T15 decides if the general `Exchange` fits.
@@ -536,14 +570,14 @@ The requests of the page of Claude to a connector (T32) have their own decisions
 | Architecture | No rule changes. In `src/`, T32 changes only `capture/claude/claude-reader.ts`, and it adds no import. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json), with no change | `bun run boundaries` |
 | Interface | The line contract does not change. The reader reads no body of this request, so T32 adds no sample. The README of the fixtures names the address, and says that the fact comes from the live run. | The README of `test/fixtures/claude/` (row 3 of T32) | `bun run test`. `bun run contracts` shows that the contract did not change. |
 
-The findings of the live run in Claude (G2c and T35 to T39) have their own decisions:
+The findings of the live run in Claude (G2c, G2d and T35 to T41) have their own decisions. Version 25 wrote them again, after T35:
 
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
-| Behavior | T35 changes only test files, so it has a specification: a unit test of the samples. T36 to T39 get their scenarios after T35. The manager then writes them into `claude-capture.feature`, with the tag `@wip` and with the facts of the sample. The tickets have draft words until then. | `test/unit/claude-fixtures.test.ts` (T35). `test/acceptance/claude-capture.feature` (after T35). | `bun run test`. `bun run test:acceptance`. |
-| Observability | The event log is the signal. Today, some thinking that the page shows has no line and no gap line. After T36, each thinking that the page shows has a thinking line, or a gap line tells that the reader cannot read it. Today, a stream that lists the messages of a conversation gives an `unreadable-response` gap line. After T37, it gives none, so such a gap line shows again an answer that the reader cannot read. Today, one file of a prompt with two files has no line. After T38, each file of a prompt has its lines, or a gap line tells that the reader cannot read it. Today, the response line of an answer can have the output of a tool. After T39, it has only the text of the answer. No service objective: the app has no service. | The line contract and the log structure. A change of them is a decision of the owner, after T35. | The tests of T36 to T39. The owner does step 7 of the live run again, leaves the page of Claude for ten minutes again, and sends the prompt with two files again. After T39, the owner sends the prompt of the first extra step again. |
-| Architecture | No rule changes. T35 changes only test files. In `src/`, T36 to T39 change only files of `capture/claude/`. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json), with no change | `bun run boundaries` |
-| Interface | The fixtures of Claude and their README are the contract for the traffic of Claude. T35 adds the samples of the fourth sample. Before T36 starts, the manager compares the facts of T35 with the line contract and with the rules of the reader of Claude. | `test/fixtures/claude/` and its [README](../../../../test/fixtures/claude/README.md) (T35) | `bun run test`. `bun run contracts`. |
+| Behavior | T35 and T41 change only test files, so each has a specification: a unit test of the samples. T40 changes only the traffic recorder, so it has a specification: a unit test of the recorder. T36, T38 and T39 each have one scenario in `claude-capture.feature`, with the tag `@wip` and with the facts of T35. T37 gets its scenario after T41, and has draft words until then. | `test/unit/claude-fixtures.test.ts` (T35, T41). `test/unit/traffic-recorder.test.ts` (T40). `test/acceptance/claude-capture.feature` (T36, T38, T39). | `bun run test`. `bun run test:acceptance`. |
+| Observability | The event log is the signal. A thinking block with no text gives no line and no gap line, as today: the stream has no thinking for it. After T36, a thinking line has a new line between two parts. Today, a file that the page sends inside a prompt has no line. After T38, it has a file-upload line and a place in the attachment line. The log does not have its text. Today, the response line of an answer can have the output of a command. After T39, it has only the text of the text blocks, and the tool-response line has the output. Today, a stream that lists the messages of a conversation gives an `unreadable-response` gap line. After T37, it gives none, so such a gap line shows again an answer that the reader cannot read. Today, a stream response of the type `application/connect+proto` gives no line and no gap line. T37 decides this point after T41. No service objective: the app has no service. | The line contract and the log structure. The four rules of version 25 change no field of them. T24 writes the new facts in the log structure. | The tests of T36 to T39. After each of these tickets, the owner does one check with a development build: see the open checks of G2. |
+| Architecture | No rule changes. T35 and T41 change only test files. In `src/`, T36 to T39 change only files of `capture/claude/`. T40 changes only files of `traffic-record/`, and the general file `capture/protobuf-message.ts`, as T29 did. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json), with no change | `bun run boundaries` |
+| Interface | The fixtures of Claude and their README are the contract for the traffic of Claude. T35 adds the samples of the fourth sample, and T41 adds those of the fifth. The manager compared the facts of T35 with the line contract and with the rules of the reader of Claude: see "The decisions after T35". Before T37 starts, the manager compares the facts of T41 in the same way. A traffic line gets one more form of a response body (T40, rule 15). | `test/fixtures/claude/` and its [README](../../../../test/fixtures/claude/README.md) (T35, T41). `traffic-record/traffic-line.ts` (T40). | `bun run test`. `bun run contracts`. |
 
 An answer of ChatGPT that goes on after a broken stream (G2b, T33 and T34) has its own decisions:
 
@@ -558,7 +592,7 @@ An answer of ChatGPT that goes on after a broken stream (G2b, T33 and T34) has i
 
 The [tickets](#appendix-tickets) are the work. Each ticket starts with its acceptance test, and then has its TDD steps. `bun run check` passes after each ticket. The manager gives one ticket to one worker and reviews the result. The manager writes no code: a worker does P0 and each ticket. At most four workers work at the same time ([AGENTS.md](../../../../AGENTS.md)).
 
-**The owner does the steps G1, G1b, G1c, G2 and G3.** An agent never signs in to an account, and never starts the app with a real account. One time, in G1b, the owner asked the worker of T06 to make the last file of the recording. The worker then started the app with the account that the owner had signed in. It did not sign in.
+**The owner does the steps G1, G1b, G1c, G2, G2b, G2c, G2d and G3.** An agent never signs in to an account, and never starts the app with a real account. One time, in G1b, the owner asked the worker of T06 to make the last file of the recording. The worker then started the app with the account that the owner had signed in. It did not sign in.
 
 | Step | Outcome | Who | Needs |
 |---|---|---|---|
@@ -602,10 +636,13 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 | T34 | An answer of ChatGPT that goes on after a broken stream is recorded | Worker | T33 |
 | G2c | The owner records the fourth traffic sample of Claude | Owner | The steps of G2 in Claude |
 | T35 | The fixtures of Claude have the samples of the fourth sample | Worker | G2c |
-| T36 | Each thinking that the page of Claude shows is recorded | Worker | T35 |
-| T37 | A stream of Claude that lists the messages of a conversation gives no gap line | Worker | T35, T36 |
-| T38 | Each file of a prompt in Claude is in the log | Worker | T35, T37 |
-| T39 | The output of a tool of Claude is not in the response line | Worker | T35, T38 |
+| T36 | A thinking line of Claude has a new line between two parts | Worker | T35, T32 |
+| T38 | A file that the page of Claude sends inside a prompt is in the log | Worker | T35, T36 |
+| T39 | The output of a command of Claude is in its tool-response line, and not in the response line | Worker | T35, T38 |
+| T40 | The traffic recorder reads a response of the type `application/connect+proto` | Worker | T29 |
+| G2d | The owner records the fifth traffic sample of Claude | Owner | T40 |
+| T41 | The fixtures of Claude have the samples of the fifth sample | Worker | G2d, T35 |
+| T37 | A stream of Claude that lists the messages of a conversation gives no gap line | Worker | T39, T41 |
 | T24 | The documents tell what the app records in Claude | Worker, then owner | G2, T32, T36, T37, T38 |
 | T25 | The packaged app offers Claude | Worker | T24 |
 | G3 | The owner makes the release | Owner | T25 |
@@ -613,7 +650,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 **The order.**
 
 - **G1 came first.** It needed no code, because the app of today can open another address. It tested the largest risk: that Claude does not work in the app. Claude works in the app. G1 also showed that the recorder of today cannot record the chat of Claude.
-- **P0, T01 to T23 and T26 to T31 are done.** The owner did G1, G1b and G1c, and the check before T26. T06 wrote the fixtures from the second sample, and T30 added the samples of the third sample. T15 is done: its pull request was merged on 13 December 2026, with the two rules of T15 of version 18. T17 is done: its pull request was merged on 13 December 2026, with the rule of version 19. T19 is done: the pull request of its second scenario was merged on 14 December 2026. It has the third rule of version 18 and the rule of version 21. T20 is done: its pull request was merged on 15 December 2026. T21 is done: its pull request was merged on 15 December 2026. The owner did G2c on 16 December 2026, so T35 can start now. T32 can also start: it does not wait for the end of G2. T35 goes first, and T32 comes after it: see T32 below. T24 comes after G2, T32, T36, T37 and T38. T30 is merged, and the owner deleted the third recording on 13 December 2026. The owner did the steps of G2 on 16 December 2026. Some checks of G2 are open: see the result of the run in G2.
+- **P0, T01 to T23 and T26 to T31 are done.** The owner did G1, G1b and G1c, and the check before T26. T06 wrote the fixtures from the second sample, and T30 added the samples of the third sample. T15 is done: its pull request was merged on 13 December 2026, with the two rules of T15 of version 18. T17 is done: its pull request was merged on 13 December 2026, with the rule of version 19. T19 is done: the pull request of its second scenario was merged on 14 December 2026. It has the third rule of version 18 and the rule of version 21. T20 is done: its pull request was merged on 15 December 2026. T21 is done: its pull request was merged on 15 December 2026. The owner did G2c on 16 December 2026. The work of T35 is done, and its pull request (104) is open: see the result in T35. T32 does not wait for the end of G2. It comes after the merge of T35: see T32 below. T24 comes after G2, T32, T36, T37 and T38. T30 is merged, and the owner deleted the third recording on 13 December 2026. The owner did the steps of G2 on 16 December 2026. Some checks of G2 are open: see the result of the run in G2.
 - **T07 and T27 came after T05, at the same time.** T07 changes `capture/claude/`, the catalog, the settings and the test sites. T27 changes the tap and the network events. T07 no longer needs T06: it takes the sign-in hosts from this plan, and T28 gives Claude its recording rules.
 - **After T07, the window line went:** T08 to T13, and then T26. It changed `shell/` and the driver. It needed no fact of the traffic of Claude. It is done.
 - **The reader line has two parts.** The fixtures of T06 do not show the end of an answer, because the recorder did not read the compressed frames. The first part does not read the answer stream: T14, T16, T18, the first scenario of T19, T22 and T23. It started after T06, and it is done. The second part waited for T30: T15, T17, the second scenario of T19, T20 and T21. It started after T31, and its tickets went in this order. It is done. The two parts change `capture/claude/` and the test site of Claude.
@@ -623,9 +660,11 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **T26 came after T13.** A sign-in window must not change the rules of the windows with pages, and T13 is the last ticket that builds these rules. Before T26, a person signed in to Claude only with the link in an email. Now a person can also sign in with Google.
 - **T32 comes from G2.** The first steps of the live run gave gap lines for the requests of the page to the connectors of the account. T32 changes `claude-reader.ts`, and the README of the fixtures of Claude. T35 also changes that README, so the two do not go at the same time. T35 goes first: the fourth recording stays on the owner's laptop until the review of T35. A later finding of G2 for the reader of Claude gets its own ticket, after T32.
 - **G2b, T33 and T34 also come from G2.** In the run, the stream of a long answer of ChatGPT broke. The page got the rest at an address that the reader does not read. G2b is a step of the owner: a traffic sample of such a resume. T33 writes its samples, and T34 changes the reader of ChatGPT. They change the fixtures and the reader of ChatGPT, and T32 changes the reader of Claude. Thus T32 can go at the same time. T24 and T25 do not wait for T34: the released app has this limit today, and a gap line shows it. The owner decided this point on 16 December 2026, as the manager recommended.
-- **G2c and T35 to T37 come from G2, too.** In step 7 of the run, the page showed thinking for two answers, and the log has no line for it. Later, the conversation gave the gap line that this plan expected for a conversation that a person opens again. The owner did not open it again: the page opened its stream again. No sample shows the form of the two streams. Thus the owner records one more sample (G2c), and T35 writes its fixtures. Then T36 and T37 change the files of `capture/claude/`, one after the other, and after T32. T24 and T25 wait for T36 and T37: until then, the documents cannot tell which thinking the log does not have. The owner decided this point on 16 December 2026, as the manager recommended.
-- **T38 also comes from G2.** The owner sent one prompt with two files, and the log has the lines of one file. T38 needs the sample of G2c, as T36 and T37 do, and it comes after them. T24 and T25 also wait for T38: a file that went to Claude with no line is a loss that nothing in the log shows. The owner decided this point on 16 December 2026, as the manager recommended.
-- **T39 comes from G2, too.** The owner gave the manager the text of the page for one long answer. Its response line has that text, and also the output of two calls of the tool `Bash`. T39 needs the sample of G2c, and it comes after T38. The log loses no text here. Thus T24 and T25 do not wait for T39. If T39 is not merged before T24, T24 writes this limit in the log structure. The owner decided this point on 16 December 2026, as the manager recommended.
+- **G2c and T35 to T37 come from G2, too.** In step 7 of the run, the page showed thinking for two answers, and the log has no line for it. Later, the conversation gave the gap line that this plan expected for a conversation that a person opens again. The owner did not open it again: the page opened its stream again. No sample showed the form of the two streams. Thus the owner recorded one more sample (G2c), and T35 wrote its fixtures. T24 and T25 wait for T36 and T37: until then, the documents cannot tell which thinking the log does not have. The owner decided this point on 16 December 2026, as the manager recommended.
+- **T38 also comes from G2.** The owner sent one prompt with two files, and the log has the lines of one file. T38 needed the sample of G2c, as T36 and T37 did. T24 and T25 also wait for T38: a file that went to Claude with no line is a loss that nothing in the log shows. The owner decided this point on 16 December 2026, as the manager recommended.
+- **T39 comes from G2, too.** The owner gave the manager the text of the page for one long answer. Its response line has that text, and also the output of two calls of the tool `Bash`. T39 needed the sample of G2c, and it comes after T38. The log loses no text here. Thus T24 and T25 do not wait for T39. If T39 is not merged before T24, T24 writes this limit in the log structure. The owner decided this point on 16 December 2026, as the manager recommended.
+- **The order after T35 (version 25).** The reader line goes on in this order: T32, T36, T38, T39, and then T37. Each of them changes files of `capture/claude/`, the test site of Claude or the README of the fixtures. Thus they go one after the other. T37 is the last, because it waits for the facts of one more sample. The fourth sample does not have the stream of the live run: see the result of T35.
+- **T40, G2d and T41 are for T37.** T40 changes the traffic recorder, so it can go at the same time as the reader line. G2d is a step of the owner, after T40: a sample of about five minutes. T41 writes its fixtures. T41 changes the README of the fixtures, as each ticket of the reader line does. Thus T41 goes between two of them, and not at the same time as one of them. T24 and T25 wait for T37, so the release now also waits for T40, G2d and T41. The owner accepted this on 16 December 2026.
 - **In each line, the tickets go one after the other.** Each ticket of T14 to T23, T31 and T32 changes `claude-reader.ts`, so two of them at the same time give conflicts.
 - **The owner can make a release from `main` at each time.** Until T25, it offers only ChatGPT. After T01, it writes format version 2, and the notes of the release say so.
 
@@ -666,12 +705,17 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **A stream that stays open at a stop of the capture.** After a detach of the debugger, or a failed `Network.enable`, the page does not load again, and it keeps its open stream of a conversation. The tap forgets each open request at a stop, so the reader reads no later answer in that stream. The deep review of the pull request of T15 showed it with a probe test: the next prompt of the conversation had its prompt line, and its answer had no line. The rule "A stream that the reader lost" is the answer, and T19 wrote its code: each such prompt gets a `not-available` gap line. The answers are still not in the log, until the page opens a new stream of the conversation. Two limits stay:
     - **A stream that the page opens while the capture is stopped.** The reader does not know that stream, so an answer in it gets no line, also after T19. This stops when the page opens a new stream of the conversation.
     - **Not checked:** if the browser gives the later data of an open HTTP response after a new `Network.enable`. For a WebSocket, it gives the later frames, and the tap keeps the WebSockets at such a stop (see "The open WebSocket after a detach" in the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md)). If a test shows the same for an HTTP response, the tap can read the stream again, and the manager changes the rule.
-- **The first frame of an opened conversation.** No sample shows it: in `conversation-opened.response.events.json`, the recorder did not read that compressed frame of 2048 bytes. The answer stream class of T15 reads one message (`1.1.3`) and one part (`1.2`) of an event: no event of the samples has two. An event of the samples can have a list of groups or of blocks (`1.1.4`, `1.1.5`), and the class reads these lists. If the first frame lists the messages of the conversation, it is an event that the reader cannot read. In T15, the reader ignores it, with each fact that it has. From T19, it gives an `unreadable-response` gap line when the person opens such a conversation, although the app missed no answer. G2 checks it, in its third extra step. The result, 16 December 2026: the live run gave this gap line, with the message "Field 1.1.3 has more than one value." The owner did not open the conversation again: the owner only looked at the page, after about nine minutes in another app. Thus the gap line can come with no action of the person, each time the page opens its stream again. See T37.
+- **The first frame of an opened conversation.** No sample shows it: in `conversation-opened.response.events.json`, the recorder did not read that compressed frame of 2048 bytes. The answer stream class of T15 reads one message (`1.1.3`) and one part (`1.2`) of an event: no event of the samples has two. An event of the samples can have a list of groups or of blocks (`1.1.4`, `1.1.5`), and the class reads these lists. If the first frame lists the messages of the conversation, it is an event that the reader cannot read. In T15, the reader ignores it, with each fact that it has. From T19, it gives an `unreadable-response` gap line when the person opens such a conversation, although the app missed no answer. G2 checks it, in its third extra step. The result, 16 December 2026: the live run gave this gap line, with the message "Field 1.1.3 has more than one value." The owner did not open the conversation again: the owner only looked at the page, after about nine minutes in another app. Thus the gap line can come with no action of the person, each time the page opens its stream again. See T37. Version 25: the fourth sample does not have such an event (F35). Thus its form is still in no sample: see T40, G2d and T41.
 - **The page of Claude opens its stream again while an answer runs.** This is a reading of the code, and the live run did not show it. An event that the reader cannot read ends the open answer of its conversation, with a gap line and no response line (T19). Thus, until T37, such a stream can take the text of an answer that runs from the log. A gap line shows it.
-- **Thinking that the page shows, with no line.** In the live run, the page showed thinking for two answers, and the log has no thinking line and no gap line for them. The cause is not known: no sample shows such a stream. Until T36, the event log can miss thinking, and no line shows it.
-- **A file of a prompt that is not in the log.** In the live run, a prompt had two files, and the log has the lines of one. The two files were PDF files, so the type of a file alone is not the cause. The cause is not known: no sample has a prompt with two files, or a PDF file. Until T38, a file can go to Claude with no line, and no line shows it.
-- **The text that a tool of Claude writes.** In the live run, an answer used the tools `Write`, `Bash` and `Edit`. The tool-call line of `Write` has an input of 15 characters, so the text that the tool wrote into a file is not in that line. In that answer, the page also showed the text as the answer, and the response line has it. The plan does not know if this is true for each such answer. No sample has these tools: step 6 of G2c gives one.
-- **The output of a tool in a response line.** In the live run, the response line of one answer has the output of two calls of the tool `Bash`, between its paragraphs. The copy of the page that the owner gave does not have this output in the text of the answer. The reader takes the text of each block of an answer that has text in `.9`. It does not read the kind of the block for this. Until T39, a response line can have such an output. The log loses no text. If T39 is not merged before T24, the log structure tells this limit.
+- **A stream of Claude of the type `application/connect+proto`.** In the fourth sample, a load of the page at a conversation gave such a response to the stream request (F34). The reader reads each stream response as an event stream. Thus such a response gives no line, and also no gap line. In the sample, the page aborted it after about 3 seconds, and each answer came in an event stream. If an answer comes in such a response, the log does not have the answer, and no line shows it. The recorder did not read the body, so its content is not known. T40, G2d and T41 give the facts, and T37 has the rule.
+- **Thinking that the page shows, with no line.** In the live run, the page showed thinking for two answers, and the log has no thinking line and no gap line for them. The fourth sample shows one cause: a thinking block that starts and gets no text (F29). The stream has no thinking for such an answer, so the reader gives no line. The owner decided on 16 December 2026 that this stays. Not known: what the page showed as thinking for such an answer. The check after T36 looks at the page again. If the page then shows a thinking text that the log does not have, it is a new finding.
+- **A file inside a prompt.** In the live run, a prompt had two files, and the log has the lines of one. The cause, from the fourth sample: the page sent a Markdown file inside the prompt request, and the reader does not read that place (F33). Until T38, such a file has no line, and no line shows it. After T38, the log has its name, its size and its type. It does not have its text: the owner decided this on 16 December 2026. Not known: which files the page sends in this way. In the live run, a CSV file went to the upload address.
+- **A prompt with two uploaded files.** No sample has one. The reader reads the files of `2.4` as a list (T23), and no traffic of Claude checked it. The check after T38 has a prompt with two PDF files.
+- **A long text that a person pastes.** Not checked: the page of Claude can show a long pasted text as an attached file. If the page sends that text inside the prompt request, and not in the text of the prompt, the prompt line does not have it. If the page gives it no name, T38 also gives it no line. G2d has a step for it. A finding gets its own ticket.
+- **The text that a tool of Claude writes.** In the live run, an answer used the tools `Write`, `Bash` and `Edit`. The tool-call line of `Write` has an input of 15 characters, so the text that the tool wrote into a file is not in that line. In that answer, the page also showed the text as the answer, and the response line has it. The plan does not know if this is true for each such answer. The fourth sample has one command, and no tool that writes or edits a file.
+- **The output of a tool in a response line.** In the live run, the response line of one answer has the output of two calls of the tool `Bash`, between its paragraphs. The copy of the page that the owner gave does not have this output in the text of the answer. The cause, from the fourth sample: the output of a command is a text in `.9` of its tool block (F36). The reader takes the text of each block of an answer that has text in `.9`. It does not read the kind of the block for this. Until T39, a response line can have such an output. The log loses no text. If T39 is not merged before T24, the log structure tells this limit.
+- **A new kind of block with text.** After T39, the response line takes text only from a block with 2 in `.10.1`. In the samples, each block with text of an answer has this kind. If Claude adds another kind of block with text of the answer, the response line does not have that text, and no line shows it.
+- **The fifth sample.** The plan does not know what makes Claude send a stream that lists the messages of a conversation: the fourth sample has none. G2d has the three cases of the live run. If the fifth sample has no such stream, and no response of the type `application/connect+proto`, T41 reports it. The manager and the owner then decide the next step. T24 and T25 wait for T37, so the release waits too.
 - **An error reply of Claude.** No sample shows the events of an answer that Claude ends with an error. Such a reply can have no event that names the answer message. Then the next prompt of the conversation can give the gap line of an answer that the stream does not name (T19). The log then says that the app could not read an answer, but Claude gave none. Without a sample, the reader cannot know such a reply. The worker's review of the pull request of T19 showed this risk. This plan has no ticket for it.
 - **The next product and the policy file.** An app refuses a policy file with a model rule for a product that it does not know. Thus a rule for the next product stops the policy of each earlier app. The plan of the next product must decide this.
 - **Three numbers have the name `formatVersion`:** the line, the policy file and the release list. Only the number of the line changes.
@@ -714,6 +758,11 @@ Read on 10 December 2026.
 - For the results of the last steps in Claude, the lines of the run in the log service, and `capture/claude/claude-prompt-request.ts` and `claude-reader.ts` at commit `0357517`. The owner asked the manager to do the thinking comparison in the log service. For it, the manager read the text of the five thinking lines, the first 150 characters of two response lines, and the last 90 characters of one response line. The manager read no other text. Also the owner's word of 16 December 2026: the prompt had two files, and the two were PDF files. Also `capture/claude/claude-upload-response.ts` and `capture/exchange.ts` at commit `0357517`.
 - For the seventh finding, the text of the page for the first two extra steps. The owner copied it and gave it to the manager on 16 December 2026. The manager compared it with the lines inside a query of the log service: the length and a fingerprint of each paragraph. The manager read no text of these lines. For two paragraphs and for the inputs of the tools, the manager read the form: each letter and each digit had another character in its place. This plan has no word of that text. Also `capture/claude/claude-answer-stream.ts` and `claude-conversations.ts` at commit `0357517`, and the [README](../../../../test/fixtures/claude/README.md) of the fixtures of Claude.
 - For the result of G2c, the owner's words of 16 December 2026. Also the names, the sizes and the line counts of the traffic files in `$HOME/lucidio-claude-sample/traffic`. The manager opened no traffic file.
+- For version 25, pull request 104 of T35 at commit `bcc09f7`: the 18 new samples, the README of the fixtures and the new test. The manager compared each of the seven stream samples with the README, event by event. Also the reports and the notes of the worker of T35, which have forms and counts only. The manager opened no traffic file.
+- For the rules of version 25, the code at commit `a526022`: `capture/claude/claude-answer-stream.ts`, `claude-conversations.ts`, `claude-thinking-lines.ts`, `claude-tool-lines.ts` and `claude-prompt-request.ts`, `traffic-record/traffic-recorder.ts`, `capture/protobuf-message.ts`, `shell/network-tap.ts`, `contracts/lucidio-app/capture-record.tsp`, and the test site of Claude. Also three counts in the samples of pull request 104: the kind of each block with text, the block of each part of the text, and the parts of each thinking block.
+- For the file of the live run, its file-upload line in the log service: the size, the media type, and the length and the end of the name. The worker of T35 compared them with the recording, and gave only a yes or a no. Also the owner's words of 16 December 2026. The owner first said that the two files were PDF files. Then the owner looked at the page again: the second file ends with `.md`.
+- The owner's answer of 16 December 2026 to the four recommended rules: "Accept all four".
+- The [Connect protocol](https://connectrpc.com/docs/protocol), read again on 16 December 2026, for T40. A streamed response has the content type `application/connect+` and the name of the codec: `application/connect+proto` for protobuf. Its body is one enveloped message or more: 1 byte of flags, 4 bytes of length in big-endian order, and the message. The last message has the second bit of its flags, and it is JSON.
 - A report in the [OpenAI community](https://community.openai.com/t/long-running-work-project-turns-fail-silently-resume-returns-404-410-while-backend-keeps-reporting-is-streaming-case-14822677-2-weeks-unresolved/1400586), read as the summary of a search on 16 December 2026: a long turn breaks with `ERR_HTTP2_PROTOCOL_ERROR`, and the page then calls its resume.
 
 ## Changes since version 5
@@ -907,7 +956,7 @@ Version 24 has the findings of the live run (G2) so far, and the work for them. 
 - **G2c and T35 to T37 are new.** G2c is the fourth traffic sample of Claude, which the owner records. T35 writes its samples. T36 is for the thinking, and T37 is for a stream that lists the messages of a conversation. The rules of T36 and T37 wait for the sample.
 - **One point of step 6 is open.** One tool-call line, of the tool `WebFetch`, has no tool-response line. The rule of T20 gives no such line for a tool block that is not done at the end of the answer. The log cannot tell if this was the case. G2c has a step for it.
 - **Steps 2 to 6 and two prompts of step 8 passed.** The log has the lines that each step names. The owner sent the prompt with two files of step 8 later: see the fifth finding.
-- **The fifth finding.** The owner sent one prompt with two PDF files. The log has one file-upload line, and the attachment line of the prompt lists one file. T38 is new for it, and G2c has a step for it.
+- **The fifth finding.** The owner sent one prompt with two PDF files. The log has one file-upload line, and the attachment line of the prompt lists one file. T38 is new for it, and G2c has a step for it. Version 25 corrects one fact: the second file was a Markdown file.
 - **The sixth finding.** The owner asked the manager to do the thinking comparison of T21 in the log service. Each part of the thinking is a full sentence, and the line puts nothing between two parts. T36 has this point.
 - **The extra steps.** The long answer and the opened conversation have their lines. The opened conversation gave the gap line of T37 again. The prompt after the change of the model has the model of the prompt before it: the owner did not yet say which model the owner selected.
 - **Steps 9 and 10.** With the network off, the log has the prompt line and an error line for each try of the page. When the network came back, the log got the gap line of T37 again, and no line after it. The page then showed only an error, so the log is right. The sign-out gives no line. The app quit, and the log service has each line of the run.
@@ -919,6 +968,25 @@ Version 24 has the findings of the live run (G2) so far, and the work for them. 
 - **The table of [Work](#work)** has T32, G2b, T33, T34, G2c and T35 to T39. T24 needs T32, T36, T37 and T38. The owner decided on 16 December 2026 that T24 and T25 wait for T36, T37 and T38, and that they do not wait for T34 or for T39.
 - **No contract changes.** The four constraints tell why.
 - **The status in [Work](#work):** G2c is done. The next ticket is T35, and T32 comes after it. G2b is a step of the owner. The steps of G2 are done, and some of its checks are open.
+
+Version 25 has the result of T35, and the four rules that the owner accepted on 16 December 2026:
+
+- **T35 is done but for two steps of the owner.** Pull request 104 is open, with 18 new samples, the README and one test. The owner merges it, and then deletes the recording.
+- **The facts** are F28 to F36 in [The Claude web app: what we know](#the-claude-web-app-what-we-know), with "The decisions after T35".
+- **The thinking.** In the fourth sample, one answer has a thinking block with no text, and the stream has no thinking for it. The owner decided: such a block gives no line and no gap line, as today. T36 now only puts a new line between two parts of a thinking line. It has a new title.
+- **The files.** The page sends a text file inside the prompt request, and the reader does not read that place. This is the cause of the fifth finding. Version 24 said that the two files of the live run were PDF files. The owner looked at the page again on 16 December 2026: the second file was a Markdown file. T38 has the rule, and a new title.
+- **The command.** The output of a command is a text in its tool block, and the reader took it as text of the answer. This is the cause of the seventh finding. T39 has the rule, and a new title.
+- **The stream of the fourth finding is not in the fourth sample.** No event of that sample has more than one message. The page loaded the conversation with a response of the type `application/connect+proto`, which the recorder does not read.
+- **T40, G2d and T41 are new.** T40 makes the recorder read that type. G2d is the fifth traffic sample of Claude, of about five minutes. T41 writes its fixtures. Then the manager writes the rule of T37.
+- **The order changed.** T37 is now the last ticket of the reader line: T32, T36, T38, T39, T37. T24 still waits for T37. Thus the release also waits for T40, G2d and T41.
+- **Three scenarios are new** in `claude-capture.feature`, with the tag `@wip`: one for each of T36, T38 and T39. T37 keeps its draft words.
+- **Rule 15 has one more form** of a response body, from T40.
+- **One rule for a worker is new,** in "How to do a ticket": a ticket that writes fixtures from a recording ends with a cross-check. In T35, this check found two fake values that the recording also had.
+- **G2 has new checks:** one after each of T36, T38 and T37. The check after T38 has two PDF files and one Markdown file.
+- **Five risks have new words, and five are new.** Two new risks are for T37: a stream of the type `application/connect+proto`, and the fifth sample. Three are for T38 and T39: a prompt with two uploaded files, a long text that a person pastes, and a new kind of block with text.
+- **T24 has three more points** for the log structure.
+- **No contract changes.** The four constraints tell why.
+- **The status in [Work](#work):** the next step is the merge of pull request 104, by the owner. Then T32 can start, and T40 can go at the same time.
 
 The changes of version 6:
 
@@ -966,6 +1034,7 @@ These rules apply to each ticket:
 - **A ticket that is too large.** Divide it between two rows of its table. Each part starts with its own scenario or specification, and `bun run check` passes after each part.
 - **A changed constraint.** If a ticket needs another rule, contract or scenario, the manager changes this plan first.
 - **Other sessions.** More than one session can run a check on the same computer at the same time. Stop only a command that you started, by its ID. Do not stop a process by its name: that can also stop the check of another session.
+- **Fixtures from a recording.** A ticket that writes samples from a recording ends with a cross-check. A script counts each text value of the new samples in the recording. It prints only the counts, and the fake values that the recording also has. The worker changes each such value, except a word of a format, for example a media type. The worker reports the counts.
 
 ### The first step, and the steps of the owner
 
@@ -1172,16 +1241,18 @@ LUCIDIO_PRODUCTS=chatgpt-webapp,claude-webapp bun run app
 |---|---|
 | The owner signs in to Claude with Google in a sign-in window | Passed, on the owner's word. |
 | The sign-in to Claude stays after a restart | Passed, on the owner's word. |
-| The log sink gets the lines of the two AI products | Not passed. The lines of most steps came. The thinking of step 7 is not in the log (T36). One file of the prompt with two files is not in the log (T38). |
+| The log sink gets the lines of the two AI products | Not passed. The lines of most steps came. Two answers of step 7 have no thinking line: see T36. One file of the prompt with two files is not in the log (T38). |
 | A long answer is recorded while the owner uses the other AI product | Not passed for a long answer: its stream broke, and the rest came at the resume address (T34). An answer of about 500 words has a complete response line. The owner compares its end with the page. |
 | Two windows with the same AI product record a prompt one time | Passed. |
 
 The details are in T32, in [The findings of the live run in Claude](#the-findings-of-the-live-run-in-claude) and in [An answer of ChatGPT after a broken stream](#an-answer-of-chatgpt-after-a-broken-stream). These checks of G2 are open:
 
-- **The answers of the owner.** Three are open: the model of the second extra step, the thinking on the page, and the end of the long answer of ChatGPT on the page. The end of the long answer of Claude is the same in the log and on the page.
+- **The answers of the owner.** Two are open: the model of the second extra step, and the end of the long answer of ChatGPT on the page. The end of the long answer of Claude is the same in the log and on the page. The check after T36 has the thinking on the page.
 - **After T32:** one load of the page of Claude with a build that has T32.
-- **After T36, T37 and T38:** the owner does these steps again: step 7, the ten minutes in another app, the opened conversation, and the prompt with two files.
+- **After T36:** the owner does step 7 again. For each answer, the owner looks at the page after the answer ends, and tells the manager if a row of thinking stays there. The manager compares this with the thinking lines in the log service. An answer with such a row and with no thinking line is a new finding. The owner also compares one thinking line of two parts or more with the page.
+- **After T38:** the owner sends one prompt with three files: two PDF files and one Markdown file. The log must have three file-upload lines, and one attachment line with the three files.
 - **After T39:** the owner sends the prompt of the first extra step again.
+- **After T37:** the owner does three steps again: the ten minutes in another app, the opened conversation, and the network off and on. The log must have no gap line of T37.
 
 **G2b · A traffic sample of a resume in ChatGPT.** The owner does G2b with a development build that offers only ChatGPT, with the traffic recorder on. The sample must have one answer that goes on at `POST /backend-api/f/conversation/resume`. T33 needs it.
 
@@ -1256,6 +1327,46 @@ Rules for G2c:
 - **Step 3.** The owner says: the owner attached the two files together, in one selection.
 - **Step 6.** The owner says: the page showed the rows of the tools for the answer.
 - **The sign-in.** Before the first recording, the owner started the app with the capture off. The owner did not say if the recording has a sign-in. The script of T35 checks the file before the worker reads it.
+
+**What T35 found about the steps (version 25).** The worker of T35 read the file, and reported forms only:
+
+- **The check of the file.** It has no email address, no cookie and no known form of a token. It ends with the line `capture-stopped`.
+- **Step 3.** One file is a PDF file, and the other is a Markdown file.
+- **Step 4.** The page loaded at the address of the conversation. Thus the sample has no conversation that a person opens from the list.
+- **Step 5.** The server ended the stream after about 10.5 minutes, and the page opened a new one (F35).
+- **Step 6.** The first prompt has the text of a prompt of step 1, and its answer used no tool. The second prompt made Claude run one command. Thus the sample has one command, and not the three tools of the live run.
+- **One step is left:** the owner deletes the folder `$HOME/lucidio-claude-sample` after the merge of T35.
+
+**G2d · The fifth traffic sample of Claude.** The owner does G2d with a development build that has T40. The build offers only Claude, with the traffic recorder on. The sample has the streams that the fourth sample does not have: a conversation that a person opens from the list, and the stream after a break of the network. T41 needs it. The sample takes about five minutes.
+
+The command, in the folder of the repository, at a commit of `main` that has T40. The owner quits each other Lucidio app first, because only one app can use a data folder. The command uses the data folder of the development build, where the owner is signed in to Claude:
+
+```bash
+LUCIDIO_PRODUCTS=claude-webapp LUCIDIO_TRAFFIC_RECORD="$HOME/lucidio-claude-sample-5/traffic" bun run app
+```
+
+If the page shows that the owner is signed out, the owner quits the app. The owner then signs in with the second command of G2c, quits again, and starts the recording.
+
+The sample list of G2d:
+
+1. In the list of conversations, the owner opens a test conversation with two prompts or more: for example the conversation of steps 1 to 5 of G2c. The owner waits ten seconds.
+2. The owner opens a second test conversation from the list, and waits ten seconds. Then the owner opens the first one from the list again, and waits ten seconds.
+3. The owner sends a short prompt in that conversation, and lets the answer end.
+4. The owner turns Wi-Fi off for 20 seconds, and turns it on again. The owner waits 30 seconds, and sends a short prompt. The owner waits until the page shows the answer, or an error.
+5. In a new conversation, the owner pastes a test text of 5,000 characters or more into the prompt box. The text of a long answer of a test conversation is an example. The owner adds the prompt "How many words has this text?", and sends it.
+6. The owner quits the app with Cmd+Q, so that the traffic file is complete.
+
+Rules for G2d:
+
+- **The account (M7).** The owner uses the account in use, with test prompts and test texts only. The guards of M7 apply.
+- **No reload.** In steps 1 and 2, the owner clicks a conversation in the list, and does not load the page again. The fourth sample already has a load of the page (F34).
+- **No ten minutes.** The fourth sample already has the stream that the server ends after about ten minutes (F35).
+- **Step 5 is for a pasted text.** It is an extra step: the plan does not know how the page sends such a text (see [Risks](#risks)). The owner can leave it out.
+- **One start of the app.** Each start of the app makes a new traffic file. If the app must start again, the owner tells the manager which steps each file has.
+- **No line in the log service.** With the recorder on, the app writes no event log.
+- **What the owner tells the manager:** that the app quit. For steps 1 and 2, if the page showed the messages of each conversation. For step 4, what the page showed after the network came back. For step 5, if the page showed the pasted text as an attached file.
+- **The file stays on the owner's laptop.** Only the worker of T41 reads it, where it is. The manager does not open it. No fixture, test, document, note or report gets a value of it.
+- **The end.** After the review of T41, the owner deletes the folder `$HOME/lucidio-claude-sample-5`.
 
 **G3 · The release.** The owner follows the [owner's steps](../../../../release/owner-steps.md) of an internal release. Those steps let an agent do the build and write the notes. The owner does this scenario by hand before the team gets the link of the release:
 
@@ -2615,6 +2726,7 @@ These points apply to T34:
 - The same conversation has two thinking lines: one in the answer with the web search of step 6, and one in the answer to a prompt with a file of step 8. The four answers have the same model.
 - The reader takes the thinking only from a block with 1 in `.10.1`: the parts in `.12`, and each part `1.2.6.1` of such a block (T21). A block with no such text gives no line. No such case gives a gap line.
 - **Not known:** where the thinking of these two answers is in the stream. Also not known: if the response line of such an answer has the thinking in its text. The manager did not read the texts.
+- **From T35 (version 25):** in the fourth sample, the second answer of this step has a thinking block that gets no text (F29). The stream has no thinking for it, so the log has none. The first answer has a thinking block with two parts, and the reader gives its line (F28). In the live run, the two answers had no thinking line. Not known: what the page showed as thinking for an answer with a block of F29.
 
 **The stream that lists the messages of the conversation.**
 
@@ -2624,6 +2736,7 @@ These points apply to T34:
 - It was not a load of the page. Each load of the page gave six gap lines of the connectors (T32), and the log has none at that time.
 - The owner says: at that time, the owner only looked at the page, and did not open the conversation again. Before that, the owner used another app for about nine minutes. Thus the page opened the stream of the conversation again with no action of the owner.
 - **Not known:** what made the page open its stream again, and after how much time it does so. Also not known: which messages the event lists, and what else it has.
+- **From T35 (version 25):** the fourth sample does not have this event. There, the server ended the stream after about 10.5 minutes, and the page opened a new one with its position (F35). No event has more than one message. A load of the page gave a response of the type `application/connect+proto` (F34). See T40, G2d, T41 and T37.
 
 **The parts of a thinking line.** The owner asked the manager to do the comparison of T21 in the log service.
 
@@ -2632,16 +2745,18 @@ These points apply to T34:
 - No response line has two sentences that touch in this way, and the response lines keep their line breaks.
 - The manager read the first 150 characters of the response lines of the two answers of step 7. Each one starts with the answer. Thus the reading of the manager is that the thinking of step 7 is not in the response lines.
 - **Not known:** what the page shows between two parts. Also not known: if the page shows more thinking than these sentences. The reading of the manager is that the parts are the short step sentences of the thinking.
+- **Decided (version 25):** the line gets a new line between two parts (T36).
 
 **The prompt with two files.**
 
 - The owner sent one prompt with two files. The owner confirmed the two files on 16 December 2026.
 - The log has one file-upload line, of a PDF file. The attachment line of the prompt lists one file, with the same file ID. The log has no error line and no gap line for the other file.
-- The owner says: the two files were PDF files. Thus the type of a file alone is not the cause.
+- The owner first said that the two files were PDF files. On 16 December 2026, the owner looked at the page again: the second file ends with `.md`.
 - For a request to `POST /api/<organization ID>/upload`, the reader writes a file-upload line or a gap line at the end of the answer (T22). A failure of the request gives an error line. It lists each file of `2.4` of the prompt that has a name (T23).
 - For another POST request to Claude, the reader writes a line only when the answer is a stream (rule 13). It reads no request with another method, and no request to another host.
 - Thus the reader saw no answer and no failure of an upload of the other file at the address that it knows. The prompt did not name the other file in `2.4` with a name.
 - **Not known:** how the page sent the other file, where the prompt names it, and which difference between the two files is the cause. No sample has a prompt with two files, or a PDF file.
+- **From T35 (version 25):** the page sent the Markdown file inside the prompt request, in `2.15`, with no upload request (F33). The reader does not read that place. The file-upload line of the live run and the PDF file of the fourth sample have the same size, and the same length of the name. See T38.
 
 **The three extra steps.**
 
@@ -2659,6 +2774,7 @@ These points apply to T34:
 - The answer stream class reads `.9` of each block (`ClaudeAnswerStream.blocks()`). The answer takes the text of each of its blocks that has `.9` (`ClaudeAnswer`). Neither reads the kind of the block in `.10.1` for this. The README of the fixtures says that `.9` is the text of a text block, and that a text block has 2 in `.10.1`.
 - The two tool-response lines of `Bash` have no output. The owner's decision 2 after T30 says so for an output that is not a list of pages.
 - **Not known:** which block has the output of the command, and which kind that block has. Also not known: if the page shows this output in the row of the tool. No sample has the tool `Bash`. Step 6 of G2c gives one.
+- **From T35 (version 25):** the output of a command is one text in `.9` of the tool block of the command, with 3 in `.10.1` (F36). See T39.
 
 **One line of ChatGPT.** During these steps, the log got one file-upload line of ChatGPT, of an image, with no prompt after it. The owner says: the owner attached an image in ChatGPT at that time. Thus the file-upload line is right. The owner sent no prompt with the image. Thus the log is right: it has no prompt line after that line.
 
@@ -2670,7 +2786,7 @@ These points apply to T34:
 - **Step 10.** The sign-out gives no line, and no line came after it. The log cannot show the sign-out.
 - **The end.** The app quit, and the send buffer had no line left. The log service has each `seq` of the run, from 1 to 94.
 
-**The tool that reads a page (step 6).** The answer has three tool-call lines and two tool-response lines. The call of the tool `WebFetch` has no tool-response line. The rule of T20 gives no such line for a tool block that is not done at the end of the answer. The log cannot tell if this was the case. Step 2 of G2c gives a sample of it.
+**The tool that reads a page (step 6).** The answer has three tool-call lines and two tool-response lines. The call of the tool `WebFetch` has no tool-response line. The rule of T20 gives no such line for a tool block that is not done at the end of the answer. The log cannot tell if this was the case. Step 2 of G2c gives a sample of it. From T35 (version 25): in the sample, the block of that tool is done before the text of the answer (F31). The reader of today gives its two tool lines. No sample shows a block of this tool that is not done at the end of the answer.
 
 #### T35 · The fixtures of Claude have the samples of the fourth sample
 
@@ -2699,38 +2815,93 @@ It fails first because the samples do not exist.
 
 **Done when** the owner deleted the recording. Then the manager compares the facts with the line contract, and writes the rules, the scenarios and the rows of T36 to T39.
 
-#### T36 · Each thinking that the page of Claude shows is recorded
+**The result of T35 (version 25).** Pull request 104 is open as a draft, with two commits. The manager reviewed it on 16 December 2026. After the second commit, the review has no open point.
 
-**Outcome.** When the page of Claude shows thinking for an answer, the event log has a thinking line with that thinking. If the reader cannot read the thinking, the log has a gap line. T36 comes from step 7 of the live run.
+- **The files.** T35 changed only test files: 18 new samples in `test/fixtures/claude/`, the README, and one new test in `test/unit/claude-fixtures.test.ts`.
+- **The check of the recording.** Before the worker read the content, the script found no email address, no cookie and no known form of a token. The file ends with `capture-stopped`.
+- **The cross-check.** The first commit passed each check of the form. It had two fake values that the recording also has: a reserved example host, and the title of a tool row. The manager asked for a script that counts each text value of the new samples in the recording. It checked 71 values, and found 6 in the recording. The second commit changed the two. The other four are words of a format, for example `application/pdf`, and they stay. This check is now a rule of each such ticket (see "How to do a ticket").
+- **The facts** are F28 to F36 in [The Claude web app: what we know](#the-claude-web-app-what-we-know). The README has them in full, in a new part "The fourth sample (G2c)".
+- **The seven streams.** The recording has seven stream requests: two in step 1, two in step 4, one in step 5 and two in step 6. The manager compared each stream sample with the README, event by event, and each one agrees.
+- **What the fourth sample does not have:**
+    - An event with more than one message. Thus the last step of the specification is not in the test. The test has the name "the samples of the fourth sample have each event of their streams".
+    - A conversation that a person opens from the list.
+    - The body of the response of the type `application/connect+proto`.
+    - A prompt with two uploaded files.
+    - The tools of the live run that write or edit a file.
+- **The checks.** The worker reports that `bun run check` passed on each commit. In CI, `check` and `electron-linux` passed on the last commit, `bcc09f7`. Each ID of the new samples has the fake form of the fixtures.
+- **The step of "Done when".** The manager wrote the rules, the scenarios and the rows in version 25, before the owner deleted the recording. The owner accepted the four rules on 16 December 2026. No step of the manager needs the recording. T37 has no rule yet: see T37.
+- **Two steps are left,** and the owner does them: the merge of pull request 104, and then the deletion of the folder `$HOME/lucidio-claude-sample`.
 
-**What T36 must decide,** after T35:
+#### T36 · A thinking line of Claude has a new line between two parts
 
-1. **The source.** Where the reader takes this thinking from, next to the source of T21.
-2. **The line.** If such thinking has the same line as the thinking of T21: one line for each block, with the kind `thought`.
-3. **No silence.** Which form of thinking the reader cannot read, and the gap line that it then writes.
-4. **Between two parts.** What the line has between two parts of the thinking. Today it has nothing, and two sentences touch.
+**Outcome.** In a thinking line of Claude, each part of the thinking starts on a new line. Today the line has nothing between two parts, so the end of a sentence touches the start of the next one. T36 comes from the thinking comparison of the live run, and from its step 7. Until version 25, T36 had the title "Each thinking that the page of Claude shows is recorded".
 
-**The manager's recommendation, before the facts.** The same line as in T21: the line contract does not change. Between two parts of the thinking, the line has a new line. The owner decides each point that changes what the log has.
+**What the fourth sample shows (F28 to F30).**
 
-Draft words of the scenario. The feature file gets the scenario after T35:
+- **The first answer of step 1** has a thinking block with two parts. The reader of today gives its thinking line, and the two parts touch.
+- **The second answer** has a thinking block that gets no text. The stream has no thinking for this answer. The reader of today gives no thinking line and no gap line, and the response line is complete.
+- **A part.** The samples have eight complete thinking blocks. In each one, the parts of the stream (`1.2.6.1`) are the parts of the complete block (`.12`): the same texts, in the same order.
+
+**The rule. Decided.** The owner accepted it on 16 December 2026:
+
+1. A thinking block with no text gives no line and no gap line, as today.
+2. T36 only puts a new line between two parts of a thinking line.
+
+**The readings of the manager (version 25).** They follow from the rule. The owner did not decide them:
+
+- **A part** is each value of the last `.12` of the block, and each part `1.2.6.1` that comes after it (T21). An empty part is no part, so it gives no new line.
+- **A new line** is the character U+000A. The text has one between two parts. It has none before the first part, and none after the last part.
+- **The text of an answer does not change.** The parts of the text of an answer are pieces of one text. The response line still puts nothing between them.
+- **`1.1.11` and `1.1.12`.** The reader does not read them, as today.
+
+**Not known.** What the page shows between two parts of the thinking. What the page showed as thinking for an answer whose thinking block has no text.
+
+The scenario is in `claude-capture.feature`, with the tag `@wip`:
 
 ```gherkin
-  Scenario: The thinking of an answer of Claude with the thinking on is recorded
-    When the employee sends the prompt "Why is the sky blue?" in Claude, with the thinking on
-    And Claude shows its thinking "I recall how the air scatters light." and then answers "The air scatters blue light."
+  Scenario: Each part of the thinking of Claude starts on a new line of the thinking line
+    Given the Lucidio app offers only Claude
+    When the employee sends the prompt "Compare the two files" in Claude
+    And Claude shows its thinking in the parts "Reading the first file." and "Reading the second file.", and then answers "They are the same."
     Then the event log has a prompt line, a thinking line and a response line, in this order
-    And the thinking line has the kind "thought" and the text "I recall how the air scatters light."
+    And the text of the thinking line is the first part, one new line, and the second part
 ```
 
-The manager writes the rows of T36 after T35. T36 does not start before the plan has them. After T36, the owner does step 7 of the live run again, and compares one thinking line with the page.
+It fails first because the thinking line has the two parts with nothing between them.
+
+| # | Level | Test first (red) | Then the code (green) |
+|---|---|---|---|
+| 1 | Driver | The test site of Claude sends the thinking in the parts that the test names. It sends one part `1.2.6.1` for each part, and then the complete block with each part in `.12`. Today `showThinking()` sends one part for each word. The step of T21 gives its thinking as one part, so the scenario of T21 does not change. Now the new scenario fails. | — |
+| 2 | Unit | `claude-reader.test.ts`: the text of a thinking line has one new line between two parts. This is true for the parts of `.12`, and for each part `1.2.6.1` that comes after the last `.12`. A block that is not complete at the end of the answer has its parts so far, with a new line between two of them. One part gives no new line, and an empty part gives none. The sample `answer-thinking-first.response.events.json` gives one thinking line with its two parts and one new line. | `ClaudeThinkingLines` |
+| 3 | Guard | `claude-reader.test.ts`: the sample `answer-thinking-second.response.events.json` gives a complete response line, no thinking line and no gap line. An event with `1.1.11` and `1.1.12` gives the same lines as the same event with no such field. | — |
+| 4 | — | No test: a person reads the README. | The part "The thinking lines" of the README of the fixtures tells the new line, and the block with no text of F29. |
+
+**Tests of T21 that change.** A test of today whose thinking has two parts or more gets the new line in its text. The worker names each such test in the description of the pull request. No other test changes.
+
+**After T36**, the owner does step 7 of the live run again: see the open checks of G2.
 
 #### T37 · A stream of Claude that lists the messages of a conversation gives no gap line
 
-**Outcome.** A stream of Claude can list the messages of its conversation. Then the event log gets no gap line, and a prompt in that conversation gives its lines as before. The live run showed three cases. The page opened its stream again with no action of the person. The owner opened a conversation again from the list. The page opened its stream again after a break of the network. T37 comes from the gap line of the live run, as G2 says: the reader reads the messages of an event as a list.
+**Outcome.** A stream of Claude can list the messages of its conversation. Then the event log gets no gap line, and a prompt in that conversation gives its lines as before. The live run showed three cases. The page opened its stream again with no action of the person. The owner opened a conversation again from the list. The page opened its stream again after a break of the network. T37 comes from the gap line of the live run, as G2 says.
 
-**The manager's recommendation, before the facts.** The reader writes no line for an old message of the list: the page shows it, and Claude did not send it as a new answer. An old message never ends an answer that runs. The rule applies to each stream that lists the messages of a conversation, whatever made the page open it. The owner decides each point that changes what the log has.
+**What the fourth sample shows (F34 and F35).** It does not have the event of the live run: no event has more than one message. It shows two other things:
 
-Draft words of the scenario. The feature file gets the scenario after T35:
+- **A load of the page at a conversation** gave a stream response of the type `application/connect+proto`. The recorder did not read it. The reader reads each stream response as an event stream. Thus such a response gives no line and no gap line today.
+- **A stream that the server ends** after about ten minutes. The page opens a new stream with its position, and each event of the new stream has one message or none. The reader of today reads these two streams with no gap line.
+
+Thus the plan does not know why the live run gave the gap line three times. One reading of the manager, not proven: in the live run, the list of the messages came in an event stream, and in the sample it comes as `application/connect+proto`.
+
+**The order. Decided.** The owner accepted it on 16 December 2026: the facts come first. T40 makes the recorder read the type `application/connect+proto`. G2d is the fifth sample, and T41 writes its fixtures. Then the manager writes the rule, the scenario and the rows of T37. T37 is the last ticket of the reader line.
+
+**What T37 must decide,** after T41:
+
+1. **The list.** What the reader does with an event that has more than one message, and which facts of it the reader keeps: for example the model of the conversation.
+2. **The media type.** If the reader reads a stream response of the type `application/connect+proto`, and how.
+3. **No silence.** What the log has when an answer that runs comes in a stream of each of the two forms.
+
+**The manager's recommendation, before the facts.** The reader writes no line for an old message of a list: the page shows it, and Claude did not send it as a new answer. An old message never ends an answer that runs. The rule applies to each stream that lists the messages of a conversation, whatever made the page open it. If a response of the type `application/connect+proto` has only old messages, the reader does not read it, and it gives no line, as today. If it can have a new answer, the reader reads its frames as it reads the events of an event stream. The owner decides each point that changes what the log has.
+
+Draft words of the scenario. The feature file gets the scenario after T41:
 
 ```gherkin
   Scenario: A stream of Claude that lists the messages of a conversation gives no gap line
@@ -2741,56 +2912,176 @@ Draft words of the scenario. The feature file gets the scenario after T35:
     And the event log has a prompt line and a response line for the prompt "One more"
 ```
 
-The manager writes the rule and the rows of T37 after T35. T37 does not start before the plan has them. T37 comes after T36: the two change files of `capture/claude/`. After T37, the owner leaves the page of Claude for ten minutes again, and also does the third extra step of the live run again.
+The manager writes the rule and the rows of T37 after T41. T37 does not start before the plan has them. After T37, the owner does three steps of the live run again: see the open checks of G2.
 
-#### T38 · Each file of a prompt in Claude is in the log
+#### T38 · A file that the page of Claude sends inside a prompt is in the log
 
-**Outcome.** Each file of a prompt in Claude has a file-upload line, and the attachment line of the prompt lists it. If the reader cannot read a file of a prompt, the log has a gap line. T38 comes from the prompt with two files of the live run.
+**Outcome.** A file that the page of Claude sends inside a prompt request has a file-upload line, and the attachment line of the prompt lists it. T38 comes from the prompt with two files of the live run. Until version 25, T38 had the title "Each file of a prompt in Claude is in the log".
 
-**What T38 must decide,** after T35:
+**What the fourth sample shows (F32 and F33).**
 
-1. **The request.** Which request of the page gives the file-upload line of a file that the page does not send to the upload address of T22.
-2. **The prompt.** Where the prompt names such a file, and how the attachment line lists it.
-3. **No silence.** Which file of a prompt the reader cannot read, and the gap line that it then writes.
+- **The PDF file** went to the upload address, and the prompt names it in `2.4`. The reader of today gives its file-upload line, and the attachment line lists it.
+- **The Markdown file** had no request of its own. The prompt has it in `2.15`, with its name, its size, its media type and all its text. The reader does not read `2.15`. Thus this file has no line today, and the attachment line lists one file.
 
-**The manager's recommendation, before the facts.** The same two lines as in T22 and T23: the line contract does not change. The owner decides each point that changes what the log has.
+**The rule. Decided.** The owner accepted it on 16 December 2026: such a file gets a file-upload line with its name, its size and its type, and a place in the attachment line. The log does not get the text of the file, as for a file that the page uploads.
 
-Draft words of the scenario. The feature file gets the scenario after T35:
+**The readings of the manager (version 25).** The rule does not decide these points. The owner did not decide them:
+
+- **The file-upload line** of a file inside a prompt has the name of `2.15.1`, the size of `2.15.2` and the media type of `2.15.3`. It has no file ID, because the page gives none. A media type that is absent or empty is not in the line, as in T22.
+- **The time and the place.** The line has the time of its prompt line: the file went to Claude with the prompt. It comes right after the attachment line of the prompt. With two such files, the lines are in the order of `2.15`.
+- **The attachment line** lists the files of `2.4` first, and then the files of `2.15`, each list in its order. A file of `2.15` has its name and no file ID. A prompt with files only in `2.15` also gets an attachment line.
+- **The link.** A file-upload line with no file ID is for a file of the attachment line right before it. A program links the two by their place and their time.
+- **A prompt that the page sends again.** A try that gives no new prompt line gives no attachment line (T18). It also gives no file-upload line of a file inside the prompt.
+- **The text.** The reader does not read `2.15.4`.
+- **A file with no name** is left out, as a file of `2.4` with no name is (T23).
+- **A field that the reader cannot read.** A wrong type of `2.15`, or of `.1`, `.2` or `.3` of a file, makes a prompt request that the reader cannot read. The log gets an `unreadable-request` gap line and no prompt line, as for each other field of a prompt (T19). A file with a name and with no size does the same, because a file-upload line needs the size.
+
+**Not known.**
+
+- **Which files the page sends inside the prompt.** The sample has one Markdown file. In the live run, a CSV file went to the upload address.
+- **A prompt with two uploaded files.** No sample has one. The reader reads `2.4` as a list (T23).
+- **A long text that a person pastes.** See [Risks](#risks). G2d has a step for it.
+- **The list of the files in the stream** (`1.1.3.12`). The reader does not read it.
+
+The scenario is in `claude-capture.feature`, with the tag `@wip`:
 
 ```gherkin
-  Scenario: Each file of a prompt with two files in Claude is recorded
+  Scenario: A file that the page of Claude sends inside a prompt is recorded
     Given the Lucidio app offers only Claude
-    And the employee attached the files "first.pdf" and "second.pdf" in Claude
+    And the employee attached the file "expenses.csv" in Claude
+    And the employee attached the file "notes.md" of 300 bytes in Claude, which the page keeps for the prompt
     When the employee sends the prompt "Compare these files" in Claude
-    Then the event log has a file-upload line for each of the two files
-    And the event log has an attachment line with the files "first.pdf" and "second.pdf"
+    Then the event log has a file-upload line of the file "notes.md" with the size 300, the media type "text/markdown" and no file ID
+    And the event log has an attachment line with the files "expenses.csv" and "notes.md", in this order
+    And the file-upload line of the file "notes.md" comes right after the attachment line, with the time of the prompt line
+    And no line of the event log has the text of the file "notes.md"
 ```
 
-The manager writes the rule and the rows of T38 after T35. T38 does not start before the plan has them. T38 comes after T37: the tickets of `capture/claude/` go one after the other. After T38, the owner sends the prompt with the two files again.
+It fails first because the reader does not read `2.15`: the log has no file-upload line of "notes.md", and the attachment line lists one file.
 
-#### T39 · The output of a tool of Claude is not in the response line
+| # | Level | Test first (red) | Then the code (green) |
+|---|---|---|---|
+| 1 | Driver | The page of the test site keeps a file whose name ends with `.md` for the prompt. It sends no upload request and no action of field 15 for that file. The prompt then has the file in `2.15`, in the form of `prompt-with-two-files.request.message.json`. Each other file goes to the upload path, as today. This is a rule of the test page only: the rule of the page of Claude is not known. Now the scenario fails. | — |
+| 2 | Unit | `claude-prompt-request.test.ts`: the sample `prompt-with-two-files.request.message.json` gives two files. The file of `2.4` has its name and its file ID. The file of `2.15` has its name, its size and its media type, and no file ID. Two files of `2.15` keep their order. A file of `2.15` with no name is left out. The class gives no text of `.4`. | `ClaudePromptRequest` |
+| 3 | Unit | `claude-reader.test.ts`: the lines of the rule and of the readings. With the samples of the fourth sample, the log has four lines in this order. They are the file-upload line of the PDF file, the prompt line, the attachment line with the two files, and the file-upload line of the Markdown file. A prompt with a file only in `2.15` gets an attachment line. A try that gives no new prompt line gives no file-upload line. | `ClaudeReader` |
+| 4 | Unit | `claude-prompt-request.test.ts` and `claude-reader.test.ts`: each field of the last reading. The log gets an `unreadable-request` gap line, and no prompt line. | `ClaudePromptRequest` |
+| 5 | Guard | `claude-reader.test.ts`: a request for the small picture of a file (F32) gives no line. The sample `upload-pdf.response.json` gives a file-upload line with the media type `application/pdf`. | — |
+| 6 | — | No test: a person reads the README. | The README of the fixtures tells the lines of a file inside a prompt, and which fields of `2.15` the reader reads. |
 
-**Outcome.** The response line of an answer of Claude has the text that the page shows as the answer. The output of a tool is not in that text. T39 comes from the long answer of the live run.
+**After T38**, the owner sends one prompt with three files: see the open checks of G2.
 
-**What T39 must decide,** after T35:
+#### T39 · The output of a command of Claude is in its tool-response line, and not in the response line
 
-1. **The blocks.** From which blocks the reader takes the text of an answer. Today it takes the text in `.9` of each block of the answer.
-2. **The output.** If the tool-response line of that tool gets this text as its output. Today that line has no output (the owner's decision 2 after T30).
-3. **No loss.** The response line keeps each paragraph that the page shows as the answer.
+**Outcome.** The response line of an answer of Claude has only the text that the page shows as the answer. The output of a command is in the tool-response line of that command. T39 comes from the long answer of the live run. Until version 25, T39 had the title "The output of a tool of Claude is not in the response line".
 
-**The manager's recommendation, before the facts.** The reader takes the text of an answer only from a text block: a block with 2 in `.10.1`. If the sample shows which tool gave the output, the tool-response line of that tool gets it as its output. The line contract does not change: a tool-response line already has an output. The owner decides each point that changes what the log has.
+**What the fourth sample shows (F36).**
 
-Draft words of the scenario. The feature file gets the scenario after T35:
+- **The command.** In `answer-command.response.events.json`, the event that makes the tool block of the command done has the output as one text in `.9`, with 3 in `.10.1`. The block has no `.13`.
+- **The reader of today** takes `.9` of each block of an answer as text of the answer. Thus the response line starts with the output of the command, and the tool-response line has no output.
+- **The other blocks with text.** In the samples, each other block with text in `.9` has 2 in `.10.1`, and no name of a tool. Each part `1.2.2` is for a block that an earlier event gave with 2 in `.10.1`.
+
+**The rule. Decided.** The owner accepted it on 16 December 2026: the response line takes text only from a block with 2 in `.10.1`. The tool-response line of the command gets the output.
+
+**The readings of the manager (version 25).** The rule does not decide these points. The owner did not decide them:
+
+- **A text block.** A block is a text block in an event when it has 2 in `.10.1`. The reader takes `.9` as text of the answer only in such an event. A part `1.2.2` counts only for a block that an event of the answer gave as a text block. T21 has the same reading for a thinking block.
+- **The output as one text.** A tool block with a text in `.9` and with 3 in `.10.1` has this text as its output. The tool-response line comes at the event of the rule of T20: the block is done, and it has its output.
+- **The two forms of an output.** An output in `.13` stays as decision 2 after T30 says. No sample has a tool block with the two forms. For such a block, the line has the output of `.13`, as today.
+- **The `seq`.** The output of a command is no text of the answer, so it gives the response line no `seq`. In the sample, the tool-call line, the tool-response line and the response line then have their `seq` in this order.
+- **Another block with text.** A block with text in `.9` and with another kind, or with no kind, gives no text of the answer. No sample has such a block: see [Risks](#risks).
+
+**Not known.** If each tool with an output of one text has 3 in `.10.1`: the sample has one command. The tools of the live run that write or edit a file have no sample.
+
+The scenario is in `claude-capture.feature`, with the tag `@wip`:
 
 ```gherkin
-  Scenario: The output of a tool of Claude is not in the response line
-    When the employee sends the prompt "How many words has my note?" in Claude
-    And Claude runs a command with the output "12 note.md" and then answers "Your note has 12 words."
-    Then the event log has a response line with the text "Your note has 12 words."
-    And the response line does not have the text "12 note.md"
+  Scenario: The output of a command of Claude is in its tool-response line, and not in the response line
+    Given the Lucidio app offers only Claude
+    When the employee sends a prompt in Claude that makes Claude run the command "wc -w note.md"
+    And the command gives the output "12 note.md"
+    And Claude answers "Your note has 12 words."
+    Then the event log has a prompt line, a tool-call line, a tool-response line and a response line, in this order
+    And the tool-call line has the input "wc -w note.md"
+    And the tool-response line has the output "12 note.md"
+    And the response line has the complete text "Your note has 12 words."
 ```
 
-The manager writes the rule and the rows of T39 after T35. T39 does not start before the plan has them. T39 comes after T38: the tickets of `capture/claude/` go one after the other. After T39, the owner sends the prompt of the first extra step again. T24 and T25 do not wait for T39: see [the order](#work).
+It fails first because the response line starts with the text "12 note.md", and the tool-response line has no output.
+
+| # | Level | Test first (red) | Then the code (green) |
+|---|---|---|---|
+| 1 | Driver | The test site of Claude answers a prompt in the form of `answer-command.response.events.json`. The tool block of the command comes first, and its input comes in the next event. Then the block is done, with the output as one text in `.9` and with 3 in `.10.1`. The text of the answer comes last. Now the scenario fails. | — |
+| 2 | Unit | `claude-answer-stream.test.ts`: the class gives the text of a block only for a block with 2 in `.10.1`. For a tool block with a text in `.9` and with 3 in `.10.1`, it gives that text as the output of the tool. Each stream sample other than `answer-command` gives the same text of its answer as before. | `ClaudeAnswerStream` |
+| 3 | Unit | `claude-reader.test.ts`: with the sample `answer-command`, the response line has only the text of the text block, and the tool-response line has the output. The three lines have their `seq` in the order of the reading. A part `1.2.2` of a block that is not a text block gives no text. A block with text in `.9` and with no kind gives no text. A tool block with pages in `.13` and a text in `.9` has the output of the pages. | `ClaudeAnswer` in `claude-conversations.ts`, and `ClaudeToolLines` |
+| 4 | Guard | Each test of T15, T17, T20 and T21 passes with no change. If a text block of a test has no `.10.1`, the worker gives it the kind 2, and names the test in the description of the pull request. | — |
+| 5 | — | No test: a person reads the README. | The part "The tool lines" of the README of the fixtures tells the output of one text. The README also tells that the text of an answer comes only from its text blocks. |
+
+**After T39**, the owner sends the prompt of the first extra step again. T24 and T25 do not wait for T39: see [the order](#work).
+
+#### T40 · The traffic recorder reads a response of the type `application/connect+proto`
+
+**Outcome.** A recording of Claude has the tree of each message of a response of the type `application/connect+proto` (rule 15). Thus the fifth sample (G2d) can show what such a response has. A recording of ChatGPT does not change. T40 changes no line of the event log.
+
+**What the code has today.** On a path with protobuf bodies, the recorder keeps a response of the type `application/proto` as one tree, and an event stream as a list of trees (`LineBodies.response()`). For each other type that is not text, the line has only the size of the body. In the fourth sample, a stream request got a response of the type `application/connect+proto`, and its line has only the size (F34). Thus the tap gave the bytes of that body, and the recorder counted them.
+
+**The form.** The Connect protocol gives it (see [Sources](#sources)). A response of this type is a list of frames, one after the other: 1 flag byte, 4 bytes of length, and the message. It has no base64, and no event of an event stream. The last frame has the second bit of its flag, and its message is JSON. No sample of Claude shows such a body, so T40 follows the protocol.
+
+**Specification first.** A unit test, in `test/unit/traffic-recorder.test.ts`:
+
+```gherkin
+  Scenario: A response of the type application/connect+proto is recorded as a list of trees
+    Given a product that lists the path "/rpc/Stream" with protobuf bodies
+    When the page gets a response of the type "application/connect+proto" with three frames: a message, a message with gzip, and a frame that ends the stream
+    Then the response line has the tree of each of the two messages, in the order of the frames
+    And the tree of the second message names the compression "gzip"
+    And the third frame is in its place in the list, as a frame that the recorder did not read
+```
+
+It fails first because the response line has only the size of the body.
+
+| # | Level | Test first (red) | Then the code (green) |
+|---|---|---|---|
+| 1 | Unit | `protobuf-message.test.ts`: a new general class cuts the bytes of a body into frames, and the bytes come in pieces. The cases with one piece: one frame, two frames, and a frame with a message of 0 bytes. The cases with two pieces: a cut in the first 5 bytes of a frame, and a cut in its message. At the end of the body, the class gives the count of the bytes that are not a complete frame. It keeps at most 4 MiB of a frame that is not complete: a frame with a longer length stops the class. | A class in `capture/protobuf-message.ts`, next to `ProtobufFrame`. It reads no flag: `ProtobufFrame` does. It has no import. |
+| 2 | Unit | `traffic-recorder.test.ts`: the specification. The same ID in two frames gets the same placeholder. The same body gives the same line with each cut of the pieces. | `LineBodies.response()` gives a new body class for a path with protobuf bodies and the type `application/connect+proto`. `ProtobufTrees` reads the bytes of one frame: today its `event()` takes the base64 of a frame. `traffic-line.ts` tells the form. |
+| 3 | Unit | `traffic-recorder.test.ts`: five frames that the recorder cannot read. Each stays in its place in the list, with `unread` and its size. The first is a frame with the flag 2 or 3. The second is a frame whose flag has another bit. The third is a frame with the flag 1 and with none of the three compressions. The fourth is a frame whose message is not correct. The fifth is bytes at the end that are not a complete frame: a request that the page aborted has them (F34). | The new body class |
+| 4 | Unit | `traffic-recorder.test.ts`: the limits. A list of more than 1 MiB has `truncated`, and no later tree, as an event stream has (T28). A frame with a length of more than 4 MiB does the same. | The new body class |
+| 5 | Guard | A response of this type on a path that Claude does not list has only its size. The same is true for a product that lists no path. A response of the type `application/proto` and an event stream are recorded as today. | — |
+| 6 | Integration (Electron) | `product-facts.electron-test.ts`: with the traffic recorder on, a page gets a response of the type `application/connect+proto`, in two pieces with a pause between them. The traffic file has the tree of each message. The page then aborts a second such request before its end: the traffic file has the trees of the frames that came. | — |
+| 7 | — | No test: a person reads these texts. | The comments of the new classes, of `LineBodies` and of `traffic-line.ts` tell the new form. The README tells that the recorder reads a response of this type. |
+
+**Refactor.** `ProtobufFrame` stays the only code that reads the flag of a frame. One class cuts the bytes of a body into frames. The reader of Claude can use that class later, if T37 needs it.
+
+**Guards.** Each other test of `traffic-recorder.test.ts` and of `protobuf-message.test.ts` passes with no change. The tap does not change. `bun run boundaries` passes with no change of `.dependency-cruiser.json`.
+
+**After T40**, the owner records the fifth sample (G2d).
+
+#### T41 · The fixtures of Claude have the samples of the fifth sample
+
+**Outcome.** The fixtures show the streams of G2d: a conversation that a person opens from the list, a second one, a prompt after it, and the stream after a break of the network. They also show the prompt with a pasted text, if the owner did step 5. T41 changes only test files. Then the manager can write the rule of T37.
+
+**Specification first.** A unit test, in `test/unit/claude-fixtures.test.ts`:
+
+```gherkin
+  Scenario: The samples of the fifth sample have each message of their streams
+    Given the stream samples of the fifth sample
+    When the loader gives the body of each stream
+    Then each event and each frame that the recorder read has a tree
+    And a sample of the type "application/connect+proto" gives the bytes of its frames, one after the other
+```
+
+It fails first because the samples do not exist, and the loader does not know the new form.
+
+| # | Level | Test first (red) | Then the code (green) |
+|---|---|---|---|
+| 1 | Unit | The specification. The specification of T06 passes for each new sample. | The worker writes the samples from the recording of G2d, with fake values. They are each stream request of steps 1 to 4 with its response, and the prompts of steps 3 to 5. The loader gives the body of a response of the type `application/connect+proto`: the frames of the sample, one after the other. |
+| 2 | — | No test: a person reads the README. | For each stream of steps 1, 2 and 4, the README tells the media type of the response, and if the request has a position. It tells what the body has: which messages, groups and blocks, and which of them are complete. It tells if an event or a frame has more than one message in `1.1.3`, and where the model of the conversation is. It tells how each stream ends, and which request the page sent next. For step 5, it tells where the prompt has the pasted text, and with which name. Open point 6 of the README is closed, or the README names what is still open. |
+| 3 | — | The cross-check of "How to do a ticket". | The worker reports the counts. |
+
+**Rules for the recording.** The rules of T06, of T30 and of T35 apply. The worker reads only the traffic file of G2d, where it is. The owner said that the app quit. Before the worker reads the content, a script checks that the file has no email address, no cookie and no known form of a token. The script prints only counts and kinds. The worker writes no sample from a request of the sign-in.
+
+**If the sample does not have the facts.** The sample can have no stream that lists the messages of a conversation, and no response of the type `application/connect+proto`. Then the worker writes the other samples, and reports it. The manager and the owner decide the next step for T37.
+
+**Done when** the owner deleted the recording. Before T37 starts, the manager compares the facts with the line contract, and writes the rule, the scenario and the rows of T37. The owner decides each point that changes what the log has.
 
 ### The documents and the release
 
@@ -2815,7 +3106,7 @@ It fails first because the log structure has no example of `claude-webapp`.
 | 1 | Interface | The scenario. | The log structure gets the notes of Claude: its example lines, tool names, thread IDs and model IDs, and the differences from ChatGPT. It tells how the app knows the model of a prompt in Claude (the owner's decision 4). The comment of `model` in `capture-record.tsp` gets the same words. No field, no type and no `formatVersion` changes. |
 | 2 | — | No test: a person reads these texts. | The README tells about the product bar and the windows. The team guide tells the two ways to sign in to Claude: with Google in the sign-in window, and with the link in an email. It also tells how to use the product bar and the windows (its parts 6 to 8). The owner approves the text. |
 
-T19 has one more point for row 1: the `unknown-request` gap line of an action that the reader of Claude does not know. Version 17 has two more points for row 1. The first: the words for the model of a prompt follow the owner's decision 1 after T30. The second: the log structure and the comment of `output` in `capture-record.tsp` tell which output of a tool the app does not read (the owner's decision 2 after T30). Row 2 has one more point: the team guide tells that a passkey with Touch ID does not work in the sign-in window (see [Risks](#risks)). Version 18 has one more point for row 1: the `not-available` gap line of an answer of Claude whose stream was open at a stop of the capture. Version 19 has one more point for row 1: one answer of Claude can have more than one `user-stopped` error line, when a stop comes after a failed stop. Version 20 has one more point for row 1: a stopped answer of Claude with no event of its answer message has a `user-stopped` error line and no response line. Version 21 adds one fact to that point: such an answer also has no `unreadable-response` gap line. Version 21 also has one more point for row 1, for an answer of Claude that the stream does not name. Its `unreadable-response` gap line comes at the next prompt of its conversation, with the time of that prompt. Version 23 has one more point for row 1, for a thinking line of Claude. It has the kind `thought` only, and its text is the text of one thinking block of the page. A block that is not complete at the end of its answer gives the text so far. The log structure says today that a `thought` is the summary of one finished step: these are the words for ChatGPT. Version 24 has one more point for row 1, if T34 is not merged before T24. The log structure then tells the limit: the stream of an answer of ChatGPT can break, and then the response line is not complete. An `unknown-request` gap line with the resume address shows it. Version 24 has a second such point, if T39 is not merged before T24. The log structure then tells this limit: the response line of an answer of Claude can have the output of a tool.
+T19 has one more point for row 1: the `unknown-request` gap line of an action that the reader of Claude does not know. Version 17 has two more points for row 1. The first: the words for the model of a prompt follow the owner's decision 1 after T30. The second: the log structure and the comment of `output` in `capture-record.tsp` tell which output of a tool the app does not read (the owner's decision 2 after T30). Row 2 has one more point: the team guide tells that a passkey with Touch ID does not work in the sign-in window (see [Risks](#risks)). Version 18 has one more point for row 1: the `not-available` gap line of an answer of Claude whose stream was open at a stop of the capture. Version 19 has one more point for row 1: one answer of Claude can have more than one `user-stopped` error line, when a stop comes after a failed stop. Version 20 has one more point for row 1: a stopped answer of Claude with no event of its answer message has a `user-stopped` error line and no response line. Version 21 adds one fact to that point: such an answer also has no `unreadable-response` gap line. Version 21 also has one more point for row 1, for an answer of Claude that the stream does not name. Its `unreadable-response` gap line comes at the next prompt of its conversation, with the time of that prompt. Version 23 has one more point for row 1, for a thinking line of Claude. It has the kind `thought` only, and its text is the text of one thinking block of the page. A block that is not complete at the end of its answer gives the text so far. The log structure says today that a `thought` is the summary of one finished step: these are the words for ChatGPT. Version 24 has one more point for row 1, if T34 is not merged before T24. The log structure then tells the limit: the stream of an answer of ChatGPT can break, and then the response line is not complete. An `unknown-request` gap line with the resume address shows it. Version 24 has a second such point, if T39 is not merged before T24. The log structure then tells this limit: the response line of an answer of Claude can have the output of a tool. Version 25 has three more points for row 1. The first: a thinking line of Claude has a new line between two parts, and a thinking block with no text gives no line. The second: a file that the page of Claude sends inside a prompt has a file-upload line with no file ID, right after the attachment line of its prompt. The log does not have the text of such a file. The comment of `FileUpload` in `capture-record.tsp` says today that the attachment line links a file by its file ID: it gets the new words. The third: the output of a tool of Claude can be one text, and the comment of `output` gets these words. The response line of Claude has only the text of the text blocks. No field, no type and no `formatVersion` changes.
 
 #### T25 · The packaged app offers Claude
 

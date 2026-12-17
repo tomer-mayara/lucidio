@@ -173,6 +173,36 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the three lines have the same thread ID
     And the thinking line has the kind "thought" and the text "I compare the two files."
 
+  @wip
+  Scenario: Each part of the thinking of Claude starts on a new line of the thinking line
+    Given the Lucidio app offers only Claude
+    When the employee sends the prompt "Compare the two files" in Claude
+    And Claude shows its thinking in the parts "Reading the first file." and "Reading the second file.", and then answers "They are the same."
+    Then the event log has a prompt line, a thinking line and a response line, in this order
+    And the text of the thinking line is the first part, one new line, and the second part
+
+  @wip
+  Scenario: A file that the page of Claude sends inside a prompt is recorded
+    Given the Lucidio app offers only Claude
+    And the employee attached the file "expenses.csv" in Claude
+    And the employee attached the file "notes.md" of 300 bytes in Claude, which the page keeps for the prompt
+    When the employee sends the prompt "Compare these files" in Claude
+    Then the event log has a file-upload line of the file "notes.md" with the size 300, the media type "text/markdown" and no file ID
+    And the event log has an attachment line with the files "expenses.csv" and "notes.md", in this order
+    And the file-upload line of the file "notes.md" comes right after the attachment line, with the time of the prompt line
+    And no line of the event log has the text of the file "notes.md"
+
+  @wip
+  Scenario: The output of a command of Claude is in its tool-response line, and not in the response line
+    Given the Lucidio app offers only Claude
+    When the employee sends a prompt in Claude that makes Claude run the command "wc -w note.md"
+    And the command gives the output "12 note.md"
+    And Claude answers "Your note has 12 words."
+    Then the event log has a prompt line, a tool-call line, a tool-response line and a response line, in this order
+    And the tool-call line has the input "wc -w note.md"
+    And the tool-response line has the output "12 note.md"
+    And the response line has the complete text "Your note has 12 words."
+
   @manual @wip
   Scenario: The owner signs in to Claude in the Lucidio app with Google
     Given the owner started a development build with the address of Claude, with the capture off
