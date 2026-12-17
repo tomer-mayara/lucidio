@@ -40,7 +40,14 @@ interface TestMenu {
  * quit function only counts its calls: a test does not quit the test run.
  */
 class TestWindows {
-  readonly windows = new AppWindows<AppWindow>({ newWindow: () => this.take(), quit: () => (this.quits += 1), shutdown: AppShutdown.watch(new FakeApp()) });
+  readonly windows = new AppWindows<AppWindow>({
+    newWindow: () => this.take(),
+    quit: () => (this.quits += 1),
+    shutdown: AppShutdown.watch(new FakeApp()),
+    // Each window of the test opens: a failure of a window fails the test.
+    reportError: (message, error) => assert.fail(`${message} ${String(error)}`),
+    stopFailedStart: () => assert.fail("The first window did not open."),
+  });
   /** The number of calls of the quit function. */
   quits = 0;
   /** The window that the test opened, and that `windows` did not get yet. */

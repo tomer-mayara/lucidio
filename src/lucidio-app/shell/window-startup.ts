@@ -2,7 +2,7 @@ import { AppMenu } from "./app-menu.ts";
 import type { WindowProducts } from "./app-window.ts";
 import { AppWindows, type ShutdownStart, type WindowWithPages } from "./app-windows.ts";
 import type { MacCatalogEntry } from "./mac-app-catalog.ts";
-import type { MacApps, MacDiscovery, MacDiscoveryFailure } from "./mac-app-launch.ts";
+import type { MacApps, MacDiscovery } from "./mac-app-launch.ts";
 
 interface WindowStartupOptions {
   readonly platform: NodeJS.Platform;
@@ -13,13 +13,20 @@ interface WindowStartupOptions {
   /** All Mac apps of the catalog. A packaged app looks only for the released ones. */
   readonly macCatalog: readonly MacCatalogEntry[];
   readonly discover: MacDiscovery;
-  /** Gets only the operation, the catalog ID of an app that failed, if any, and the reason. */
-  readonly reportError: (operation: "mac-app", failure: MacDiscoveryFailure | { readonly reason: "discovery-failed" }) => void;
+  /**
+   * Writes a console error. For a Mac app, gets only the operation `mac-app`,
+   * and a failure with the catalog ID of an app that failed, if any, and the
+   * reason. For a window that cannot open, gets the message and the error of
+   * the window (ticket ER16).
+   */
+  readonly reportError: (message: string, error: unknown) => void;
   readonly newWindow: (products: WindowProducts) => WindowWithPages;
   readonly setMenu: (menu: AppMenu) => void;
   /** The shutdown of the app. After its start, the app opens no window, and no command opens or changes a page (ticket ER15). */
   readonly shutdown: ShutdownStart;
   readonly quit: () => void;
+  /** Stops the app with code 1 when its first window cannot open (ticket ER16). See `AppWindows`. */
+  readonly stopFailedStart: () => void;
 }
 
 /** Install the menu before opening the first window. All windows use the same offers. */
@@ -33,6 +40,8 @@ export class WindowStartup {
       newWindow: () => options.newWindow(products),
       quit: options.quit,
       shutdown: options.shutdown,
+      reportError: options.reportError,
+      stopFailedStart: options.stopFailedStart,
     });
     options.setMenu(
       new AppMenu({

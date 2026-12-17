@@ -59,6 +59,12 @@ export interface AppWindowOptions {
  * type in it, and Reload and the zoom items of the menu act on it, not on the
  * bar. A window in the `background` or `hidden` does not give the focus to a
  * page, because that also asks for the focus of the window.
+ *
+ * When a part of a new window cannot be made, for example its bar, or the
+ * page of the product that it shows first, or when the window cannot attach
+ * that page, the constructor removes the Electron window, and closes its bar
+ * and that page. Then it throws: the window cannot open (ticket ER16). See
+ * `AppWindows`.
  */
 export class AppWindow implements WindowWithPages {
   /**
@@ -100,54 +106,63 @@ export class AppWindow implements WindowWithPages {
       ...(options.icon === undefined ? {} : { icon: options.icon }),
       ...presentation.windowOptions(),
     });
-    this.selection =
-      options.products === undefined || options.pages === undefined
-        ? undefined
-        : new WindowPages(options.products.offered, options.pages, {
-            show: (page) => this.show(page),
-            focus: (page) => this.focus(page.webContents),
-            isClosing: () => this.isClosing,
-          });
-    if (hasBar) {
-      const products = this.offered.map(({ product }) => product);
-      this.bar = new ProductBar({
-        products,
-        macApps,
-        selected: this.selection?.first ?? products[0].id,
-        initiallyPinned: this.selection?.initiallyPinned,
-        onPinChange: (pinned) => this.selection?.setSwitcherPinned(pinned),
-        select: (product) => void this.select(product),
-        onOpenChange: () => this.fitBar(),
-        focusAlert: () => {
-          if (this.bar && this.window.isFocused()) this.focus(this.bar.view.webContents);
-        },
-        pageHasFocus: () => this.visiblePage?.webContents.isFocused() === true,
-        returnToPage: () => this.returnToPage(),
-        reportError: options.pages?.reportError,
-        isClosing: () => this.isClosing,
-      });
-      this.window.contentView.addChildView(this.bar.view);
-      this.fitBar();
-      this.window.on("blur", () => this.bar?.dismissOverlay());
-      void this.bar.load();
-    }
-    // The content view has the bar and the pages. It changes its bounds when the window lays it out: after a
-    // change of the size of the window, and on Linux also a short time after the window is made, when the menu
-    // bar takes the top of the window. The size of the window does not change then.
-    this.window.contentView.on("bounds-changed", () => this.fitViews());
-    // On macOS the content view also changes its bounds for each change of the size of the window. No test
-    // shows this on Linux, so the window also fits its views on "resize". The two read the same size.
-    this.window.on("resize", () => this.fitViews());
-    // The employee closes the window, or the app quits. The capture of the pages ends before the pages close.
-    this.window.on("close", (event) => this.startClose(event));
-    // A BaseWindow does not close the pages of its views.
+    // A BaseWindow does not close the pages of its views. At once, so that the window also closes what it made when the
+    // rest of its start throws.
     this.closed = new Promise((resolve) => {
       this.window.once("closed", () => resolve(this.closePages()));
     });
-    presentation.showNew(this.window);
-    // The window shows the product that the employee selected last (rule 5). This is not a selection of the employee.
-    if (this.selection !== undefined) this.showTitle(this.selection.first);
-    this.started = this.selection?.start() ?? Promise.resolve();
+    try {
+      this.selection =
+        options.products === undefined || options.pages === undefined
+          ? undefined
+          : new WindowPages(options.products.offered, options.pages, {
+              show: (page, product) => this.showProduct(page, product),
+              focus: (page) => this.focus(page.webContents),
+              isClosing: () => this.isClosing,
+            });
+      if (hasBar) {
+        const products = this.offered.map(({ product }) => product);
+        this.bar = new ProductBar({
+          products,
+          macApps,
+          selected: this.selection?.first ?? products[0].id,
+          initiallyPinned: this.selection?.initiallyPinned,
+          onPinChange: (pinned) => this.selection?.setSwitcherPinned(pinned),
+          select: (product) => void this.select(product),
+          onOpenChange: () => this.fitBar(),
+          focusAlert: () => {
+            if (this.bar && this.window.isFocused()) this.focus(this.bar.view.webContents);
+          },
+          pageHasFocus: () => this.visiblePage?.webContents.isFocused() === true,
+          returnToPage: () => this.returnToPage(),
+          reportError: options.pages?.reportError,
+          isClosing: () => this.isClosing,
+        });
+        this.window.contentView.addChildView(this.bar.view);
+        this.fitBar();
+        this.window.on("blur", () => this.bar?.dismissOverlay());
+        void this.bar.load();
+      }
+      // The content view has the bar and the pages. It changes its bounds when the window lays it out: after a
+      // change of the size of the window, and on Linux also a short time after the window is made, when the menu
+      // bar takes the top of the window. The size of the window does not change then.
+      this.window.contentView.on("bounds-changed", () => this.fitViews());
+      // On macOS the content view also changes its bounds for each change of the size of the window. No test
+      // shows this on Linux, so the window also fits its views on "resize". The two read the same size.
+      this.window.on("resize", () => this.fitViews());
+      // The employee closes the window, or the app quits. The capture of the pages ends before the pages close.
+      this.window.on("close", (event) => this.startClose(event));
+      presentation.showNew(this.window);
+      // The window shows the product that the employee selected last (rule 5). This is not a selection of the employee.
+      // Its title is the name of the product from the time that the page of the product exists.
+      this.started = this.selection?.start() ?? Promise.resolve();
+    } catch (error) {
+      // The window cannot open, for example because its bar, or the page of its first product, cannot be made (ticket
+      // ER16). The window removes what it made: Electron emits "closed" for a destroyed window, and then the window
+      // closes its pages and its bar.
+      this.window.destroy();
+      throw error;
+    }
   }
 
   /**
@@ -179,12 +194,20 @@ export class AppWindow implements WindowWithPages {
    * shutdown of the app: then no page and no capture starts after the end of
    * the capture of the window, and no choice is saved. A window with no
    * `pages` option only marks the product.
+   *
+   * The bar, the title and the saved choice change only after the window
+   * shows the page of the product. When the page cannot be made, or the
+   * window cannot attach it, the window writes a console error, closes that
+   * page if it exists, and keeps the product that it showed: the bar marks
+   * it again and closes the picker, and its page gets the keyboard focus
+   * again (ticket ER16). See `WindowPages`.
    */
   async select(product: Product): Promise<void> {
     if (this.isClosing) return;
-    this.bar?.mark(product);
-    if (this.selection === undefined) return;
-    this.showTitle(product);
+    if (this.selection === undefined) {
+      this.bar?.mark(product);
+      return;
+    }
     await this.selection.select(product);
   }
 
@@ -208,12 +231,20 @@ export class AppWindow implements WindowWithPages {
 
   /**
    * Shows `page`, and hides the other pages of the window. The first
-   * `show()` of a page makes it a page of the window.
+   * `show()` of a page makes it a page of the window. When the window cannot
+   * attach the view of a new page, it closes that page and throws, and its
+   * other pages do not change (ticket ER16): the page is not a page of the
+   * window, so the close of the window would not close it.
    */
   show(page: ProductView): void {
     if (!this.pages.includes(page)) {
-      // Insert each new page after the other pages and below the picker.
-      this.window.contentView.addChildView(page.view, this.pages.length);
+      try {
+        // Insert each new page after the other pages and below the picker.
+        this.window.contentView.addChildView(page.view, this.pages.length);
+      } catch (error) {
+        void page.close();
+        throw error;
+      }
       this.pages.push(page);
       this.fit(page);
     }
@@ -313,6 +344,20 @@ export class AppWindow implements WindowWithPages {
     if (this.isClosing || !this.window.isFocused()) return;
     const page = this.visiblePage;
     if (page !== undefined) this.focus(page.webContents);
+  }
+
+  /**
+   * Shows `page`, the page of `product`, which exists: the window shows the
+   * page, then the bar marks `product`, and the title of the window is its
+   * name. When the window cannot show the page, it throws, and its bar and
+   * its title do not change. The pages of the window call it, also to show
+   * again the page before after a page that cannot be made or shown (ticket
+   * ER16).
+   */
+  private showProduct(page: ProductView, product: Product): void {
+    this.show(page);
+    this.bar?.mark(product);
+    this.showTitle(product);
   }
 
   /**

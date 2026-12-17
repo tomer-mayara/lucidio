@@ -84,8 +84,15 @@ interface SelectedPage<Page> {
 
 /** The window of the pages. `AppWindow` is one. */
 export interface PageWindow<Page> {
-  /** Shows `page`, and hides the other pages of the window. */
-  show(page: Page): void;
+  /**
+   * Shows `page`, the page of `product`, and hides the other pages of the
+   * window. `AppWindow` also marks `product` in its bar, and makes the name of
+   * `product` its title. The pages call it only when the page exists (ticket
+   * ER16). `AppWindow` throws when it cannot attach the view of a new page:
+   * then it closed that page, and its bar, its title and its other pages do
+   * not change.
+   */
+  show(page: Page, product: Product): void;
   /** Gives the keyboard focus to `page`, when the window gives the focus to its pages. `AppWindow` does so only in a `normal` window. */
   focus(page: Page): void;
   /** True when the window closes or is closed, and after the start of the shutdown of the app (ticket ER15). */
@@ -108,6 +115,12 @@ export interface PageWindow<Page> {
  * run or in an earlier run. Each selection of the employee saves the product
  * in the state of the app, so that the next window and the next start show
  * it (ticket T10).
+ *
+ * The window shows a product, in its bar, its title and its page, and the
+ * state saves it, only when the page of the product exists, and the window
+ * shows it and gives it the focus. When the page cannot be made, or the
+ * window cannot show it, the window keeps the product that it showed before
+ * (ticket ER16).
  */
 export class WindowPages<Page extends WindowPage> {
   /** The product that the window shows first: the product that the employee selected last when the window opened. */
@@ -116,8 +129,12 @@ export class WindowPages<Page extends WindowPage> {
   readonly initiallyPinned: boolean;
   /** Stops the load of a page before its AI product loads, because the window closes: see `load()`. */
   private static readonly stoppedLoad = new Error("The window closes. The page does not load the AI product.");
+  /** The console message when a page cannot be made, or its AI product does not load. */
+  private static readonly openFailure = "Lucidio could not open the AI product.";
   /** The page of each product that the employee selected in the window. */
   private readonly pages = new Map<Product, SelectedPage<Page>>();
+  /** The product and the page that the window shows now, or undefined before the window shows a page. */
+  private shown: { readonly product: Product; readonly page: Page } | undefined;
 
   constructor(
     /** The products that the app offers, each with the address of its page in this run. */
@@ -137,7 +154,9 @@ export class WindowPages<Page extends WindowPage> {
   /**
    * Shows the page of the product that the window shows first, as `select()`
    * does. The employee did not select it, so it does not save the product.
-   * Resolves when the load of the page has ended. Never rejects.
+   * Resolves when the load of the page has ended. Never rejects. Throws when
+   * the page cannot be made, or the window cannot show it: then the window
+   * shows no page and cannot open (ticket ER16).
    */
   start(): Promise<void> {
     return this.showProduct(this.first) ?? Promise.resolve();
@@ -153,9 +172,22 @@ export class WindowPages<Page extends WindowPage> {
    * save the product, it writes a console error. When the page closes before
    * the AI product loads, the load did not fail, so it writes no console
    * error. A product that the app does not offer changes nothing.
+   *
+   * When the page cannot be made, or the window cannot show it or give it
+   * the focus, it writes a console error, and saves nothing. The window
+   * shows again the product and the page that it showed before, and gives
+   * the focus to that page (ticket ER16). The next selection of the product
+   * makes a new page, and loads it.
    */
   select(product: Product): Promise<void> {
-    const loaded = this.showProduct(product);
+    let loaded: Promise<void> | undefined;
+    try {
+      loaded = this.showProduct(product);
+    } catch (error) {
+      this.products.reportError(WindowPages.openFailure, error);
+      if (this.shown !== undefined) this.show(this.shown.product, this.shown.page);
+      return Promise.resolve();
+    }
     if (loaded === undefined) return Promise.resolve();
     this.save(() => this.products.state.save(product));
     return loaded;
@@ -202,19 +234,21 @@ export class WindowPages<Page extends WindowPage> {
    * that resolves when the first load ends. The first call for `product` makes
    * the page, shows the page, opens the capture of the page, and loads the
    * page. Gives undefined, and does nothing, when the app does not offer the
-   * product.
+   * product. Throws when the page cannot be made, or the window cannot show
+   * it or give it the focus: then the pages of the window, and the product
+   * and the page that it showed before, do not change (ticket ER16).
    */
   private showProduct(product: Product): Promise<void> | undefined {
     const selected = this.pages.get(product);
     if (selected !== undefined) {
-      this.show(selected.page);
+      this.show(product, selected.page);
       return selected.loaded;
     }
 
     const offered = this.offered.find((each) => each.product.id === product);
     if (offered === undefined) return undefined;
     const page = this.products.newPage(offered);
-    this.show(page);
+    this.show(product, page);
     const loaded = this.load(page, offered);
     this.pages.set(product, { page, loaded });
     return loaded;
@@ -239,13 +273,20 @@ export class WindowPages<Page extends WindowPage> {
         if (this.window.isClosing()) throw WindowPages.stoppedLoad;
       });
     } catch (error) {
-      if (!page.isClosed && error !== WindowPages.stoppedLoad) this.products.reportError("Lucidio could not open the AI product.", error);
+      if (!page.isClosed && error !== WindowPages.stoppedLoad) this.products.reportError(WindowPages.openFailure, error);
     }
   }
 
-  /** Shows `page` in the window, and asks the window to give it the keyboard focus. */
-  private show(page: Page): void {
-    this.window.show(page);
+  /**
+   * Shows `page`, the page of `product`, in the window, and asks the window
+   * to give it the keyboard focus. The window shows `product` from now on
+   * only when both succeed. When one throws, `shown` still gives the product
+   * and the page that the window showed before, so that a selection can show
+   * them again (ticket ER16).
+   */
+  private show(product: Product, page: Page): void {
+    this.window.show(page, product);
     this.window.focus(page);
+    this.shown = { product, page };
   }
 }

@@ -155,6 +155,131 @@ test("when the AI product does not load, the selection writes a console error an
   assert.equal(parts.pageOf("chatgpt-webapp").loads, 1);
 });
 
+// A page that cannot be made does not change the selected product (ticket ER16). The window marks the product in its
+// bar, and shows its name as its title, only when it shows the page of the product: "the window shows" in the events.
+
+test("A page that cannot be made does not change the selected product: the selection does not reject, writes one console error, saves no choice, and the window shows the page before again and gives it the focus", async () => {
+  const { parts, pages } = windowPages();
+  await pages.start();
+  const failure = new Error("The page cannot be made.");
+  parts.nextPageFailure = failure;
+  const start = parts.events.length;
+
+  await pages.select("claude-webapp");
+
+  assert.deepEqual(parts.events.slice(start), ["the window shows chatgpt-webapp", "chatgpt-webapp gets the focus"]);
+  assert.deepEqual(parts.errors, [["Lucidio could not open the AI product.", failure]]);
+  assert.deepEqual(parts.state.saved, []);
+  assert.equal(parts.state.lastProduct, "chatgpt-webapp");
+  assert.deepEqual(parts.sessionProducts, [chatGpt.product]);
+});
+
+test("A page that cannot be made does not change the selected product: the next selection of the product makes its page, shows it and saves it, as a first selection does", async () => {
+  const { parts, pages } = windowPages();
+  await pages.start();
+  parts.nextPageFailure = new Error("The page cannot be made.");
+  await pages.select("claude-webapp");
+  const start = parts.events.length;
+
+  await pages.select("claude-webapp");
+
+  assert.deepEqual(parts.events.slice(start), [
+    "new page of claude-webapp at http://127.0.0.1:8002/",
+    "the window shows claude-webapp",
+    "claude-webapp gets the focus",
+    "the capture opens the session of claude-webapp for claude-webapp at http://127.0.0.1:8002/",
+    "claude-webapp: the empty page loads",
+    "claude-webapp: the capture starts",
+    "claude-webapp: the AI product loads",
+  ]);
+  assert.deepEqual(parts.state.saved, ["claude-webapp"]);
+  assert.equal(parts.errors.length, 1);
+});
+
+test("A page that cannot be made does not change the selected product: when the window cannot attach the new page, ChatGPT gets the focus back, no choice is saved, and the next selection loads Claude once", async () => {
+  const { parts, pages } = windowPages();
+  await pages.start();
+  const failure = new Error("The view of the page cannot be attached.");
+  parts.attachFailures.push(failure);
+  const start = parts.events.length;
+
+  await pages.select("claude-webapp");
+
+  assert.deepEqual(parts.events.slice(start), [
+    "new page of claude-webapp at http://127.0.0.1:8002/",
+    "the window shows chatgpt-webapp",
+    "chatgpt-webapp gets the focus",
+  ]);
+  assert.deepEqual(parts.errors, [["Lucidio could not open the AI product.", failure]]);
+  assert.deepEqual(parts.state.saved, []);
+  assert.deepEqual(parts.sessionProducts, [chatGpt.product]);
+
+  const retry = parts.events.length;
+  await pages.select("claude-webapp");
+
+  assert.deepEqual(parts.events.slice(retry), [
+    "new page of claude-webapp at http://127.0.0.1:8002/",
+    "the window shows claude-webapp",
+    "claude-webapp gets the focus",
+    "the capture opens the session of claude-webapp for claude-webapp at http://127.0.0.1:8002/",
+    "claude-webapp: the empty page loads",
+    "claude-webapp: the capture starts",
+    "claude-webapp: the AI product loads",
+  ]);
+  // The page that the window could not attach never loads. The page of the next selection loads one time.
+  assert.deepEqual(
+    parts.pages.filter(({ product }) => product === "claude-webapp").map(({ loads }) => loads),
+    [0, 1],
+  );
+  assert.deepEqual(parts.state.saved, ["claude-webapp"]);
+  assert.deepEqual(parts.sessionProducts, [chatGpt.product, claude.product]);
+  assert.equal(parts.errors.length, 1);
+});
+
+test("A page that cannot be made does not change the selected product: while the window cannot attach a new page, each selection does not reject, and the window keeps ChatGPT", async () => {
+  const { parts, pages } = windowPages();
+  await pages.start();
+  const failures = [new Error("The view of the page cannot be attached."), new Error("The view of the page still cannot be attached.")];
+  parts.attachFailures.push(...failures);
+  const start = parts.events.length;
+
+  await pages.select("claude-webapp");
+  await pages.select("claude-webapp");
+
+  const failedSelection = ["new page of claude-webapp at http://127.0.0.1:8002/", "the window shows chatgpt-webapp", "chatgpt-webapp gets the focus"];
+  assert.deepEqual(parts.events.slice(start), [...failedSelection, ...failedSelection]);
+  assert.deepEqual(
+    parts.errors,
+    failures.map((failure) => ["Lucidio could not open the AI product.", failure]),
+  );
+  assert.deepEqual(parts.state.saved, []);
+  assert.deepEqual(parts.sessionProducts, [chatGpt.product]);
+});
+
+test("A page that cannot be made does not change the selected product: with no page before, the selection only writes one console error", async () => {
+  const { parts, pages } = windowPages();
+  const failure = new Error("The page cannot be made.");
+  parts.nextPageFailure = failure;
+
+  await pages.select("claude-webapp");
+
+  assert.deepEqual(parts.events, []);
+  assert.deepEqual(parts.errors, [["Lucidio could not open the AI product.", failure]]);
+  assert.deepEqual(parts.state.saved, []);
+});
+
+test("A page that cannot be made does not change the selected product: when the page of the first product cannot be made, the start of the window throws, shows nothing and writes no console error, so that the windows of the app can remove the window", () => {
+  const { parts, pages } = windowPages();
+  const failure = new Error("The page cannot be made.");
+  parts.nextPageFailure = failure;
+
+  assert.throws(() => pages.start(), failure);
+
+  assert.deepEqual(parts.events, []);
+  assert.deepEqual(parts.errors, []);
+  assert.deepEqual(parts.state.saved, []);
+});
+
 test("when the page closes before the AI product loads, the selection writes no console error: the page did not fail, it closed", async () => {
   const parts = new FakeProductPages();
   parts.nextLoadFailure = new Error("ERR_FAILED");

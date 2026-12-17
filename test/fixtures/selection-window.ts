@@ -69,7 +69,7 @@ export class SelectionWindow {
       sites.set(product.id, site);
       offered.push({ product, address: site.url });
     }
-    return SelectionWindow.make(t, { sites, products: { offered, macApps }, capture, state: new FakeAppState(lastProduct), reportError, presentation });
+    return SelectionWindow.make(t, { sites, products: { offered, macApps }, capture, state: new FakeAppState(lastProduct), reportError, presentation, pageFailure: { next: undefined } });
   }
 
   /**
@@ -87,6 +87,9 @@ export class SelectionWindow {
     const focused: Product[] = [];
     const productPages: ProductPages<ProductView> = {
       newPage: ({ product, address }) => {
+        const failure = app.pageFailure.next;
+        app.pageFailure.next = undefined;
+        if (failure !== undefined) throw failure;
         const page = ProductWindow.newPage(new ProductStorage(product.partition, address), {
           signInHosts: product.signInHosts,
           presentation: app.presentation,
@@ -171,6 +174,11 @@ export class SelectionWindow {
     this.app.state.failure = error;
   }
 
+  /** The next page that a window of the app makes cannot be made: the maker of the pages throws `error` (ticket ER16). */
+  failNextPage(error: Error): void {
+    this.app.pageFailure.next = error;
+  }
+
   /** Each pin or unpin action reported by any window of this app. */
   pinChanges(): readonly boolean[] {
     return [...this.app.state.pinChanges];
@@ -214,4 +222,6 @@ interface SelectionApp {
   readonly state: FakeAppState;
   readonly reportError: (message: string, error: unknown) => void;
   readonly presentation: Exclude<WindowPresentation, "normal">;
+  /** The next page that the maker of the pages makes throws this error, when a test set one (ticket ER16). */
+  readonly pageFailure: { next: Error | undefined };
 }

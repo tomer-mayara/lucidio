@@ -79,6 +79,7 @@ export class MacAppStartup {
       setMenu: (menu) => (this.menu = menu.template()),
       shutdown: this.shutdown,
       quit: () => this.app.quit(),
+      stopFailedStart: () => void this.shutdown.stopFailedStart(this.capture),
     });
   }
 
