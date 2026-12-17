@@ -339,29 +339,41 @@ Then("the event log has a file-upload line with the name {string} and the size {
   );
 });
 
-// The attachment line of the last prompt (ticket T23). It comes right after the prompt line, with the time, the thread ID
-// and the message ID of the prompt line. The file ID links the file to its file-upload line. The step looks at all
-// attachment lines of the log, so that a second line fails the step.
-Then("the event log has a prompt line and an attachment line with the file {string}", async function (this: BrowserCaptureWorld, name: string) {
-  const { eventLog } = this.runningApp;
-  const text = this.lastPrompt;
+/**
+ * The attachment line of the last prompt (tickets T23 and T38). It comes
+ * right after the prompt line, with the next seq, and with the time, the
+ * thread ID and the message ID of the prompt line. Thus a file of the line
+ * cannot point to another prompt. The function looks at all attachment lines
+ * of the log, so that a second line fails the step. The prompt line and the
+ * attachment line are then the lines that the step found.
+ */
+async function attachmentOfLastPrompt(world: BrowserCaptureWorld): Promise<LogLine> {
+  const { eventLog } = world.runningApp;
+  const text = world.lastPrompt;
   assert.ok(text !== undefined, "The employee sent no prompt");
-  this.lines = await eventLog.waitForLines(`prompt line with the text "${text}", and an attachment line`, [
+  world.lines = await eventLog.waitForLines(`prompt line with the text "${text}", and an attachment line`, [
     (line) => line.type === "prompt" && line.text === text,
     (line) => line.type === "attachment",
   ]);
-  const [prompt, attachment] = this.foundPair();
+  const [prompt, attachment] = world.foundPair();
   assert.equal(typeof prompt.messageId, "string", "The prompt line has no message ID");
   assert.deepEqual(
     [attachment.seq, attachment.time, attachment.threadId, attachment.messageId],
     [prompt.seq + 1, prompt.time, prompt.threadId, prompt.messageId],
     "The attachment line does not have the next seq, and the time, the thread ID and the message ID of the prompt line",
   );
-  const [upload] = await eventLog.waitForLines(`file-upload line with the name "${name}"`, [(line) => line.type === "file-upload" && line.name === name]);
-  assert.ok(upload !== undefined && typeof upload.fileId === "string", `The file-upload line of ${name} has no file ID`);
-  assert.deepEqual(attachment.files, [{ name, fileId: upload.fileId }]);
   const attachments = (await eventLog.lines()).filter((line) => line.type === "attachment");
   assert.equal(attachments.length, 1, `The event log has ${attachments.length} attachment lines, not one`);
+  return attachment;
+}
+
+// The attachment line of the last prompt (ticket T23): see attachmentOfLastPrompt(). The file ID links the file to its
+// file-upload line.
+Then("the event log has a prompt line and an attachment line with the file {string}", async function (this: BrowserCaptureWorld, name: string) {
+  const attachment = await attachmentOfLastPrompt(this);
+  const [upload] = await this.runningApp.eventLog.waitForLines(`file-upload line with the name "${name}"`, [(line) => line.type === "file-upload" && line.name === name]);
+  assert.ok(upload !== undefined && typeof upload.fileId === "string", `The file-upload line of ${name} has no file ID`);
+  assert.deepEqual(attachment.files, [{ name, fileId: upload.fileId }]);
 });
 
 // The file-upload lines of the file, so that a second line for the file fails the step (ticket T38).
@@ -385,25 +397,20 @@ function attachedFile(file: unknown): readonly [string | undefined, string | und
   return [object?.string("name"), object?.string("fileId")];
 }
 
-// The attachment line of the last prompt (ticket T38). Each file has the file ID of its file-upload line, or no file ID
-// when its file-upload line has none. The step looks at all attachment lines of the log, so that a second line fails
-// the step.
+// The attachment line of the last prompt (ticket T38): see attachmentOfLastPrompt(). Each file has the file ID of its
+// file-upload line, or no file ID when its file-upload line has none.
 Then(
   "the event log has an attachment line with the files {string} and {string}, in this order",
   async function (this: ClaudeWorld, first: string, second: string) {
-    const { eventLog } = this.runningApp;
-    this.lines = await eventLog.waitForLines("attachment line", [(line) => line.type === "attachment"]);
-    const { files } = this.foundLine("attachment");
+    const { files } = await attachmentOfLastPrompt(this);
     assert.ok(Array.isArray(files), "The attachment line has no list of files");
-    const lines = await eventLog.lines();
+    const lines = await this.runningApp.eventLog.lines();
     const uploads = new Map(lines.flatMap((line) => (line.type === "file-upload" && typeof line.name === "string" ? [[line.name, line.fileId] as const] : [])));
     assert.deepEqual(
       files.map((file: unknown) => attachedFile(file)),
       [first, second].map((name) => [name, uploads.get(name)]),
     );
     assert.ok(uploads.has(first) && uploads.has(second), "A file of the attachment line has no file-upload line");
-    const attachments = lines.filter((line) => line.type === "attachment");
-    assert.equal(attachments.length, 1, `The event log has ${attachments.length} attachment lines, not one`);
   },
 );
 
@@ -421,8 +428,8 @@ Then(
   },
 );
 
-// The page sent all the text of the file inside the prompt request, so the text was in the traffic of the page (ticket
-// T38). No other request of the page had the text: the page sent no upload of the file.
+// The page sent all the text of the file inside the prompt request, in 2.15.4, so the text was in the traffic of the page
+// (ticket T38). No other request of the page had the text: the page sent no upload of the file.
 Then("no line of the event log has the text of the file {string}", async function (this: ClaudeWorld, name: string) {
   const file = this.keptFiles?.find((kept) => kept.name === name);
   assert.ok(file !== undefined, `The page did not keep the file ${name} for the prompt`);
@@ -433,7 +440,12 @@ Then("no line of the event log has the text of the file {string}", async functio
     [`POST ${ClaudeTestSite.performActionPath}`],
     `The test Claude did not receive the text of ${name} only in one request of PerformAction`,
   );
-  assert.ok(withText[0]?.body.includes(file.content), `The test Claude did not receive all the text of ${name}`);
+  const inside = (ClaudeTestSite.filesInsidePrompt(withText[0]?.body ?? new Uint8Array()) ?? []).filter((entry) => entry.name === name);
+  assert.deepEqual(
+    inside.map(({ content }) => (content === undefined ? undefined : Buffer.from(content).toString("latin1"))),
+    [file.payload.buffer.toString("latin1")],
+    `The prompt request does not have one file ${name} in 2.15, with all the text of the file in 2.15.4`,
+  );
   const log = await this.runningApp.eventLog.text();
   assert.ok(!log.includes(file.marker), `The event log has the text of ${name}`);
 });

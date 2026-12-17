@@ -63,7 +63,7 @@ interface PromptLine {
   /**
    * The files of the prompt, as `ClaudePromptRequest` gives them: each file
    * of `2.4`, and then each file of `2.15` (ticket T38). The reader compares
-   * only the name and the file ID of each file.
+   * only the field, the name and the file ID of each file.
    */
   readonly files: readonly PromptFile[];
 }
@@ -548,7 +548,8 @@ export class ClaudeReader implements NetworkReader {
    * values as the last prompt line: the conversation ID, the ID of the
    * prompt message, the text, the model and the files. A line with no model
    * and a line with no model have the same model. See `sameFiles()` for the
-   * files.
+   * files: a file that moved from `2.4` to `2.15`, or from `2.15` to `2.4`,
+   * makes a new prompt line.
    */
   private isLastPrompt(line: PromptLine): boolean {
     const last = this.lastPrompt;
@@ -564,15 +565,23 @@ export class ClaudeReader implements NetworkReader {
 
   /**
    * True when the two lists of files have the same count and the same order,
-   * and each file has the same name and the same file ID as the file in the
-   * same place. A file with no file ID and a file with no file ID have the
-   * same file ID. The reader does not compare the size or the media type of
-   * a file of `2.15`.
+   * and each file has the same field, the same name and the same file ID as
+   * the file in the same place of the other list. The field is `2.4` or
+   * `2.15`: a file of `2.4` and a file of `2.15` are not the same file, also
+   * with the same name and no file ID, because only a file of `2.15` gives a
+   * file-upload line with the prompt (ticket T38). A file with no file ID and
+   * a file with no file ID have the same file ID. The reader does not compare
+   * the size or the media type of a file of `2.15`.
    */
   private static sameFiles(files: PromptLine["files"], others: PromptLine["files"]): boolean {
-    const one = files.map((file) => ClaudeReader.attached(file));
-    const other = others.map((file) => ClaudeReader.attached(file));
-    return one.length === other.length && one.every((file, index) => file.name === other[index]?.name && file.fileId === other[index]?.fileId);
+    return files.length === others.length && files.every((file, index) => ClaudeReader.sameFile(file, others[index]));
+  }
+
+  /** True when the two files are in the same field, `2.4` or `2.15`, and have the same name and the same file ID. */
+  private static sameFile(file: PromptFile, other: PromptFile | undefined): boolean {
+    if (other === undefined || ("sizeBytes" in file) !== ("sizeBytes" in other)) return false;
+    const [one, two] = [ClaudeReader.attached(file), ClaudeReader.attached(other)];
+    return one.name === two.name && one.fileId === two.fileId;
   }
 
   /** The open request with this ID, which ends now: the reader forgets it. */

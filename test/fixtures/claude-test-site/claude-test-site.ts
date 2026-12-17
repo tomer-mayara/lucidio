@@ -18,6 +18,12 @@ import { ClaudeConversationStreams } from "./claude-conversation-streams.ts";
  */
 export type PromptFailure = { readonly status: number } | "close-connection";
 
+/** A file of `2.15` of a prompt request (ticket T38): the text of `2.15.1`, and the bytes of `2.15.4`. Each is undefined when the file has no such field. */
+export interface FileInsidePrompt {
+  readonly name: string | undefined;
+  readonly content: Uint8Array | undefined;
+}
+
 /**
  * A local web site that acts as the Claude web app (plan of more AI products,
  * tickets T07, T14, T15, T16, T17, T18, T19, T20, T22 and T32). It listens on 127.0.0.1, on a
@@ -356,10 +362,37 @@ export class ClaudeTestSite {
     }
   }
 
+  /**
+   * Each file of `2.15` of the prompt request with this body (ticket T38), in
+   * the order of the request. Empty when the prompt has no file in `2.15`.
+   * Undefined when the body is not a prompt request: a protobuf message with
+   * a message in field 2. Thus a test can check the files of each prompt, and
+   * the field that has the text of a file that the page sent inside the
+   * prompt.
+   */
+  static filesInsidePrompt(body: Uint8Array): FileInsidePrompt[] | undefined {
+    const prompts = ClaudeTestSite.lengthValues(body, 2);
+    if (prompts.length === 0) return undefined;
+    return prompts
+      .flatMap((prompt) => ClaudeTestSite.lengthValues(prompt, 15))
+      .map((file) => {
+        const [name] = ClaudeTestSite.lengthValues(file, 1);
+        const [content] = ClaudeTestSite.lengthValues(file, 4);
+        return { name: name === undefined ? undefined : ProtobufMessage.text(name), content };
+      });
+  }
+
   /** True when the body of an action is a prompt: a protobuf message with field 2 (README of the fixtures of Claude). */
   private static isPrompt(body: Uint8Array): boolean {
     const message = ProtobufMessage.read(body);
     return message instanceof ProtobufMessage && message.field(2).length > 0;
+  }
+
+  /** The bytes of each value with a length of the field with this number, in the order of the message. Empty when the bytes are not a message. */
+  private static lengthValues(bytes: Uint8Array, number: number): Uint8Array[] {
+    const message = ProtobufMessage.read(bytes);
+    if (!(message instanceof ProtobufMessage)) return [];
+    return message.field(number).flatMap((field) => (field.wireType === "length" ? [field.bytes] : []));
   }
 
   /**

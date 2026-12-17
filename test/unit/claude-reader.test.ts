@@ -3490,7 +3490,7 @@ test("a prompt with a file of 2.15 that the page sends again gives a new file-up
   const markdown = { 1: "second.md", 2: 74, 3: "text/markdown", 4: "# Second file\n" };
   const third = { 1: "third.md", 2: 10, 3: "text/markdown", 4: "# Third\n" };
   const lines = [[1, "prompt"], [2, "attachment", [pdfFile, { name: "second.md" }]], [3, "file-upload"], [4, "error"]];
-  // The reader compares the name and the file ID of each file (ticket T18), and not the size or the media type.
+  // The reader compares the field, the name and the file ID of each file (tickets T18 and T38), and not the size or the media type.
   const cases = [
     ["the same files", first, []],
     [
@@ -3527,6 +3527,26 @@ test("a prompt with a file of 2.15 that the page sends again gives a new file-up
   assert.deepEqual(
     cases.map(([name, again]) => [name, sendAgain(first, again)]),
     cases.map(([name, , more]) => [name, [...lines, ...more]]),
+  );
+});
+
+test("a prompt that the page sends again with a file that moved between 2.4 and 2.15 gives a new prompt line, a new attachment line, and the file-upload line of a file of 2.15", () => {
+  // The file has the same name, and no file ID, in 2.4 and in 2.15: only its place changes.
+  const inside = ClaudeFixtures.body(twoFilesSample);
+  const uploaded = twoFilesWith((prompt) => {
+    prompt["4"] = [prompt["4"], { 2: "second.md" }];
+    delete prompt["15"];
+  });
+  const files = [pdfFile, { name: "second.md" }];
+  const cases = [
+    ["from 2.4 to 2.15", uploaded, inside, [[1, "prompt"], [2, "attachment", files], [3, "error"], [4, "prompt"], [5, "attachment", files], [6, "file-upload"]]],
+    ["from 2.15 to 2.4", inside, uploaded, [[1, "prompt"], [2, "attachment", files], [3, "file-upload"], [4, "error"], [5, "prompt"], [6, "attachment", files]]],
+  ] as const;
+
+  // One comparison for all cases, so that a failure shows each case that fails.
+  assert.deepEqual(
+    cases.map(([name, first, again]) => [name, sendAgain(first, again)]),
+    cases.map(([name, , , lines]) => [name, lines]),
   );
 });
 
