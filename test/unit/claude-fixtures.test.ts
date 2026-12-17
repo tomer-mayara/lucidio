@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type ProtobufField, ProtobufFrame, ProtobufMessage } from "../../src/lucidio-app/capture/protobuf-message.ts";
+import { type ProtobufField, ProtobufFrame, ProtobufFrameCutter, ProtobufMessage } from "../../src/lucidio-app/capture/protobuf-message.ts";
 import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 import type { MessageTree, ProtobufTree, UnreadEvent, ValueTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures, type CompressedEvent } from "../fixtures/claude/claude-fixtures.ts";
@@ -12,18 +12,22 @@ import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 // Scenario: The samples of Claude have fake values only (ticket T06 of the plan of more AI products).
 //   Given the files of the folder of the fixtures of Claude
 //   When the check reads each file
-// The samples come from the second and the third traffic sample of Claude (G1b and G1c). Each value in them is fake.
-// The README of the folder tells the facts, and which sample comes from which recording.
+// The samples come from the second to the fifth traffic sample of Claude (G1b, G1c, G2c and G2d). Each value in them is
+// fake. The README of the folder tells the facts, and which sample comes from which recording.
 
 /** The folder of the fixtures of Claude. */
 const folder = RepositoryFolder.path("test", "fixtures", "claude");
 
 /**
  * The name of a sample: what it is, `request` or `response`, and the form of its body. A protobuf sample ends in
- * `.message.json` (one message), `.frame.json` (a message in a frame) or `.events.json` (an event stream). Another
- * sample is the JSON body itself.
+ * `.message.json` (one message), `.frame.json` (a message in a frame), `.events.json` (an event stream) or
+ * `.frames.json` (a response of the type `application/connect+proto`: frames, one after the other). Another sample is
+ * the JSON body itself.
  */
-const sampleName = /^[a-z0-9]+(?:-[a-z0-9]+)*\.(?:request|response)\.(?:(?:message|frame|events)\.)?json$/;
+const sampleName = /^[a-z0-9]+(?:-[a-z0-9]+)*\.(?:request|response)\.(?:(?:message|frame|events|frames)\.)?json$/;
+
+/** A protobuf sample whose body is a list: an event stream, or the frames of a response of the type `application/connect+proto`. */
+const listSample = /\.(?:events|frames)\.json$/;
 
 /** The largest field number of protobuf. */
 const maxFieldNumber = 536_870_911;
@@ -79,8 +83,9 @@ class TreeForm {
   }
 
   /**
-   * An event of a stream: a message, a compressed message, or an event that the recorder did not read. Only an event
-   * can be a compressed message: a frame with the flag 1 comes only in a stream.
+   * An event of a stream, or a frame of a response of the type `application/connect+proto`: a message, a compressed
+   * message, or an item that the recorder did not read. Only such an item can be a compressed message: a frame with
+   * the flag 1 comes only in a stream.
    */
   static event(value: unknown, path: string): string | undefined {
     if (isObject(value) && "unread" in value) {
@@ -140,8 +145,8 @@ test("each JSON file and each stream file has a correct form", () => {
   for (const name of sampleNames()) {
     assert.match(name, sampleName, `${name} has no name of a sample`);
     const sample: unknown = JSON.parse(fileText(name));
-    if (name.endsWith(".events.json")) {
-      assert.ok(Array.isArray(sample) && sample.length > 0, `${name} is not a list of events`);
+    if (listSample.test(name)) {
+      assert.ok(Array.isArray(sample) && sample.length > 0, `${name} is not a list of events or of frames`);
     } else {
       assert.ok(isObject(sample), `${name} is not a JSON object`);
     }
@@ -173,7 +178,7 @@ test("no file has a request header, a cookie or a token", () => {
 });
 
 test("each protobuf sample is a tree in the form of rule 15", () => {
-  for (const name of sampleNames().filter((sample) => /\.(?:message|frame|events)\.json$/.test(sample))) {
+  for (const name of sampleNames().filter((sample) => /\.(?:message|frame|events|frames)\.json$/.test(sample))) {
     const sample: unknown = JSON.parse(fileText(name));
     const problems = Array.isArray(sample) ? sample.map((event, index) => TreeForm.event(event, `event ${index}: `)) : [TreeForm.message(sample, "")];
     assert.deepEqual(
@@ -210,7 +215,7 @@ test("the README names each file, and the fact that it shows", () => {
       `The README names ${name}, but not the fact that it shows`,
     );
   }
-  for (const [, named] of readme.matchAll(/`([a-z0-9-]+\.(?:request|response)\.(?:(?:message|frame|events)\.)?json)`/g)) {
+  for (const [, named] of readme.matchAll(/`([a-z0-9-]+\.(?:request|response)\.(?:(?:message|frame|events|frames)\.)?json)`/g)) {
     assert.ok(named !== undefined && names.includes(named), `The README names ${named}, which is not in the folder`);
   }
 });
@@ -220,7 +225,7 @@ test("the README names each file, and the fact that it shows", () => {
 // `ProtobufMessage` must read the bytes back to the same fields.
 
 /** The protobuf samples with this end of the name. */
-function protobufNames(end: ".message.json" | ".frame.json" | ".events.json"): string[] {
+function protobufNames(end: ".message.json" | ".frame.json" | ".events.json" | ".frames.json"): string[] {
   const names = sampleNames().filter((name) => name.endsWith(end));
   assert.notEqual(names.length, 0, `No sample ends with ${end}`);
   return names;
@@ -299,6 +304,55 @@ function assertCompressedFrame(frame: ProtobufFrame, tree: CompressedEvent, at: 
   assertSameFields(readMessage(removed.bytes, at), tree.message, at);
 }
 
+/**
+ * Checks a frame of a stream against its item in the sample: a message in a frame with the flag 0, a compressed
+ * message in a frame with the flag 1, or a frame that the recorder did not read, with its flag and its count of bytes.
+ */
+function assertFrameOfTree(frame: ProtobufFrame | undefined, tree: ProtobufTree | UnreadEvent, at: string): void {
+  assert.ok(frame !== undefined, `${at}: no frame`);
+  if (isUnread(tree)) {
+    assert.equal(`frame flag ${frame.flag}`, tree.unread, at);
+    assert.equal(frame.message.length, tree.bytes, at);
+  } else if (isCompressed(tree)) {
+    assertCompressedFrame(frame, tree, at);
+  } else {
+    assert.equal(frame.flag, 0, at);
+    assertSameFields(readMessage(frame.message, at), tree, at);
+  }
+}
+
+/**
+ * The frames of a body of the type `application/connect+proto`, as the class of the app cuts them (ticket T40). The
+ * body must be only complete frames.
+ */
+function connectFrames(body: Uint8Array, at: string): ProtobufFrame[] {
+  const cutter = new ProtobufFrameCutter();
+  const frames = cutter.push(body).map((bytes, index) => readFrame(bytes, `${at}, frame ${index}`));
+  assert.equal(cutter.stopped, false, `${at}: a frame has a length of more than 4 MiB`);
+  assert.equal(cutter.incompleteBytes, 0, `${at}: the body ends with bytes that are not a complete frame`);
+  return frames;
+}
+
+/** The trees of a stream sample: one for each event of an event stream, or one for each frame of a response of the type `application/connect+proto`. */
+function streamTrees(name: string): (ProtobufTree | UnreadEvent)[] {
+  return name.endsWith(".frames.json") ? ClaudeFixtures.frameTrees(name) : ClaudeFixtures.eventTrees(name);
+}
+
+/**
+ * Checks each item of a stream sample against its frame in the body that the loader gives, in their order, and gives
+ * the items. For an event stream, each event is one `data` line with base64 of a frame. For a response of the type
+ * `application/connect+proto`, the body is the frames, one after the other, with nothing between them.
+ */
+function assertStreamItems(name: string): (ProtobufTree | UnreadEvent)[] {
+  const trees = streamTrees(name);
+  const frames = name.endsWith(".frames.json")
+    ? connectFrames(ClaudeFixtures.body(name), name)
+    : ClaudeFixtures.events(name).map((event, index) => eventFrame(event, `${name}, event ${index}`));
+  assert.equal(frames.length, trees.length, `${name}: the count of the events or of the frames`);
+  trees.forEach((tree, index) => assertFrameOfTree(frames[index], tree, `${name}, item ${index}`));
+  return trees;
+}
+
 test("the loader gives the text of each sample by its name", () => {
   for (const name of sampleNames()) assert.equal(ClaudeFixtures.text(name), fileText(name), name);
 });
@@ -347,20 +401,15 @@ test("for each stream sample, the loader gives each event as a data line with ba
     assert.equal(ClaudeFixtures.stream(name), events.join(""), name);
     for (const [index, event] of events.entries()) {
       const at = `${name}, event ${index}`;
-      const frame = eventFrame(event, at);
       const tree = trees[index];
       assert.ok(tree !== undefined, at);
-      if (isUnread(tree)) {
-        assert.equal(`frame flag ${frame.flag}`, tree.unread, at);
-        assert.equal(frame.message.length, tree.bytes, at);
-      } else if (isCompressed(tree)) {
-        assertCompressedFrame(frame, tree, at);
-      } else {
-        assert.equal(frame.flag, 0, at);
-        assertSameFields(readMessage(frame.message, at), tree, at);
-      }
+      assertFrameOfTree(eventFrame(event, at), tree, at);
     }
   }
+});
+
+test("for each sample of a response of the type application/connect+proto, the loader gives its frames one after the other, with the same fields", () => {
+  for (const name of protobufNames(".frames.json")) assertStreamItems(name);
 });
 
 // Scenario: A sample of a compressed message gives a compressed frame (ticket T30 of the plan of more AI products).
@@ -418,5 +467,81 @@ test("the samples of the fourth sample have each event of their streams", () => 
         assert.ok(frame.flag === 0 || frame.flag === 1, `${at}: the flag ${frame.flag}`);
       }
     }
+  }
+});
+
+// Scenario: The samples of the fifth sample have each message of their streams (ticket T41 of the plan of more AI
+// products).
+//   Given the stream samples of the fifth sample
+//   When the loader gives the body of each stream
+//   Then each event and each frame that the recorder read has a tree
+//   And a sample of the type "application/connect+proto" gives the bytes of its frames, one after the other
+// The fifth sample of Claude (G2d) has seven samples of an event stream, and one sample of a response of the type
+// `application/connect+proto` (`.frames.json`). The class of the app that cuts such a body into frames (ticket T40)
+// reads the body of the loader back to the frames of the sample. The README tells the facts.
+
+/** The stream samples of the fifth sample (G2d), in the order of its steps. */
+const fifthSampleStreams: readonly string[] = [
+  "list-first.response.events.json",
+  "after-list.response.events.json",
+  "list-second.response.events.json",
+  "list-first-again.response.events.json",
+  "answer-after-list.response.events.json",
+  "reload-list.response.frames.json",
+  "answer-after-reload.response.events.json",
+  "answer-after-network-change.response.events.json",
+];
+
+test("the samples of the fifth sample have each message of their streams", () => {
+  assert.ok(
+    fifthSampleStreams.some((name) => name.endsWith(".frames.json")),
+    'No sample of the fifth sample has the type "application/connect+proto"',
+  );
+  for (const name of fifthSampleStreams) {
+    // Each item of the sample is a frame of the body of the loader, in the same order (assertStreamItems). Only the
+    // end of a stream has no tree: the message of a frame with the flag 2 is JSON, and the recorder does not read it.
+    const trees = assertStreamItems(name);
+    for (const [index, tree] of trees.entries()) {
+      if (!isUnread(tree)) continue;
+      assert.equal(tree.unread, "frame flag 2", `${name}, item ${index} has no tree`);
+      assert.equal(index, trees.length - 1, `${name}, item ${index}: only the last item of a stream can be its end`);
+    }
+  }
+});
+
+/** The tree of the message of an item of a stream sample, after the removal of a compression. Undefined for an item that the recorder did not read. */
+function messageOf(item: ProtobufTree | UnreadEvent): MessageTree | undefined {
+  if (isUnread(item)) return undefined;
+  return isCompressed(item) ? item.message : item;
+}
+
+/** The field at this path of a message tree, for example ["1", "1", "3"]. A list stays a list. */
+function fieldAt(tree: MessageTree | undefined, path: readonly string[]): ValueTree | readonly ValueTree[] | undefined {
+  let value: ValueTree | readonly ValueTree[] | undefined = tree;
+  for (const key of path) {
+    if (value === undefined || typeof value !== "object" || Array.isArray(value)) return undefined;
+    value = (value as MessageTree)[key];
+  }
+  return value;
+}
+
+// The README of the fixtures, "The fifth sample (G2d)": when the page opens a conversation, the stream lists each
+// message of the conversation in one event. That event has 1 in `1.1.1`. No other event of the fifth sample has more
+// than one message, or `1.1.1`.
+test("in the fifth sample, a stream that lists the messages of a conversation has them in one event, with 1 in 1.1.1", () => {
+  const lists = ["list-first.response.events.json", "list-second.response.events.json", "list-first-again.response.events.json", "reload-list.response.frames.json"];
+  for (const name of fifthSampleStreams) {
+    const listing = streamTrees(name)
+      .map(messageOf)
+      .map((tree, index) => ({ index, messages: fieldAt(tree, ["1", "1", "3"]), marker: fieldAt(tree, ["1", "1", "1"]) }))
+      .filter(({ messages, marker }) => (Array.isArray(messages) && messages.length > 1) || marker !== undefined);
+    if (!lists.includes(name)) {
+      assert.deepEqual(listing, [], `${name} lists messages`);
+      continue;
+    }
+    assert.equal(listing.length, 1, `${name}: the count of the events that list messages`);
+    const [list] = listing;
+    assert.ok(list !== undefined && Array.isArray(list.messages) && list.messages.length > 1, `${name}: the list has fewer than two messages`);
+    assert.equal(list.marker, 1, `${name}: 1.1.1 of the list`);
   }
 });
