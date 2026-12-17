@@ -260,6 +260,8 @@ Item 0 used a Chrome HAR file. The owner approved the recorder on 6 December
 **Use only synthetic test data.** Keep traffic files private and outside the
 repository. The 16 December review found two limits in the development recorder.
 These risks concern the local traffic file. The normal audit log uses a separate path.
+Tickets ER01 (#117) and ER02 (#119) fixed both limits. The list below is history
+of that review.
 
 - **Inline files.** Claude's upload request body is excluded. Claude can also
   send file text inside a `PerformAction` prompt. The recorder can save that text.
@@ -269,7 +271,7 @@ These risks concern the local traffic file. The normal audit log uses a separate
   text and as a nested message, either reading may expose part of the URL.
 
 Use local test sites with synthetic accounts, prompts, files and links until
-both cases are fixed and checked. Keep existing recordings on the owner's
+the owner checks a recording that the fixed recorder made. Keep existing recordings on the owner's
 laptop. Never copy them into fixtures, reports or tickets.
 
 1. **Start one product.** Set `LUCIDIO_PRODUCTS=chatgpt-webapp` or
@@ -285,7 +287,8 @@ laptop. Never copy them into fixtures, reports or tickets.
    subagent lookup, title menu or New Window command. Sign-in windows stay
    outside the recording.
 3. **Check what the recorder includes.** The selected product declares the
-   paths and sign-in hosts. Never point ChatGPT's address at Claude to record
+   paths and sign-in hosts in its [`WebProduct`](../../../../src/lucidio-app/capture/web-product.ts).
+   Never point ChatGPT's address at Claude to record
    Claude. That would apply ChatGPT's broader rules.
    - **Hosts.** The product host with its port and its subdomains are eligible
      for bodies. Sign-in hosts produce no lines. Other hosts produce request
@@ -595,8 +598,9 @@ This review records the single-window build after PR #21 and items 8 and 9.
 The fixes passed `bun run check`. Item 11 later covered the app's requests
 in a live run. Rows 3c and 4b below describe that earlier design. In the
 current app, each ChatGPT page has its own queue and two-request limit
-(rule 18). Closing a window can leave queued or in-flight lookups running
-while another window remains open.
+(rule 18). When a window closes, its pages send no more lookups. A lookup
+that already went ends, and the app writes its line before the capture of
+the page ends (ticket ER14).
 
 | # | Finding | Decision |
 |---|---|---|

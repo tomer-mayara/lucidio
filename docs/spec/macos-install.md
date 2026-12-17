@@ -1,8 +1,8 @@
 # Lucidio app for macOS: install, check, go back and remove
 
-Draft · Stage A · Updated 16 December 2026
+Draft · Stage A · Updated 17 December 2026
 
-**Stage A is for internal use only.** Lucidio has built packages and [checked installation, upgrade and rollback on a test Mac](../tracks/phase1/macos-installer/install-check-results.md). The app has an ad hoc signature. The package is unsigned. The [internal install guide](../../release/README.md) covers the private team release. No customer gets a Stage A build.
+**Stage A is for internal use only.** Lucidio built packages of versions 0.1.0 and 0.1.1, and on 9 December 2026 [checked installation, upgrade and rollback with them on a Mac](../tracks/phase1/macos-installer/install-check-results.md). The app has an ad hoc signature. The package is unsigned. The [internal install guide](../../release/README.md) covers the private team release. No customer gets a Stage A build.
 
 **Stage B is planned.** The Developer ID signatures, Apple notarization, download page for signed releases and customer deployment steps below apply to that stage. Lucidio will provide its Team ID separately from the download page.
 
