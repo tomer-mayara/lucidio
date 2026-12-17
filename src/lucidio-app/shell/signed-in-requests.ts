@@ -258,6 +258,9 @@ export class SignedInRequests implements PageRequests {
    * A product that declares no own requests gets requests that do not listen
    * to the debugger. Thus the app keeps no header of the page. Each request
    * then gives `not-sent` with the reason `not-allowed`, and sends nothing.
+   * After the stop, each request gives the reason `capture-stopped`, as
+   * `PageRequests.stop()` states (review of PR 209). A reader gives a gap
+   * line for `not-allowed`, but no line for `capture-stopped`.
    *
    * Throws, and does not listen to the debugger, when the declaration is
    * wrong: the token header is empty, or the API path or a path does not
@@ -266,12 +269,16 @@ export class SignedInRequests implements PageRequests {
   static forPage(pageDebugger: Debugger, session: Pick<Session, "fetch">, options: SignedInRequestsOptions): PageRequests {
     const { product, ownRequests, timeLimit } = options;
     if (ownRequests === undefined) {
+      let reason: NotSentReason = "not-allowed";
       return {
-        get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")),
+        get: () => Promise.resolve(SignedInRequests.notSent(reason)),
         accountChanged: () => {},
         startAccountCheck: () => () => {},
         captureStopped: () => {},
-        stop: () => Promise.resolve(),
+        stop: () => {
+          reason = "capture-stopped";
+          return Promise.resolve();
+        },
       };
     }
     return new SignedInRequests(pageDebugger, session, product, ownRequests, timeLimit);

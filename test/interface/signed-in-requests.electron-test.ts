@@ -7,7 +7,7 @@ import type { ProductResponse } from "../../src/lucidio-app/capture/product-requ
 import type { OwnRequests } from "../../src/lucidio-app/capture/web-product.ts";
 import { SignedInRequests } from "../../src/lucidio-app/shell/signed-in-requests.ts";
 import { ProductWindow } from "../fixtures/product-window.ts";
-import { FakeSignIn, HeldAnswers, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
+import { FakeSignIn, HeldAnswers, HeldFetches, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
 
 // A failed check must show no token, header value, cookie or query, so the checks compare names and numbers.
 
@@ -332,14 +332,21 @@ test("A closed window sends no more requests of its own: after the stop, a waiti
   assert.equal(await Promise.race([harness.requests.stop().then(() => "stopped"), delay(200, "open")]), "stopped");
 });
 
-test("a product with no own requests: the app keeps no header of the page, and each request gives not-sent with the reason not-allowed", async (t) => {
-  const harness = await SignedInRequestsHarness.open(t, { declaration: {} });
+test("A closed window sends no more requests of its own: a product with no own requests: the app keeps no header of the page, each request gives not-sent with the reason not-allowed, after the stop with the reason capture-stopped, and the app sends nothing", async (t) => {
+  const fetches = new HeldFetches();
+  const harness = await SignedInRequestsHarness.open(t, { declaration: {}, session: fetches.session });
   await harness.sendFromPage(harness.product.page(accountPath), new FakeSignIn().headers());
+  const addresses = [harness.turnsAddress().href, harness.product.page("/api/me").href];
 
-  const results = [await harness.requests.get(harness.turnsAddress().href), await harness.requests.get(harness.product.page("/api/me").href)];
+  const results = await Promise.all(addresses.map((address) => harness.requests.get(address)));
+  await harness.requests.stop();
+  const afterStop = await Promise.all(addresses.map((address) => harness.requests.get(address)));
 
   assert.equal(harness.debuggerListeners, 0);
   assert.deepEqual(results.map(withoutTime), [notAllowed, notAllowed]);
+  // A reader gives a gap line for not-allowed, and no line for capture-stopped (see `PageRequests.stop()`).
+  assert.deepEqual(afterStop.map(withoutTime), twoCaptureStopped);
+  assert.equal(fetches.count, 0);
   assert.equal(harness.product.receivedAt(turnsPath).length, 0);
 });
 
