@@ -8,10 +8,11 @@ import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import type { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07, T14, T15, T16, T17, T18, T19, T23, T31 and T32 of the plan of more AI products).
-// It reads the prompts with their files, the changes of the model, the answers, the stops, the account and the
-// sign-out, and writes an error line for a failed prompt request, for a failed change of the model in field 27, for a
-// failed stop and for a failed stream request. A stop of an open answer gives a user-stopped error line.
+// The reader of Claude (tickets T07, T14, T15, T16, T17, T18, T19, T23, T31, T32 and T38 of the plan of more AI
+// products). It reads the prompts with their files, also the files that the page sends inside a prompt, the changes of
+// the model, the answers, the stops, the account and the sign-out, and writes an error line for a failed prompt
+// request, for a failed change of the model in field 27, for a failed stop and for a failed stream request. A stop of
+// an open answer gives a user-stopped error line.
 // A request that it cannot read, and a body that the tap could not get, give a gap line. It names each other POST to
 // the origin of Claude with no body, to find an answer at an address that it does not know (rule 13 of the browser
 // capture plan), but not a request of the page to a connector (ticket T32). The tests give the reader a test address:
@@ -1003,7 +1004,7 @@ test("a later failure of a request of PerformAction whose body is lost still giv
   assert.deepEqual(sink.records[3], { ...errorFields(undefined), time: closed, seq: 4, category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" });
 });
 
-test("a lost response body of the account request or of the sign-out gives one not-available gap line, at the time of the lost event, with the endpoint, and does not change the user", () => {
+test("a lost response body of the account request or of the sign-out gives one not-available gap line, at the time of the lost event, with the endpoint and the user before it. Only the lost body of the sign-out changes the user: to unknown", () => {
   const { sink, feed } = claudeReader();
   answerJson(feed, "a0", "GET", appStartPath, [appStart]);
   const gaps: object[] = [];
@@ -1022,7 +1023,7 @@ test("a lost response body of the account request or of the sign-out gives one n
   sendAction(feed, "p1", firstPrompt);
 
   assert.deepEqual(sink.records.slice(0, 3), gaps);
-  assert.deepEqual(users(sink), [email, email, email, email]);
+  assert.deepEqual(users(sink), [email, email, email, "unknown"]);
 });
 
 test("a lost event of a request that the reader does not have open, or of a request body that the request event had, gives no line", () => {
@@ -3334,4 +3335,291 @@ test("an event with 1.1.11 and 1.1.12 gives the same lines as the same event wit
     assert.ok(withFields.sink.records.some((record) => record.type === "response" && record.complete), `${stream}: a complete response line`);
     assert.ok(!withFields.sink.records.some((record) => record.type === "gap"), `${stream}: no gap line`);
   }
+});
+
+// Ticket T38: a file that the page sends inside a prompt, in 2.15 (the fourth sample). It gets a file-upload line with
+// the name, the size and the media type of 2.15, and no file ID, and a place in the attachment line of the prompt. The
+// file-upload line has the time of the prompt line, and comes right after the attachment line. The attachment line
+// lists the files of 2.4 first, and then the files of 2.15. The reader never reads the text of the file in 2.15.4.
+
+/** The sample of the fourth sample with a PDF file in 2.4 and a markdown file in 2.15. */
+const twoFilesSample = "prompt-with-two-files.request.message.json";
+/** The sample of the fifth sample with a pasted text in 2.15, with no name. */
+const pastedTextSample = "prompt-pasted-text.request.message.json";
+/** The conversation ID of `twoFilesSample`. */
+const conversationOfTwoFiles = "00000000-0000-4000-8000-0000000c0003";
+/** The fields of each line of the reader of Claude in these tests. */
+const lineBase = { formatVersion: 2, product: "claude-webapp", source: "browser", user: "unknown" } as const;
+/** The fields of each line of `twoFilesSample` that has its thread ID and the ID of its prompt message. */
+const twoFilesLine = { ...lineBase, threadId: conversationOfTwoFiles, messageId: "00000000-0000-4000-8000-0000000a0014" } as const;
+/** The text of `twoFilesSample`. */
+const twoFilesText = "Compare the two files in two sentences.";
+/** The PDF file of `twoFilesSample` in the attachment line. */
+const pdfFile = { name: "first.pdf", fileId: "00000000-0000-4000-8000-0000000f0003" } as const;
+
+/** The file-upload line of a file inside a prompt, with the time of the prompt line, and with no file ID and no thread ID. */
+function fileInsideLine(time: string, seq: number, name: string, sizeBytes: number, mediaType?: string): object {
+  const line = { ...lineBase, time, seq, type: "file-upload", name, sizeBytes };
+  return mediaType === undefined ? line : { ...line, mediaType };
+}
+
+/** The body of `twoFilesSample` after `change` changed a copy of its prompt in field 2. */
+function twoFilesWith(change: (prompt: Record<string, unknown>) => void): Uint8Array {
+  return changedBody(twoFilesSample, (tree) => {
+    change(tree["2"] ?? {});
+  });
+}
+
+/** The page sends `twoFilesSample` after `change` changed a copy of its prompt. Returns the time of the request. */
+function sendTwoFilesWith(feed: NetworkEventFeed, change: (prompt: Record<string, unknown>) => void): string {
+  return sendBody(feed, "p1", twoFilesWith(change));
+}
+
+/** The prompt line of `twoFilesSample` with the seq 1, and then its attachment line with these files. */
+function promptAndAttachment(time: string, files: readonly object[]): object[] {
+  return [
+    { ...twoFilesLine, time, seq: 1, type: "prompt", text: twoFilesText },
+    { ...twoFilesLine, time, seq: 2, type: "attachment", files },
+  ];
+}
+
+/** The page uploads a file, and Claude answers with the sample of this name. Returns the time of the request. */
+function uploadFile(feed: NetworkEventFeed, requestId: string, response: string): string {
+  const sent = feed.request(requestId, "POST", "/api/00000000-0000-4000-8000-0000000d0001/upload");
+  feed.response(requestId, 200, "application/json");
+  feed.data(requestId, ClaudeFixtures.text(response));
+  feed.finished(requestId);
+  return sent;
+}
+
+test("the samples of the fourth sample give the file-upload line of the PDF file, the prompt line, the attachment line with the two files and the file-upload line of the markdown file, in this order", () => {
+  const { sink, feed } = claudeReader();
+
+  const uploaded = uploadFile(feed, "u1", "upload-pdf.response.json");
+  // The action of field 15 that attaches the PDF file to the draft gives no line.
+  sendAction(feed, "a1", "attach-pdf.request.message.json");
+  const sent = sendAction(feed, "p1", twoFilesSample);
+
+  assert.deepEqual(sink.records, [
+    { ...lineBase, time: uploaded, seq: 1, type: "file-upload", fileId: pdfFile.fileId, name: pdfFile.name, sizeBytes: 824000, mediaType: "application/pdf" },
+    { ...twoFilesLine, time: sent, seq: 2, type: "prompt", text: twoFilesText },
+    { ...twoFilesLine, time: sent, seq: 3, type: "attachment", files: [pdfFile, { name: "second.md" }] },
+    fileInsideLine(sent, 4, "second.md", 74, "text/markdown"),
+  ]);
+});
+
+test("the files of 2.15 give file-upload lines in their order right after the attachment line, and a media type that is absent or empty is not in the line", () => {
+  const { sink, feed } = claudeReader();
+
+  const sent = sendTwoFilesWith(feed, (prompt) => {
+    prompt["15"] = [
+      { 1: "third.md", 2: 10, 3: "text/markdown", 4: "# Third\n" },
+      // A file with no name is left out: it has no line, and no place in the attachment line.
+      { 2: 6, 3: "txt", 4: "Pasted" },
+      { 1: "fourth.txt", 2: 0 },
+      { 1: "fifth.csv", 2: 4, 3: "", 4: "a,b\n" },
+    ];
+  });
+
+  assert.deepEqual(sink.records, [
+    ...promptAndAttachment(sent, [pdfFile, { name: "third.md" }, { name: "fourth.txt" }, { name: "fifth.csv" }]),
+    fileInsideLine(sent, 3, "third.md", 10, "text/markdown"),
+    fileInsideLine(sent, 4, "fourth.txt", 0),
+    fileInsideLine(sent, 5, "fifth.csv", 4),
+  ]);
+});
+
+test("a prompt with a file only in 2.15 gets an attachment line, and then the file-upload line of the file", () => {
+  const { sink, feed } = claudeReader();
+
+  const sent = sendTwoFilesWith(feed, (prompt) => {
+    delete prompt["4"];
+  });
+
+  assert.deepEqual(sink.records, [...promptAndAttachment(sent, [{ name: "second.md" }]), fileInsideLine(sent, 3, "second.md", 74, "text/markdown")]);
+});
+
+test("the pasted text of the fifth sample gives only its prompt line, with the text that the person typed: its file in 2.15 has no name", () => {
+  const { sink, feed } = claudeReader();
+
+  const sent = sendAction(feed, "p1", pastedTextSample);
+
+  assert.deepEqual(sink.records, [
+    {
+      ...lineBase,
+      time: sent,
+      seq: 1,
+      type: "prompt",
+      threadId: "00000000-0000-4000-8000-0000000c0005",
+      messageId: "00000000-0000-4000-8000-0000000a0027",
+      text: "Count the words of the pasted text.",
+    },
+  ]);
+});
+
+test("no line has the text of a file inside a prompt", () => {
+  for (const name of [twoFilesSample, pastedTextSample]) {
+    const { sink, feed } = claudeReader();
+    sendAction(feed, "p1", name);
+
+    const prompt = ClaudeFixtures.tree(name)["2"] as Record<string, Record<string, unknown>>;
+    const text = prompt["15"]?.["4"];
+    assert.ok(typeof text === "string" && text !== "", `${name} has no text in 2.15.4`);
+    const lines = JSON.stringify(sink.records);
+    for (const line of text.split("\n").filter((part) => part.trim() !== "")) {
+      assert.ok(!lines.includes(JSON.stringify(line).slice(1, -1)), `${name}: a line has the text "${line}" of 2.15.4`);
+    }
+  }
+});
+
+test("a prompt with a file of 2.15 and with no ID of the prompt message gives its prompt line and the file-upload line, and no attachment line", () => {
+  const { sink, feed } = claudeReader();
+
+  const sent = sendTwoFilesWith(feed, (prompt) => {
+    delete prompt["1"];
+  });
+
+  assert.deepEqual(sink.records, [
+    { ...lineBase, time: sent, seq: 1, type: "prompt", threadId: conversationOfTwoFiles, text: twoFilesText },
+    fileInsideLine(sent, 2, "second.md", 74, "text/markdown"),
+  ]);
+});
+
+test("a prompt with a file of 2.15 that the page sends again gives a new file-upload line only with a new prompt line", () => {
+  const first = ClaudeFixtures.body(twoFilesSample);
+  const markdown = { 1: "second.md", 2: 74, 3: "text/markdown", 4: "# Second file\n" };
+  const third = { 1: "third.md", 2: 10, 3: "text/markdown", 4: "# Third\n" };
+  const lines = [[1, "prompt"], [2, "attachment", [pdfFile, { name: "second.md" }]], [3, "file-upload"], [4, "error"]];
+  // The reader compares the field, the name and the file ID of each file (tickets T18 and T38), and not the size or the media type.
+  const cases = [
+    ["the same files", first, []],
+    [
+      "another size and another media type of the file of 2.15",
+      twoFilesWith((prompt) => {
+        prompt["15"] = { ...markdown, 2: 75, 3: "text/plain" };
+      }),
+      [],
+    ],
+    [
+      "another name of the file of 2.15",
+      twoFilesWith((prompt) => {
+        prompt["15"] = third;
+      }),
+      [[5, "prompt"], [6, "attachment", [pdfFile, { name: "third.md" }]], [7, "file-upload"]],
+    ],
+    [
+      "one more file of 2.15",
+      twoFilesWith((prompt) => {
+        prompt["15"] = [markdown, third];
+      }),
+      [[5, "prompt"], [6, "attachment", [pdfFile, { name: "second.md" }, { name: "third.md" }]], [7, "file-upload"], [8, "file-upload"]],
+    ],
+    [
+      "no file of 2.15 now",
+      twoFilesWith((prompt) => {
+        delete prompt["15"];
+      }),
+      [[5, "prompt"], [6, "attachment", [pdfFile]]],
+    ],
+  ] as const;
+
+  // One comparison for all cases, so that a failure shows each case that fails.
+  assert.deepEqual(
+    cases.map(([name, again]) => [name, sendAgain(first, again)]),
+    cases.map(([name, , more]) => [name, [...lines, ...more]]),
+  );
+});
+
+test("a prompt that the page sends again with a file that moved between 2.4 and 2.15 gives a new prompt line, a new attachment line, and the file-upload line of a file of 2.15", () => {
+  // The file has the same name, and no file ID, in 2.4 and in 2.15: only its place changes.
+  const inside = ClaudeFixtures.body(twoFilesSample);
+  const uploaded = twoFilesWith((prompt) => {
+    prompt["4"] = [prompt["4"], { 2: "second.md" }];
+    delete prompt["15"];
+  });
+  const files = [pdfFile, { name: "second.md" }];
+  const cases = [
+    ["from 2.4 to 2.15", uploaded, inside, [[1, "prompt"], [2, "attachment", files], [3, "error"], [4, "prompt"], [5, "attachment", files], [6, "file-upload"]]],
+    ["from 2.15 to 2.4", inside, uploaded, [[1, "prompt"], [2, "attachment", files], [3, "file-upload"], [4, "error"], [5, "prompt"], [6, "attachment", files]]],
+  ] as const;
+
+  // One comparison for all cases, so that a failure shows each case that fails.
+  assert.deepEqual(
+    cases.map(([name, first, again]) => [name, sendAgain(first, again)]),
+    cases.map(([name, , , lines]) => [name, lines]),
+  );
+});
+
+test("a prompt with a file of 2.15 in a conversation with a lost stream gives its prompt line, its attachment line, its file-upload line and then the not-available gap line, in this order", () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", "prompt-thinking-first.request.message.json");
+  openStream(feed, "s1", ProtobufBytes.frame(0, MessageTreeBytes.message({ ...ClaudeFixtures.tree("stream-open.request.frame.json"), 1: conversationOfTwoFiles })));
+  feed.captureStopped("detach");
+
+  const sent = sendAction(feed, "p2", twoFilesSample);
+
+  assert.deepEqual(typesAndReasons(sink), ["prompt", "gap capture-stopped", "prompt", "attachment", "file-upload", "gap not-available"]);
+  assert.deepEqual(sink.records[4], fileInsideLine(sent, 5, "second.md", 74, "text/markdown"));
+  assert.deepEqual(sink.records[5], streamGap(sent, 6, "not-available", lostStreamMessage, conversationOfTwoFiles));
+});
+
+test("a field of 2.15 that the reader cannot read, or a size of 2.15 that is too large for a line, gives one unreadable-request gap line with the cause, and no prompt line", () => {
+  const cases: readonly (readonly [unknown, string])[] = [
+    [7, "Field 2.15 is not a message."],
+    [{ 1: 7, 2: 10 }, "Field 2.15.1 is not a text."],
+    [{ 1: "notes.md", 2: "ten" }, "Field 2.15.2 is not a number."],
+    [{ 1: "notes.md", 2: 10, 3: 7 }, "Field 2.15.3 is not a text."],
+    [{ 1: "notes.md", 2: { varint: "9007199254740992" } }, "The size in field 2.15.2 is too large."],
+  ];
+
+  for (const [files, cause] of cases) {
+    const { sink, feed } = claudeReader();
+
+    const sent = sendTwoFilesWith(feed, (prompt) => {
+      prompt["15"] = files;
+    });
+    feed.response("p1", 200, "application/proto");
+    feed.finished("p1");
+
+    assert.deepEqual(sink.records, [actionGap(sent, 1, "unreadable-request", cause, conversationOfTwoFiles)], cause);
+  }
+});
+
+test("a file of 2.15 with a name and with no size gives its prompt line, its attachment line and a file-upload line with the size 0, and no gap line", () => {
+  const { sink, feed } = claudeReader();
+
+  // Protobuf can leave out a number that is 0, so an empty file can come with no size.
+  const sent = sendTwoFilesWith(feed, (prompt) => {
+    prompt["15"] = { 1: "empty.md", 3: "text/markdown" };
+  });
+
+  assert.deepEqual(sink.records, [...promptAndAttachment(sent, [pdfFile, { name: "empty.md" }]), fileInsideLine(sent, 3, "empty.md", 0, "text/markdown")]);
+});
+
+// Ticket T38, row 5: guards. After the upload of the PDF file, the page loaded the small picture of the file three times
+// (F32, the fourth sample): GET /api/<org>/files/<file ID>/thumbnail, with a response of the type image/webp. The
+// reader does not name this request, so it gives no line. The upload response of the PDF file gives a file-upload line
+// with the media type application/pdf (ticket T22).
+
+test("a request for the small picture of a file gives no line", () => {
+  const { reader, sink, feed } = claudeReader();
+  const upload = JSON.parse(ClaudeFixtures.text("upload-pdf.response.json")) as { readonly thumbnail_asset: { readonly url: string } };
+  const thumbnailPath = upload.thumbnail_asset.url;
+
+  assert.equal(reader.reads("GET", `${product.origin}${thumbnailPath}`), undefined);
+  // The tap gives no event of a request that the reader does not name. These events check that the reader still writes
+  // no line for them.
+  feed.request("t1", "GET", thumbnailPath);
+  feed.response("t1", 200, "image/webp");
+  feed.finished("t1");
+
+  assert.deepEqual(sink.records, []);
+});
+
+test("the upload response of the PDF file of the fourth sample gives a file-upload line with the media type application/pdf", () => {
+  const { sink, feed } = claudeReader();
+
+  const sent = uploadFile(feed, "u1", "upload-pdf.response.json");
+
+  assert.deepEqual(sink.records, [{ ...lineBase, time: sent, seq: 1, type: "file-upload", fileId: pdfFile.fileId, name: pdfFile.name, sizeBytes: 824000, mediaType: "application/pdf" }]);
 });

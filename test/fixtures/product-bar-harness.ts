@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import type { TestContext } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { BaseWindow, WebContentsView, type Rectangle, type WebContents } from "electron";
 import { ProductBar } from "../../src/lucidio-app/shell/product-bar.ts";
 import type { BarProduct } from "../../src/lucidio-app/shell/product-bar-page.ts";
@@ -147,7 +148,26 @@ export class ProductBarHarness {
     if (!(bar instanceof WebContentsView)) throw new Error("The window has no title bar.");
     await app.window.select(product.id);
     await ProductBarHarness.waitForTitle(bar.webContents, product.name, false);
-    return { page, window, bar, chat: new TestSitePage(page.webContents) };
+    const chat = new TestSitePage(page.webContents);
+    await ProductBarHarness.waitForLayout(window, page.view, chat);
+    return { page, window, bar, chat };
+  }
+
+  /**
+   * Waits until the window and the page have their last size, so that a point
+   * that a test measures in the page stays on its target. On Linux the menu
+   * bar takes the top of the window only at the first frame of the window,
+   * which can come after the page has loaded. Then the page gets shorter. The
+   * document of the page gets each new size a short time after its view.
+   */
+  private static async waitForLayout(window: BaseWindow, view: WebContentsView, page: TestSitePage): Promise<void> {
+    const menuBar = process.platform === "linux" && window.isMenuBarVisible();
+    await Poll.until("last size of the window and the page", async () => {
+      // Before its first frame, the content of the window has the full height of the window, with no menu bar.
+      if (menuBar && window.contentView.getBounds().height >= window.getBounds().height) return undefined;
+      const { width, height } = view.getBounds();
+      return isDeepStrictEqual(await page.runInPage("[innerWidth, innerHeight]"), [width, height]) ? true : undefined;
+    });
   }
 
   /** The page of the bar. */
