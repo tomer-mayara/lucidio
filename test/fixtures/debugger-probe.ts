@@ -13,8 +13,9 @@ export interface CdpMessage {
  * Wraps the real debugger of a page for a test. The wrapper sends each
  * command to the real debugger, and the probe records it. The probe can hold
  * the commands of a method until the test lets them go, or make them fail.
- * It can also refuse an attach. It records the events and the detaches of
- * the real debugger. Neither changes what the page sends or receives.
+ * It can also hold the reply of the browser to a command that the browser
+ * got. It can also refuse an attach. It records the events and the detaches
+ * of the real debugger. Neither changes what the page sends or receives.
  */
 export class DebuggerProbe {
   /** The commands that were sent, in their order. */
@@ -25,6 +26,8 @@ export class DebuggerProbe {
   readonly attaches: number[] = [];
   /** The commands that have their result or their error. */
   private readonly settled: CdpMessage[] = [];
+  /** The commands that the browser replied to, also when the probe holds the reply. */
+  private readonly replied: CdpMessage[] = [];
   /** The events of the debugger, in their order. */
   private readonly events: CdpMessage[] = [];
   /** Give this to the code under test instead of the real debugger. */
@@ -33,6 +36,8 @@ export class DebuggerProbe {
   private readonly held = new Map<string, Promise<void>>();
   /** The releases of the next held commands, by method, in their order. See `holdNext()`. */
   private readonly nextHeld = new Map<string, Promise<void>[]>();
+  /** The release of the replies of the browser, by method. See `holdReply()`. */
+  private readonly heldReplies = new Map<string, Promise<void>>();
   /** The number of next commands that fail, by method. */
   private readonly failures = new Map<string, number>();
   /** The number of next calls of `attach()` that the probe refuses. */
@@ -54,6 +59,17 @@ export class DebuggerProbe {
   /** Holds each command with this method until `release` resolves. Then sends it. */
   hold(method: string, release: Promise<void>): void {
     this.held.set(method, release);
+  }
+
+  /**
+   * Sends each command with this method to the browser at once, but holds the
+   * reply of the browser, its result or its error, until `release` resolves,
+   * as a browser whose reply comes late. Thus the browser acts on the command
+   * before the code under test has its reply: for example, it streams a
+   * response body. `hold()` holds a command before the browser gets it.
+   */
+  holdReply(method: string, release: Promise<void>): void {
+    this.heldReplies.set(method, release);
   }
 
   /**
@@ -79,9 +95,12 @@ export class DebuggerProbe {
 
   /** Waits until the command with this method, for this request, has its result or its error. */
   waitForSettled(method: string, requestId: string): Promise<CdpMessage> {
-    return Poll.until(`settled ${method} command for request ${requestId}`, () =>
-      this.settled.find((command) => command.method === method && command.requestId === requestId),
-    );
+    return DebuggerProbe.waitFor(`settled ${method} command for request ${requestId}`, this.settled, method, requestId);
+  }
+
+  /** Waits until the browser has replied to the command with this method, for this request, also when the probe holds the reply. */
+  waitForReply(method: string, requestId: string): Promise<CdpMessage> {
+    return DebuggerProbe.waitFor(`reply to the ${method} command for request ${requestId}`, this.replied, method, requestId);
   }
 
   /** Waits until `count` commands with this method have their result or their error. */
@@ -115,11 +134,20 @@ export class DebuggerProbe {
         this.failures.set(method, failures - 1);
         throw new Error(`The test made ${method} fail.`);
       }
-      const result: unknown = await this.target.sendCommand(method, params);
-      return result;
+      const reply: Promise<unknown> = this.target.sendCommand(method, params);
+      const release = (): Promise<void> | undefined => {
+        this.replied.push(command);
+        return this.heldReplies.get(method);
+      };
+      await reply.then(release, release);
+      return await reply;
     } finally {
       this.settled.push(command);
     }
+  }
+
+  private static waitFor(what: string, commands: readonly CdpMessage[], method: string, requestId: string): Promise<CdpMessage> {
+    return Poll.until(what, () => commands.find((command) => command.method === method && command.requestId === requestId));
   }
 
   private static message(method: string, params: unknown): CdpMessage {
