@@ -104,7 +104,7 @@ export class ProductBarPage<Key extends string = Product> {
       font: 600 9px/1 system-ui, sans-serif;
     }
     nav .service-icon, .failure .service-icon { width: 20px; height: 20px; font-size: 11px; }
-    .service-icon.pair { font-size: 7px; }
+    .service-icon.pair { font-family: ui-monospace, monospace; font-size: 7px; }
     nav .service-icon.pair, .failure .service-icon.pair { font-size: 9px; }
     header a { height: 28px; justify-content: center; }
     .title { width: 188px; min-width: 0; padding: 0 9px; gap: 8px; font-weight: 600; }

@@ -292,17 +292,19 @@ passed before and after the change.
 - **Interface** — Keep preferences and shared capture and policy formats
   unchanged. Run `bun run contracts` and `bun run typecheck`.
 
-**Combined results on macOS, 16 December 2026**
+**Combined checks, 16 December 2026**
 
-- `bun run check` passed with 1,460 tests each in Node and Bun, 284
+- On macOS, `bun run check` passed with 1,460 tests each in Node and Bun, 284
   Electron tests, 95 Cucumber scenarios and all static checks.
 - `bun run test:macos` passed all 36 Mac tests, both packaged-app
   scenarios and the release checks. A signed test app verified cold
   launch, reactivation and keyboard focus on return.
-- **Before release** — Verify native dragging with a mouse or trackpad
-  and listen to the controls in VoiceOver. Linux CI and cold starts of
-  the two vendor apps remain unverified. Both were already running when
-  their activation was checked.
+- The first [Linux checks](https://github.com/tomer-mayara/lucidio/pull/105/checks)
+  found that “WW” filled all 16 pixels of the title badge. Both the
+  title and picker must leave space on each side of the initials.
+- **Before release** — Verify native dragging with a mouse or trackpad,
+  listen to the controls in VoiceOver and check cold starts of the two
+  vendor apps. Both were already running when their activation was checked.
 
 ## Tickets
 
