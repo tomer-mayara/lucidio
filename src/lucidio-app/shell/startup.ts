@@ -175,6 +175,12 @@ export class AppStartup {
           setMenu: ApplicationMenu.set,
           shutdown,
           quit: () => app.quit(),
+          // The first window cannot open (ticket ER16): the capture stops, the lock is free, and the process ends.
+          stopFailedStart: () => {
+            shutdown.stopFailedStart(capture).catch((error: unknown) => {
+              console.error("Lucidio could not stop.", error);
+            });
+          },
         });
       })
       .catch((error: unknown) => {

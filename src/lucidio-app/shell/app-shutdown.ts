@@ -63,11 +63,28 @@ export class AppShutdown {
    *    prompt.
    */
   async startNewVersion(capture: EndingCapture | undefined): Promise<void> {
+    await this.endWithLock(capture);
+    this.app.relaunch({ args: [] });
+    this.app.exit(0);
+  }
+
+  /**
+   * Stops the app after its first window could not open (ticket ER16): the
+   * app has no window. The steps are steps 1 to 3 of the start of a new
+   * version: the shutdown starts, the capture stops as at quit, and the app
+   * releases the single-instance lock. Then this process ends at once with
+   * code 1, and no new version starts.
+   */
+  async stopFailedStart(capture: EndingCapture | undefined): Promise<void> {
+    await this.endWithLock(capture);
+    this.app.exit(1);
+  }
+
+  /** The steps that the end of this process needs first: the shutdown starts, the capture stops, and the lock is free. */
+  private async endWithLock(capture: EndingCapture | undefined): Promise<void> {
     this.start();
     await capture?.quit();
     this.app.releaseSingleInstanceLock();
-    this.app.relaunch({ args: [] });
-    this.app.exit(0);
   }
 
   /** Sets the flag. Only the first call calls the listeners. */

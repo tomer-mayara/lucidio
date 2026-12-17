@@ -59,6 +59,10 @@ export interface AppWindowOptions {
  * type in it, and Reload and the zoom items of the menu act on it, not on the
  * bar. A window in the `background` or `hidden` does not give the focus to a
  * page, because that also asks for the focus of the window.
+ *
+ * When the page of the product that the window shows first cannot be made,
+ * the constructor removes the Electron window and its bar, and throws: the
+ * window cannot open (ticket ER16). See `AppWindows`.
  */
 export class AppWindow implements WindowWithPages {
   /**
@@ -104,7 +108,7 @@ export class AppWindow implements WindowWithPages {
       options.products === undefined || options.pages === undefined
         ? undefined
         : new WindowPages(options.products.offered, options.pages, {
-            show: (page) => this.show(page),
+            show: (page, product) => this.showProduct(page, product),
             focus: (page) => this.focus(page.webContents),
             isClosing: () => this.isClosing,
           });
@@ -146,8 +150,15 @@ export class AppWindow implements WindowWithPages {
     });
     presentation.showNew(this.window);
     // The window shows the product that the employee selected last (rule 5). This is not a selection of the employee.
-    if (this.selection !== undefined) this.showTitle(this.selection.first);
-    this.started = this.selection?.start() ?? Promise.resolve();
+    // Its title is the name of the product from the time that the page of the product exists.
+    try {
+      this.started = this.selection?.start() ?? Promise.resolve();
+    } catch (error) {
+      // The page of the first product cannot be made, so the window cannot open (ticket ER16). The window removes what
+      // it made: Electron emits "closed" for a destroyed window, and then the window closes its bar.
+      this.window.destroy();
+      throw error;
+    }
   }
 
   /**
@@ -179,12 +190,19 @@ export class AppWindow implements WindowWithPages {
    * shutdown of the app: then no page and no capture starts after the end of
    * the capture of the window, and no choice is saved. A window with no
    * `pages` option only marks the product.
+   *
+   * The bar, the title and the saved choice change together, only after the
+   * page of the product exists. When the page cannot be made, the window
+   * writes a console error, and keeps the product that it showed: the bar
+   * marks it again and closes the picker, and its page gets the keyboard
+   * focus again (ticket ER16). See `WindowPages`.
    */
   async select(product: Product): Promise<void> {
     if (this.isClosing) return;
-    this.bar?.mark(product);
-    if (this.selection === undefined) return;
-    this.showTitle(product);
+    if (this.selection === undefined) {
+      this.bar?.mark(product);
+      return;
+    }
     await this.selection.select(product);
   }
 
@@ -313,6 +331,18 @@ export class AppWindow implements WindowWithPages {
     if (this.isClosing || !this.window.isFocused()) return;
     const page = this.visiblePage;
     if (page !== undefined) this.focus(page.webContents);
+  }
+
+  /**
+   * Shows `page`, the page of `product`, which exists: the bar marks
+   * `product`, the title of the window is its name, and the window shows the
+   * page. The pages of the window call it, also to show again the page before
+   * after a page that cannot be made (ticket ER16).
+   */
+  private showProduct(page: ProductView, product: Product): void {
+    this.bar?.mark(product);
+    this.showTitle(product);
+    this.show(page);
   }
 
   /**

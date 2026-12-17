@@ -65,6 +65,8 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
   refuseSessions = false;
   /** The page that `newPage()` makes next does not load: its load fails with this error. */
   nextLoadFailure: Error | undefined;
+  /** The next call of `newPage()` makes no page: it throws this error, as a page that Electron cannot make (ticket ER16). */
+  nextPageFailure: Error | undefined;
   /** True when the window closes, or the shutdown of the app started (ticket ER15). */
   closing = false;
   /** The start of the capture of each page waits for this promise. See `holdCaptureStart()`. */
@@ -79,6 +81,9 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
   };
 
   newPage({ product, address }: OfferedProduct): FakeProductPage {
+    const pageFailure = this.nextPageFailure;
+    this.nextPageFailure = undefined;
+    if (pageFailure !== undefined) throw pageFailure;
     this.events.push(`new page of ${product.id} at ${address.href}`);
     const page = new FakeProductPage(product.id, this.events);
     page.failure = this.nextLoadFailure;
@@ -87,8 +92,10 @@ export class FakeProductPages implements ProductPages<FakeProductPage>, PageWind
     return page;
   }
 
-  show(page: FakeProductPage): void {
-    this.events.push(`the window shows ${page.product}`);
+  /** The window shows `page`: it marks `product` in its bar, and the name of `product` is its title. */
+  show(page: FakeProductPage, product: Product): void {
+    if (page.product !== product) throw new Error(`The window shows the page of ${page.product} for ${product}.`);
+    this.events.push(`the window shows ${product}`);
   }
 
   focus(page: FakeProductPage): void {

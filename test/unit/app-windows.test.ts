@@ -13,17 +13,44 @@ import { FakeWindowWithPages } from "../fixtures/fake-window-with-pages.ts";
 // tests start the app in the background, so no window has the focus there.
 // Here the windows are fakes: see FakeWindowWithPages.
 
+/** The windows of an app in a test, and what a test reads from them. */
+interface TestAppWindows {
+  readonly windows: AppWindows<FakeWindowWithPages>;
+  /** The number of calls of the quit function. */
+  readonly quits: { count: number };
+  readonly app: FakeApp;
+  /** Each console error of the windows, in their order. */
+  readonly errors: [string, unknown][];
+  /** Each stop of the app after a failed start. Each resolves when the process ended. */
+  readonly stops: Promise<void>[];
+  /** The next window that the function makes throws this error, as a window that cannot open (ticket ER16). */
+  nextWindowFailure: Error | undefined;
+}
+
 /**
  * The windows of an app, with no window open. Each window comes from one
  * function, as `main.ts` gives it: a fake window in the background, with the
  * state of the app `state`. `quits` counts the calls of the quit function.
  * The first quit of `app` starts the shutdown of the app, as in `main.ts`.
+ * The stop after a failed start is the stop of the shutdown, with no capture.
  */
-function appWindows(state = new FakeAppState("chatgpt-webapp")): { windows: AppWindows<FakeWindowWithPages>; quits: { count: number }; app: FakeApp } {
-  const quits = { count: 0 };
+function appWindows(state = new FakeAppState("chatgpt-webapp")): TestAppWindows {
   const app = new FakeApp();
-  const windows = new AppWindows({ newWindow: () => new FakeWindowWithPages(state, "background"), quit: () => (quits.count += 1), shutdown: AppShutdown.watch(app) });
-  return { windows, quits, app };
+  const shutdown = AppShutdown.watch(app);
+  const parts: Omit<TestAppWindows, "windows"> = { quits: { count: 0 }, app, errors: [], stops: [], nextWindowFailure: undefined };
+  const windows = new AppWindows({
+    newWindow: () => {
+      const failure = parts.nextWindowFailure;
+      parts.nextWindowFailure = undefined;
+      if (failure !== undefined) throw failure;
+      return new FakeWindowWithPages(state, "background");
+    },
+    quit: () => (parts.quits.count += 1),
+    shutdown,
+    reportError: (message: string, error: unknown) => parts.errors.push([message, error]),
+    stopFailedStart: () => void parts.stops.push(shutdown.stopFailedStart(undefined)),
+  });
+  return Object.assign(parts, { windows });
 }
 
 /** Opens a new window of `windows`, as "New Window" does. Fails when no window opened. */
@@ -214,6 +241,49 @@ test("when the employee opens a new window after a window closed, the app does n
   third.close();
 
   assert.equal(quits.count, 1);
+});
+
+// A page that cannot be made does not change the selected product (ticket ER16). A window that cannot open, for example
+// because the page of its first product cannot be made, removes what it made and throws. The windows of the app do not
+// keep it.
+
+test("A page that cannot be made does not change the selected product: when the first window cannot open, the app writes one console error, keeps no window, releases the single-instance lock and exits with code 1", async () => {
+  const app = appWindows();
+  const failure = new Error("The page cannot be made.");
+  app.nextWindowFailure = failure;
+
+  const window = app.windows.open();
+  await Promise.all(app.stops);
+
+  assert.equal(window, undefined);
+  assert.deepEqual(app.errors, [["Lucidio could not open the AI product.", failure]]);
+  assert.deepEqual(app.app.restartSteps, ["release lock", "exit 1"]);
+  // The app does not quit as after the close of its last window: `app.exit()` sends no `before-quit`.
+  assert.deepEqual({ quits: app.quits.count, held: app.app.held, ends: app.app.ends }, { quits: 0, held: 0, ends: 0 });
+  // While the process ends, New Window opens no window.
+  assert.equal(app.windows.open(), undefined);
+});
+
+test("A page that cannot be made does not change the selected product: when a later window cannot open, the app writes one console error, and the windows that exist go on", async () => {
+  const app = appWindows();
+  const first = openWindow(app.windows);
+  const failure = new Error("The page cannot be made.");
+  app.nextWindowFailure = failure;
+
+  const late = app.windows.open();
+  await app.windows.select("claude-webapp");
+  const next = openWindow(app.windows);
+
+  assert.equal(late, undefined);
+  assert.deepEqual(app.errors, [["Lucidio could not open the AI product.", failure]]);
+  assert.deepEqual(app.stops, []);
+  assert.deepEqual(app.app.restartSteps, []);
+  // The window in front is the newest window that opened, as before the failure.
+  assert.deepEqual(selectionsOf([first, next]), [["claude-webapp"], []]);
+  first.close();
+  assert.equal(app.quits.count, 0);
+  next.close();
+  assert.equal(app.quits.count, 1);
 });
 
 // The shutdown of the app (ticket ER15). The first quit, or the start of a new version, starts it. While the quit waits
