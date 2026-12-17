@@ -9,7 +9,7 @@ import { BundleWatch } from "./bundle-watch.ts";
 import { DefaultBrowser } from "./default-browser.ts";
 import { ElectronLogTransport } from "./electron-log-transport.ts";
 import { LaunchSettings, type OfferedProduct } from "./launch-settings.ts";
-import type { MacApps } from "./mac-app-launch.ts";
+import type { MacDiscovery } from "./mac-app-launch.ts";
 import { ProductCatalog } from "./product-catalog.ts";
 import { ProductStorage } from "./product-storage.ts";
 import { ProductView } from "./product-view.ts";
@@ -152,7 +152,7 @@ function newPage({ product, address }: OfferedProduct): ProductView {
 }
 
 export class AppStartup {
-  static start(discover: () => Promise<MacApps>, appFolder = app.getAppPath()): void {
+  static start(discover: MacDiscovery, appFolder = app.getAppPath()): void {
     // Do not use a top-level await here. Electron emits "ready" only after this module has run.
     app
       .whenReady()

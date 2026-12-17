@@ -381,7 +381,7 @@ The app changes in three places: `LaunchSettings` (rules 4 and 7), `main.ts` (ru
 
 23. **Only on a GitHub-hosted runner.** The steps that use `sudo`, change `/etc/hosts`, or trust a test certificate authority run only when `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT` is `github-hosted`. Else they stop with an error. Thus they never change the owner's Mac. They are for the later workflow (I12).
 
-24. **The local tests keep the owner's installation and data separate.** `bun run test:macos` makes the package in a temporary folder. The packaged app stops before it opens a data folder. The [Mac switcher scenario](../multi-product/title-bar-agent-switcher.md#tb13-open-a-supported-mac-app) runs the development shell with a temporary profile, local sites and a signed test app. It needs an unlocked desktop. The tests use no `sudo`, install no package and leave the installed app, its data folder and the keychain alone. They delete their temporary folders at the end.
+24. **The local tests keep the owner's installation and data separate.** `bun run test:macos` makes the package in a temporary folder. The packaged app stops before it opens a data folder. The [Mac switcher scenario](../multi-product/title-bar-agent-switcher.md#tb13-open-a-supported-mac-app) runs the development shell with a temporary profile, local sites and a signed test app. It needs an unlocked desktop. The tests use no `sudo`, install no package and leave the installed app, its data folder and the keychain alone. They delete their temporary folders at the end. Before a test deletes the folder of its signed test app, the test removes the preferences of that app and its Launch Services entry.
 
 #### Development on a Mac
 

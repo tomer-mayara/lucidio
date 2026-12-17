@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { AppCapture } from "../../src/lucidio-app/shell/app-capture.ts";
 import type { AppMenu } from "../../src/lucidio-app/shell/app-menu.ts";
 import type { WindowProducts } from "../../src/lucidio-app/shell/app-window.ts";
+import type { MacDiscovery } from "../../src/lucidio-app/shell/mac-app-launch.ts";
 import { LaunchSettings } from "../../src/lucidio-app/shell/launch-settings.ts";
 import { ProductCatalog } from "../../src/lucidio-app/shell/product-catalog.ts";
 import { WindowStartup } from "../../src/lucidio-app/shell/window-startup.ts";
@@ -19,6 +20,8 @@ export class MacAppStartup {
   readonly diagnostics: unknown[][] = [];
   failure?: Error;
   discoveryWait?: Promise<void>;
+  /** Replaces the fake launcher, for example with the real launcher and fake tools. */
+  discovery?: MacDiscovery;
   private menu: ReturnType<AppMenu["template"]> = [];
   discoveries = 0;
 
@@ -30,11 +33,11 @@ export class MacAppStartup {
       platform,
       recordsTraffic,
       offered: settings.products,
-      discover: async () => {
+      discover: async (report) => {
         this.discoveries++;
         await this.discoveryWait;
         if (this.failure) throw this.failure;
-        return this.apps;
+        return this.discovery ? this.discovery(report) : this.apps;
       },
       reportError: (...args) => this.diagnostics.push(args),
       newWindow: (products) => {

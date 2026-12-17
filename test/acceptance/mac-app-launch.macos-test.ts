@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { ClaudeTestSite } from "../fixtures/claude-test-site/claude-test-site.ts";
 import { ControlledMacApp } from "../fixtures/controlled-mac-app.ts";
 import { LucidioAppDriver } from "../fixtures/lucidio-app-driver.ts";
-import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 import { ChatPage } from "../fixtures/test-site/chat-page.ts";
 import { TestSite } from "../fixtures/test-site/test-site.ts";
 
@@ -12,7 +11,7 @@ test("Bring an installed app to the front from Lucidio", { skip: process.platfor
   t.after(() => chatGpt.close());
   const claude = await ClaudeTestSite.start();
   t.after(() => claude.close());
-  const agent = await ControlledMacApp.install(TemporaryFolder.create(t));
+  const agent = await ControlledMacApp.install(t);
   try {
     const lucidio = await LucidioAppDriver.start(
       { "chatgpt-webapp": chatGpt.url, "claude-webapp": claude.url },

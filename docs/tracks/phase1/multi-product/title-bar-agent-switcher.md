@@ -151,17 +151,27 @@ The [Mac app catalog](../../../../src/lucidio-app/shell/mac-app-catalog.ts)
 lists ChatGPT and Claude in that order. For each approved name, the
 [launcher](../../../../src/lucidio-app/shell/mac-app-launcher.ts) checks
 `/Applications` and then the employee’s `Applications` folder. It uses
-the first matching bundle. Both the signed app name and bundle identifier
-must match the catalog, along with the signing requirement.
+the first matching bundle. The folder and the bundle must be real folders,
+not symbolic links. Both the signed app name and bundle identifier must
+match the catalog, along with the signing requirement. At startup, a fast
+`codesign` check verifies the signature, the `Info.plist` that it seals and
+the signer, but not the other files of the bundle. The launcher checks the
+apps at the same time, and each app gets its own result. If the check of an
+app gives no result, the launcher does not offer that app in this run. The
+launcher also skips the next folder for that app, because the first folder
+comes first.
 
 [Main](../../../../src/lucidio-app/shell/main.ts) supplies one discovery
 operation to [startup](../../../../src/lucidio-app/shell/startup.ts).
 [Window startup](../../../../src/lucidio-app/shell/window-startup.ts) shares
-the result across windows and the View menu. If discovery fails, start
-with Web alone. Mac IDs stay separate from web product IDs.
+the result across windows and the View menu. For each app with no result,
+it reports only the operation, the Mac ID and `discovery-failed`. If
+discovery fails as a whole, start with Web alone. Mac IDs stay separate
+from web product IDs.
 
 On a Mac choice, close the picker and recheck the same installation before
-asking macOS to open it or activate the running instance. The page cannot
+asking macOS to open it or activate the running instance. This full check
+verifies the whole bundle, with the same requirement. The page cannot
 specify a path, command or URL. Ignore repeat requests while one is pending.
 Discard late results after the window closes.
 
@@ -257,11 +267,34 @@ Scenario: Zoom preserves the title row and shortcut targets
 width check. The bar now keeps its scale. The [menu test](../../../../test/interface/app-menu.electron-test.ts)
 checks the native command on both the bar and a web page.
 
-**TB13.** The launcher checks approved apps concurrently. Across five local
-runs, median discovery time for ChatGPT and Claude fell from 548 to 412 ms.
+**TB13.** The launcher checks approved apps concurrently. On 16 December
+2026, a MacBook Pro with an M1 Pro chip and macOS 27.2.1 had ChatGPT
+26.1212.41730 and Claude 19.28495.1 in `/Applications`. In five runs,
+discovery of both apps took a median of 36 ms and at most 52 ms. The full
+signature check of both apps took a median of 484 ms and at most 740 ms.
 The [Mac launcher tests](../../../../test/interface/mac-app-launcher.macos-test.ts)
 check catalog order and rechecking the original path. Each app still uses
 the first matching folder. A moved app requires rediscovery.
+
+```gherkin
+Scenario: A slow signature check does not delay the first window or hide another app
+  Given ChatGPT and Claude are installed
+  And the check of ChatGPT gives no result
+  When Lucidio starts
+  Then the first window opens with no full signature check
+  And Mac apps offers Claude
+  And the diagnostic names only the operation, the Mac ID of ChatGPT and the reason
+```
+
+**TB13.** Discovery ran the full `codesign` check of each bundle before the
+first window opened. ChatGPT is 1.5 GB, so the check was slow. A check with
+no result, for example a timeout, also removed every Mac app from that run.
+Discovery now adds `--ignore-resources`, so it skips the other files of the
+bundle. Each app gets its own result, and the click still checks the whole
+bundle. The [launcher tests](../../../../test/interface/mac-app-launcher.test.ts)
+and [startup tests](../../../../test/integration/mac-app-startup.test.ts) use
+fake tools for a check with no result. The [Mac launcher tests](../../../../test/interface/mac-app-launcher.macos-test.ts)
+still hide a wrong signer at startup and refuse a changed file at the click.
 
 ```gherkin
 Scenario: Quit before Mac discovery finishes
@@ -302,6 +335,11 @@ passed before and after the change.
 - The first [Linux checks](https://github.com/tomer-mayara/lucidio/pull/105/checks)
   found that “WW” filled all 16 pixels of the title badge. Both the
   title and picker must leave space on each side of the initials.
+- After the fixes of the review, on macOS: `bun run check` passed with
+  1,474 tests each in Node and Bun, 284 Electron tests, 95 Cucumber
+  scenarios and all static checks. `bun run test:macos` passed all 36 Mac
+  tests, both packaged-app scenarios and the release checks. After the
+  runs, `~/Library/Preferences` had no file of a test app.
 - **Before release** — Verify native dragging with a mouse or trackpad,
   listen to the controls in VoiceOver and check cold starts of the two
   vendor apps. Both were already running when their activation was checked.

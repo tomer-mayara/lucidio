@@ -1,14 +1,15 @@
 import { AppMenu } from "./app-menu.ts";
 import type { WindowProducts } from "./app-window.ts";
 import { AppWindows, type WindowWithPages } from "./app-windows.ts";
-import type { MacApps } from "./mac-app-launch.ts";
+import type { MacApps, MacDiscovery, MacDiscoveryFailure } from "./mac-app-launch.ts";
 
 interface WindowStartupOptions {
   readonly platform: NodeJS.Platform;
   readonly offered: WindowProducts["offered"];
   readonly recordsTraffic: boolean;
-  readonly discover: () => Promise<MacApps>;
-  readonly reportError: (operation: "mac-app", failure: { reason: "discovery-failed" }) => void;
+  readonly discover: MacDiscovery;
+  /** Gets only the operation, the catalog ID of an app that failed, if any, and the reason. */
+  readonly reportError: (operation: "mac-app", failure: MacDiscoveryFailure | { readonly reason: "discovery-failed" }) => void;
   readonly newWindow: (products: WindowProducts) => WindowWithPages;
   readonly setMenu: (menu: AppMenu) => void;
   readonly isQuitting: () => boolean;
@@ -43,7 +44,7 @@ export class WindowStartup {
   private static async discoverMacApps(options: WindowStartupOptions): Promise<MacApps | undefined> {
     if (options.platform !== "darwin" || options.recordsTraffic) return undefined;
     try {
-      return await options.discover();
+      return await options.discover(({ id, reason }) => options.reportError("mac-app", { id, reason }));
     } catch {
       options.reportError("mac-app", { reason: "discovery-failed" });
       return undefined;

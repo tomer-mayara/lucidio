@@ -2,6 +2,10 @@ import type { BarProduct } from "./product-bar-page.ts";
 
 export type MacLaunchResult = "opened" | "unavailable" | "failed";
 export type MacLaunchFailure = { readonly id: string; readonly reason: "unavailable" | "failed" };
+/** A Mac app whose check at startup gave no result. It is not offered in this run. */
+export type MacDiscoveryFailure = { readonly id: string; readonly reason: "discovery-failed" };
+/** Finds the Mac apps to offer. Reports each app that it could not check, and still offers the others. */
+export type MacDiscovery = (report: (failure: MacDiscoveryFailure) => void) => Promise<MacApps>;
 
 export interface MacApps {
   readonly offered: readonly BarProduct<string>[];

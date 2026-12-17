@@ -6,8 +6,8 @@ import { RepositoryFolder } from "./repository-folder.ts";
 
 // Keep the employee's installed apps out of all acceptance tests.
 const [, , path, bundleId, requirement] = process.argv;
-AppStartup.start(() => {
-  if (!path) return MacAppLauncher.discover([]);
+AppStartup.start((report) => {
+  if (!path) return MacAppLauncher.discover([], { report });
   const identity = ControlledMacApp.identity(bundleId, requirement);
-  return MacAppLauncher.discover([identity], [dirname(path)]);
+  return MacAppLauncher.discover([identity], { folders: [dirname(path)], report });
 }, RepositoryFolder.path());

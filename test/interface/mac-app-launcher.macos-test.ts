@@ -9,8 +9,7 @@ import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 const skip = process.platform !== "darwin";
 
 test("discovery offers only an installed app with the configured identity", { skip }, async (t) => {
-  const folder = TemporaryFolder.create(t);
-  const agent = await ControlledMacApp.install(folder);
+  const agent = await ControlledMacApp.install(t);
   const { id, name, icon } = agent.identity;
 
   const apps = await MacAppLauncher.discover([
@@ -18,38 +17,35 @@ test("discovery offers only an installed app with the configured identity", { sk
     { ...agent.identity, id: "wrong-bundle", bundleId: "org.lucidio.tests.other" },
     { ...agent.identity, id: "wrong-signature", requirement: `cdhash H"${"0".repeat(40)}"` },
     agent.identity,
-  ], [TemporaryFolder.create(t), folder]);
+  ], { folders: [TemporaryFolder.create(t), agent.folder] });
 
   assert.deepEqual(apps.offered, [{ id, name, icon }]);
   assert.equal(agent.focusCount(), 0);
 });
 
 test("discovery keeps catalog order when the first app matches only in the second folder", { skip }, async (t) => {
-  const system = TemporaryFolder.create(t);
-  const home = TemporaryFolder.create(t);
-  const systemApp = await ControlledMacApp.install(system);
-  const homeApp = await ControlledMacApp.install(home);
+  const systemApp = await ControlledMacApp.install(t);
+  const homeApp = await ControlledMacApp.install(t);
   const apps = await MacAppLauncher.discover([
     { ...homeApp.identity, id: "home" },
     { ...systemApp.identity, id: "system" },
-  ], [system, home]);
+  ], { folders: [systemApp.folder, homeApp.folder] });
 
   assert.deepEqual(apps.offered.map(({ id }) => id), ["home", "system"]);
 });
 
 test("activation rechecks the original path and only rediscovery can find a moved app", { skip }, async (t) => {
-  const folder = TemporaryFolder.create(t);
+  const agent = await ControlledMacApp.install(t);
   const fallback = TemporaryFolder.create(t);
-  const agent = await ControlledMacApp.install(folder);
   const { identity, path } = agent;
-  const folders = [folder, fallback];
-  const apps = await MacAppLauncher.discover([identity], folders);
+  const folders = [agent.folder, fallback];
+  const apps = await MacAppLauncher.discover([identity], { folders });
   assert.equal(apps.offered.length, 1);
 
   const moved = join(fallback, identity.name + ".app");
   renameSync(path, moved);
   assert.equal(await apps.open(identity.id), "unavailable");
-  assert.deepEqual((await MacAppLauncher.discover([identity], folders)).offered, apps.offered);
+  assert.deepEqual((await MacAppLauncher.discover([identity], { folders })).offered, apps.offered);
   symlinkSync(moved, path);
   assert.equal(await apps.open(identity.id), "unavailable");
 
@@ -61,18 +57,16 @@ test("activation rechecks the original path and only rediscovery can find a move
 });
 
 test("renaming the bundle cannot substitute for its signed app name", { skip }, async (t) => {
-  const folder = TemporaryFolder.create(t);
-  const agent = await ControlledMacApp.install(folder);
-  renameSync(agent.path, join(folder, "Renamed.app"));
-  const apps = await MacAppLauncher.discover([{ ...agent.identity, name: "Renamed" }], [folder]);
+  const agent = await ControlledMacApp.install(t);
+  renameSync(agent.path, join(agent.folder, "Renamed.app"));
+  const apps = await MacAppLauncher.discover([{ ...agent.identity, name: "Renamed" }], { folders: [agent.folder] });
   assert.deepEqual(apps.offered, []);
 });
 
 test("only an offered ID can open the verified app and reactivate the same process", { skip }, async (t) => {
-  const folder = TemporaryFolder.create(t);
-  const agent = await ControlledMacApp.install(folder);
+  const agent = await ControlledMacApp.install(t);
   try {
-    const apps = await MacAppLauncher.discover([agent.identity], [folder]);
+    const apps = await MacAppLauncher.discover([agent.identity], { folders: [agent.folder] });
     for (const target of [agent.path, agent.identity.bundleId, "https://example.invalid", "unlisted"]) {
       assert.equal(await apps.open(target), "unavailable");
     }
