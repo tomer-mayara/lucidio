@@ -474,7 +474,7 @@ test("the lines of one answer request the final response of each subagent once, 
     const sink = new RecordingRecordSink();
     const lines = new LineWriter(sink, new RecordSequence(), "chatgpt-webapp");
     const requests = new FakeProductRequests();
-    const answer = new SubagentLines({ subagentMarkers: markers }, lines, new SubagentResponses(ChatGptReaderHarness.product, requests, lines, () => {}));
+    const answer = new SubagentLines({ subagentMarkers: markers }, lines, lines.actor(), new SubagentResponses(ChatGptReaderHarness.product, requests, lines, () => {}));
     answer.stamp(requestEnded);
 
     answer.end(requestEnded, conversationId);

@@ -3,7 +3,7 @@ import { AccountOrder } from "../account-order.ts";
 import { type Exchange, LinkedRequest, ResponseHead, UnknownRequest } from "../exchange.ts";
 import { RequestGap, StopGap } from "../gap-line.ts";
 import { HeldRequest } from "../held-request.ts";
-import { LineWriter } from "../line-writer.ts";
+import { type Actor, LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import type { MessageCompression } from "../protobuf-message.ts";
 import { RequestFailure } from "../request-failure.ts";
@@ -42,6 +42,8 @@ interface OpenRequest {
   readonly answer?: ClaudeAnswer;
   /** The open answer that a stop request stopped. A failure of the request no longer counts as a stop of the answer (ticket T17). */
   readonly stopped?: ClaudeAnswer;
+  /** The user at the request event: the error line names it (ticket ER07). */
+  readonly actor?: Actor;
 }
 
 /**
@@ -312,7 +314,8 @@ export class ClaudeReader implements NetworkReader {
    * knows it (tickets T15, T17, T18, T19, T22 and T31): a prompt request, a
    * request of `PerformAction` with an unreadable-request gap line, a request
    * of `PerformAction` whose body is lost, the upload of a file, a change of
-   * the model in field 27, the stream request, and a stop.
+   * the model in field 27, the stream request, and a stop. The error line
+   * names the user at the request event (ticket ER07).
    * The error line of an upload has no thread ID and no file ID. The reader
    * writes nothing more when the page aborted the request (`failure` is
    * undefined), when the failure loses no data (`failureLosesNoData` of the
@@ -327,7 +330,7 @@ export class ClaudeReader implements NetworkReader {
     if (request.stream !== undefined) this.conversations.streamFailed(request.stream.threadId);
     request.stopped?.stopFailed();
     if (request.errorEndpoint === undefined || losesNoData) return;
-    this.lines.write(failure.line(this.lines.stamp(time), request.errorEndpoint, request.exchange));
+    this.lines.write(failure.line(this.lines.stamp(time, request.actor), request.errorEndpoint, request.exchange));
   }
 
   /**
@@ -336,8 +339,9 @@ export class ClaudeReader implements NetworkReader {
    * body, `lost` is the time of the lost event (see `bodyLost()`).
    */
   private start(event: RequestSent, lost?: string): void {
+    const actor = this.lines.actor();
     const request = lost === undefined ? this.open(event) : this.bodyLost(event, lost);
-    if (request !== undefined) this.requests.set(event.requestId, request);
+    if (request !== undefined) this.requests.set(event.requestId, { ...request, actor });
   }
 
   /**

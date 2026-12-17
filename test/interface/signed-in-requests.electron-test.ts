@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { inspect } from "node:util";
 import type { ProductResponse } from "../../src/lucidio-app/capture/product-request.ts";
@@ -31,6 +31,21 @@ const ownPath = "/api/v2/own";
 const otherOwnRequests: OwnRequests = { apiPath: "/api/v2/", paths: [ownPath], tokenHeader: "x-api-token", signInHeaders: ["x-api-account"], signInHeaderStarts: ["api-"] };
 /** The headers of the sign-in of that product, as its page writes them. */
 const otherHeaderNames = { token: "X-Api-Token", account: "X-Api-Account", device: "Api-Device" };
+
+/**
+ * Opens the harness. The page of the account sends the sign-in `first`, and
+ * the server holds each request for the turns. Gives the page of the account,
+ * the sign-ins `first` and `newer`, and the held requests.
+ */
+async function holdTurns(t: TestContext) {
+  const harness = await SignedInRequestsHarness.open(t);
+  const account = harness.product.page(accountPath);
+  const [first, newer] = [new FakeSignIn(), new FakeSignIn()];
+  await harness.sendFromPage(account, first.headers());
+  const held = new HeldAnswers();
+  harness.product.answer(turnsPath, held.answer);
+  return { harness, account, first, newer, held };
+}
 
 /** The result with no time, after a check of the format of the time. */
 function withoutTime(result: ProductResponse): object {
@@ -382,12 +397,7 @@ test("sends at most two requests at the same time, and the other requests wait i
 });
 
 test("a waiting request goes with the sign-in that the app has when the request goes", async (t) => {
-  const harness = await SignedInRequestsHarness.open(t);
-  const account = harness.product.page(accountPath);
-  const [first, newer] = [new FakeSignIn(), new FakeSignIn()];
-  await harness.sendFromPage(account, first.headers());
-  const held = new HeldAnswers();
-  harness.product.answer(turnsPath, held.answer);
+  const { harness, account, first, newer, held } = await holdTurns(t);
 
   const results = Promise.all([1, 2, 3].map(() => harness.requests.get(harness.turnsAddress().href)));
   await held.waitFor(2);
@@ -402,6 +412,34 @@ test("a waiting request goes with the sign-in that the app has when the request 
     (await results).map(({ kind }) => kind),
     ["response", "response", "response"],
   );
+  assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["first", "first", "newer"]);
+});
+
+// Ticket ER07: the shell cannot tell a change of the account from a newer sign-in of the same account (the test before),
+// so only the reader starts the cancel.
+test("after the reader tells a change of the account, a waiting request does not go, and the requests that went end as usual", async (t) => {
+  const { harness, account, first, newer, held } = await holdTurns(t);
+
+  const [one, two, waiting] = [1, 2, 3].map(() => harness.requests.get(harness.turnsAddress().href));
+  await held.waitFor(2);
+  // The page signs in to another account, and the reader sees the change.
+  await harness.sendFromPage(account, newer.headers());
+  harness.requests.accountChanged();
+
+  const cancelled = await Promise.race([waiting, delay(1_000, "still waiting" as const)]);
+  assert.deepEqual(cancelled === "still waiting" ? cancelled : withoutTime(cancelled), { kind: "not-sent", reason: "account-changed" });
+  held.release(turns);
+  held.release(turns);
+  assert.deepEqual(
+    (await Promise.all([one, two])).map(({ kind }) => kind),
+    ["response", "response"],
+  );
+  // In this time, the request that waited would come.
+  await delay(200);
+  assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["first", "first"]);
+  // A request after the change goes, with the newer sign-in.
+  harness.product.answer(turnsPath, turns);
+  assert.equal((await harness.requests.get(harness.turnsAddress().href)).kind, "response");
   assert.deepEqual(harness.signInsOfRequests({ first, newer }), ["first", "first", "newer"]);
 });
 

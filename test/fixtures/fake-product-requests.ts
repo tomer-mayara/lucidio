@@ -10,6 +10,8 @@ import type { ProductRequests, ProductResponse } from "../../src/lucidio-app/cap
 export class FakeProductRequests implements ProductRequests {
   /** The address of each request, in the order of the requests. */
   readonly addresses: string[] = [];
+  /** The count of the calls of `accountChanged()`. The fake cancels no request: the test ends each request. */
+  accountChanges = 0;
   private readonly results: PromiseWithResolvers<ProductResponse>[] = [];
 
   get(address: string): Promise<ProductResponse> {
@@ -17,6 +19,10 @@ export class FakeProductRequests implements ProductRequests {
     const result = Promise.withResolvers<ProductResponse>();
     this.results.push(result);
     return result.promise;
+  }
+
+  accountChanged(): void {
+    this.accountChanges += 1;
   }
 
   /**

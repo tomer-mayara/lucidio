@@ -12,6 +12,17 @@ export interface ProductRequests {
    * when the request waits.
    */
   get(address: string): Promise<ProductResponse>;
+
+  /**
+   * The reader saw a change of the account of the page (ticket ER07): an
+   * account response set another user, or the page signed out. The first
+   * account of the page is not a change. Each request
+   * that waits and did not go does not go: it resolves with `not-sent` and
+   * the reason `account-changed`. A request that went is not changed. The
+   * shell cannot tell a change of the account from a newer sign-in of the
+   * same account, so only the reader starts this.
+   */
+  accountChanged(): void;
 }
 
 /** The end of a request that the app sends itself. */
@@ -44,6 +55,8 @@ interface ProductRequestNotSent extends ProductResult {
    * `no-sign-in`: the app has no sign-in of the page. The page sent none
    * yet, or the AI product refused the sign-in and the page sent no new one.
    * `not-allowed`: the address is not one that the app may request.
+   * `account-changed`: the request waited when the account of the page
+   * changed (see `ProductRequests.accountChanged()`).
    */
-  readonly reason: "no-sign-in" | "not-allowed";
+  readonly reason: "no-sign-in" | "not-allowed" | "account-changed";
 }

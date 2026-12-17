@@ -2,7 +2,7 @@ import type { CaptureRecord, RecordBase } from "../../audit-log/capture-record.t
 import { JsonObject } from "../json-object.ts";
 import type { ProductRequests, ProductResponse } from "../product-request.ts";
 import { RequestFailure } from "../request-failure.ts";
-import type { LineWriter } from "../line-writer.ts";
+import type { Actor, LineWriter } from "../line-writer.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
 
 /** The kind of a marker: the start or the end of a subagent. */
@@ -157,11 +157,21 @@ class SubagentThread {
  * - A failed request gives a network error line, with the browser's error
  *   text. The page cannot abort the app's own request, so this is also
  *   true for the text net::ERR_ABORTED.
- * - When the shell sent no request, a not-available gap line tells why.
+ * - When the shell sent no request, a not-available gap line tells why. A
+ *   request that waited when the account of the page changed does not go
+ *   (ticket ER07, see `ProductRequests.accountChanged()`).
+ * - When the account of the page changed after the prompt of the turn, the
+ *   app sends no request when the answer ends, and a not-available gap line
+ *   tells why: the request would go with the sign-in of another account
+ *   (ticket ER07, owner's decision of 17 December 2026). The first account
+ *   of the page is not a change (see `LineWriter.setUser()`). The gap line
+ *   has the time of the end of the answer.
  *
  * The lines other than the response line have the time when the request
- * ended. No line has the query of the request, and no gap message has a
- * value from the traffic. If the line cannot be written, for example
+ * ended. Each line names the user of the turn that started the subagent,
+ * also after a change of the account or a sign-out (ticket ER07). No line
+ * has the query of the request, and no gap message has a value from the
+ * traffic. If the line cannot be written, for example
  * because the event log is closed, the error goes to `reportError`.
  */
 export class SubagentResponses {
@@ -173,6 +183,7 @@ export class SubagentResponses {
   private static readonly notSent: Readonly<Record<NotSentReason, string>> = {
     "no-sign-in": `The app has no sign-in of the page, so it did not send GET ${SubagentResponses.path}.`,
     "not-allowed": `The app may not send GET ${SubagentResponses.path}.`,
+    "account-changed": "The account of the page changed before the app asked for this result.",
   };
 
   private readonly url: string;
@@ -194,33 +205,36 @@ export class SubagentResponses {
    * Requests the final response of the subagent with the thread
    * `agentThreadId`, in the conversation `conversationId`. `ended` is the
    * time of the end of the subagent: the response line has this time.
+   * `asked` is the time of the end of the answer, when the app asks.
+   * `actor` is the user of the turn: the line of the result names it. When
+   * the account of the page changed after the start of the turn, the app
+   * sends no request.
    */
-  request(agentThreadId: string, conversationId: string, ended: string): void {
+  request(agentThreadId: string, conversationId: string, ended: string, asked: string, actor: Actor): void {
     const query = new URLSearchParams({ conversationId, threadId: agentThreadId, limit: "1" });
     const thread = new SubagentThread(agentThreadId, conversationId);
-    void this.requests
-      .get(`${this.url}?${query.toString()}`)
-      .then((result) => this.lines.write(this.line(result, thread, ended)))
-      .catch((error: unknown) => this.reportError(error));
+    const changed: ProductResponse = { kind: "not-sent", time: asked, reason: "account-changed" };
+    const result = this.lines.isCurrent(actor) ? this.requests.get(`${this.url}?${query.toString()}`) : Promise.resolve(changed);
+    void result.then((done) => this.lines.write(this.line(done, thread, ended, actor))).catch((error: unknown) => this.reportError(error));
   }
 
   /** The line of the result of the request, with its stamp, in the thread of the subagent. */
-  private line(result: ProductResponse, thread: SubagentThread, ended: string): CaptureRecord {
+  private line(result: ProductResponse, thread: SubagentThread, ended: string, actor: Actor): CaptureRecord {
     switch (result.kind) {
       case "response": {
         const succeeded = result.status >= 200 && result.status <= 299;
         const response = succeeded ? FinalResponse.from(result.body) : undefined;
-        if (response !== undefined) return thread.response(this.lines.stamp(ended), response);
-        const stamp = this.lines.stamp(result.time);
+        if (response !== undefined) return thread.response(this.lines.stamp(ended, actor), response);
+        const stamp = this.lines.stamp(result.time, actor);
         const failure = RequestFailure.ofStatus(result.status);
         if (failure !== undefined) return failure.line(stamp, this.endpoint, thread);
         return thread.gap(stamp, "unreadable-response", succeeded ? SubagentResponses.noFinalResponse : SubagentResponses.otherStatus, this.endpoint);
       }
       case "failed":
         // The page cannot abort the app's own request. Thus each failure gives an error line, also with the text net::ERR_ABORTED.
-        return RequestFailure.ofFailedConnection(result.errorText).line(this.lines.stamp(result.time), this.endpoint, thread);
+        return RequestFailure.ofFailedConnection(result.errorText).line(this.lines.stamp(result.time, actor), this.endpoint, thread);
       case "not-sent":
-        return thread.gap(this.lines.stamp(result.time), "not-available", SubagentResponses.notSent[result.reason]);
+        return thread.gap(this.lines.stamp(result.time, actor), "not-available", SubagentResponses.notSent[result.reason]);
     }
   }
 }
@@ -256,7 +270,7 @@ type WaitingLine = (threadId: string) => CaptureRecord;
  * turn. Without it, the app sends no request, and a not-available gap line
  * in the thread of the subagent tells why. The gap line has the time of the
  * end of the answer, takes its seq then, and waits for the thread of the
- * turn.
+ * turn. Each line names the user of the turn (ticket ER07).
  */
 export class SubagentLines {
   private static readonly tool = "subagent";
@@ -277,6 +291,8 @@ export class SubagentLines {
   constructor(
     private readonly stream: MarkedStream,
     private readonly lines: LineWriter,
+    /** The user at the prompt of the turn. */
+    private readonly actor: Actor,
     private readonly responses: SubagentResponses,
   ) {}
 
@@ -284,7 +300,7 @@ export class SubagentLines {
   stamp(time: string): void {
     for (const { kind, subagent } of this.stream.subagentMarkers.slice(this.stamped)) {
       this.stamped += 1;
-      const stamp = this.lines.stamp(time);
+      const stamp = this.lines.stamp(time, this.actor);
       if (subagent === undefined) {
         this.waiting.push((threadId) => ({ ...stamp, type: "gap", reason: "unreadable-response", message: SubagentMarker.unreadable, threadId }));
         continue;
@@ -297,7 +313,7 @@ export class SubagentLines {
         this.waiting.push((threadId) => ({ ...stamp, type: "tool-response", threadId, ...tool }));
         continue;
       }
-      const gap = this.lines.stamp(time);
+      const gap = this.lines.stamp(time, this.actor);
       this.waiting.push(
         (threadId) => ({ ...stamp, type: "tool-call", threadId, ...tool }),
         (threadId) => new SubagentThread(agentThreadId, threadId).gap(gap, "not-available", SubagentLines.noTask),
@@ -317,11 +333,11 @@ export class SubagentLines {
     this.ended = true;
     for (const [agentThreadId, lastEnd] of this.lastEnds) {
       if (conversationId === undefined) {
-        const stamp = this.lines.stamp(time);
+        const stamp = this.lines.stamp(time, this.actor);
         this.waiting.push((threadId) => new SubagentThread(agentThreadId, threadId).gap(stamp, "not-available", SubagentResponses.noThread));
         continue;
       }
-      this.responses.request(agentThreadId, conversationId, lastEnd ?? time);
+      this.responses.request(agentThreadId, conversationId, lastEnd ?? time, time, this.actor);
     }
   }
 

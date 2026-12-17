@@ -3,7 +3,7 @@ import type { ReadBodies, RequestSent } from "../network-event.ts";
 import type { ErrorLinks } from "../request-failure.ts";
 import { type Exchange, LinkedRequest, type ResponseHead } from "../exchange.ts";
 import { RequestGap, StopGap } from "../gap-line.ts";
-import type { LineWriter } from "../line-writer.ts";
+import type { Actor, LineWriter } from "../line-writer.ts";
 
 /** The name, the size and the media type of a file, from the JSON body of an upload request. */
 class UploadedFile {
@@ -41,6 +41,8 @@ class Upload {
 
   /** The time of the first PUT to the upload address. */
   private sent: string | undefined;
+  /** The user at the first PUT. The file-upload line and the gap line of the upload name it (ticket ER07). */
+  private actor: Actor | undefined;
   /** True when the upload wrote its file-upload line. */
   private written = false;
   /** True when the claim of a reservation came, also when the reader could not read or get its body. */
@@ -54,9 +56,10 @@ class Upload {
     private file: UploadedFile | undefined,
   ) {}
 
-  /** The page sent a PUT to the upload address at `time`. A large file can use more than one PUT: only the first counts. */
-  put(time: string): void {
+  /** The page sent a PUT to the upload address at `time`, as `actor`. A large file can use more than one PUT: only the first counts. */
+  put(time: string, actor: Actor): void {
     this.sent ??= time;
+    this.actor ??= actor;
   }
 
   /**
@@ -72,23 +75,24 @@ class Upload {
   /**
    * The capture stopped. A reservation with a PUT and no claim gives a
    * capture-stopped gap line with its file ID, because the reader does not
-   * know the file. The line has the time of the first PUT, and takes its seq
-   * now. Only a reservation has no file before its claim.
+   * know the file. The line has the time and the user of the first PUT, and
+   * takes its seq now. Only a reservation has no file before its claim.
    */
   captureStopped(lines: LineWriter): void {
     if (this.sent === undefined || this.claimed || this.file !== undefined) return;
-    lines.write(Upload.notClaimed.line(lines.stamp(this.sent), this.fileId));
+    lines.write(Upload.notClaimed.line(lines.stamp(this.sent, this.actor), this.fileId));
   }
 
   /**
    * Writes the file-upload line once, when the upload has the time of its
-   * first PUT and the file. The line has that time, and takes its seq now.
+   * first PUT and the file. The line has the time and the user of the first
+   * PUT, and takes its seq now.
    */
   write(lines: LineWriter): void {
     if (this.written || this.sent === undefined || this.file === undefined) return;
     this.written = true;
     const { name, sizeBytes, mediaType } = this.file;
-    lines.write({ ...lines.stamp(this.sent), type: "file-upload", fileId: this.fileId, name, sizeBytes, ...(mediaType === undefined ? {} : { mediaType }) });
+    lines.write({ ...lines.stamp(this.sent, this.actor), type: "file-upload", fileId: this.fileId, name, sizeBytes, ...(mediaType === undefined ? {} : { mediaType }) });
   }
 }
 
@@ -103,7 +107,8 @@ class Upload {
  * writes an unreadable-response gap line at the end of the response, with
  * the file ID if the body has it (plan, rule 13). A response body that the
  * tap could not get gives only a not-available gap line, with no file ID
- * (plan, rule 14).
+ * (plan, rule 14). The reader makes the exchange at the request event, and
+ * each gap line names the user at that event (ticket ER07).
  */
 class UploadResponse implements Exchange {
   private static readonly noAddress = new RequestGap("unreadable-response", "The response has no upload_url that is an address.");
@@ -121,6 +126,8 @@ class UploadResponse implements Exchange {
   private succeeded = false;
   /** True when the tap could not get the body. */
   private lost = false;
+  /** The user at the request event. */
+  private readonly actor: Actor;
 
   constructor(
     /** The field of the file ID. */
@@ -130,7 +137,9 @@ class UploadResponse implements Exchange {
     private readonly lines: LineWriter,
     /** Takes the file ID and the upload address: the origin and the path of the `upload_url`, with no query. */
     private readonly found: (fileId: string, address: string) => void,
-  ) {}
+  ) {
+    this.actor = lines.actor();
+  }
 
   response(_time: string, head: ResponseHead): void {
     this.succeeded = head.succeeded;
@@ -152,7 +161,7 @@ class UploadResponse implements Exchange {
     if (!this.read && !this.lost && this.succeeded) {
       const fileId = JsonObject.parse(this.body)?.text(this.idField);
       const gap = fileId === undefined ? new RequestGap("unreadable-response", `The response has no ${this.idField}.`) : UploadResponse.noAddress;
-      this.lines.write(gap.line(this.lines.stamp(time), this.endpoint, { fileId }));
+      this.lines.write(gap.line(this.lines.stamp(time, this.actor), this.endpoint, { fileId }));
     }
     this.body = "";
   }
@@ -166,7 +175,7 @@ class UploadResponse implements Exchange {
 
   responseLost(time: string): void {
     this.lost = true;
-    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time), this.endpoint));
+    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time, this.actor), this.endpoint));
   }
 
   /**
@@ -358,7 +367,7 @@ export class ChatGptUploads {
   /** The page sent a PUT to the upload address at `time`. Gives the upload of the address. */
   private put(address: string, time: string): Upload | undefined {
     const upload = this.byAddress.get(address);
-    upload?.put(time);
+    upload?.put(time, this.lines.actor());
     upload?.write(this.lines);
     return upload;
   }

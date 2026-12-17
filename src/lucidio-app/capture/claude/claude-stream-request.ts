@@ -1,6 +1,6 @@
 import type { Exchange } from "../exchange.ts";
 import { RequestGap } from "../gap-line.ts";
-import type { LineWriter } from "../line-writer.ts";
+import type { Actor, LineWriter } from "../line-writer.ts";
 import type { RequestSent } from "../network-event.ts";
 import type { MessageCompression, NotRead } from "../protobuf-message.ts";
 import { AnswerEvent, ClaudeAnswerStream, StreamEnd, UnreadableEvent } from "./claude-answer-stream.ts";
@@ -17,7 +17,9 @@ import { UnreadField } from "./protobuf-fields.ts";
  * the conversation writes its gap line (ticket T19).
  *
  * The conversation ID is the thread ID of the error line of a failed stream
- * request (rule 11). A failure after the stream gave an event, while no
+ * request (rule 11). The reader makes the exchange at the request event. A
+ * gap line of the stream that is not a line of an answer names the user at
+ * that event (ticket ER07). A failure after the stream gave an event, while no
  * answer of its conversation is open, loses no data: an idle stream gives no
  * error line when the laptop loses the network.
  */
@@ -27,6 +29,8 @@ export class ClaudeStreamRequest implements Exchange {
   private static readonly noConversation: NotRead = { cause: "The frame has no conversation ID in field 1." };
 
   private readonly stream: ClaudeAnswerStream;
+  /** The user at the request event. */
+  private readonly actor: Actor;
   /** True when the stream gave an event. */
   private gaveEvent = false;
   /** True after the end of the stream: the class tells the end to the conversation one time. */
@@ -42,6 +46,7 @@ export class ClaudeStreamRequest implements Exchange {
     compression: MessageCompression,
   ) {
     this.stream = new ClaudeAnswerStream(compression);
+    this.actor = lines.actor();
     conversations.streamOpened(threadId, endpoint);
   }
 
@@ -81,7 +86,7 @@ export class ClaudeStreamRequest implements Exchange {
     for (const event of this.stream.push(piece)) {
       this.gaveEvent = true;
       if (event instanceof AnswerEvent) this.conversations.streamEvent(this.threadId, this.endpoint, time, event);
-      if (event instanceof UnreadableEvent) this.conversations.unreadableEvent(this.threadId, this.endpoint, time, event.cause);
+      if (event instanceof UnreadableEvent) this.conversations.unreadableEvent(this.threadId, this.endpoint, time, event.cause, this.actor);
     }
   }
 
@@ -99,7 +104,7 @@ export class ClaudeStreamRequest implements Exchange {
 
   /** The tap could not get the response body: a not-available gap line, with the conversation ID as its thread ID (rule 14 of the browser capture plan). */
   responseLost(time: string): void {
-    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time), this.endpoint, { threadId: this.threadId }));
+    this.lines.write(RequestGap.lostResponse.line(this.lines.stamp(time, this.actor), this.endpoint, { threadId: this.threadId }));
   }
 
   /** The reader ends the answers itself when the capture stops (see `ClaudeConversations`). */

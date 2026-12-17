@@ -1,5 +1,5 @@
 import { RequestGap } from "./gap-line.ts";
-import type { LineWriter } from "./line-writer.ts";
+import type { Actor, LineWriter } from "./line-writer.ts";
 import type { ErrorLinks } from "./request-failure.ts";
 
 /** The HTTP status and the media type of a response. */
@@ -112,19 +112,26 @@ export class LinkedRequest implements Exchange {
  * not know. The reader names it with no body, only to find an answer at an
  * unknown address (plan, rule 13). A response with a status from 200 to 299
  * that is an event stream gives an unknown-request gap line, at the time of
- * the response, with no thread ID. Such a request never gives an error line.
+ * the response, with no thread ID. The gap line names the user at the
+ * request event, when the reader makes the exchange (ticket ER07). Such a
+ * request never gives an error line.
  */
 export class UnknownRequest implements Exchange {
   private static readonly gap = new RequestGap("unknown-request", "The response is an event stream, but the app does not read this address.");
+
+  /** The user at the request event. */
+  private readonly actor: Actor;
 
   constructor(
     /** The method, the origin and the path of the request. */
     private readonly endpoint: string,
     private readonly lines: LineWriter,
-  ) {}
+  ) {
+    this.actor = lines.actor();
+  }
 
   response(time: string, head: ResponseHead): void {
-    if (head.succeeded && head.isEventStream) this.lines.write(UnknownRequest.gap.line(this.lines.stamp(time), this.endpoint));
+    if (head.succeeded && head.isEventStream) this.lines.write(UnknownRequest.gap.line(this.lines.stamp(time, this.actor), this.endpoint));
   }
 
   data(): void {}

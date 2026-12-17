@@ -24,29 +24,39 @@ type NotSentReason = Extract<ProductResponse, { kind: "not-sent" }>["reason"];
 /**
  * Lets only a set number of requests be open at the same time. The other
  * requests wait in a queue. When a request ends, the first request in the
- * queue goes.
+ * queue goes. The requests that wait can be cancelled.
  */
 class RequestQueue {
   /** The number of open requests. A request that leaves the queue is open at once. */
   private open = 0;
-  /** The requests that wait, first in, first out. A call of a function lets its request go. */
-  private readonly waiting: (() => void)[] = [];
+  /** The requests that wait, first in, first out. A call of a function with true lets its request go, and with false cancels it. */
+  private readonly waiting: ((goes: boolean) => void)[] = [];
 
   /** `most` is the number of requests that can be open at the same time. */
   constructor(private readonly most: number) {}
 
-  /** Sends the request when fewer than `most` requests are open. Resolves with its result, or rejects with its error. */
-  async send<T>(request: () => Promise<T>): Promise<T> {
+  /**
+   * Sends the request when fewer than `most` requests are open. Resolves
+   * with its result, or rejects with its error. A request that waits and is
+   * cancelled (see `cancelWaiting()`) does not go: it resolves with the
+   * result of `cancelled`.
+   */
+  async send<T>(request: () => Promise<T>, cancelled: () => T): Promise<T> {
     if (this.open < this.most) this.open += 1;
-    else await new Promise<void>((go) => this.waiting.push(go));
+    else if (!(await new Promise<boolean>((go) => this.waiting.push(go)))) return cancelled();
     try {
       return await request();
     } finally {
       // The first request in the queue takes the place of this request. Then the number of open requests stays the same.
       const next = this.waiting.shift();
       if (next === undefined) this.open -= 1;
-      else next();
+      else next(true);
     }
+  }
+
+  /** Cancels each request that waits. An open request is not changed. */
+  cancelWaiting(): void {
+    for (const go of this.waiting.splice(0)) go(false);
   }
 }
 
@@ -87,7 +97,9 @@ class RequestQueue {
  * - At most two own requests are open at the same time. The other requests
  *   wait in a queue, first in, first out. An address that the app may not
  *   request gets its result immediately. A waiting request reads the kept
- *   headers only when it goes.
+ *   headers only when it goes. When the reader tells that the account of
+ *   the page changed, each waiting request does not go (see
+ *   `accountChanged()`).
  * - Each request has a time limit, which starts when the request goes. The
  *   timer of the time limit does not keep the event loop of Node.js open.
  * - The request has the cookies and the user agent of the session of the
@@ -167,7 +179,7 @@ export class SignedInRequests implements ProductRequests {
    */
   static forPage(pageDebugger: Debugger, session: Pick<Session, "fetch">, options: SignedInRequestsOptions): ProductRequests {
     const { product, ownRequests, timeLimit } = options;
-    if (ownRequests === undefined) return { get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")) };
+    if (ownRequests === undefined) return { get: () => Promise.resolve(SignedInRequests.notSent("not-allowed")), accountChanged: () => {} };
     return new SignedInRequests(pageDebugger, session, product, ownRequests, timeLimit);
   }
 
@@ -176,13 +188,29 @@ export class SignedInRequests implements ProductRequests {
    * with the result when the request ends. While two own requests are open,
    * the request waits until one of them ends. Sends nothing when the app may
    * not request the address, and then resolves immediately. Sends nothing
-   * when the app has no sign-in at the time when the request goes. Never
-   * rejects, also when the request waits.
+   * when the app has no sign-in at the time when the request goes, or when
+   * the account changes while the request waits. Never rejects, also when
+   * the request waits.
    */
   async get(address: string): Promise<ProductResponse> {
     const url = this.allowedAddress(address);
     if (url === undefined) return SignedInRequests.notSent("not-allowed");
-    return this.queue.send(() => this.#send(url));
+    return this.queue.send(
+      () => this.#send(url),
+      () => SignedInRequests.notSent("account-changed"),
+    );
+  }
+
+  /**
+   * The reader saw a change of the account of the page (ticket ER07). Each
+   * request that waits in the queue does not go, and resolves with
+   * `not-sent` and the reason `account-changed`. An open request is not
+   * changed. The app does not do this when the page sends a newer sign-in:
+   * the headers cannot tell a change of the account from a newer token of
+   * the same account.
+   */
+  accountChanged(): void {
+    this.queue.cancelWaiting();
   }
 
   /** Keeps the sign-in of a request that the page sends to the API of the AI product. */

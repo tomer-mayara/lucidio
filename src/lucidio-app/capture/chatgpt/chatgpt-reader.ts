@@ -6,7 +6,7 @@ import { RequestGap, StopGap } from "../gap-line.ts";
 import { HeldRequest } from "../held-request.ts";
 import { JsonObject } from "../json-object.ts";
 import { JsonResponse } from "../json-response.ts";
-import { LineWriter } from "../line-writer.ts";
+import { type Actor, LineWriter } from "../line-writer.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies, RequestSent } from "../network-event.ts";
 import type { ProductRequests } from "../product-request.ts";
 import { RequestFailure } from "../request-failure.ts";
@@ -46,7 +46,8 @@ class AccountExchange extends JsonResponse {
  * The tool-call and tool-response lines of one answer stream, one for each
  * tool message. A line has the stamp of the event that added its message.
  * It has the text that the message has when the line is written: when the
- * message is finished, or when the answer ends.
+ * message is finished, or when the answer ends. Each line names the user of
+ * the prompt (ticket ER07).
  */
 class ToolLines {
   /** The stamp of each tool message of the stream, in their order. */
@@ -57,11 +58,13 @@ class ToolLines {
   constructor(
     private readonly stream: ChatGptAnswerStream,
     private readonly lines: LineWriter,
+    /** The user at the prompt. */
+    private readonly actor: Actor,
   ) {}
 
   /** Gives each tool message that the last event added the stamp of that event, at `time`. */
   stamp(time: string): void {
-    while (this.stamps.length < this.stream.toolMessages.length) this.stamps.push(this.lines.stamp(time));
+    while (this.stamps.length < this.stream.toolMessages.length) this.stamps.push(this.lines.stamp(time, this.actor));
   }
 
   /**
@@ -108,7 +111,8 @@ interface WaitingThinkingLine {
  * next message, or when the answer ends. Then each entry of the message
  * takes its seq, in the order of the entries, with the text that it has
  * then. An entry that a patch removed before the end takes no seq. As the
- * prompt line, the lines wait for the thread ID.
+ * prompt line, the lines wait for the thread ID. Each line names the user of
+ * the prompt (ticket ER07).
  *
  * A message can end when the stream adds the next message, and the next
  * message can take its seq in the same event. Thus `update()` must come
@@ -124,6 +128,8 @@ class ThinkingLines {
   constructor(
     private readonly stream: ChatGptAnswerStream,
     private readonly lines: LineWriter,
+    /** The user at the prompt. */
+    private readonly actor: Actor,
   ) {}
 
   /**
@@ -137,7 +143,7 @@ class ThinkingLines {
       for (const entry of message.entries) {
         const came = this.times.get(entry) ?? time;
         this.times.set(entry, came);
-        if (ended && entry.text !== "") this.waiting.push({ stamp: this.lines.stamp(came), kind: entry.kind, text: entry.text });
+        if (ended && entry.text !== "") this.waiting.push({ stamp: this.lines.stamp(came, this.actor), kind: entry.kind, text: entry.text });
       }
       if (ended) this.ended += 1;
     }
@@ -212,6 +218,13 @@ type AnswerEnding = "complete" | "incomplete" | "cut-off";
  *
  * When the capture stops, an answer that has not ended is cut off, and the
  * exchange writes the lines that wait (see `captureStopped()`).
+ *
+ * The turn starts at the request event. Each line of the turn names the user
+ * at that event, also when the reader writes the line after a change of the
+ * account or a sign-out (ticket ER07): the prompt line, the attachment line,
+ * the lines of the answer, the gap lines of the answer, and the lines of the
+ * app's own requests for the subagents. The user-stopped error line names
+ * the user at the stop request.
  */
 class ConversationExchange implements Exchange {
   /** The start of the thread ID of a new conversation whose conversation ID did not come. */
@@ -244,6 +257,8 @@ class ConversationExchange implements Exchange {
   private readonly tools: ToolLines;
   private readonly thinking: ThinkingLines;
   private readonly subagents: SubagentLines;
+  /** The user at the request event. */
+  private readonly actor: Actor;
   private readonly promptStamp: RecordBase;
   /** The stamp of the attachment line, when the prompt has one. It has the seq after the prompt's. */
   private readonly attachmentStamp: RecordBase | undefined;
@@ -257,11 +272,12 @@ class ConversationExchange implements Exchange {
     private readonly answers: LatestAnswers,
     responses: SubagentResponses,
   ) {
-    this.promptStamp = lines.stamp(time);
-    this.attachmentStamp = request.attachment === undefined ? undefined : lines.stamp(time);
-    this.tools = new ToolLines(this.stream, lines);
-    this.thinking = new ThinkingLines(this.stream, lines);
-    this.subagents = new SubagentLines(this.stream, lines, responses);
+    this.actor = lines.actor();
+    this.promptStamp = lines.stamp(time, this.actor);
+    this.attachmentStamp = request.attachment === undefined ? undefined : lines.stamp(time, this.actor);
+    this.tools = new ToolLines(this.stream, lines, this.actor);
+    this.thinking = new ThinkingLines(this.stream, lines, this.actor);
+    this.subagents = new SubagentLines(this.stream, lines, this.actor, responses);
     if (request.conversationId !== undefined) this.writePrompt(request.conversationId);
   }
 
@@ -370,7 +386,7 @@ class ConversationExchange implements Exchange {
    */
   topicLate(handoff: string): void {
     if (this.gap !== undefined || this.ending !== undefined || this.stopWritten) return;
-    const line = (threadId: string) => ConversationExchange.lateTopic.line(this.lines.stamp(handoff), this.request.endpoint, { threadId });
+    const line = (threadId: string) => ConversationExchange.lateTopic.line(this.lines.stamp(handoff, this.actor), this.request.endpoint, { threadId });
     this.gap = { line, replacesResponse: false };
     this.writeLines();
   }
@@ -467,13 +483,13 @@ class ConversationExchange implements Exchange {
    */
   private addGap(time: string, gap: RequestGap): void {
     if (this.gap !== undefined) return;
-    const stamp = this.answerStamp === undefined ? this.lines.stamp(time) : { ...this.answerStamp, time };
+    const stamp = this.answerStamp === undefined ? this.lines.stamp(time, this.actor) : { ...this.answerStamp, time };
     this.gap = { line: (threadId) => gap.line(stamp, this.request.endpoint, { threadId }), replacesResponse: true };
   }
 
   /** The response line takes its seq at `time`, if it has none, and if no gap line takes its place. */
   private stampAnswer(time: string): void {
-    if (this.answerStamp === undefined && this.gap?.replacesResponse !== true) this.answerStamp = this.lines.stamp(time);
+    if (this.answerStamp === undefined && this.gap?.replacesResponse !== true) this.answerStamp = this.lines.stamp(time, this.actor);
   }
 
   /** Writes the prompt line and the attachment line, when the thread ID is known. From then on, the exchange is the latest answer of the thread. */
@@ -656,6 +672,8 @@ interface OpenRequest {
   readonly exchange: Exchange | undefined;
   /** False for an unknown request, which never gives an error line. */
   readonly errorLine: boolean;
+  /** The user at the request event: the error line names it (ticket ER07). */
+  readonly actor: Actor;
 }
 
 /**
@@ -669,7 +687,11 @@ interface OpenRequest {
  * AI product and its subdomains, for the answers after a hand-off. Each line
  * names the email of the account, or "unknown" until the account request
  * gives it. A late response of an earlier account request does not undo a
- * sign-out or a change of account (ticket ER06, see `AccountOrder`). A
+ * sign-out or a change of account (ticket ER06, see `AccountOrder`). A line
+ * names the user that the reader knew when its work started (ticket ER07,
+ * see `LineWriter`). When the account changes, the reader tells the shell,
+ * so that a request for a subagent that waits does not go with the sign-in
+ * of the new account (see `ProductRequests.accountChanged()`). A
  * failed request gives an error line (see `RequestFailure`),
  * unless the failure loses no data (see `failed()`). The reader also sends
  * its own requests for the final responses of the subagents (see
@@ -735,7 +757,7 @@ export class ChatGptReader implements NetworkReader {
     this.productOrigin = product.origin;
     this.productHost = product.hostname;
     this.lines = new LineWriter(sink, sequence, id);
-    this.accounts = new AccountOrder(this.lines);
+    this.accounts = new AccountOrder(this.lines, () => requests.accountChanged());
     this.uploads = new ChatGptUploads(product, this.lines);
     this.subagents = new SubagentResponses(product, requests, this.lines, reportError);
   }
@@ -837,8 +859,9 @@ export class ChatGptReader implements NetworkReader {
     const kind = this.requestKind(event.method, event.url);
     if (kind === undefined) return;
     const endpoint = `${event.method} ${event.url}`;
+    const actor = this.lines.actor();
     const exchange = lost === undefined ? this.exchangeOf(kind, event, endpoint) : this.bodyLost(kind, event, endpoint, lost);
-    this.requests.set(event.requestId, { endpoint, exchange, errorLine: kind !== "unknown" });
+    this.requests.set(event.requestId, { endpoint, exchange, errorLine: kind !== "unknown", actor });
   }
 
   /**
@@ -876,7 +899,8 @@ export class ChatGptReader implements NetworkReader {
   /**
    * The request ended at `time` with no complete response. The exchange ends
    * first, so that the lines that it writes then come before the error line.
-   * Then the reader writes the error line of the failure. It writes nothing
+   * Then the reader writes the error line of the failure, which names the
+   * user at the request event (ticket ER07). It writes nothing
    * when the page aborted the request (`failure` is undefined), when the
    * request gives no error line, or when the failure loses no data (see
    * `Exchange.failureLosesNoData`). The reader reads that property before the
@@ -887,7 +911,7 @@ export class ChatGptReader implements NetworkReader {
     const { exchange } = request;
     const losesNoData = exchange?.failureLosesNoData === true;
     exchange?.failed(time);
-    if (failure !== undefined && request.errorLine && !losesNoData) this.lines.write(failure.line(this.lines.stamp(time), request.endpoint, exchange ?? {}));
+    if (failure !== undefined && request.errorLine && !losesNoData) this.lines.write(failure.line(this.lines.stamp(time, request.actor), request.endpoint, exchange ?? {}));
   }
 
   /**

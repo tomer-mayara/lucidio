@@ -16,6 +16,10 @@ export type UserChange = (email: string) => void;
  * user changes nothing: for example a body that the reader cannot read, a
  * failure, a lost body or a failed sign-out. Each reader has its own order,
  * because each page shows its own account.
+ *
+ * When a response or a confirmed sign-out changes the account of the page,
+ * the order calls `changed` (ticket ER07). The first account of the page is
+ * not a change. See `LineWriter.setUser()`.
  */
 export class AccountOrder {
   /** The number of the last account request. */
@@ -23,7 +27,11 @@ export class AccountOrder {
   /** A response of an account request with this number or a lower number does not set the user. */
   private stale = 0;
 
-  constructor(private readonly lines: LineWriter) {}
+  constructor(
+    private readonly lines: LineWriter,
+    /** Called after each change of the user. The default does nothing. */
+    private readonly changed: () => void = () => {},
+  ) {}
 
   /** Takes the next number, at the request event of an account request. Gives the change of the user of its response. */
   request(): UserChange {
@@ -32,13 +40,13 @@ export class AccountOrder {
     return (email) => {
       if (number <= this.stale) return;
       this.stale = number;
-      this.lines.setUser(email);
+      if (this.lines.setUser(email)) this.changed();
     };
   }
 
   /** A confirmed sign-out, for example a successful response of the sign-out: the user is "unknown", and each account request that started before now is stale. */
   signedOut(): void {
     this.stale = this.requested;
-    this.lines.setUser("");
+    if (this.lines.setUser("")) this.changed();
   }
 }
