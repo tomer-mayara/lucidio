@@ -23,20 +23,21 @@ export interface BrokenAnswer extends BreakingExchange {
   /** The number of the events of the answer stream that the reader got. */
   readonly events: number;
   /**
-   * A resume continues the answer stream, so the break lost no part of the
-   * answer: the answer forgets the error line that it holds. It drops the
-   * part of an event that the break cut, because the resume sends that
-   * event again.
+   * A resume of the request `endpoint` continues the answer stream, so the
+   * break lost no part of the answer: the answer forgets the error line that
+   * it holds. It drops the part of an event that the break cut, because the
+   * resume sends that event again. A later gap line of the answer stream
+   * names `endpoint`.
    */
-  resume(): void;
+  resume(endpoint: string): void;
   /** No resume continues the answer: it writes the lines of a break with no resume. */
   release(): void;
   /** The capture stopped: the answer writes the lines of a break with no resume, and the app requests no final response of a subagent. */
   releaseAtStop(): void;
   /** The capture stopped while a resume continues the answer: the answer is cut off at `time`. */
   cutOff(time: string): void;
-  /** The tap could not get the response body of the resume `endpoint` that continues the answer, at `time`, for `cause`. */
-  resumeLost(time: string, cause: LostCause, endpoint: string): void;
+  /** The tap could not get the response body of the resume that continues the answer, at `time`, for `cause`. */
+  resumeLost(time: string, cause: LostCause): void;
 }
 
 /**
@@ -64,13 +65,13 @@ export class AnswerResumes {
    * The answer that a resume of the conversation `conversationId` at the
    * offset `offset` continues, if one waits: the conversation is its thread,
    * and the offset is the number of the events of its answer stream. The
-   * answer stops its wait.
+   * answer stops its wait, and reads the response of the request `endpoint`.
    */
-  join(conversationId: string | undefined, offset: number | undefined): BrokenAnswer | undefined {
+  join(conversationId: string | undefined, offset: number | undefined, endpoint: string): BrokenAnswer | undefined {
     const wait = conversationId === undefined ? undefined : this.waiting.get(conversationId);
     if (conversationId === undefined || wait === undefined || wait.answer.events !== offset) return undefined;
     this.waiting.delete(conversationId);
-    wait.answer.resume();
+    wait.answer.resume(endpoint);
     return wait.answer;
   }
 
@@ -150,8 +151,10 @@ export class ResumeRequest {
  *   that fails gives no line (rule 2).
  *
  * A resume that joins the answer ends the answer as a conversation request
- * does. Its break makes the answer wait for a resume again (rule 1). The gap
- * line names the user at the request event (ticket ER07).
+ * does. Its break makes the answer wait for a resume again (rule 1). A gap
+ * line of the answer from an event of the resume names the resume. The gap
+ * line of a resume that joins no answer names the user at the request event
+ * (ticket ER07).
  */
 export class ResumeExchange implements BreakingExchange {
   private static readonly notJoined = new RequestGap("unreadable-response", "The conversation_id and the offset of the request do not name an answer stream that broke.");
@@ -185,7 +188,7 @@ export class ResumeExchange implements BreakingExchange {
   response(time: string, head: ResponseHead): void {
     if (!head.succeeded) return;
     const { conversationId, offset, lost } = this.request;
-    this.answer = head.isEventStream ? this.resumes.join(conversationId, offset) : undefined;
+    this.answer = head.isEventStream ? this.resumes.join(conversationId, offset, this.endpoint) : undefined;
     if (this.answer !== undefined) return;
     this.lines.write(this.gap(head, lost).line(this.lines.stamp(time, this.actor), this.endpoint, { threadId: conversationId }));
     if (conversationId !== undefined) this.resumes.release(conversationId);
@@ -217,7 +220,7 @@ export class ResumeExchange implements BreakingExchange {
   redirected(): void {}
 
   responseLost(time: string, cause: LostCause): void {
-    this.answer?.resumeLost(time, cause, this.endpoint);
+    this.answer?.resumeLost(time, cause);
   }
 
   captureStopped(time: string): void {

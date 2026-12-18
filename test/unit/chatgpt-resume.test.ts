@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
+import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
 import { ChatGptGapLines } from "../fixtures/chatgpt-gap-lines.ts";
 import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
+import { EventLimitPieces } from "../fixtures/event-limit-pieces.ts";
 import { LostBodyMessages } from "../fixtures/lost-body-messages.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 
@@ -10,7 +12,7 @@ import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 // (see "An answer after a broken stream" in test/fixtures/chatgpt/README.md).
 
 const { product } = ChatGptReaderHarness;
-const { after, causes, stopLines } = ChatGptGapLines;
+const { after, causes, messages, stopLines } = ChatGptGapLines;
 /** The conversation of the samples of a resume. */
 const threadId = "77777777-7777-4777-8777-000000000001";
 const newChat = "conversation-new-chat.request.json";
@@ -309,6 +311,51 @@ test("when the stream of a resume breaks and no resume follows in 60 seconds, th
     { ...base, time: times[firstText], seq: 3, type: "response", threadId, text: brokenText + firstResumedText, complete: false },
     { ...base, time: brokeAgain, seq: 4, type: "error", threadId, category: "network", endpoint: resumeEndpoint, detail: networkChanged },
   ]);
+});
+
+/** A gap line of the answer of the thread of the samples, at `time`, with this seq and message, about the request of the resume. */
+function resumeGap(time: string, seq: number, message: string): object {
+  return { ...base, time, seq, type: "gap", reason: "unreadable-response", message, threadId, endpoint: resumeEndpoint };
+}
+
+// Review of PR 233, P2: a gap line from an event of a resume names the request of the resume, whose response has the event.
+test("an event of more than 4 MiB in a resume that continues the answer gives the unreadable-response gap line with the endpoint of the resume, and the response line keeps the text so far, not complete", () => {
+  const harness = new ChatGptReaderHarness();
+  const { times } = breakStream(harness);
+  resumeInPart(harness, "u1");
+
+  const over = harness.feed.data("u1", EventLimitPieces.tooLargeEvent());
+  harness.stream("u1", resumeEvents.slice(3));
+
+  assert.deepEqual(harness.sink.records.slice(2), [
+    resumeGap(over, 4, EventLimitPieces.tooLarge),
+    { ...base, time: times[firstText], seq: 3, type: "response", threadId, text: brokenText + firstResumedText, complete: false },
+  ]);
+});
+
+test("a stream_handoff with no topic in a resume that continues the answer gives the gap line with the endpoint of the resume, in the place of the response line", () => {
+  const harness = new ChatGptReaderHarness();
+  breakStream(harness);
+  resumeInPart(harness, "u1");
+
+  const unreadable = harness.feed.data("u1", ChatGptStreamEvents.data({ type: "stream_handoff", conversation_id: threadId }));
+  harness.feed.failed("u1", "net::ERR_ABORTED");
+
+  assert.deepEqual(harness.sink.records.slice(2), [resumeGap(unreadable, 3, messages.noTopic)]);
+});
+
+test("a hand-off in a resume that continues the answer, whose topic gives nothing in 60 seconds, gives the gap line of a late topic with the endpoint of the resume", () => {
+  const harness = new ChatGptReaderHarness();
+  breakStream(harness);
+  resumeInPart(harness, "u1");
+  const handOff = { type: "stream_handoff", conversation_id: threadId, options: [{ type: "subscribe_ws_topic", topic_id: ChatGptReaderHarness.handoffTopic }] };
+  const handedOff = harness.feed.data("u1", ChatGptStreamEvents.data(handOff));
+  harness.feed.failed("u1", "net::ERR_ABORTED");
+
+  harness.feed.waitUntil(after(handedOff, 61_000));
+  harness.feed.request("x1", "GET", "/backend-api/conversations");
+
+  assert.deepEqual(harness.sink.records.slice(2), [resumeGap(handedOff, 4, messages.lateTopic)]);
 });
 
 test("a stop of the capture while a resume continues the answer cuts the answer off, with no error line", () => {

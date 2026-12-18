@@ -254,7 +254,8 @@ type AnswerEnding = "complete" | "incomplete" | "cut-off";
  * line, and also its seq, if the text of the answer took one (see
  * `addGap()`). Thus the reader loses no seq. A topic that does not come also
  * gives a gap line (see `topicLate()`), but the answer keeps its response
- * line.
+ * line. A gap line of the answer stream names the request whose response
+ * the exchange reads: after a resume, the resume (ticket T34).
  *
  * When the capture stops, an answer that has not ended is cut off, and the
  * exchange writes the lines that wait (see `cutOff()`). After a hand-off, a
@@ -291,6 +292,12 @@ class ConversationExchange implements BrokenAnswer {
   private thread: string | undefined;
   /** True when the response is an event stream with a status from 200 to 299. */
   private streaming = false;
+  /**
+   * The request whose response the exchange reads: the conversation
+   * request, or the last resume that continues the answer (ticket T34). A
+   * gap line of the answer stream names it.
+   */
+  private responseEndpoint: string;
   /** The number of the events of the answer stream that the parser gave. */
   private received = 0;
   /** While the answer waits for a resume: the time of the break, and the error line of the failure (see `broke()`). */
@@ -328,6 +335,7 @@ class ConversationExchange implements BrokenAnswer {
     private readonly resumes: AnswerResumes,
   ) {
     this.actor = lines.actor();
+    this.responseEndpoint = request.endpoint;
     this.document = topics.document;
     this.promptStamp = lines.stamp(time, this.actor);
     this.attachmentStamp = request.attachment === undefined ? undefined : lines.stamp(time, this.actor);
@@ -437,16 +445,19 @@ class ConversationExchange implements BrokenAnswer {
   }
 
   /**
-   * A resume continues the answer stream: the break lost no part of the
-   * answer, so it gives no error line. The page counts only whole events, so
-   * the resume sends an event that the break cut again, in full. Thus the
-   * exchange reads the resume with a new parser, which drops the part of the
-   * event that the break cut. The state of the answer stream stays: the last
-   * message, the last path and the last op.
+   * A resume of the request `endpoint` continues the answer stream: the
+   * break lost no part of the answer, so it gives no error line. The page
+   * counts only whole events, so the resume sends an event that the break
+   * cut again, in full. Thus the exchange reads the resume with a new
+   * parser, which drops the part of the event that the break cut. The state
+   * of the answer stream stays: the last message, the last path and the last
+   * op. A later gap line of the answer stream names the resume, because its
+   * response has the event.
    */
-  resume(): void {
+  resume(endpoint: string): void {
     this.waitsSince = undefined;
     this.parser = new EventStreamParser(EventStreamParser.appLimit);
+    this.responseEndpoint = endpoint;
   }
 
   /**
@@ -483,15 +494,16 @@ class ConversationExchange implements BrokenAnswer {
   }
 
   /**
-   * The tap could not get the response body of the resume `endpoint` that
-   * continues the answer, at `time`, for `cause`. If the answer has not
-   * ended and has no gap line, it gets a not-available gap line with this
-   * time and the message of the cause. As the gap line of a late topic, the
-   * line takes its seq when it is written, and it does not take the place
-   * of the response line, which keeps the text so far.
+   * The tap could not get the response body of the resume that continues
+   * the answer, at `time`, for `cause`. If the answer has not ended and has
+   * no gap line, it gets a not-available gap line with this time, the
+   * message of the cause and the endpoint of the resume. As the gap line of
+   * a late topic, the line takes its seq when it is written, and it does not
+   * take the place of the response line, which keeps the text so far.
    */
-  resumeLost(time: string, cause: LostCause, endpoint: string): void {
+  resumeLost(time: string, cause: LostCause): void {
     if (this.gap !== undefined || this.ending !== undefined) return;
+    const endpoint = this.responseEndpoint;
     const line = (threadId: string) => RequestGap.lostResponse(cause).line(this.lines.stamp(time, this.actor), endpoint, { threadId });
     this.gap = { line, replacesResponse: false };
     this.writeLines();
@@ -559,7 +571,8 @@ class ConversationExchange implements BrokenAnswer {
     if (this.handedOff && topic !== undefined) this.topics.release(topic, this);
     if (this.ending !== undefined) return;
     if (this.gap === undefined) {
-      const line = (threadId: string) => RequestGap.tooLargeEvent.line(this.lines.stamp(time, this.actor), this.request.endpoint, { threadId });
+      const endpoint = this.responseEndpoint;
+      const line = (threadId: string) => RequestGap.tooLargeEvent.line(this.lines.stamp(time, this.actor), endpoint, { threadId });
       this.gap = { line, replacesResponse: false };
     }
     this.cutOff(time);
@@ -589,7 +602,8 @@ class ConversationExchange implements BrokenAnswer {
    */
   topicLate(handoff: string): void {
     if (this.gap !== undefined || this.ending !== undefined || this.stopped) return;
-    const line = (threadId: string) => ConversationExchange.lateTopic.line(this.lines.stamp(handoff, this.actor), this.request.endpoint, { threadId });
+    const endpoint = this.responseEndpoint;
+    const line = (threadId: string) => ConversationExchange.lateTopic.line(this.lines.stamp(handoff, this.actor), endpoint, { threadId });
     this.gap = { line, replacesResponse: false };
     this.writeLines();
   }
@@ -686,7 +700,8 @@ class ConversationExchange implements BrokenAnswer {
   private addGap(time: string, gap: RequestGap): void {
     if (this.gap !== undefined) return;
     const stamp = this.answerStamp === undefined ? this.lines.stamp(time, this.actor) : { ...this.answerStamp, time };
-    this.gap = { line: (threadId) => gap.line(stamp, this.request.endpoint, { threadId }), replacesResponse: true };
+    const endpoint = this.responseEndpoint;
+    this.gap = { line: (threadId) => gap.line(stamp, endpoint, { threadId }), replacesResponse: true };
   }
 
   /** The response line takes its seq at `time`, if it has none, and if no gap line takes its place. */
