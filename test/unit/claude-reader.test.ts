@@ -1517,13 +1517,20 @@ test("each complete answer of the third sample gives one response line at its en
   }
 });
 
+/**
+ * The page sends the first prompt and opens the stream `s1`. Claude sends each event of answer-complete but the frame
+ * that ends the stream, so the stream stays open after the answer (ticket ER12).
+ */
+function answerInOpenStream(feed: NetworkEventFeed): void {
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 22);
+}
+
 test("the stream stays open after the answer, and one stream gives the answer of each prompt of its conversation", () => {
   const { sink, feed } = claudeReader();
 
-  sendAction(feed, "p1", firstPrompt);
-  openStream(feed, "s1");
-  // Each event of answer-complete but the frame that ends the stream.
-  sendEvents(feed, "s1", answerComplete, 0, 22);
+  answerInOpenStream(feed);
   sendAction(feed, "p2", promptAfterModelChange);
   sendEvents(feed, "s1", answerAfterModelChange);
 
@@ -3052,10 +3059,7 @@ test("an answer that the stream does not name gives no gap line when the capture
 
 test("a prompt that the page sends again with the same IDs after its answer ended opens a new answer: when Claude sends the answer again, with the same ID of the answer message, it gives its response line", () => {
   const { sink, feed } = claudeReader();
-  sendAction(feed, "p1", firstPrompt);
-  openStream(feed, "s1");
-  // The stream stays open after the answer: the frame with the flag 2 would end it (ticket ER12).
-  sendEvents(feed, "s1", answerComplete, 0, 22);
+  answerInOpenStream(feed);
 
   // The page sends the prompt again with the same IDs (F9): no new prompt line. Claude sends the answer b0001 again.
   sendAction(feed, "p2", firstPrompt);
