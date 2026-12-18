@@ -2240,12 +2240,17 @@ test(`${er09Title}: after the loss of the body of the only stream of a conversat
   assert.deepEqual(sink.records[4], lostBodyGap(second, 5));
 });
 
-test(`${er09Title}: an answer that started in the stream ends with its response line, not complete, at the loss of the body, when no readable stream of the conversation is left`, () => {
+test(`${er09Title}: an answer that started in a stream that ended with its frame with the flag 2 ends with its response line, not complete, at the loss of the body of the next stream, before any byte of it, when no readable stream of the conversation is left`, () => {
+  // The tap gives the lost event in the place of the response body, so a stream whose body is lost gives no event, and
+  // no answer can start in it. An answer can go on in the next stream (ticket ER12), so it can wait for a lost stream.
   const { sink, feed } = claudeReader();
-  startAnswer(feed);
-  const lost = feed.lost("s1", "response");
+  const firstText = startAnswer(feed);
+  sendEventsOf(feed, "s1", ClaudeFixtures.events(answerComplete).slice(22));
+  openStream(feed, "s2", streamResume);
+  const lost = feed.lost("s2", "response");
 
   assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`, "gap"]);
+  assert.deepEqual(sink.records[1], responseLine(firstText, 2, conversation1, helloText, false));
   assert.deepEqual(sink.records[2], lostResponseGap(lost, 3));
 });
 
