@@ -563,14 +563,15 @@ Then(
   },
 );
 
-Then("the response line has the complete text {string}", function (this: BrowserCaptureWorld, text: string) {
-  const response = this.foundLine("response");
+// A step before can find the lines, for example "the event log has a prompt line and a response line, in this order".
+// Else the step waits for the response line.
+Then("the response line has the complete text {string}", async function (this: BrowserCaptureWorld, text: string) {
+  const response = await this.responseLine();
   assert.equal(response.text, text);
   assert.equal(response.complete, true);
 });
 
-// A step before can find the lines, for example "the event log has a prompt line and a response line, in this order".
-// Else the step waits for the response line.
+// A step before can find the lines, as for the step above. Else the step waits for the response line.
 Then("the response line has the text {string} and is not complete", async function (this: BrowserCaptureWorld, text: string) {
   const response = await this.responseLine();
   assert.equal(response.text, text);

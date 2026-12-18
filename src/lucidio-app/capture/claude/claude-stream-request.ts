@@ -1,9 +1,9 @@
-import type { Exchange } from "../exchange.ts";
+import type { Exchange, ResponseHead } from "../exchange.ts";
 import { RequestGap } from "../gap-line.ts";
 import type { Actor, LineWriter } from "../line-writer.ts";
 import type { LostCause, RequestSent } from "../network-event.ts";
 import type { MessageCompression, NotRead } from "../protobuf-message.ts";
-import { AnswerEvent, ClaudeAnswerStream, StreamEnd, TooLargeEvent, UnreadableEvent } from "./claude-answer-stream.ts";
+import { AnswerEvent, ClaudeAnswerStream, MessageList, StreamEnd, TooLargeEvent, UnreadableEvent } from "./claude-answer-stream.ts";
 import type { ClaudeConversations, LostStream } from "./claude-conversations.ts";
 import { UnreadField } from "./protobuf-fields.ts";
 
@@ -16,8 +16,12 @@ import { UnreadField } from "./protobuf-fields.ts";
  * (see `ClaudeConversations`), also an event that the class cannot read:
  * the conversation writes its gap line (ticket T19). So does an event whose
  * lines pass the limit of the app: then the class reads no later event of
- * the stream, and the stream is no longer a readable stream of the
- * conversation (ticket ER28, see `stopReading()`).
+ * the stream (ticket ER28). An event that lists the messages of a
+ * conversation also goes to the conversation (ticket T37). The response can
+ * have the type `application/connect+proto`: then its body has the frames of
+ * the events with no event stream (see `response()`). The stream leaves the
+ * readable streams of its conversation one time, in one of four ways (see
+ * `leave()`).
  *
  * The conversation ID is the thread ID of the error line of a failed stream
  * request (rule 11). The reader makes the exchange at the request event. A
@@ -40,15 +44,22 @@ export class ClaudeStreamRequest implements Exchange {
     "unreadable-response",
     "An earlier event of the answer stream was larger than 4 MiB. The app cannot read this answer.",
   );
+  /**
+   * The gap line of a prompt whose answer can come only in a stream whose
+   * response body the tap lost (ticket ER09, owner's decision 7 of 17
+   * December 2026). It has the reason of the gap line of a stream that was
+   * open at a stop of the capture (ticket T19).
+   */
+  private static readonly lostBody = new RequestGap("not-available", "The app lost the answer stream of the conversation. The app cannot read this answer.");
 
-  private readonly stream: ClaudeAnswerStream;
+  private stream: ClaudeAnswerStream;
   /** The user at the request event. */
   private readonly actor: Actor;
   /** True when the stream gave an event. */
   private gaveEvent = false;
-  /** True after the end of the stream: the class tells the end to the conversation one time. */
+  /** True after the HTTP end of the request or the frame with the flag 2 or 3: the class tells the end to the conversation one time. */
   private ended = false;
-  /** The stream as a lost stream, from when the reader reads no more of its events (see `stopReading()`). */
+  /** The stream as a lost stream, from when the reader reads no more of its events (see `leave()`). */
   private unread: LostStream | undefined;
 
   constructor(
@@ -58,7 +69,7 @@ export class ClaudeStreamRequest implements Exchange {
     private readonly endpoint: string,
     private readonly conversations: ClaudeConversations,
     private readonly lines: LineWriter,
-    compression: MessageCompression,
+    private readonly compression: MessageCompression,
   ) {
     this.stream = new ClaudeAnswerStream(compression);
     this.actor = lines.actor();
@@ -86,7 +97,10 @@ export class ClaudeStreamRequest implements Exchange {
     return this.gaveEvent && !this.conversations.hasOpenAnswer(this.threadId);
   }
 
-  response(): void {}
+  /** The start of the response tells how to read its body: as an event stream, or as frames one after the other (ticket T37). */
+  response(_time: string, head: ResponseHead): void {
+    this.stream = new ClaudeAnswerStream(this.compression, head);
+  }
 
   /** The reader reads the response as bytes, so no text comes. */
   data(): void {}
@@ -94,40 +108,47 @@ export class ClaudeStreamRequest implements Exchange {
   /**
    * Takes the next piece of the response body, as bytes. Each event that the
    * piece completes goes to the conversation, with the cause of an event
-   * that the class cannot read. The class does not read the bytes of the
-   * frame that ends the stream. An event over the limit of the app goes to
-   * the conversation at the time of the piece in which its lines passed the
-   * limit (ticket ER28).
+   * that the class cannot read, and also an event that lists the messages of
+   * a conversation (ticket T37). The class does not read the bytes of the
+   * frame that ends the stream: the stream ends there (ticket ER12). An
+   * event over the limit of the app goes to the conversation at the time of
+   * the piece in which its lines passed the limit (ticket ER28).
    */
   bytes(time: string, piece: Uint8Array): void {
     for (const event of this.stream.push(piece)) {
       this.gaveEvent = true;
       if (event instanceof AnswerEvent) this.conversations.streamEvent(this.threadId, this.endpoint, time, event);
+      if (event instanceof MessageList) this.conversations.listEvent(this.threadId, this.endpoint, time, event, this.actor);
       if (event instanceof UnreadableEvent) this.conversations.unreadableEvent(this.threadId, this.endpoint, time, event.cause, this.actor);
+      if (event instanceof StreamEnd) this.leave("last-frame");
       if (event instanceof TooLargeEvent) {
         this.conversations.tooLargeEvent(this.threadId, this.endpoint, time, this.actor);
-        this.stopReading(ClaudeStreamRequest.stoppedStream);
+        this.leave(ClaudeStreamRequest.stoppedStream);
       }
     }
   }
 
   finished(): void {
-    this.end();
+    this.leave("closed");
   }
 
   failed(): void {
-    this.end();
+    this.leave("closed");
   }
 
   redirected(): void {
-    this.end();
+    this.leave("closed");
   }
 
   /**
-   * The tap could not get the response body: a not-available gap line with the message of `cause`, with the
-   * conversation ID as its thread ID (rule 14 of the browser capture plan, ticket ER22).
+   * The tap could not get the response body. The stream is lost (ticket
+   * ER09, see `leave()`): an answer that started in it can end with its
+   * response line. Then comes a not-available gap line with the message of
+   * `cause`, with the conversation ID as its thread ID (rule 14 of the
+   * browser capture plan, ticket ER22).
    */
   responseLost(time: string, cause: LostCause): void {
+    this.leave(ClaudeStreamRequest.lostBody);
     this.lines.write(RequestGap.lostResponse(cause).line(this.lines.stamp(time, this.actor), this.endpoint, { threadId: this.threadId }));
   }
 
@@ -135,21 +156,34 @@ export class ClaudeStreamRequest implements Exchange {
   captureStopped(): void {}
 
   /**
-   * The reader reads no more event of the stream, before its end. The stream
-   * is no longer a readable stream of the conversation, one time: a prompt
-   * whose answer can come only in it gets the gap line `gap` (see
-   * `ClaudeConversations.streamUnreadable()`). The class still tells the end
-   * of the stream to the conversation.
+   * The stream leaves the readable streams of its conversation (see
+   * `ClaudeConversations.streamLeft()`). This happens one time, in one of
+   * four ways:
+   *
+   * - `"closed"`: the HTTP end, failure or abort of the request;
+   * - `"last-frame"`: the frame with the flag 2 or 3, a normal end (ticket ER12);
+   * - `stoppedStream`: an event over the limit of the app, a loss (ticket ER28);
+   * - `lostBody`: a response body that the tap lost, a loss (ticket ER09).
+   *
+   * After the first way, a later way changes nothing, with one exception:
+   * after a loss, the stream stays open until the HTTP end, and the class
+   * then tells that end. A loss gives the conversation a lost stream with
+   * its gap line, when no readable stream of the conversation is left.
    */
-  private stopReading(gap: RequestGap): void {
+  private leave(exit: "closed" | "last-frame" | RequestGap): void {
+    if (exit === "closed") {
+      if (this.ended) return;
+      this.ended = true;
+      this.conversations.streamLeft(this.threadId, { way: "closed", unread: this.unread });
+      return;
+    }
     if (this.ended || this.unread !== undefined) return;
-    this.unread = { endpoint: this.endpoint, gap };
-    this.conversations.streamUnreadable(this.threadId, this.unread);
-  }
-
-  private end(): void {
-    if (this.ended) return;
-    this.ended = true;
-    this.conversations.streamEnded(this.threadId, this.unread);
+    if (exit === "last-frame") {
+      this.ended = true;
+      this.conversations.streamLeft(this.threadId, { way: "last-frame" });
+      return;
+    }
+    this.unread = { endpoint: this.endpoint, gap: exit };
+    this.conversations.streamLeft(this.threadId, { way: "lost", stream: this.unread });
   }
 }

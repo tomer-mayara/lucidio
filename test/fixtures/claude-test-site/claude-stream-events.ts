@@ -60,9 +60,12 @@ export interface StreamPrompt {
  *   answer-complete.response.events.json, with the model of the conversation.
  * - The start of a stream with a position: the two heartbeats at the start
  *   of answer-reopened-conversation.response.events.json. They name no model.
- * - The stream of a conversation that the page opens from the list:
- *   conversation-opened.response.events.json, with no compressed frame that
- *   the recorder did not read. The stream ends with the frame with the flag 2.
+ * - The stream with no position of a conversation that has messages (ticket
+ *   T37): list-first.response.events.json with no conversation event, so
+ *   that only the list names the model. The list event, two heartbeats and
+ *   the frame with the flag 2. At a load of the page, the same list in the
+ *   form of reload-list.response.frames.json, for a response of the type
+ *   `application/connect+proto`.
  * - The events at a prompt, and the events of its answer:
  *   answer-complete.response.events.json, from its fifth event. The text of
  *   the answer comes in parts, one for each word. An answer can also start
@@ -96,6 +99,11 @@ export class ClaudeStreamEvents {
     /** The ID of the page in answer-stopped-with-text.response.events.json. */
     stoppedPageId: "fake_000000000000002",
   } as const;
+  /** The fake values of the list samples of the fifth sample that the test replaces (ticket T37). */
+  private static readonly listSample = { conversationId: "00000000-0000-4000-8000-0000000c0005", model: "claude-a" } as const;
+  /** The events of the list stream of an open from the list, and the frames of the list of a load of the page (ticket T37). */
+  private static readonly firstList = ClaudeFixtures.eventTrees("list-first.response.events.json");
+  private static readonly reloadListFrames = ClaudeFixtures.frameTrees("reload-list.response.frames.json");
   /** The events of a complete answer, from the start of the stream to its end. */
   private static readonly complete = ClaudeFixtures.eventTrees("answer-complete.response.events.json");
   /** The index of the event in `complete` that names the prompt action first. The events before it come before the prompt. */
@@ -136,14 +144,41 @@ export class ClaudeStreamEvents {
   }
 
   /**
-   * The events of the stream of a conversation that the page opens from the
-   * list: the title and the model of the conversation, and the end of the
-   * stream. The frame that the recorder did not read in the sample is not
-   * there: its message is not known.
+   * The events of a stream with no position of a conversation that has
+   * messages (ticket T37), as the page receives them from an open of the
+   * list: the compressed event that lists the messages, two heartbeats, and
+   * the frame with the flag 2, in the form of list-first.response.events.json.
+   * The list has the ID and the model of the conversation, and the messages
+   * of the sample. The conversation event of the sample after the list is not
+   * there, so only the list names the model.
    */
-  static opened(conversation: StreamConversation): string[] {
-    const events = ClaudeFixtures.eventTrees("conversation-opened.response.events.json").filter((event) => !ClaudeStreamEvents.isCompressedUnread(event));
-    return ClaudeFixtures.eventsOf(events.map((event) => ClaudeStreamEvents.replaced(event, ClaudeStreamEvents.values(conversation))));
+  static listed(conversation: StreamConversation): string[] {
+    return ClaudeFixtures.eventsOf(ClaudeStreamEvents.listTrees(ClaudeStreamEvents.firstList, conversation));
+  }
+
+  /**
+   * The body of a response of the type `application/connect+proto` of a
+   * stream with no position of a conversation that has messages, as at a
+   * load of the page (ticket T37): the frames of
+   * reload-list.response.frames.json, with the ID and the model of the
+   * conversation.
+   */
+  static reloadList(conversation: StreamConversation): Uint8Array[] {
+    return ClaudeFixtures.framesOf(ClaudeStreamEvents.listTrees(ClaudeStreamEvents.reloadListFrames, conversation));
+  }
+
+  /** The trees of a list sample, with the values of the conversation, and with no event that is not a list, a heartbeat or the end of the stream. */
+  private static listTrees(trees: readonly EventTree[], conversation: StreamConversation): EventTree[] {
+    const values = new Map([
+      [ClaudeStreamEvents.listSample.conversationId, conversation.id],
+      [ClaudeStreamEvents.listSample.model, conversation.model],
+    ]);
+    return trees.filter((tree) => !ClaudeStreamEvents.isConversationEvent(tree)).map((tree) => ClaudeStreamEvents.replaced(tree, values));
+  }
+
+  /** True for a conversation event: an event that is not compressed, and that names a model in `1.1.2.6.2`. The list is compressed. */
+  private static isConversationEvent(tree: EventTree): boolean {
+    return !("compressed" in tree) && typeof ClaudeStreamEvents.field(tree, ["1", "1", "2", "6", "2"]) === "string";
   }
 
   /**

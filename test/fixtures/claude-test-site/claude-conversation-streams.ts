@@ -10,6 +10,8 @@ interface SiteConversation extends StreamConversation {
   model: string;
   /** True for a conversation that the site has before the page opens: the page opens it from the list. */
   readonly stored: boolean;
+  /** True when the conversation has messages: a conversation that the site has before the page opens, or after a prompt (ticket T37). */
+  hasMessages: boolean;
   /** The open stream of the conversation, or undefined. */
   stream: ServerResponse | undefined;
 }
@@ -76,16 +78,22 @@ class SiteFields {
  * body is a frame with the conversation ID in field 1, as
  * stream-open.request.frame.json. A request with a position in `2.1`, as
  * stream-resume.request.frame.json, opens the stream again. The site
- * answers with an event stream in the form of the fixtures (see
- * `ClaudeStreamEvents`):
+ * answers in the form of the fixtures (see `ClaudeStreamEvents`):
  *
- * - For a conversation that the site has before the page opens, and a
- *   request with no position: the title and the model of the conversation,
- *   and then the end of the stream.
- * - For a request with a position: two heartbeats, with no model. The stream
- *   stays open.
- * - For a new conversation: the conversation, with the model that the page
- *   selected last in the `PATCH` of the model. The stream stays open.
+ * - For a request with no position, for a conversation that has messages
+ *   (ticket T37): one compressed event that lists the messages, two
+ *   heartbeats, and the frame with the flag 2, and then the end of the
+ *   stream. Only the list names the model of the conversation. The response
+ *   is an event stream, as list-first.response.events.json, when the request
+ *   has field 15, as at an open from the list. With no field 15, as at a
+ *   load of the page, the response has the type `application/connect+proto`,
+ *   as reload-list.response.frames.json. A conversation has messages when
+ *   the site has it before the page opens, or after a prompt in it.
+ * - For a request with a position: an event stream with two heartbeats, and
+ *   no model. The stream stays open.
+ * - For a new conversation with no messages: an event stream with the
+ *   conversation, with the model that the page selected last in the `PATCH`
+ *   of the model. The stream stays open.
  *
  * At each prompt of the page, the site writes the events of the prompt to
  * the open stream of its conversation. `answer()` writes the answer. The
@@ -104,6 +112,8 @@ class SiteFields {
  * has the thinking before its text and before a web search (ticket T21).
  */
 export class ClaudeConversationStreams {
+  /** The media type of a response with the frames of the Connect protocol, one after the other (ticket T37). */
+  private static readonly framesType = "application/connect+proto";
   /** The text of the answer that comes after the frame of `changeForm()`. */
   private static readonly changedFormAnswer = "This answer comes after a frame that the app cannot read.";
 
@@ -128,6 +138,13 @@ export class ClaudeConversationStreams {
     this.selectedModel = defaultModel;
   }
 
+  /** The ID of the conversation with the title `title` that the site has before the page opens. Throws when it has none. */
+  idOf(title: string): string {
+    const stored = this.stored.find((conversation) => conversation.title === title);
+    if (stored === undefined) throw new Error(`The test Claude has no conversation with the title ${title}.`);
+    return stored.id;
+  }
+
   /** The conversations that the site has before the page opens, in their order. */
   get stored(): StoredConversation[] {
     return [...this.conversations.values()].filter(({ stored }) => stored).map(({ id, title = "" }) => ({ id, title }));
@@ -137,7 +154,7 @@ export class ClaudeConversationStreams {
   add(model: string): string {
     const id = randomUUID();
     const title = `Stored conversation ${this.stored.length + 1}`;
-    this.conversations.set(id, { id, model, title, stored: true, stream: undefined });
+    this.conversations.set(id, { id, model, title, stored: true, hasMessages: true, stream: undefined });
     return title;
   }
 
@@ -190,16 +207,18 @@ export class ClaudeConversationStreams {
       response.writeHead(400).end();
       return;
     }
-    const conversation = this.conversations.get(id) ?? { id, model: this.selectedModel, stored: false, stream: undefined };
-    this.conversations.set(id, conversation);
+    const conversation = this.conversation(id);
+    if (!fields.has(2) && conversation.hasMessages) {
+      const frames = !fields.has(15);
+      response.writeHead(200, { "content-type": frames ? ClaudeConversationStreams.framesType : "text/event-stream", "cache-control": "no-cache" });
+      this.write(response, frames ? ClaudeStreamEvents.reloadList(conversation) : ClaudeStreamEvents.listed(conversation));
+      response.end();
+      return;
+    }
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     response.flushHeaders();
     if (fields.has(2)) this.write(response, ClaudeStreamEvents.resumed());
-    else if (conversation.stored) {
-      this.write(response, ClaudeStreamEvents.opened(conversation));
-      response.end();
-      return;
-    } else this.write(response, ClaudeStreamEvents.newConversation(conversation));
+    else this.write(response, ClaudeStreamEvents.newConversation(conversation));
     conversation.stream = response;
     response.on("close", () => {
       if (conversation.stream === response) conversation.stream = undefined;
@@ -220,11 +239,11 @@ export class ClaudeConversationStreams {
     const fields = SiteFields.of(body);
     const id = fields?.text(1, 2);
     if (fields === undefined || id === undefined) return;
-    const conversation = this.conversations.get(id) ?? { id, model: this.selectedModel, stored: false, stream: undefined };
-    this.conversations.set(id, conversation);
+    const conversation = this.conversation(id);
     if (fields.has(27)) conversation.model = fields.text(27, 1, 2) ?? conversation.model;
     if (fields.has(3) && conversation.stream !== undefined) this.write(conversation.stream, ClaudeStreamEvents.stop(fields.text(1, 1, 1) ?? "", fields.number(1, 1, 2) ?? 0));
     if (!fields.has(2)) return;
+    conversation.hasMessages = true;
     conversation.model = fields.text(2, 7, 2) ?? conversation.model;
     const prompt: StreamPrompt = {
       promptId: fields.text(2, 1) ?? "",
@@ -315,8 +334,15 @@ export class ClaudeConversationStreams {
     await new Promise<void>((resolve) => stream.write("", () => resolve()));
   }
 
-  /** Writes the events to the stream, if the page did not close it, and counts them. */
-  private write(stream: ServerResponse, events: readonly string[]): void {
+  /** The conversation with this ID. The site adds a new conversation with no messages for an ID that it does not know. */
+  private conversation(id: string): SiteConversation {
+    const conversation = this.conversations.get(id) ?? { id, model: this.selectedModel, stored: false, hasMessages: false, stream: undefined };
+    this.conversations.set(id, conversation);
+    return conversation;
+  }
+
+  /** Writes the events, or the frames of a response of the type `application/connect+proto`, to the stream, if the page did not close it, and counts them. */
+  private write(stream: ServerResponse, events: readonly (string | Uint8Array)[]): void {
     if (stream.writableEnded || stream.destroyed) return;
     for (const event of events) stream.write(event);
     this.written.set(stream, (this.written.get(stream) ?? 0) + events.length);

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AnswerEvent, ClaudeAnswerStream, StreamEnd, type ThinkingFact, type ToolFact, UnreadableEvent } from "../../src/lucidio-app/capture/claude/claude-answer-stream.ts";
+import { AnswerEvent, ClaudeAnswerStream, MessageList, StreamEnd, type ThinkingFact, TooLargeEvent, type ToolFact, UnreadableEvent } from "../../src/lucidio-app/capture/claude/claude-answer-stream.ts";
+import { ResponseHead } from "../../src/lucidio-app/capture/exchange.ts";
 import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 import type { MessageTree, ProtobufTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
+import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 
 // The answer stream of Claude (ticket T15 of the plan of more AI products, row 2). The response of StreamTimeline is an
@@ -14,18 +16,31 @@ import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 // text (1.2.1, 1.2.2), or the end of the stream. From ticket T20, it also gives the tool of a tool block: its name
 // (1.1.5.40), its input (.16), if it is done (.8), and its output (.13). From ticket T21, it also gives the thinking of a
 // thinking block (1.1.5.10.1 = 1): its parts (.12.1) and if it is complete (.4), and a part of the thinking (1.2.6.1). The
-// README of the fixtures of Claude gives these field numbers.
+// README of the fixtures of Claude gives these field numbers. From ticket T37, an event with more than one message in
+// 1.1.3 is a list of the messages of its conversation: the class gives only its conversation and its model.
 
 /** An ID of the samples, from the last 5 characters: c is a conversation, a a prompt message and b an answer message. */
 function id(end: string): string {
   return `00000000-0000-4000-8000-0000000${end}`;
 }
 
+/** A result of the class for one event. */
+type Result = AnswerEvent | MessageList | StreamEnd | UnreadableEvent | TooLargeEvent;
+
 /** The results of the class for the text of this stream, which comes in pieces of `pieceBytes` bytes. */
-function read(stream: string, pieceBytes = Number.POSITIVE_INFINITY): (AnswerEvent | StreamEnd | UnreadableEvent)[] {
-  const answerStream = new ClaudeAnswerStream(new ZlibMessageCompression());
-  const bytes = new TextEncoder().encode(stream);
-  const results: (AnswerEvent | StreamEnd | UnreadableEvent)[] = [];
+function read(stream: string, pieceBytes = Number.POSITIVE_INFINITY): Result[] {
+  return readBytes(new TextEncoder().encode(stream), pieceBytes);
+}
+
+/**
+ * The results of the class for these bytes of a response body, which come in pieces of `pieceBytes` bytes. The class
+ * reads the body of a response with the media type `contentType` (ticket T37), or an event stream when the test gives
+ * no response.
+ */
+function readBytes(bytes: Uint8Array, pieceBytes = Number.POSITIVE_INFINITY, contentType?: string): Result[] {
+  const compression = new ZlibMessageCompression();
+  const answerStream = contentType === undefined ? new ClaudeAnswerStream(compression) : new ClaudeAnswerStream(compression, new ResponseHead(200, contentType));
+  const results: Result[] = [];
   for (let start = 0; start < bytes.length; start += Math.min(pieceBytes, bytes.length)) {
     results.push(...answerStream.push(bytes.subarray(start, start + pieceBytes)));
   }
@@ -33,21 +48,22 @@ function read(stream: string, pieceBytes = Number.POSITIVE_INFINITY): (AnswerEve
 }
 
 /** The results of the class for the stream sample with this name. */
-function readSample(name: string): (AnswerEvent | StreamEnd | UnreadableEvent)[] {
+function readSample(name: string): Result[] {
   return read(ClaudeFixtures.stream(name));
 }
 
 /** The results of the class for an event stream with these trees, in the form of the samples. */
-function readTrees(...trees: readonly ProtobufTree[]): (AnswerEvent | StreamEnd | UnreadableEvent)[] {
+function readTrees(...trees: readonly ProtobufTree[]): Result[] {
   return read(ClaudeFixtures.eventsOf(trees).join(""));
 }
 
 /** What a result tells, in short lines, so that a test can compare all the results of a stream. */
-function summary(result: AnswerEvent | StreamEnd | UnreadableEvent): string[] {
+function summary(result: Result): string[] {
+  if (result instanceof TooLargeEvent) return ["too large"];
   if (result instanceof StreamEnd) return ["end of the stream"];
   if (result instanceof UnreadableEvent) return [`cause: ${result.cause}`];
-  const lines: string[] = [];
-  if (result.conversation !== undefined) lines.push(`conversation ${result.conversation.id} ${result.conversation.model ?? "(no model)"}`);
+  if (result instanceof MessageList) return ["list", ...conversationSummary(result.conversation)];
+  const lines = conversationSummary(result.conversation);
   if (result.message !== undefined) lines.push(`${result.message.kind ?? "(no kind)"} message ${result.message.id}${result.message.end ? ", end" : ""}`);
   for (const group of result.groups) lines.push(`group ${group.id} of ${group.messageId}`);
   for (const block of result.blocks) lines.push(`block ${block.id} of ${block.groupId}${block.text === undefined ? "" : `: ${block.text}`}`);
@@ -57,8 +73,13 @@ function summary(result: AnswerEvent | StreamEnd | UnreadableEvent): string[] {
   return lines;
 }
 
+/** The conversation of an event, in a short line, or no line when the event has no conversation. */
+function conversationSummary(conversation: AnswerEvent["conversation"]): string[] {
+  return conversation === undefined ? [] : [`conversation ${conversation.id} ${conversation.model ?? "(no model)"}`];
+}
+
 /** The cause of the one result of a stream with this one event. */
-function causeOf(results: readonly (AnswerEvent | StreamEnd | UnreadableEvent)[]): string {
+function causeOf(results: readonly Result[]): string {
   assert.equal(results.length, 1);
   const [result] = results;
   assert.ok(result instanceof UnreadableEvent, `The class read the event: ${JSON.stringify(result)}`);
@@ -221,7 +242,7 @@ test("the class gives the cause for an event that it cannot read, and the cause 
     [conversationEvent({ 6: [{ 2: "claude-a" }, { 2: "claude-b" }] }), "Field 1.1.2.6 has more than one value."],
     [{ 1: { 1: { 3: { 1: id("b0001"), 3: "answer" } } } }, "Field 1.1.3.3 is not a number."],
     [{ 1: { 1: { 3: { 1: id("b0001"), 3: 2, 7: "end" } } } }, "Field 1.1.3.7 is not a number."],
-    [{ 1: { 1: { 3: [{ 1: id("b0001") }, { 1: id("b0002") }] } } }, "Field 1.1.3 has more than one value."],
+    [{ 1: { 1: { 3: 7 } } }, "Field 1.1.3 is not a message."],
     [{ 1: { 1: { 4: { 1: "grp_0002", 2: 7 } } } }, "Field 1.1.4.2 is not a text."],
     [{ 1: { 1: { 4: [{ 1: "grp_0002", 2: id("b0001") }, 7] } } }, "Field 1.1.4 is not a message."],
     [{ 1: { 1: { 5: { 1: "blk_0002", 2: "grp_0002", 9: 7 } } } }, "Field 1.1.5.9 is not a text."],
@@ -255,7 +276,7 @@ function toolSummary(tool: ToolFact): string {
 }
 
 /** The tool of each tool block of each event of these results, in short lines: the index of the event, the block ID, and its tool. */
-function toolLines(results: readonly (AnswerEvent | StreamEnd | UnreadableEvent)[]): string[] {
+function toolLines(results: readonly Result[]): string[] {
   return results.flatMap((result, index) =>
     result instanceof AnswerEvent ? result.blocks.flatMap((block) => (block.tool === undefined ? [] : [`${index} ${block.id} ${toolSummary(block.tool)}`])) : [],
   );
@@ -326,7 +347,7 @@ function blockEvent(fields: MessageTree): MessageTree {
  */
 function assertBlockLines(
   blocks: readonly (readonly [MessageTree, readonly string[]])[],
-  linesOf: (results: readonly (AnswerEvent | StreamEnd | UnreadableEvent)[]) => string[],
+  linesOf: (results: readonly Result[]) => string[],
 ): void {
   for (const [fields, lines] of blocks) {
     const results = readTrees(blockEvent(fields));
@@ -383,7 +404,7 @@ function thinkingSummary(thinking: ThinkingFact): string {
  * The thinking of each event of these results, in short lines: the index of the event, and the thinking of each thinking
  * block and of the part of the thinking.
  */
-function thinkingLines(results: readonly (AnswerEvent | StreamEnd | UnreadableEvent)[]): string[] {
+function thinkingLines(results: readonly Result[]): string[] {
   return results.flatMap((result, index) => {
     if (!(result instanceof AnswerEvent)) return [];
     const blocks = result.blocks.flatMap((block) => (block.thinking === undefined ? [] : [`${index} ${block.id} ${thinkingSummary(block.thinking)}`]));
@@ -489,4 +510,91 @@ test("the class gives the cause for a field of a thinking block or of a part of 
     [{ 1: { 2: { 1: "blk_0032", 6: { 1: 7 } } } }, "Field 1.2.6.1 is not a text."],
   ];
   for (const [tree, cause] of wrongTypes) assert.equal(causeOf(readTrees(tree)), cause, JSON.stringify(tree));
+});
+
+// Ticket T37, row 2: the list. An event with more than one message in 1.1.3 lists the messages of its conversation (the
+// fifth sample, F37 to F40). The class reads only its conversation in 1.1.2: the ID and the model. It reads no message,
+// no group, no block and no part of a list. An event with one message is an event of an answer, as before.
+const listTitle = "A stream of Claude that lists the messages of a conversation gives no gap line";
+
+/** A list of the conversation c0001 with the model claude-a, with these messages in 1.1.3 and these other fields in 1.1. */
+function listEvent(messages: readonly MessageTree[], more: MessageTree = {}): MessageTree {
+  return { 1: { 1: { 1: 1, 2: { 1: id("c0001"), 6: { 2: "claude-a" } }, 3: [...messages], ...more } } };
+}
+
+test(`${listTitle}: event 0 of each list sample of the fifth sample gives a list with the conversation ID and the model, and no message, group, block or part`, () => {
+  const lists: readonly (readonly [string, string, string])[] = [
+    ["list-first.response.events.json", "c0005", "claude-a"],
+    ["list-second.response.events.json", "c0006", "claude-b"],
+    ["list-first-again.response.events.json", "c0005", "claude-a"],
+  ];
+  for (const [name, conversation, model] of lists) {
+    const [first] = readSample(name);
+    assert.deepEqual(first, new MessageList({ id: id(conversation), model }), name);
+  }
+});
+
+test(`${listTitle}: an event with two or more messages in 1.1.3 gives a list, also with no conversation, and an event with one message gives its message, as before`, () => {
+  const two: MessageTree[] = [
+    { 1: id("a0001"), 3: 1 },
+    { 1: id("b0001"), 3: 2, 7: 1 },
+  ];
+  assert.deepEqual(readTrees(listEvent(two)), [new MessageList({ id: id("c0001"), model: "claude-a" })]);
+  assert.deepEqual(readTrees(listEvent([...two, { 1: id("a0002"), 3: 1 }])).map(summary), [["list", `conversation ${id("c0001")} claude-a`]]);
+  assert.deepEqual(readTrees({ 1: { 1: { 3: two } } }), [new MessageList(undefined)]);
+  assert.deepEqual(readTrees({ 1: { 1: { 2: { 1: id("c0001"), 6: { 2: "" } }, 3: two } } }), [new MessageList({ id: id("c0001") })]);
+  assert.deepEqual(readTrees(listEvent([{ 1: id("b0001"), 3: 2, 7: 1 }])).map(summary), [[`conversation ${id("c0001")} claude-a`, `answer message ${id("b0001")}, end`]]);
+});
+
+test(`${listTitle}: a list with a wrong type of 1.1.2 or of the model gives the cause, and a wrong type inside a message, a group, a block or a part of a list gives no cause`, () => {
+  const two: MessageTree[] = [{ 1: id("a0001") }, { 1: id("b0001") }];
+  const wrongTypes: readonly (readonly [MessageTree, string])[] = [
+    [{ 1: { 1: { 2: 7, 3: two } } }, "Field 1.1.2 is not a message."],
+    [{ 1: { 1: { 2: [{ 1: id("c0001") }, { 1: id("c0002") }], 3: two } } }, "Field 1.1.2 has more than one value."],
+    [{ 1: { 1: { 2: { 1: 7 }, 3: two } } }, "Field 1.1.2.1 is not a text."],
+    [{ 1: { 1: { 2: { 1: id("c0001"), 6: { 2: 7 } }, 3: two } } }, "Field 1.1.2.6.2 is not a text."],
+    [{ 1: { 1: { 2: { 1: id("c0001"), 6: 7 }, 3: two } } }, "Field 1.1.2.6 is not a message."],
+  ];
+  for (const [tree, cause] of wrongTypes) assert.equal(causeOf(readTrees(tree)), cause, JSON.stringify(tree));
+  const list = new MessageList({ id: id("c0001"), model: "claude-a" });
+  const wrongInside: readonly MessageTree[] = [
+    listEvent([{ 1: 7, 3: "answer", 7: "end" }, { 1: [id("b0001"), id("b0002")] }]),
+    listEvent(two, { 4: [{ 1: 7, 2: 7 }, { 1: "grp_0001" }] }),
+    listEvent(two, { 5: { 1: "blk_0001", 2: "grp_0001", 9: 7, 10: { 1: "thinking" }, 40: 7 } }),
+    { 1: { 1: { 1: 1, 2: { 1: id("c0001"), 6: { 2: "claude-a" } }, 3: two }, 2: { 1: "blk_0001", 2: 7, 6: 7 } } },
+  ];
+  for (const tree of wrongInside) assert.deepEqual(readTrees(tree), [list], JSON.stringify(tree));
+});
+
+// Ticket T37, row 3: the frames. A stream response of the type application/connect+proto has the frames of the Connect
+// protocol, one after the other, with no event and no base64 (the fifth sample, F38). The class reads each frame as the
+// frame of an event. The media type has no parameter and no capital letter here: the reader test has those cases.
+const framesType = "application/connect+proto";
+const reloadList = "reload-list.response.frames.json";
+
+test(`${listTitle}: the frames of reload-list give the list, two events with no message, and the end of the stream, also when the bytes come one at a time`, () => {
+  const body = ClaudeFixtures.body(reloadList);
+  const results = readBytes(body, Number.POSITIVE_INFINITY, framesType);
+  assert.deepEqual(results.map(summary), [["list", `conversation ${id("c0005")} claude-a`], [], [], ["end of the stream"]]);
+  for (const pieceBytes of [1, 7, 100]) assert.deepEqual(readBytes(body, pieceBytes, framesType), results, `pieces of ${pieceBytes} bytes`);
+});
+
+test(`${listTitle}: a frame with a length of more than 4 MiB is an event over the limit of the app, as in an event stream (ticket ER28): it gives the TooLargeEvent, and nothing after it; bytes that are not a complete frame give nothing`, () => {
+  const heartbeat = ProtobufBytes.frame(0, MessageTreeBytes.message({ 1: { 6: { 1: 4 } } }));
+  // The flag 0, and a length of 4 MiB and one byte. The message does not come.
+  const tooLong = new Uint8Array([0, 0x00, 0x40, 0x00, 0x01]);
+  const results = readBytes(ProtobufBytes.frames(heartbeat, tooLong, heartbeat, heartbeat), Number.POSITIVE_INFINITY, framesType);
+  assert.deepEqual(results.map(summary), [[], ["too large"]]);
+  for (const end of [heartbeat.subarray(0, 3), heartbeat.subarray(0, heartbeat.length - 1)]) {
+    assert.deepEqual(readBytes(ProtobufBytes.frames(heartbeat, end), 1, framesType).map(summary), [[]], `${end.length} bytes at the end`);
+  }
+});
+
+test(`${listTitle}: the frames of answer-after-list, one after the other, give the same events as its event stream`, () => {
+  const name = "answer-after-list.response.events.json";
+  const frames = ProtobufBytes.frames(...ClaudeFixtures.framesOf(ClaudeFixtures.eventTrees(name)));
+  const events = readSample(name);
+  assert.ok(events.some((result) => result instanceof AnswerEvent && result.message?.end === true), "the event stream has the end of the answer");
+  assert.deepEqual(readBytes(frames, Number.POSITIVE_INFINITY, framesType), events);
+  assert.deepEqual(readBytes(frames, 1, framesType), events, "one byte at a time");
 });

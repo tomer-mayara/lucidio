@@ -32,7 +32,7 @@ export interface FileInsidePrompt {
 
 /**
  * A local web site that acts as the Claude web app (plan of more AI products,
- * tickets T07, T14, T15, T16, T17, T18, T19, T20, T22 and T32). It listens on 127.0.0.1, on a
+ * tickets T07, T14, T15, T16, T17, T18, T19, T20, T22, T32 and T37). It listens on 127.0.0.1, on a
  * free port. It uses the server code of the test site of ChatGPT:
  * `LocalServer`, the sign-in of `SiteSignIn` and the pages of `SitePage`.
  *
@@ -74,7 +74,10 @@ export interface FileInsidePrompt {
  * with `POST …/ConversationService/StreamTimeline`, and the site writes the
  * events of each prompt, and the answer of `answer()`, in the form of the
  * fixtures. The site can have a conversation before the page opens: see
- * `addConversation()`. The page lists it, and opens it from the list. An
+ * `addConversation()`. The page lists it, and opens it from the list. The
+ * page can also load at the address of that conversation (ticket T37): see
+ * `conversationAddress()`. A stream with no position of a conversation with
+ * messages lists them, as in Claude. An
  * answer can also start with a first part, and end later with a last part,
  * so that the employee can stop it between the two (ticket T17): see
  * `startAnswer()` and `endAnswer()`. At the stop, the site writes the events
@@ -120,6 +123,8 @@ export class ClaudeTestSite {
   private static readonly connectorPath = "/v1/toolbox/shttp/mcp/00000000-0000-4000-8000-0000000c0001";
   /** The name of the sign-out button on the start page. */
   static readonly signOutButton = "Sign out";
+  /** The address of a conversation, as in Claude: `/chat/<conversation ID>`. The site sends the start page, which loads at that conversation (ticket T37). */
+  private static readonly conversationPath = /^\/chat\/([^/]+)$/;
   /** The events of the stream: each one is the data of one event. */
   private static readonly streamEvents = ['{"text":"Hello"}', '{"text":" from the test Claude."}', "[DONE]"];
 
@@ -171,6 +176,15 @@ export class ClaudeTestSite {
    */
   addConversation(model: string): string {
     return this.streams.add(model);
+  }
+
+  /**
+   * The address of the conversation with the title `title` that the site had
+   * before the page opened: `/chat/<conversation ID>`, as in Claude (ticket
+   * T37). The page that loads at this address shows that conversation.
+   */
+  conversationAddress(title: string): URL {
+    return new URL(`/chat/${this.streams.idOf(title)}`, this.url);
   }
 
   /**
@@ -301,10 +315,11 @@ export class ClaudeTestSite {
     this.receivedWithBodies.keep(request);
     const { pathname } = SitePage.urlOf(request);
     if (SiteSignIn.handle(response, pathname)) return;
-    if (pathname === "/") {
+    const loadAt = ClaudeTestSite.conversationPath.exec(pathname)?.[1];
+    if (pathname === "/" || loadAt !== undefined) {
       const signedIn = SiteSignIn.signedIn(request);
       const { performActionPath, streamPath, modelPath, uploadPath } = ClaudeTestSite;
-      const chat = ClaudeChatPage.html({ performActionPath, streamPath, modelPath, uploadPath }, this.streams.stored);
+      const chat = ClaudeChatPage.html({ performActionPath, streamPath, modelPath, uploadPath }, this.streams.stored, loadAt);
       const content = SiteSignIn.state(request) + ClaudeTestSite.accountPart(signedIn) + chat + ClaudeTestSite.streamRequests();
       SitePage.send(response, ClaudeTestSite.startPageTitle, ClaudeTestSite.startPageText, content);
       return;

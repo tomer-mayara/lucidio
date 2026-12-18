@@ -12,8 +12,8 @@ import { SiteSignIn } from "../fixtures/test-site/site-sign-in.ts";
 import { GapScenario } from "./browser-capture-gaps.steps.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
-// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31, T32, T36, T38 and T42). The test site of Claude
-// acts as Claude.
+// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31, T32, T36, T37, T38 and T42). The test site of
+// Claude acts as Claude.
 
 /** The state of a scenario of Claude. */
 interface ClaudeWorld extends BrowserCaptureWorld {
@@ -111,13 +111,24 @@ Given("{product} has a conversation with the model {string}", async function (th
   this.claudeConversation = this.claudeSite.addConversation(model);
 });
 
-// The page opens the stream of the conversation, which gives its title and its model, and ends. If no step before
-// started the AI products and the app, the start page starts them.
+// The page opens the stream of the conversation with no position, which lists its messages with its model, and ends
+// (ticket T37). Then the page opens the stream with the position of the list. If no step before started the AI products
+// and the app, the start page starts them.
 When("the employee opens that conversation in {product}", async function (this: ClaudeWorld, product: Product) {
   assertClaude(product);
   const title = this.claudeConversation;
   assert.ok(title !== undefined, "The test Claude has no conversation before the page opens");
   await ClaudeChatPage.openConversation(await this.startPage(product), title);
+});
+
+// The page loads at the address of the conversation, as Claude after a load of the page (ticket T37). Its first stream has
+// no position, and the test Claude answers it with the type application/connect+proto. If no step before started the AI
+// products and the app, the start page starts them.
+When("the employee loads the page of {product} at that conversation", async function (this: ClaudeWorld, product: Product) {
+  assertClaude(product);
+  const title = this.claudeConversation;
+  assert.ok(this.claudeSite !== undefined && title !== undefined, "The test Claude has no conversation before the page opens");
+  await ClaudeChatPage.loadAt(await this.startPage(product), this.claudeSite.conversationAddress(title), title);
 });
 
 When("the employee sends a prompt with the model {string} in {product}", async function (this: BrowserCaptureWorld, model: string, product: Product) {

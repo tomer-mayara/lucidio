@@ -70,7 +70,7 @@ export class ClaudeFixtures {
    * nothing between them: no base64 and no event.
    */
   static body(name: string): Uint8Array {
-    if (name.endsWith(".frames.json")) return ProtobufBytes.frames(...ClaudeFixtures.frameTrees(name).map((frame) => ClaudeFixtures.frame(frame)));
+    if (name.endsWith(".frames.json")) return ProtobufBytes.frames(...ClaudeFixtures.framesOf(ClaudeFixtures.frameTrees(name)));
     const message = MessageTreeBytes.message(ClaudeFixtures.tree(name));
     return name.endsWith(".frame.json") ? ProtobufBytes.frame(0, message) : message;
   }
@@ -83,6 +83,14 @@ export class ClaudeFixtures {
   /** The events of these trees, in the form of `events()`. The test site of Claude makes its stream from the trees of the samples. */
   static eventsOf(trees: readonly (ProtobufTree | UnreadEvent)[]): string[] {
     return trees.map((event) => `data: ${ProtobufBytes.base64(ClaudeFixtures.frame(event))}\n\n`);
+  }
+
+  /**
+   * The frame of each of these trees, in the form of the items of a `.frames.json` sample. A test can join them into
+   * the body of a response of the type `application/connect+proto`, also from the trees of an event stream (ticket T37).
+   */
+  static framesOf(trees: readonly (ProtobufTree | UnreadEvent)[]): Uint8Array[] {
+    return trees.map((tree) => ClaudeFixtures.frame(tree));
   }
 
   /** The text of a stream sample, as the page receives it. */
