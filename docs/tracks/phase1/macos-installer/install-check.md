@@ -340,7 +340,7 @@ Scenario "The installed app does not use the development settings". The app made
    2. Write down if macOS asks for the keychain password, or asks to let Lucidio use "Lucidio Safe Storage".
    3. Check that you are still signed in to ChatGPT. If not, sign in.
    4. Send the prompt "Hello". Wait for the answer.
-   5. Click "ChatGPT" in the title of the window to open the title menu. Expected: under "Web", it has ChatGPT and then Claude. If the app used `LUCIDIO_PRODUCTS=claude-webapp`, it would offer only Claude.
+   5. Click "ChatGPT" in the title of the window to open the title menu. Expected: under "Web", it has ChatGPT with a check, and then Claude. If the app used `LUCIDIO_PRODUCTS=claude-webapp`, it would offer only Claude.
    6. Under "Web", click "Claude". Expected: the page of Claude loads from `https://claude.ai`: its sign-in page, or its start page when you are signed in. It does not show an error page of `http://127.0.0.1:9/`. You do not need to sign in to Claude for this check. A window loads Claude only when you select it. Thus this sub-step is the only check that the app does not use the development address of Claude.
    7. Open the title menu again, and click "ChatGPT". The app opens the product that you selected last. Thus the next start of the app shows ChatGPT, as step 8 expects.
    8. Quit the app with Command-Q.
