@@ -109,4 +109,3 @@ The page did not use `resume_sse_endpoint` in the live check. The hand-off fixtu
   - One turn can start more than one subagent at the same time. On 4 December 2026, the start markers of two subagents came first, and then their end markers.
 - **Citation markers.** A citation in the text is `\ue200cite\ue202turn…search12\ue201`: private-use characters around the word `cite` and a reference. The page shows a link.
 - **The reservation upload flow.** These samples had only the reservation flow. The sample of 4 December 2026 showed that the create flow (`POST /backend-api/files`) is also in use (see "An attached file"). The response of `claim_and_finish` came in full, with one JSON object for each line: `file.processing.started`, `file.processing.file_ready` and `file.processing.completed`.
-
