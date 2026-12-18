@@ -153,40 +153,54 @@ test("tries of the resume that fail with no response, or that get the status 404
 });
 
 test("when the stream breaks inside an event, the resume at the count of the whole events sends that event again, and the answer has all of its text", () => {
-  const harness = new ChatGptReaderHarness();
-  harness.sendPrompt("r1", newChat);
-  harness.feed.response("r1");
-  // The page got 17 whole events and the first half of the 18th event, the append of " On the second day, the network stopped."
-  const whole = brokenEvents.length - 1;
-  const cutEvent = brokenEvents.at(-1) ?? "";
-  const times = harness.stream("r1", brokenEvents.slice(0, whole));
-  harness.feed.data("r1", cutEvent.slice(0, Math.floor(cutEvent.length / 2)));
-  harness.feed.failed("r1", networkChanged);
+  // The page got the 18 events of the sample, and a part of the first event of the resume, the append of " On the third
+  // day, it came back.": its first half, or all of it but the last line end (review of PR 233).
+  const [cutEvent = "", ...otherEvents] = resumeEvents;
+  for (const cut of [Math.floor(cutEvent.length / 2), cutEvent.length - 1]) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendPrompt("r1", newChat);
+    harness.feed.response("r1");
+    const times = harness.stream("r1", brokenEvents);
+    harness.feed.data("r1", cutEvent.slice(0, cut));
+    harness.feed.failed("r1", networkChanged);
 
-  harness.sendResume("u1", ChatGptFixtures.changed(resumeRequest, { offset: whole }));
-  harness.feed.response("u1");
-  harness.stream("u1", [cutEvent, ...resumeEvents]);
-  harness.feed.failed("u1", "net::ERR_ABORTED");
+    harness.sendResume("u1");
+    harness.feed.response("u1");
+    harness.stream("u1", [cutEvent, ...otherEvents]);
+    harness.feed.failed("u1", "net::ERR_ABORTED");
 
-  assert.deepEqual(harness.sink.records.slice(2), [completeAnswer(times)]);
+    assert.deepEqual(harness.sink.records.slice(2), [completeAnswer(times)], `cut at ${cut}`);
+  }
 });
 
-test("a stop of the capture while an answer with a subagent waits for a resume gives the lines of a break with no resume, and the app asks for no final response of the subagent", () => {
-  const harness = new ChatGptReaderHarness();
+// Review of PR 233, P1: the page of alex has an answer with a subagent that waits for a resume. The page then sends the
+// account request of another account, and the capture stops before its response. The app must send no request for the
+// final response of the subagent: the request would go with the sign-in of the other account.
+test("a stop of the capture while an answer with a subagent waits for a resume, and while the account request of another account is open, gives the lines of a break with no resume, and the app asks for no final response of the subagent", () => {
   const subagentEvents = ChatGptFixtures.events("conversation-subagent.response.sse");
   const firstAnswerText = subagentEvents.findIndex((event) => event.includes("Here is your story."));
-  harness.sendPrompt("r1", "conversation-follow-up.request.json");
-  harness.feed.response("r1");
-  harness.stream("r1", subagentEvents.slice(0, firstAnswerText + 1));
-  harness.feed.failed("r1", networkChanged);
+  for (const cause of ["detach", "crash"] as const) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendAccount("m1", "me.response.json");
+    harness.sendPrompt("r1", "conversation-follow-up.request.json");
+    harness.feed.response("r1");
+    harness.stream("r1", subagentEvents.slice(0, firstAnswerText + 1));
+    harness.feed.failed("r1", networkChanged);
+    harness.feed.request("m2", "GET", ChatBackend.accountPath);
+    assert.equal(harness.requests.openAccountChecks, 1, cause);
 
-  const stopped = harness.feed.captureStopped("crash");
+    harness.feed.captureStopped(cause);
 
-  assert.deepEqual(harness.requests.addresses, []);
-  assert.deepEqual(harness.sink.types(), ["prompt", "tool-call", "gap", "tool-response", "response", "error", "gap"]);
-  assert.deepEqual(harness.sink.records.at(-1), stopLines(stopped, 7, "crash")[0]);
-  const response = harness.sink.records[4];
-  assert.equal(response?.type === "response" && response.complete, false);
+    assert.deepEqual(harness.requests.addresses, [], cause);
+    assert.deepEqual([harness.requests.checksAtStops, harness.requests.openAccountChecks], [[1], 0], cause);
+    const alex = "alex@example.com";
+    const lines = ["prompt", "tool-call", "gap", "tool-response", "response", "error", "gap"].map((type) => `${type} ${alex}`);
+    assert.deepEqual(harness.sink.records.map((record) => `${record.type} ${record.user}`), lines, cause);
+    const response = harness.sink.records[4];
+    assert.equal(response?.type === "response" && response.complete, false, cause);
+    const last = harness.sink.records.at(-1);
+    assert.equal(last?.type === "gap" && last.reason, "capture-stopped", cause);
+  }
 });
 
 /** The unreadable-response gap line of a resume that the reader cannot join, at `time`, with this seq and thread. */
