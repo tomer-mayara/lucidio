@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 29 · Status updated 18 December 2026 through PR #226
+Plan · Version 30 · Status updated 18 December 2026 through PR #229
 
 Lucidio can record ChatGPT Web and Claude Web, in the packaged app and in development. The packaged app offers the two web products since T25. Both builds skip the two disabled Mac apps before discovery. This plan covers recording in Lucidio's browser. Blocking and desktop capture are future work.
 
@@ -8,7 +8,7 @@ Lucidio can record ChatGPT Web and Claude Web, in the packaged app and in develo
 
 - **Windows.** The [title menu](title-bar-agent-switcher.md#which-destinations-appear) replaced the separate product row in PR #105. Since PR #111, development offers ChatGPT Web first and Claude Web second by default. The first window opens the last selected product if available. Opening the picker alone loads no other page.
 - **Claude capture.** The fourth sample supplied the fixtures in T35 (#104), and the fifth sample in T41 (#112). The reader now ignores connector requests matching `POST /v1/toolbox/shttp/mcp/<one nonempty segment>` (T32, #107) and separates thinking parts with one line feed (T36, #110). It records a file that the page sends inside a prompt (T38, #114). The development traffic recorder reads binary Connect streams (T40, #108). The prompt line has a text that a person pastes (T42, #220). A stream that lists the messages of a conversation gives no gap line, and the reader also reads a binary Connect stream (T37, #224). The output of a command is in its tool-response line (T39, #225).
-- **Remaining work.** The [live checks](#g2) of the owner after T36, T37, T38, T39 and T42 passed on 18 December 2026 (UTC). The documents (T24) are on `main` (#226). The packaged app (T25) comes next, and then the release (G3). Until T25 is on `main`, the README and the team guide tell a packaged app that offers Claude. The packaged app offers only ChatGPT Web until then. The ChatGPT resume issue (T34) can follow the release: it waits for G2b and T33. See [Work](#work) for the full order. The [Lucidio board](https://github.com/users/tomer-mayara/projects/1/views/1) has the status of each ticket.
+- **Remaining work.** The [live checks](#g2) of the owner after T36, T37, T38, T39 and T42 passed on 18 December 2026 (UTC). The documents (T24) are on `main` (#226). The packaged app offers Claude (T25, #228), and pull request 229 has the changes of its review. The next step is the release of the owner ([G3](#g3)). The ChatGPT resume issue (T34) can follow the release. It waits for T33, and T33 waits for a second recording of [G2b](#g2b): the first recording has no response of a resume. See [Work](#work) for the full order. The [Lucidio board](https://github.com/users/tomer-mayara/projects/1/views/1) has the status of each ticket.
 - **Engineering review.** The [tickets of the review of 16 December 2026](../engineering-review/tickets-2026-12-16.md) are ER01 to ER29. Version 28 puts the rules of the merged ER tickets into this plan. The [change history](#changes-since-version-5) lists them.
 - **Before recording.** A local traffic file can contain personal information. Since ER01 (#117), the recorder leaves out the text of a file or a pasted text that the page of Claude sends inside a prompt. Since ER02 (#119), it removes the query and the fragment of each http, https, ws or wss address inside a body. Read the [recording precautions](#recording-precautions) before using the recorder.
 
@@ -699,7 +699,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 
 1. Verify the merged T32 and T36 changes in [G2](#g2). The owner checks for connector gaps and compares visible thinking with the log. Done: the check after T32 passed on 17 December 2026 (UTC), and the check after T36 on 18 December 2026 (UTC).
 2. Resolve the pasted text (T42) and the reopened stream gap (T37). The inline file metadata is in the log since T38 (#114). The rule of T37 in version 27 uses the [G2d fixtures](#g2d) from T41. Complete the remaining required G2 checks, including the checks after T37, T38 and T42. Done: T42 (#220) and T37 (#224) are on `main`, and the three checks passed on 18 December 2026 (UTC).
-3. Finish the documentation and owner review (T24). Only then enable Claude in the packaged app (T25) and run the owner's installed-app check (G3). Done: T24 (#226) is on `main`. T25 is next. If T34 remains open, keep its limit in the [log structure](../../../spec/log-structure.md). T39 (#225) is on `main` and its check passed, so the log structure has no limit for it.
+3. Finish the documentation and owner review (T24). Only then enable Claude in the packaged app (T25) and run the owner's installed-app check (G3). Done: T24 (#226) and T25 (#228) are on `main`. G3 is next. If T34 remains open, keep its limit in the [log structure](../../../spec/log-structure.md). T39 (#225) is on `main` and its check passed, so the log structure has no limit for it.
 
 **Implementation history.**
 
@@ -719,6 +719,8 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **Shared files.** Work on one change at a time when tickets edit the same reader, test site or fixture guide. The order after T38 is T42, T37, then T39 (version 27). T42 follows T38 because both change the prompt request class. T37 precedes T39 because T24 and T25 wait for T37 and not for T39. T37 and T39 change the same answer stream class, so they do not go at the same time. Version 27 has the rule and the tests of T37, from the T41 evidence.
 - **T42, T37 and T39** are on `main`, in this order: #220, #224 and #225. The owner did the live checks after T36, T37, T38, T39 and T42 on 18 December 2026 (UTC), and each one passed: see [G2](#g2).
 - **T24** is on `main` (#226). The log structure, the README and the team guide tell what the app does with Claude. The log structure has no note of an open live check, because each check passed. See the end of [T24](#t24--the-documents-tell-what-the-app-records-in-claude).
+- **T25** is on `main` (#228). A packaged app offers ChatGPT Web and then Claude Web, and it ignores `LUCIDIO_PRODUCTS`. The review of the pull request gave pull request 229. The install check now opens Claude while the development settings are active, and the guides tell the same packaged default. See the end of [T25](#t25--the-packaged-app-offers-claude).
+- **G2b and T33.** The owner recorded the sample of G2b on 18 December 2026 (UTC). T33 started, and its worker stopped with no change: the page tried the resume 12 times, and no try got a response. T33 goes on with a second recording. See [G2b](#g2b).
 - **The owner can make a release from `main` at each time.** Since T25, it offers ChatGPT and Claude. After T01, it writes format version 2, and the notes of the release say so.
 
 ## Risks
@@ -759,9 +761,9 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **A value that the line contract does not have.** The traffic of Claude can need one. The manager compared the fixtures of T06 with the contract, and then the samples of T30: the contract has each value that the reader needs (the owner's decision 5, and "The decisions after T30"). A later change of `claude.ai` can still need a new value. Then the manager and the owner decide: a value of today, or a change of the contract. After a release with format version 2, such a change can need format version 3.
 - **The output of a tool of a connector.** The output of such a tool is a message with no schema, and each tool has its own fields (F26). The owner decided (decision 2 of "The decisions after T30"): its tool-response line names the tool and has no output. Thus the event log does not have the data that a connector gave to Claude. The log structure says so (T24).
 - **The traffic between the page and a connector.** The page of Claude sends requests to each connector of the account (T32). After T32, the reader does not name these requests, and the event log has no line for them. The reader reads no body of them, so their content is not known. A tool call of an answer is in the answer stream, and T20 records it there. The page also sends such a request inside a conversation: in the fourth sample, four came before the upload of a file (see T32). Not known: if the page sends one when Claude uses a tool of a connector.
-- **An answer of ChatGPT that goes on after a broken stream.** The stream of an answer can break, and the page then gets the rest at `POST /backend-api/f/conversation/resume`. The reader does not read that address. Until T34, the log has the text so far, an error line, and an `unknown-request` gap line. The rest of the answer is not in the log. The released app has this limit today.
+- **An answer of ChatGPT that goes on after a broken stream.** The stream of an answer can break, and the page then gets the rest at `POST /backend-api/f/conversation/resume`. The reader does not read that address. Until T34, the log has the text so far, an error line, and an `unknown-request` gap line. The rest of the answer is not in the log. The released app has this limit today. The first recording of [G2b](#g2b) shows a second case: each try of the resume fails, and the page gets the end of the answer from a load of the conversation. T34 has this case in its third open point.
 - **The cause of a broken stream is not known.** In the live run, the browser gave `net::ERR_HTTP2_PROTOCOL_ERROR` after 68 seconds. The app does not end a request of a page. The page was not in view at that time, so the risk "A page in the background" can be the cause. Two tries of the owner show that a change of the product does not break an answer of about 20 seconds. Not checked: a stream of more than one minute in a page that is not in view.
-- **The sample of a resume.** The plan does not know how to make ChatGPT use the resume address. G2b tries a long answer, and a short stop of the network. If the sample has no resume, T33 does not start, and the manager and the owner decide the next step.
+- **The sample of a resume.** A stop of the network during a long answer makes the page of ChatGPT call the resume address: the first recording of [G2b](#g2b) shows it. But no try got a response there. The network was off for about 61 seconds, and the page stops its tries after about 28 seconds. The second recording uses a shorter break. If it has no response of a resume, the manager and the owner decide the next step.
 - **A stream that ends inside an answer.** The reader ends an answer that started when its conversation has no open stream any more (rule of the reader of Claude). In the third sample, the page aborted the first stream before the second prompt, and the new stream gave the other answers: no stream ended inside an answer. An answer that did not start stays open, so a new stream before the first event of an answer loses no line. But if the page opens a new stream after the first event of an answer, the response line is not complete, and the reader ignores the rest of the answer in the new stream. G2 has a prompt for a long answer in Claude. If it shows this case, the manager changes the rule.
 - **A stream that stays open at a stop of the capture.** After a detach of the debugger, or a failed `Network.enable`, the page does not load again, and it keeps its open stream of a conversation. The tap forgets each open request at a stop, so the reader reads no later answer in that stream. The deep review of the pull request of T15 showed it with a probe test: the next prompt of the conversation had its prompt line, and its answer had no line. The rule "A stream that the reader lost" is the answer, and T19 wrote its code: each such prompt gets a `not-available` gap line. The answers are still not in the log, until the page opens a new stream of the conversation. Two limits stay:
     - **A stream that the page opens while the capture is stopped.** The reader does not know that stream, so an answer in it gets no line, also after T19. This stops when the page opens a new stream of the conversation.
@@ -835,6 +837,8 @@ Read on 10 December 2026.
 - The owner's answer of 17 December 2026 to the six recommended rules: "Accept all six".
 - For version 28, the descriptions and the review replies of the merged pull requests of the engineering review: #116, #117, #119, #124, #155, #199, #201, #208 to #213, and #215 to #217. Also `test/fixtures/product-settings.ts`, `test/acceptance/browser-capture.steps.ts` and `traffic-record/redaction.ts` at commit `20ca002`.
 - For version 29, the lines of the owner's run of 18 December 2026 (UTC) in the log service. The manager read only fields that are not a text, and compared each text inside a query. Also three pictures of the page from the owner, and the commits `cb59520`, `08f01c8`, `bdc333b` and `95b97b0` on `main`.
+- For version 30, pull request 228 of T25 at commit `70b5a70`, which is on `main` as `f365b0b`. Also pull request 229 at the commits `3144bea`, `9ea6144`, `1f6118b`, `b7acb67` and `6dde1a0`, which is on `main` as `fa26d4c`. Also the reports of the worker, and the review of pull request 228 of 18 December 2026 (UTC). Also a review of pull request 229 that the owner gave to the manager. The manager made wrong changes on a copy of each branch, and ran the tests: one change for T25, and four for pull request 229.
+- For the first recording of G2b, the owner's count of 18 December 2026 (UTC), and the report of the worker of T33. The report has only forms, counts, fixed words of the format and rounded times. The manager did not open the recording. The manager read only the name and the size of its file. For the kinds of lines of a traffic file, the manager read `traffic-record/traffic-recorder.ts` at commit `f365b0b`.
 - The [Connect protocol](https://connectrpc.com/docs/protocol), read again on 16 December 2026, for T40. A streamed response has the content type `application/connect+` and the name of the codec: `application/connect+proto` for protobuf. Its body is one enveloped message or more: 1 byte of flags, 4 bytes of length in big-endian order, and the message. The last message has the second bit of its flags, and it is JSON.
 - A report in the [OpenAI community](https://community.openai.com/t/long-running-work-project-turns-fail-silently-resume-returns-404-410-while-backend-keeps-reporting-is-streaming-case-14822677-2-weeks-unresolved/1400586), read as the summary of a search on 16 December 2026: a long turn breaks with `ERR_HTTP2_PROTOCOL_ERROR`, and the page then calls its resume.
 
@@ -1113,6 +1117,16 @@ Version 29 has the results of the live checks of the owner of 18 December 2026 (
 - **T24.** T39 is verified. The log structure tells the fixes of T36, T37, T38, T39 and T42 as verified. T24 is done: the owner merged pull request 226 on 18 December 2026 (UTC). The end of the ticket has the result of its review.
 - **T25 has one more step:** the top of the log structure, which still tells that the packaged app offers only ChatGPT Web.
 - **No contract changes,** no new rule, and no change to the order of the release.
+
+Version 30 has the status after T25 and its review, and the result of the first recording of G2b:
+
+- **T25 is done.** The owner merged pull request 228 on 18 December 2026 (UTC). The end of the ticket has the result of its review. The current status, the release order and the implementation history name it. The header goes through PR #229. The next step is G3.
+- **Pull request 229** came from the review of pull request 228. The install check opens Claude while the development settings are active, and four documents tell the same packaged default. It also corrected four sentences of this plan: the introduction, the row `availability` of the catalog, rule 3, and one line of [Work](#work).
+- **G2b.** The first recording has 12 tries of the resume, and no try has a response. G2b has the result, the steps of a second recording with a shorter break, and one more rule: a count above 0 is not enough. T33 started and changed no file. It waits for the second recording.
+- **T34 has one more fact for its third open point:** an answer can end with no resume. The first recording shows such an answer. The [risks](#risks) name it.
+- **T33** says that item 12 of the browser capture plan is its work item 12, the traffic recorder.
+- **The end of T24** no longer names a difference until T25.
+- **No contract changes,** no new rule for the log, and no change to the order of the release.
 
 The changes of version 6:
 
@@ -1416,6 +1430,22 @@ Rules for G2b:
 - **A count of 0.** Then the sample has no resume. The owner tells the manager what the page showed in step 2, and T33 does not start (see [Risks](#risks)).
 - **The file stays on the owner's laptop.** Only the worker of T33 reads it, where it is. The manager does not open it. No fixture, test, document, note or report gets a real value of it.
 - **The end.** After the review of T33, the owner deletes the folder `$HOME/lucidio-chatgpt-sample`.
+
+**The first recording.** The owner recorded on 18 December 2026 (UTC), with one start of the app, and gave the count 12. T33 started. Its worker stopped before a change, and reported only forms, counts, fixed words of the format and rounded times:
+
+- **The file** is complete. The check found no email address, no cookie and no known form of a token.
+- **The break.** The stream of `POST /backend-api/f/conversation` broke 3.6 seconds after the request, with `net::ERR_NETWORK_CHANGED`. It has 12 events, and no event that ends the answer.
+- **The tries.** The page sent 12 requests to the resume address, from 0.4 seconds to about 28 seconds after the break. Each wait was longer than the one before. Each request failed at once with `net::ERR_INTERNET_DISCONNECTED`, and got no response. The body of each one has the `conversation_id` and an `offset`. The offset is the count of the events that the page got in the stream that broke.
+- **After the tries.** The network came back about 61 seconds after the break. The page sent no more request to the resume address. About every 11 seconds, it asked for `GET /backend-api/conversation/<id>/stream_status` and for `GET /backend-api/conversations/<id>`.
+- **The end.** About 130 seconds after the break, a frame of the WebSocket had the type `conversation-turn-complete` for that conversation. Then the body of the conversation was about two times as large, and the page stopped these requests. The WebSocket carried no part of the answer.
+
+Thus the first recording has the stream that broke and the request of a resume. It has no response of a resume, and T33 needs one.
+
+**The second recording.** The owner starts the app again with the same command. This makes a second traffic file in the same folder, and the first file stays. The owner does only step 2, with a shorter break, and then step 3:
+
+- **The break.** The owner turns Wi-Fi off, and turns it on again at once. The network must be back about 10 seconds after the break, because the page stops its tries after about 28 seconds.
+- **A count above 0 is not enough.** The count command counts each line that names the resume address, and a try that failed also gives such a line. Before the worker of T33 reads a body, a script counts the tries of the resume that have a response. It prints only counts. With 0, the worker stops again.
+- **The two files.** The first file has step 1, and a step 2 with no response of a resume. The second file has only a step 2. The worker of T33 reads the two files with the same rules.
 
 #### G2c
 
@@ -2845,7 +2875,7 @@ It fails first because the samples do not exist.
 | 1 | Unit | The specification. | The worker writes the samples from the recording of G2b, with fake values: the conversation stream that broke, the request of the resume, and the response of the resume. The loader of the fixtures gives their events. |
 | 2 | — | No test: a person reads the README. | The README tells what the page sends to the resume address, and how the request names its answer. It tells the form of the events of the response, and what ends them. It says if the response has the text of the answer from its start, or only the rest. It tells the time between the break and the resume. Its sentence about `resume_sse_endpoint` gets the new fact. |
 
-**Rules for the recording.** Item 12 of the browser capture plan applies: a person writes the samples with fake values, and then the owner deletes the file. The rules of T30 for a recording also apply:
+**Rules for the recording.** Work item 12 of the browser capture plan, the traffic recorder, applies: a person writes the samples with fake values, and then the owner deletes the file. The rules of T30 for a recording also apply:
 
 - The worker reads the traffic file only after the owner said that the app quit. A complete file ends with the line `capture-stopped`.
 - **A check first.** Before the worker reads the content, a script checks that the file has no email address, no cookie and no known form of a token. The script prints only counts and kinds, and never a value. If the check finds one, the worker stops, changes nothing, and reports the count, the kind and the path of the request.
@@ -2854,6 +2884,8 @@ It fails first because the samples do not exist.
 - The fixtures keep the rules of their README: the structure of each body is real, and each ID, token, email and URL is fake.
 
 **If the recording has no resume.** The worker stops, and reports which requests came after the break of the stream. The manager and the owner decide the next step.
+
+**The first try.** T33 started on 18 December 2026 (UTC), with the first recording of [G2b](#g2b). No try of the resume has a response there. Thus the worker stopped with no change, as the rule above says. No file changed, and no pull request exists. T33 goes on with the second recording. The worker first counts the tries of the resume that have a response.
 
 **Done when** the owner deleted the recording. Then the manager compares the facts with the line contract and with the rules of the browser capture plan. The manager writes the rule of T34, its scenario and its rows, and asks the owner for each point that changes what the log has.
 
@@ -2868,6 +2900,8 @@ It fails first because the samples do not exist.
 3. **No resume.** What the log has when the resume fails, or does not come.
 
 **The manager's recommendation, before the facts.** One response line for each answer, as today. After a broken stream, the reader writes the error line at once, and keeps the response line. It writes the response line at the first of these events: the end of the resume, the next prompt of the conversation, a load or a close of the page, or a stop of the capture. The reader already holds a line in this way after a hand-off. The owner decides this point after T33.
+
+**What the first recording of G2b adds to point 3.** Each try of the resume can fail. In that recording, the page then got the end of the answer with no stream. It asked for the status of the stream until the turn was complete, and then it loaded the conversation (see [G2b](#g2b)). The reader of ChatGPT does not read the load of a conversation. The manager's recommendation, before the second recording: T34 does not read it. Then the response line of such an answer stays not complete, and the log tells that it does not have the rest of the answer. After T34, the reader names the resume address. Thus each try that fails gives an error line and no gap line (rules 11 and 13 of the browser capture plan). In the first recording, this gives 12 error lines for one break. The owner decides after T33 if one error line is enough.
 
 Draft words of the scenario. The feature file gets the scenario after T33:
 
@@ -3472,7 +3506,7 @@ The [log structure](../../../spec/log-structure.md) already has examples of both
 - **The test.** The interface test fails when a product has no example line, and it names the product. The manager made five wrong changes of the test, one at a time, and each one made a test fail.
 - **The review.** The manager compared each new sentence of the three documents with the code. Two sentences were false: they said that a file-upload line of Claude with no `fileId` is always a file inside the prompt. An upload whose response has no file ID also gives such a line, with the time of the upload. Other sentences were true only in part. The worker corrected them in the last commit of the pull request.
 - **One decision of the owner.** The two sentences of the team guide about a conversation that the owner must not read name ChatGPT and Claude. The notice did not change.
-- **One difference stays until T25.** The README and the team guide tell a packaged app that offers Claude.
+- **One difference stayed until T25.** The README and the team guide told a packaged app that offers Claude, before the packaged app offered it. T25 (#228) closed this difference.
 
 #### T25 · The packaged app offers Claude
 
@@ -3495,3 +3529,13 @@ It fails first because Claude has the availability `development`.
 **The log structure.** T25 also changes the top of the [log structure](../../../spec/log-structure.md). It changes the row of the packaged app in the table of the builds. It also changes the sentence "The packaged app offers only ChatGPT Web." T24 did not change them, because they tell the packaged app before T25.
 
 **After T25**, the owner does G3. The version of the release follows the rule of the internal pre-MVP release.
+
+**Done.** Pull request 228 is on `main` since 18 December 2026 (UTC), as `f365b0b`.
+
+- **The test.** The scenario is in `product-catalog.test.ts`. A packaged app offers ChatGPT and then Claude, at their start pages, also when `LUCIDIO_PRODUCTS` names only Claude. The manager put the availability of Claude back to `development` on a copy. Then five tests failed: three of the scenario, and two of the start of a packaged app.
+- **The guard.** The review of the pull request says that `bun run test:macos` passed in its second run on a Mac: 38 tests, with the two scenarios of the packaged app and the release checks. In the first run, one test of the window switch failed at its first read of the layout. That test passed alone, on the base of the pull request and on its commit.
+- **The documents.** The top of the log structure tells the two products of the packaged app. The policy file document says that the published release `v0.2.0` offers only ChatGPT.
+- **The review** found no blocker, and gave two comments. Pull request 229 has the changes for them, and is on `main` as `fa26d4c`:
+  - **The install check.** A window loads only the product that it shows. Thus an app that used only the development address of Claude would still show ChatGPT, and the check would pass. Step 7 of the [install check](../macos-installer/install-check.md) and its helper now tell the person what to do. The person sends the prompt "Hello" in ChatGPT, selects Claude, and selects ChatGPT again before the quit. A unit test checks that the helper prints these steps before it opens the app, in this order.
+  - **The same packaged default.** The packaged app offers ChatGPT Web and then Claude Web. Four documents now say so: the title menu guide, rule 17 of the browser capture plan, the Phase 1 checklist and this plan.
+- **Not done by an agent.** The install check on the owner's Mac, and G3.
