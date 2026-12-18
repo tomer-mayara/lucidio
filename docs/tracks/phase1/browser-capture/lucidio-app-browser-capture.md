@@ -258,21 +258,25 @@ Item 0 used a Chrome HAR file. The owner approved the recorder on 6 December
 2026. The procedure below includes the later changes for multiple products.
 
 **Use only synthetic test data.** Keep traffic files private and outside the
-repository. The 16 December review found two limits in the development recorder.
-These risks concern the local traffic file. The normal audit log uses a separate path.
-Tickets ER01 (#117) and ER02 (#119) fixed both limits. The list below is history
-of that review.
+repository. These risks concern the local traffic file. The normal audit log
+uses a separate path. The redaction has limits today: step 4 names them.
 
-- **Inline files.** Claude's upload request body is excluded. Claude can also
-  send file text inside a `PerformAction` prompt. The recorder can save that text.
-- **Embedded URLs.** The tap strips the query and fragment from the request
-  address. A URL inside a body or frame can retain later query parameters or a
-  fragment after a token is replaced. If the same protobuf bytes can be read as
-  text and as a nested message, either reading may expose part of the URL.
+**Use only local test sites until the owner's check passes.** Use synthetic
+accounts, prompts, files and links on these sites. The
+[recording precautions](../multi-product/multi-product-and-claude-web-app.md#recording-precautions)
+ask for the same check. It tests the two fixes of the review of 16 December 2026 (see the history
+after step 7):
 
-Use local test sites with synthetic accounts, prompts, files and links until
-the owner checks a recording that the fixed recorder made. Keep existing recordings on the owner's
-laptop. Never copy them into fixtures, reports or tickets.
+- **The recording.** The owner records a synthetic Claude prompt with an inline
+  file. The prompt text also has a separate HTTPS link, with test query values
+  and a fragment.
+- **The file.** In the `PerformAction` request line, field `2.15.4` has only a
+  byte count.
+- **The link.** No saved reading shows the test query values or the fragment
+  of the link.
+
+Keep existing recordings on the owner's laptop. Never copy them into fixtures,
+reports or tickets.
 
 1. **Start one product.** Set `LUCIDIO_PRODUCTS=chatgpt-webapp` or
    `LUCIDIO_PRODUCTS=claude-webapp` and the matching test URL (rule 17).
@@ -310,24 +314,34 @@ laptop. Never copy them into fixtures, reports or tickets.
    - **Size.** The recorder cuts redacted text at 1 MiB. It stops a protobuf
      list before the first entry that would exceed 1 MiB of JSON. Both cuts
      set `truncated: true`. A single tree over 1 MiB gives only `bytes` and
-     `unread`.
-4. **Recognized values.** The table shows the intended substitutions. The
-   recorder keeps the mapping in memory and gives the same value the same
-   placeholder within one file. The limits above still apply.
+     `unread`. The recorder keeps no part of a text body, a text frame or a
+     protobuf message of more than 4 MiB (tickets ER25 and ER28).
+4. **Recognized values.** The table shows the substitutions. The recorder
+   keeps the mapping in memory and gives the same value the same placeholder
+   within one file. Some values stay: see the limits of today after the table.
 
    | Value | Placeholder |
    |---|---|
    | A JSON string whose key contains `token`, `secret`, `password`, `authorization`, `cookie`, `credential` or `signature`, or `api`, `access` or `private` with `key`, also with `_` or `-` between them, as in `x-api-key`. In capital letters or not. | `<secret-1>` |
    | A JSON web token: `eyJ`, and two dots | `<jwt-1>` |
-   | The value after `Bearer ` | `<secret-1>` |
-   | A recognized embedded URL query and fragment, subject to the limits above | `?<query>` with the fragment removed |
+   | The value after `Bearer `, of 8 characters or more | `<secret-1>` |
+   | The query and the fragment of an `http`, `https`, `ws` or `wss` address in a body or a frame | `?<query>` in the place of the query. The fragment is removed. |
    | An email address | `<email-1>` |
    | A UUID | `<uuid-1>` |
    | The random part of an ID with a prefix: 16 or more letters and digits after a prefix and `_` or `-`, for example `file_…` or `g-…` | `file_<id-1>`: the prefix stays |
    | 16 or more hex digits | `<hex-1>` |
    | Another string of 32 or more letters, digits, `+`, `/`, `_` or `-`, with at least one letter and one digit | `<secret-1>` |
 
-   The rules apply to the bodies, the frames and the path of each address. They also apply to the JSON form of a value, for example an address with `\/`. They cannot find a name, a phone number or a postal address in a text. An address with no origin, for example `/path?sig=…`, keeps its query, and only the rules of the IDs, the hex digits and the long strings apply to it. A short value of another key, for example `x-auth`, stays. After an escaped backslash, as in `C:\\bob@example.com`, the rules cannot know if `\b` is an escape. They read `b`, `f`, `n`, `r` or `t`, or `u` and four hex digits, as the end of an escape, and check the value from the next character. For example, this address becomes `C:\\b<email-1>`, and a UUID that starts with `f` stays. Thus the rule of the brief stays: test accounts, test prompts and test files only.
+   The rules apply to the bodies, the frames and the path of each address. They also apply to the JSON form of a value, for example an address with `\/`.
+
+   **The limits of today.** These values stay in a recording:
+
+   - **An address with no origin.** For example, `/path?sig=…#part` keeps its query and its fragment. Only the rules of the IDs, the hex digits and the long strings apply to it.
+   - **Short values.** A short value of another key, for example `x-auth`, stays. A value after `Bearer ` with fewer than 8 characters stays.
+   - **Names.** The rules cannot find a name, a phone number or a postal address in a text.
+   - **Escapes.** After an escaped backslash, as in `C:\\bob@example.com`, the rules cannot know if `\b` is an escape. They read `b`, `f`, `n`, `r` or `t`, or `u` and four hex digits, as the end of an escape, and check the value from the next character. For example, this address becomes `C:\\b<email-1>`, and a UUID that starts with `f` stays.
+
+   The size limits of step 3 also apply. A recording can have only a part of a large body, or no part of a body of more than 4 MiB. Thus the rule of the brief stays: test accounts, test prompts and test files only.
 5. **The lines.** The file has one JSON object for each line, in the order of the events. `id` is the browser's ID of the request or of the WebSocket. It is not an ID of the AI product.
 
    | Line | When | Fields |
@@ -336,11 +350,26 @@ laptop. Never copy them into fixtures, reports or tickets.
    | `response` | The request ends | `time` of the status, `endTime`, `id`, `status`, `contentType`. A recorded body can add `bytes`, `body`, `protobuf`, `unread` or `truncated`. A failure after the status adds `errorText`. |
    | `failed` | The request fails before the status | `time`, `id`, `errorText` |
    | `lost` | The tap cannot get a body | `time`, `id`, `body`: `request` or `response` |
-   | `frame` | The page receives a text frame | `time` and WebSocket `id`. ChatGPT adds `data` and, if cut, `truncated`. Claude adds `bytes`. |
+   | `frame` | The page receives a text frame | `time` and WebSocket `id`. ChatGPT adds `data` and, if cut, `truncated`. A ChatGPT frame of more than 4 MiB also adds `bytes`, and its `data` is empty. Claude adds `bytes`. |
    | `capture-stopped` | The tap stops (rule 14) | `time`, `cause`. Before this line, the recorder writes each open response with the data so far and `errorText: "capture stopped"`. |
 
 6. **WRITER.** The original spike did not cover WRITER. Adding it requires its own product declaration and sign-in hosts.
 7. **After a recording.** Inspect the complete serialized output locally, including every alternate protobuf reading. A token search alone does not prove that the file is safe. Create fixtures in `test/fixtures/` with made-up values only. The owner deletes the traffic file after fixture review.
+
+**History: the limits of the review of 16 December 2026.** The review found
+two limits in the development recorder. Tickets ER01 (#117) and ER02 (#119)
+fixed them. The owner's check before step 1 tests the two fixes.
+
+- **Inline files.** Claude's upload request body is excluded. Claude can also
+  send file text inside a `PerformAction` prompt. The recorder could save that
+  text. Since ER01, the line has only the byte count of field `2.15.4`.
+- **Embedded URLs.** The tap strips the query and fragment from the request
+  address. A URL inside a body or frame could retain later query parameters or
+  a fragment after a token was replaced. If the same protobuf bytes could be
+  read as text and as a nested message, either reading could expose part of
+  the URL. Since ER02, the rule of the query and the fragment comes before the
+  rules that put a placeholder in a text. The two readings compare the bytes
+  that each reading removes.
 
 **Original live check.** Item 12 ended when the scenario passed. The live checks for tasks 14 and 15 were deferred until a ChatGPT Enterprise test workspace with connectors and skills was available.
 
