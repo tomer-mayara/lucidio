@@ -13,6 +13,10 @@ interface StreamedMessage {
   readonly text: string;
   /** True when the stream added a message after this one. Then no event changes this message. */
   readonly closed: boolean;
+  /** The role of the last author of the message, for example `assistant` or `tool`. */
+  readonly role: string | undefined;
+  /** True when the last metadata of the message hides it from the conversation (`is_visually_hidden_from_conversation`). */
+  readonly hidden: boolean;
 }
 
 /** The note of a commentary message. Its text is the text of the message so far. */
@@ -57,15 +61,21 @@ class Thought implements ScratchPadEntry {
  * A message of the scratch pad that the page shows while the model works
  * (plan, rule 10), with its entries:
  *
- * - A note: an assistant message on the `commentary` channel to `all`, or
- *   with no recipient, that is not hidden from the conversation
- *   (`is_visually_hidden_from_conversation`). Its text is the text of the
- *   message. The markers of a subagent go to other recipients, so they are
- *   never notes.
+ * - A note: a message on the `commentary` channel to `all`, or with no
+ *   recipient. Its text is the text of the message. The markers of a
+ *   subagent go to other recipients, so they are never notes.
  * - The thoughts of a message whose content type is `thoughts`: one entry for
  *   each item of `content.thoughts`.
  * - A recap: a message whose content type is `reasoning_recap`. Its text is
  *   its `content.content`, for example "Worked for 27s".
+ *
+ * A message that is a tool message when it comes is never in the scratch
+ * pad: the answer stream gives it no `ScratchPadMessage`. The page shows the
+ * entries only of an assistant message that is not hidden from the
+ * conversation (`is_visually_hidden_from_conversation`).
+ * Later events can change the author and the metadata of the message. Thus
+ * the reader asks if the message is `visible` when the message ends, with
+ * the last author and metadata that the message has then.
  *
  * Patches change the thoughts while the model works:
  *
@@ -110,6 +120,11 @@ export class ScratchPadMessage {
     return this.message.closed;
   }
 
+  /** True when the page shows the entries: the last author of the message is the assistant, and its last metadata does not hide it. */
+  get visible(): boolean {
+    return this.message.role === "assistant" && !this.message.hidden;
+  }
+
   /** Takes a change of the message. Only a change of the thoughts of a thoughts message has an effect. */
   change(path: string | undefined, op: string | undefined, value: unknown): void {
     if (this.entry !== undefined || path === undefined) return;
@@ -125,10 +140,8 @@ export class ScratchPadMessage {
     if (thoughtText !== null) this.thoughts.at(Number(thoughtText[1]))?.replace(thoughtText[2], value);
   }
 
-  /** True for a note: an assistant message on the commentary channel to all, or with no recipient, that is not hidden. */
+  /** True for a note: a message on the commentary channel to all, or with no recipient. */
   private static isNote(fields: JsonObject): boolean {
-    const hidden = fields.object("metadata")?.field("is_visually_hidden_from_conversation") === true;
-    const recipient = fields.text("recipient") ?? "all";
-    return fields.object("author")?.string("role") === "assistant" && fields.string("channel") === "commentary" && recipient === "all" && !hidden;
+    return fields.string("channel") === "commentary" && (fields.text("recipient") ?? "all") === "all";
   }
 }

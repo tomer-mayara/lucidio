@@ -49,6 +49,8 @@ export interface ScratchPad {
   readonly note: string;
   /** The final summary of the one thought of the work. */
   readonly thought: string;
+  /** When given, the summary of a thought after `thought`, which a later patch hides. The page does not show it. */
+  readonly hiddenThought?: string;
   /** How long the work took, for example "Worked for 27s". */
   readonly recap: string;
 }
@@ -100,6 +102,7 @@ interface AnswerEvents {
  *   and a thought. Its text can have citation markers: see `citation()`.
  * - An answer can start with a scratch pad, as in
  *   conversation-handoff-stopped.frames.json: a note, a thought and a recap.
+ *   It can also have a thought that a later patch hides.
  * - An answer can start subagents, as in conversation-subagent.response.sse:
  *   the start markers, and then the end markers. The subagent backend gives
  *   the work of each subagent: see `SubagentBackend`.
@@ -499,9 +502,12 @@ export class ChatBackend {
    * text of an answer, and then its status changes to finished. The thought
    * first has a draft summary and is not finished. Then a patch gives it its
    * final summary and finishes it, and the status of its message changes to
-   * finished. The recap comes last.
+   * finished. When the scratch pad has a hidden thought, it comes next, in a
+   * finished thoughts message. Then a patch appends
+   * `is_visually_hidden_from_conversation: true` to the metadata of its
+   * message (ticket ER23). The recap comes last.
    */
-  private static scratchPadMessages({ note, thought, recap }: ScratchPad): MessageWithChanges[] {
+  private static scratchPadMessages({ note, thought, hiddenThought, recap }: ScratchPad): MessageWithChanges[] {
     const [start, middle, end] = ChatBackend.thirds(note);
     const assistant = (channel: string | null, status: string, content: object) => ({
       ...ChatBackend.message(randomUUID(), "assistant", channel, status),
@@ -510,6 +516,18 @@ export class ChatBackend {
     const finished = { p: "/message/status", o: "replace", v: "finished_successfully" };
     const draft = { summary: "Thinking", content: "Thinking", chunks: [], finished: false };
     const replace = (field: string, value: unknown) => ({ p: `/message/content/thoughts/0/${field}`, o: "replace", v: value });
+    const hidden: MessageWithChanges[] =
+      hiddenThought === undefined
+        ? []
+        : [
+            {
+              message: assistant(null, "finished_successfully", {
+                content_type: "thoughts",
+                thoughts: [{ summary: hiddenThought, content: hiddenThought, chunks: [], finished: true }],
+              }),
+              changes: [{ p: "", o: "patch", v: [{ p: "/message/metadata", o: "append", v: { is_visually_hidden_from_conversation: true } }] }],
+            },
+          ];
     return [
       {
         message: assistant("commentary", "in_progress", { content_type: "text", parts: [start] }),
@@ -519,6 +537,7 @@ export class ChatBackend {
         message: assistant(null, "in_progress", { content_type: "thoughts", thoughts: [draft] }),
         changes: [{ p: "", o: "patch", v: [replace("summary", thought), replace("content", thought), replace("finished", true)] }, finished],
       },
+      ...hidden,
       { message: assistant(null, "finished_successfully", { content_type: "reasoning_recap", content: recap }) },
     ];
   }

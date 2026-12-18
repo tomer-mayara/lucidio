@@ -138,7 +138,9 @@ interface WaitingThinkingLine {
  * lines of a message wait until the message ends: when the stream adds the
  * next message, or when the answer ends. Then each entry of the message
  * takes its seq, in the order of the entries, with the text that it has
- * then. An entry that a patch removed before the end takes no seq. As the
+ * then. An entry that a patch removed before the end takes no seq. The
+ * entries of a message that is not visible when it ends (not from the
+ * assistant, or hidden) take no seq either. As the
  * prompt line, the lines wait for the thread ID. Each line names the user of
  * the prompt (ticket ER07).
  *
@@ -162,16 +164,17 @@ class ThinkingLines {
 
   /**
    * After an event at `time`: keeps the time of each entry that came in the
-   * event, and stamps the lines of each message that ended. When the answer
-   * has ended, each message has ended.
+   * event, and stamps the lines of each message that ended and is visible.
+   * When the answer has ended, each message has ended.
    */
   update(time: string, answerEnded: boolean): void {
     for (const message of this.stream.scratchPad.slice(this.ended)) {
       const ended = message.ended || answerEnded;
+      const shown = ended && message.visible;
       for (const entry of message.entries) {
         const came = this.times.get(entry) ?? time;
         this.times.set(entry, came);
-        if (ended && entry.text !== "") this.waiting.push({ stamp: this.lines.stamp(came, this.actor), kind: entry.kind, text: entry.text });
+        if (shown && entry.text !== "") this.waiting.push({ stamp: this.lines.stamp(came, this.actor), kind: entry.kind, text: entry.text });
       }
       if (ended) this.ended += 1;
     }

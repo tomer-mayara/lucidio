@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
 import { ChatGptStreamEvents } from "../fixtures/chatgpt/chatgpt-stream-events.ts";
+import { ChatGptSubagentMarkers } from "../fixtures/chatgpt/chatgpt-subagent-markers.ts";
 import { ChatGptGapLines } from "../fixtures/chatgpt-gap-lines.ts";
 import { ChatGptReaderHarness } from "../fixtures/chatgpt-reader-harness.ts";
 import { ExportedLines } from "../fixtures/exported-lines.ts";
@@ -1246,6 +1247,253 @@ test("a hidden commentary message or a subagent marker gives no note, and a thou
       ["response", 4, times[8], false, false],
     ],
   );
+});
+
+const visibleSummaries = "The ChatGPT reader writes only the summaries that the page shows";
+/** The field of the metadata that hides a message from the conversation. */
+const hiddenField = "is_visually_hidden_from_conversation";
+/** The path of `hiddenField`, for a patch that adds, replaces or removes it. */
+const hiddenPath = `/message/metadata/${hiddenField}`;
+/** The event that appends these fields to the metadata of the last message. */
+const appendMetadata = (fields: object) => delta({ p: "/message/metadata", o: "append", v: fields });
+/** A finished recap of the scratch pad, from this author. */
+const recap = (text: string, author: object = { role: "assistant" }) => ({
+  author,
+  recipient: "all",
+  channel: null,
+  status: "finished_successfully",
+  content: { content_type: "reasoning_recap", content: text },
+});
+
+/** The type, the seq and the time of each line, and the text of a thinking line, in the order in which the reader wrote the lines. */
+function withThinkingText(harness: ChatGptReaderHarness): unknown[][] {
+  return harness.sink.records.map((record) => [record.type, record.seq, record.time, record.type === "thinking" ? record.text : undefined]);
+}
+
+test(`${visibleSummaries}: a hidden thoughts message and a recap from a tool give no thinking line and use no seq, also when a tool is the last author of the recap`, () => {
+  const harness = new ChatGptReaderHarness();
+  const sent = harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+
+  const times = harness.stream("r1", [
+    add({ ...thoughtsMessage(thought("Reading the file")), metadata: { [hiddenField]: true } }),
+    // The author has the role tool, so the message is a tool response, with no text. Its content type does not make it a recap.
+    add(recap("Worked for 5s", { role: "tool", name: "python" })),
+    add(thoughtsMessage(thought("Counting rows"))),
+    // A later change of the author makes a tool the author of this recap.
+    add(recap("Worked for 7s")),
+    delta({ p: "/message/author/role", o: "replace", v: "tool" }),
+    add(recap("Worked for 9s")),
+    add(answerMessage),
+    appendText("54 rows"),
+    streamComplete,
+  ]);
+
+  assert.deepEqual(withThinkingText(harness), [
+    ["prompt", 1, sent, undefined],
+    ["tool-response", 2, times[1], undefined],
+    ["thinking", 3, times[2], "Counting rows"],
+    ["thinking", 4, times[5], "Worked for 9s"],
+    ["response", 5, times[7], undefined],
+  ]);
+});
+
+test(`${visibleSummaries}: a thoughts message, a recap and a note that later metadata hides before the message ends give no thinking line and use no seq`, () => {
+  const harness = new ChatGptReaderHarness();
+  const sent = harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+
+  const times = harness.stream("r1", [
+    // An append to the metadata hides the thoughts message.
+    add(thoughtsMessage(thought("Reading the file"))),
+    appendMetadata({ [hiddenField]: true }),
+    // A patch adds the field to the metadata of the recap, and finishes it.
+    add({ ...recap("Worked for 5s"), status: "in_progress" }),
+    delta({ o: "patch", v: [{ p: hiddenPath, o: "add", v: true }, { p: "/message/status", o: "replace", v: "finished_successfully" }] }),
+    // A replace of the field hides the note.
+    add({ ...searchNote, metadata: { [hiddenField]: false } }),
+    delta({ p: hiddenPath, o: "replace", v: true }),
+    add(searchNote),
+    add(answerMessage),
+    appendText("Done"),
+    streamComplete,
+  ]);
+
+  assert.deepEqual(withThinkingText(harness), [
+    ["prompt", 1, sent, undefined],
+    ["thinking", 2, times[6], "I'll search the web."],
+    ["response", 3, times[8], undefined],
+  ]);
+});
+
+test(`${visibleSummaries}: visible summaries, a message that later metadata shows again before its end, and the markers of a subagent keep their lines and their seq`, () => {
+  const harness = new ChatGptReaderHarness();
+  const sent = harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+  const subagentThread = "44444444-4444-4444-8444-000000000201";
+
+  const times = harness.stream("r1", [
+    // A note that is hidden when it comes. A patch shows it before its end.
+    add({ ...searchNote, metadata: { [hiddenField]: true } }),
+    delta({ o: "patch", v: [{ p: hiddenPath, o: "replace", v: false }] }),
+    // The markers of a subagent are hidden messages. They are not in the scratch pad.
+    ChatGptSubagentMarkers.event("started", "/root/story_review", subagentThread, threadId),
+    // A thoughts message that later metadata hides, and then shows again: a patch removes the field.
+    add(thoughtsMessage(thought("Reading the file"))),
+    appendMetadata({ [hiddenField]: true }),
+    delta({ o: "patch", v: [{ p: hiddenPath, o: "remove" }] }),
+    ChatGptSubagentMarkers.event("completed", "/root/story_review", subagentThread, threadId),
+    add(recap("Worked for 9s")),
+    add(answerMessage),
+    appendText("54 rows"),
+    streamComplete,
+  ]);
+
+  assert.deepEqual(withThinkingText(harness), [
+    ["prompt", 1, sent, undefined],
+    ["thinking", 2, times[0], "I'll search the web."],
+    ["tool-call", 3, times[2], undefined],
+    ["gap", 4, times[2], undefined],
+    ["thinking", 5, times[3], "Reading the file"],
+    ["tool-response", 6, times[6], undefined],
+    ["thinking", 7, times[7], "Worked for 9s"],
+    ["response", 8, times[9], undefined],
+  ]);
+});
+
+/** A finished message on the commentary channel to all, with this text, and with no author and no metadata. */
+const unauthoredNote = (text: string) => ({ recipient: "all", channel: "commentary", status: "finished_successfully", content: { content_type: "text", parts: [text] } });
+/** A finished note of the assistant with this text and these other fields. With no other fields, it has no metadata. */
+const noteSaying = (text: string, fields: object = {}) => ({ author: { role: "assistant" }, ...unauthoredNote(text), ...fields });
+/** A note that is hidden when it comes. */
+const hiddenNote = (text: string) => noteSaying(text, { metadata: { [hiddenField]: true } });
+/** The path of the role of the author of a message. */
+const rolePath = "/message/author/role";
+
+/**
+ * Sends a next prompt and an answer stream with these events, and then the
+ * answer "Done". Gives the harness, the time of the prompt, the time of each
+ * event, and the lines in the form of `withThinkingText()`.
+ */
+function answerAfter(events: readonly string[]) {
+  const harness = new ChatGptReaderHarness();
+  const sent = harness.sendPrompt("r1", followUp);
+  harness.feed.response("r1");
+  const times = harness.stream("r1", [...events, add(answerMessage), appendText("Done"), streamComplete]);
+  return { harness, sent, times, lines: withThinkingText(harness) };
+}
+
+test(`${visibleSummaries}: an add or a replace of the hidden field with no value keeps a hidden note hidden, and the next line takes the next seq`, () => {
+  const { sent, times, lines } = answerAfter([
+    add(hiddenNote("I'll search the web.")),
+    delta({ o: "patch", v: [{ p: hiddenPath, o: "replace" }] }),
+    add(hiddenNote("I'll read the file.")),
+    delta({ o: "patch", v: [{ p: hiddenPath, o: "add" }] }),
+  ]);
+
+  assert.deepEqual(lines, [
+    ["prompt", 1, sent, undefined],
+    ["response", 2, times[5], undefined],
+  ]);
+});
+
+test(`${visibleSummaries}: a message that is a tool response when it comes gives only its tool line, also when a later patch makes the assistant its author`, () => {
+  const search = { role: "tool", name: "web.run" };
+
+  // A finished commentary message to all from a tool. A later patch makes the assistant its author.
+  const note = answerAfter([add(noteSaying("Paris: cloudy, 7 degrees", { author: search })), delta({ p: rolePath, o: "replace", v: "assistant" })]);
+
+  assert.deepEqual(note.lines, [
+    ["prompt", 1, note.sent, undefined],
+    ["tool-response", 2, note.times[0], undefined],
+    ["response", 3, note.times[3], undefined],
+  ]);
+  assert.equal(note.harness.sink.records[1]?.type === "tool-response" && note.harness.sink.records[1].output, "Paris: cloudy, 7 degrees");
+
+  const others = answerAfter([
+    // The same for a recap, in a patch list.
+    add(recap("Worked for 5s", search)),
+    delta({ o: "patch", v: [{ p: rolePath, o: "replace", v: "assistant" }] }),
+    // A note of the assistant that a later patch gives to a tool is not a tool message, and is not visible.
+    add(noteSaying("I'll read the file.")),
+    delta({ p: rolePath, o: "replace", v: "tool" }),
+  ]);
+
+  assert.deepEqual(others.lines, [
+    ["prompt", 1, others.sent, undefined],
+    ["tool-response", 2, others.times[0], undefined],
+    ["response", 3, others.times[5], undefined],
+  ]);
+});
+
+test(`${visibleSummaries}: a remove with no value of the hidden field or of the role of the author has the same effect alone and in a patch list`, () => {
+  /** The answer of a stream in which `remove` gives each event that removes a field. */
+  const linesWith = (remove: (path: string) => string) =>
+    answerAfter([
+      // A remove of the hidden field shows the note.
+      add(hiddenNote("I'll search the web.")),
+      remove(hiddenPath),
+      // A remove of the role of the author: the author is not the assistant, so the note is not visible.
+      add(noteSaying("I'll read the file.")),
+      remove(rolePath),
+    ]);
+
+  const alone = linesWith((path) => delta({ p: path, o: "remove" }));
+  const inPatchList = linesWith((path) => delta({ o: "patch", v: [{ p: path, o: "remove" }] }));
+
+  assert.deepEqual(alone.lines, [
+    ["prompt", 1, alone.sent, undefined],
+    ["thinking", 2, alone.times[0], "I'll search the web."],
+    ["response", 3, alone.times[5], undefined],
+  ]);
+  assert.deepEqual(inPatchList.lines, alone.lines);
+});
+
+test(`${visibleSummaries}: a change of all of the metadata or the author gives the hidden field and the role of the new object, and only an append keeps a field that it does not name`, () => {
+  const metadataPath = "/message/metadata";
+  const authorPath = "/message/author";
+
+  const { sent, times, lines } = answerAfter([
+    // An add of the metadata to a note with no metadata hides it.
+    add(noteSaying("1 hidden by an add")),
+    delta({ p: metadataPath, o: "add", v: { [hiddenField]: true } }),
+    // A replace of the metadata with no hidden field shows a hidden note.
+    add(hiddenNote("2 shown by a replace")),
+    delta({ o: "patch", v: [{ p: metadataPath, o: "replace", v: { other: 1 } }] }),
+    // A replace of the metadata with the hidden field hides the note.
+    add(noteSaying("3 hidden by a replace", { metadata: { [hiddenField]: false } })),
+    delta({ p: metadataPath, o: "replace", v: { [hiddenField]: true } }),
+    // An append to the metadata with no hidden field keeps the note hidden.
+    add(hiddenNote("4 hidden after an append")),
+    delta({ p: metadataPath, o: "append", v: { other: 1 } }),
+    // A remove of the metadata shows a hidden note.
+    add(hiddenNote("5 shown by a remove")),
+    delta({ o: "patch", v: [{ p: metadataPath, o: "remove" }] }),
+    // An add of the author to a note with no author shows it.
+    add(unauthoredNote("6 shown by an add")),
+    delta({ o: "patch", v: [{ p: authorPath, o: "add", v: { role: "assistant", name: null } }] }),
+    // A replace of the author with a tool hides the note.
+    add(noteSaying("7 hidden by a replace")),
+    delta({ p: authorPath, o: "replace", v: { role: "tool", name: "python" } }),
+    // A replace of the author with no role hides the note.
+    add(noteSaying("8 hidden by a replace with no role")),
+    delta({ p: authorPath, o: "replace", v: { name: null } }),
+    // An append to the author with no role keeps the role of the assistant.
+    add(noteSaying("9 shown after an append")),
+    delta({ p: authorPath, o: "append", v: { name: null } }),
+    // A remove of the author hides the note.
+    add(noteSaying("10 hidden by a remove")),
+    delta({ o: "patch", v: [{ p: authorPath, o: "remove" }] }),
+  ]);
+
+  assert.deepEqual(lines, [
+    ["prompt", 1, sent, undefined],
+    ["thinking", 2, times[2], "2 shown by a replace"],
+    ["thinking", 3, times[8], "5 shown by a remove"],
+    ["thinking", 4, times[10], "6 shown by an add"],
+    ["thinking", 5, times[16], "9 shown after an append"],
+    ["response", 6, times[21], undefined],
+  ]);
 });
 
 test("the thinking line of a new conversation waits for the conversation ID, or gets the thread new: and the message ID when the request ends first", () => {
