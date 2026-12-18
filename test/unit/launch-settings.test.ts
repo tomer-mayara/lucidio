@@ -465,4 +465,3 @@ test("a packaged app uses the data folder Lucidio in the folder of the app data,
     assert.equal(read(true, environment, []).dataFolderIn(appData), join(appData, "Lucidio"));
   }
 });
-

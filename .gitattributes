@@ -1,0 +1,2 @@
+# The event-stream format ends each event with a blank line, so an SSE fixture ends with one.
+*.sse whitespace=-blank-at-eof
