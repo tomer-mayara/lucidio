@@ -105,7 +105,7 @@ The policy file keeps `formatVersion: 1` in both builds. The [event log format](
 | Published internal release `v0.2.0` | `chatgpt` | 1 |
 | Current source after the product ID change | `chatgpt-webapp`, `claude-webapp` | 2 |
 
-A local build can still report version `0.2.0`. Check which source or release produced the package. A rule for Claude does not enable Claude in the packaged app. Only the development build currently offers Claude.
+A local build can still report version `0.2.0`. Check which source or release produced the package. A rule for Claude does not add Claude to a build. The packaged app of the current source offers ChatGPT and Claude. The published release `v0.2.0` offers only ChatGPT.
 
 **For an upgrade**, change the ChatGPT rule to `chatgpt-webapp`. **For a rollback to the published release**, change it back to `chatgpt` and remove any Claude rule. Including both spellings in one file makes both builds reject it.
 

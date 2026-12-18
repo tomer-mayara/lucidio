@@ -81,7 +81,7 @@ test("a Mac app whose check gives no result is reported by its ID, and the other
 for (const { packaged, products, labels } of [
   { packaged: false, products: ["chatgpt-webapp", "claude-webapp"], labels: ["Switch Agent…", "ChatGPT", "Claude"] },
   { packaged: false, products: ["claude-webapp"], labels: [] },
-  { packaged: true, products: ["chatgpt-webapp"], labels: [] },
+  { packaged: true, products: ["chatgpt-webapp", "claude-webapp"], labels: ["Switch Agent…", "ChatGPT", "Claude"] },
 ]) {
   test(`a ${packaged ? "packaged" : "development"} start skips installed Mac apps and offers only ${products.join(", ")}`, async (t) => {
     const startup = new MacAppStartup();
@@ -120,9 +120,9 @@ test("a packaged start offers a released Mac app, and not a development Mac app"
   await startup.open();
 
   const [{ offered, macApps }] = startup.windows;
-  assert.deepEqual(offered.map(({ product }) => product.id), ["chatgpt-webapp"]);
+  assert.deepEqual(offered.map(({ product }) => product.id), ["chatgpt-webapp", "claude-webapp"]);
   assert.deepEqual(macApps?.offered.map(({ id }) => id), ["chatgpt-mac"]);
-  assert.deepEqual(startup.viewLabels(), ["Switch Agent…", "ChatGPT (Web)"]);
+  assert.deepEqual(startup.viewLabels(), ["Switch Agent…", "ChatGPT (Web)", "Claude (Web)"]);
 });
 
 for (const result of ["succeeds", "fails"]) {

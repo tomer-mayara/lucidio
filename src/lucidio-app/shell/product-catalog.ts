@@ -19,9 +19,9 @@ export class ProductCatalog {
   }
 
   /**
-   * The catalog of the app: ChatGPT, and then Claude, which is a product of a
-   * development build. Claude gets the class that removes the compression of
-   * a frame of its answer stream (ticket T15).
+   * The catalog of the app: ChatGPT, and then Claude. Both are released, so a
+   * packaged app offers both (ticket T25). Claude gets the class that removes
+   * the compression of a frame of its answer stream (ticket T15).
    */
   static ofTheApp(): ProductCatalog {
     return new ProductCatalog([new ChatGptProduct(), new ClaudeProduct(new ZlibMessageCompression())]);

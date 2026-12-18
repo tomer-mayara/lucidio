@@ -5,8 +5,8 @@ import type { WebProduct } from "../../src/lucidio-app/capture/web-product.ts";
 import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
 
 // The declaration of Claude (plan of more AI products, "The product catalog",
-// rules 2 and 3, and ticket T07). The test only compares the value of the
-// start page: no test opens the real Claude.
+// rules 2 and 3, and tickets T07 and T25). The test only compares the value
+// of the start page: no test opens the real Claude.
 
 test("the declaration of Claude has the ID claude-webapp, the name Claude, the start page https://claude.ai/ and the partition persist:claude", () => {
   const { id, name, startPage, partition } = new ClaudeProduct(new ZlibMessageCompression());
@@ -14,11 +14,11 @@ test("the declaration of Claude has the ID claude-webapp, the name Claude, the s
   assert.deepEqual({ id, name, startPage: startPage.href, partition }, { id: "claude-webapp", name: "Claude", startPage: "https://claude.ai/", partition: "persist:claude" });
 });
 
-test("Claude is a product of a development build, with no own requests", () => {
+test("The packaged app offers ChatGPT and Claude: Claude is a released product, with no own requests", () => {
   const claude = new ClaudeProduct(new ZlibMessageCompression());
   const product: WebProduct = claude;
 
-  assert.equal(claude.availability, "development");
+  assert.equal(claude.availability, "released");
   assert.equal(product.ownRequests, undefined);
   assert.equal("ownRequests" in product, false);
 });

@@ -15,6 +15,9 @@ import { TestWebProduct } from "../fixtures/test-web-product.ts";
 // defaults to the full catalog. The tests of the settings with the catalog of the app
 // compare the start page of Claude only as a value: no test opens it.
 
+/** The scenario of ticket T25: Given the catalog of the release, When a packaged app asks for its products, Then the products are ChatGPT and Claude, in this order. */
+const scenario = "The packaged app offers ChatGPT and Claude";
+
 /** The ID and the address of each product that the app offers with the catalog of the app, in their order. */
 function offeredByTheApp(isPackaged: boolean, environment: Readonly<Record<string, string>>): [string, string][] {
   return LaunchSettings.read(isPackaged, environment, [], ProductCatalog.ofTheApp()).products.map(({ product, address }) => [product.id, address.href]);
@@ -32,10 +35,10 @@ test("the catalog of the app gives ChatGPT and then Claude, with their IDs, name
   );
 });
 
-test("in the catalog of the app, ChatGPT is released, and Claude is a product of a development build", () => {
+test(`${scenario}: in the catalog of the app, ChatGPT and Claude are released, in this order`, () => {
   assert.deepEqual(
     ProductCatalog.ofTheApp().released.map((product) => product.id),
-    ["chatgpt-webapp"],
+    ["chatgpt-webapp", "claude-webapp"],
   );
 });
 
@@ -49,10 +52,13 @@ test("the released products of a catalog are its products with the availability 
   assert.deepEqual(new ProductCatalog([inDevelopment]).released, []);
 });
 
-test("with the catalog of the app, a packaged app offers only ChatGPT, at https://chatgpt.com/, also when LUCIDIO_PRODUCTS names Claude", () => {
+test(`${scenario}: with the catalog of the app, a packaged app offers ChatGPT and then Claude, at their start pages, also when LUCIDIO_PRODUCTS names only Claude`, () => {
   const environments: Readonly<Record<string, string>>[] = [{}, { LUCIDIO_PRODUCTS: "claude-webapp", LUCIDIO_PRODUCT_URL_CLAUDE_WEBAPP: "http://127.0.0.1:8081/" }];
   for (const environment of environments) {
-    assert.deepEqual(offeredByTheApp(true, environment), [["chatgpt-webapp", "https://chatgpt.com/"]]);
+    assert.deepEqual(offeredByTheApp(true, environment), [
+      ["chatgpt-webapp", "https://chatgpt.com/"],
+      ["claude-webapp", "https://claude.ai/"],
+    ]);
   }
 });
 

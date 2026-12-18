@@ -53,8 +53,8 @@ export class ClaudeProduct implements WebProduct {
       { path: "/api/auth/logout", requestBody: "text", responseBody: "text" },
     ],
   };
-  /** A packaged app does not offer Claude (rule 3). Ticket T25 releases it. */
-  readonly availability = "development";
+  /** A packaged app offers Claude (rule 3, ticket T25). */
+  readonly availability = "released";
 
   constructor(
     /**
