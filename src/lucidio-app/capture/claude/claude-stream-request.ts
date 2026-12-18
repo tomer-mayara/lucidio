@@ -28,7 +28,9 @@ import { UnreadField } from "./protobuf-fields.ts";
  * gap line of the stream that is not a line of an answer names the user at
  * that event (ticket ER07). A failure after the stream gave an event, while no
  * answer of its conversation is open, loses no data: an idle stream gives no
- * error line when the laptop loses the network.
+ * error line when the laptop loses the network. A failure after the frame
+ * with the flag 2 or 3 also loses no data: the stream is retired at that
+ * frame (ticket ER12).
  */
 export class ClaudeStreamRequest implements Exchange {
   private static readonly noBody: NotRead = { cause: "The request has no body." };
@@ -57,7 +59,13 @@ export class ClaudeStreamRequest implements Exchange {
   private readonly actor: Actor;
   /** True when the stream gave an event. */
   private gaveEvent = false;
-  /** True after the HTTP end of the request or the frame with the flag 2 or 3: the class tells the end to the conversation one time. */
+  /**
+   * True after the frame with the flag 2 or 3 (ticket ER12) or the HTTP end
+   * of the request: the stream is retired. The class tells the end to the
+   * conversation one time. After that frame, a later failure, abort or
+   * finish of the request has no effect on an answer (see
+   * `failureLosesNoData`).
+   */
   private ended = false;
   /** The stream as a lost stream, from when the reader reads no more of its events (see `leave()`). */
   private unread: LostStream | undefined;
@@ -92,9 +100,14 @@ export class ClaudeStreamRequest implements Exchange {
     return conversationId === undefined || conversationId === "" ? ClaudeStreamRequest.noConversation : conversationId;
   }
 
-  /** True when the stream gave an event, and its conversation has no open answer. Then a failure loses no data. */
+  /**
+   * True when a failure of the request loses no data: the stream ended with
+   * its frame with the flag 2 or 3 (ticket ER12), or it gave an event and its
+   * conversation has no open answer. The reader reads it before the request
+   * ends, so `ended` is true here only after that frame.
+   */
   get failureLosesNoData(): boolean {
-    return this.gaveEvent && !this.conversations.hasOpenAnswer(this.threadId);
+    return this.ended || (this.gaveEvent && !this.conversations.hasOpenAnswer(this.threadId));
   }
 
   /**

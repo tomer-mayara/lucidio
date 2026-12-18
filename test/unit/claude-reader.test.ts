@@ -4431,6 +4431,28 @@ test(`${er12Title}: an answer that goes on in the next stream gives its complete
   }
 });
 
+test(`${er12Title}: a failure of a stream request after its frame with the flag 2 gives no error line, and an answer that no event names still gets its gap line at the next prompt, as after a finish or an abort of that request`, () => {
+  const ends: readonly (readonly [string, (feed: NetworkEventFeed) => void])[] = [
+    ["a failure", (feed) => feed.failed("s1", "net::ERR_NETWORK_CHANGED")],
+    ["a finish", (feed) => feed.finished("s1")],
+    ["an abort", (feed) => feed.failed("s1", "net::ERR_ABORTED")],
+  ];
+  for (const [name, end] of ends) {
+    const { sink, feed } = claudeReader();
+    openStream(feed, "s1");
+    sendEventsOf(feed, "s1", lastFrame);
+    openStream(feed, "s2", streamResume);
+    sendAction(feed, "p1", firstPrompt);
+    // A heartbeat of the next stream.
+    sendEvents(feed, "s2", answerComplete, 0, 1);
+    end(feed);
+    const next = sendAction(feed, "p2", nextPrompt);
+
+    assert.deepEqual(typesAndReasons(sink), ["prompt", "gap unreadable-response", "prompt"], name);
+    assert.deepEqual(sink.records[1], unreadableResponse(next, 2, unnamedMessage), name);
+  }
+});
+
 // Ticket T42: "A text that a person pastes into a prompt of Claude is in the prompt line". A file of 2.15 with no name,
 // or with an empty name, is a text that the person pasted (the fifth sample). The text of the prompt line is the typed
 // text of 2.3, then one new line, then the pasted text. A pasted text gets no file-upload line and no place in the
