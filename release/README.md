@@ -36,7 +36,7 @@ The most important points:
 - macOS 13 or later.
 - An admin account on the Mac. The Installer and `sudo` need it.
 - A GitHub account. Send its name to the owner. The owner adds it to this repository.
-- Your personal ChatGPT account.
+- A personal account for each AI product that you use in the app: ChatGPT, Claude, or both.
 - Your key, from the owner, in a private message. Do not give it to other people.
 
 ## 3. Download the package and check it
@@ -121,8 +121,15 @@ Do not use TextEdit for this file. TextEdit can change the quotes, and then the 
 ## 6. Open the app and sign in
 
 1. Open Lucidio from the Applications folder in Finder, or with Spotlight. Do not start it from the Terminal with an argument: then the app stops.
-2. In the Lucidio window, sign in to your personal ChatGPT account.
-3. Use ChatGPT in this window when you want the app to record it.
+2. The window shows ChatGPT the first time. Sign in to your personal ChatGPT account.
+3. To use Claude, click "ChatGPT" in the title of the window. Under "Web", click "Claude". Then sign in to your personal Claude account in one of two ways:
+   - **With Google.** Click "Continue with Google". The Google sign-in opens in a small window of Lucidio. Sign in in that window. The window closes at the end of the sign-in.
+   - **With a link in an email.** Claude sends you an email with a link. Open the link. It opens in your default browser and shows a code. Type the code in the Lucidio window.
+4. Use ChatGPT and Claude in the Lucidio window when you want the app to record them.
+
+Each AI product has its own sign-in in Lucidio. A sign-in in your other browsers does not sign you in to Lucidio. The app records nothing in the Google window.
+
+**A passkey with Touch ID does not work in the Google window.** The app does not turn on the Touch ID passkeys of the Mac. In the Google window, select another second step of your Google account. Or sign in to Claude with the link in an email.
 
 ## 7. Check that the records arrive
 
@@ -149,6 +156,9 @@ The app keeps the lines on your Mac, and sends them when the problem is gone. Af
 
 - The app records only what you do in its window, and only while it runs.
 - To stop the records, quit the app with Command-Q.
+- To change the AI product, click its name in the title of the window, and click the other product under "Web". Or push Command-1 for ChatGPT and Command-2 for Claude. A page that you opened stays open in its window, and the app records it while the app runs.
+- To change the product with one click, open the menu of the title, and click "Pin menu". The title then shows a button for each product. The pin is only for this window. A new window, and the next start of the app, use your last pin choice. To unpin, click "Unpin menu" or the filled pin.
+- To open one more window, push Command-N. The app records each Lucidio window. The windows of one product share its sign-in.
 - For a conversation that the owner must not read, use ChatGPT in another browser.
 
 ## 9. Install a new version
@@ -176,7 +186,7 @@ The policy file stays. You do not do part 5 again.
    sudo rm -rf "/Library/Application Support/Lucidio"
    ```
 
-3. Delete the data of the app in your home folder. This folder has the lines that the app did not send yet, and the ChatGPT sign-in of the app.
+3. Delete the data of the app in your home folder. This folder has the lines that the app did not send yet, and the ChatGPT and Claude sign-ins of the app.
 
    ```bash
    rm -rf ~/Library/Application\ Support/Lucidio
@@ -201,6 +211,8 @@ The policy file stays. You do not do part 5 again.
 | The Installer refuses the package. | The Mac has an Intel processor, or a macOS before 13. Tell the owner. |
 | The app does not open. | Write down the message, and tell the owner. |
 | You clicked "Deny" in the keychain prompt. | If the app asks you to sign in, sign in again. |
+| The Google sign-in asks for a passkey with Touch ID, and the passkey does not work. | Select another second step in the Google window, or sign in to Claude with the link in an email (part 6). |
+| The Google sign-in of Claude fails, or its window does not close. | Close the Google window. Sign in to Claude with the link in an email (part 6). Tell the owner. |
 | The records do not arrive. | See part 7. |
 
 For each other problem, ask the owner. Do not send your key, or a screenshot that shows it.
