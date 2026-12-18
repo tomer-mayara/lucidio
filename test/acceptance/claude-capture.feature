@@ -225,7 +225,7 @@ Feature: Capture of the Claude web app in the Lucidio app
 
   Scenario: A text that the employee pastes into a prompt of Claude is in the prompt line
     Given the Lucidio app offers only Claude
-    And the employee pasted the text "The report has four parts." into the prompt box of Claude, which the page keeps as a file with no name
+    And the employee pasted the text "The report has four parts: α, β, γ and δ." into the prompt box of Claude, which the page keeps as a file with no name
     When the employee sends the prompt "How many words has this text?" in Claude
     Then the text of the prompt line is the typed text, one new line, and the pasted text
     And the event log has no file-upload line and no attachment line

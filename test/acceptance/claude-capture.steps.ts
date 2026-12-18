@@ -498,18 +498,29 @@ Then("no line of the event log has the text of the file {string}", async functio
 });
 
 // The prompt line of the prompt that the employee sent after the paste (ticket T42). First the step checks that the page
-// sent the pasted text inside the one prompt request, as one file of 2.15 with no name, with the text in 2.15.4. The
-// step looks at all prompt lines of the log, so that a second prompt line fails the step.
+// sent the pasted text as the fifth sample shows: no upload request, also a failed one, which gives no line, and the
+// one prompt request has one file of 2.15 with no name, the size of the text in UTF-8 bytes in 2.15.2, the word "txt" in
+// 2.15.3 and the text in 2.15.4. The step looks at all prompt lines of the log, so that a second prompt line fails the
+// step.
 Then("the text of the prompt line is the typed text, one new line, and the pasted text", async function (this: ClaudeWorld) {
   const typed = this.lastPrompt;
   const [pasted, ...others] = this.pastedTexts ?? [];
   assert.ok(typed !== undefined && pasted !== undefined && others.length === 0, "The employee did not paste one text and then send a prompt");
   const received = await this.runningClaudeSite.takeReceivedRequests();
+  assert.deepEqual(
+    received.flatMap(({ method, target }) => (target === ClaudeTestSite.uploadPath ? [`${method} ${target}`] : [])),
+    [],
+    "The test Claude received an upload request",
+  );
   const prompts = received.flatMap(({ method, target, body }) => {
     const inside = method === "POST" && target === ClaudeTestSite.performActionPath ? ClaudeTestSite.filesInsidePrompt(body) : undefined;
-    return inside === undefined ? [] : [inside.map(({ name, content }) => [name, content === undefined ? undefined : Buffer.from(content).toString("utf8")])];
+    return inside === undefined ? [] : [inside.map(({ content, ...fields }) => ({ ...fields, text: content === undefined ? undefined : Buffer.from(content).toString("utf8") }))];
   });
-  assert.deepEqual(prompts, [[[undefined, pasted]]], "The test Claude did not receive one prompt request with the pasted text as one file of 2.15 with no name");
+  assert.deepEqual(
+    prompts,
+    [[{ name: undefined, size: BigInt(Buffer.byteLength(pasted, "utf8")), type: "txt", text: pasted }]],
+    "The test Claude did not receive one prompt request with the pasted text as one file of 2.15 with no name, its size in UTF-8 bytes and the word txt",
+  );
   const { eventLog } = this.runningApp;
   this.lines = await eventLog.waitForLines("prompt line of Claude", [(line) => line.type === "prompt" && line.product === "claude-webapp"]);
   const texts = (await eventLog.lines()).flatMap((line) => (line.type === "prompt" ? [line.text] : []));
