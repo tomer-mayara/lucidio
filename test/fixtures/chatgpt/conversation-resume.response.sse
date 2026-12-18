@@ -1,0 +1,27 @@
+event: delta
+data: {"v":" On the third day, it came back."}
+
+event: delta
+data: {"v":" The team read the log."}
+
+data: {"type":"title_generation","title":"A story of a sprint","conversation_id":"77777777-7777-4777-8777-000000000001"}
+
+event: delta
+data: {"v":" Each answer was there,"}
+
+event: delta
+data: {"v":" from the first word"}
+
+event: delta
+data: {"p":"","o":"patch","v":[{"p":"/message/content/parts/0","o":"append","v":" to the last word."},{"p":"/message/status","o":"replace","v":"finished_successfully"},{"p":"/message/end_turn","o":"replace","v":true}]}
+
+data: {"type":"message_marker","conversation_id":"77777777-7777-4777-8777-000000000001","message_id":"77777777-7777-4777-8777-000000000010","marker":"last_token","event":"last"}
+
+data: {"type":"server_ste_metadata","metadata":{"server_ttfvt_ms":1500,"conduit_prewarmed":true,"plan_type":"plus","plan_type_bucket":"paid","user_agent":"web_desktop","service":null,"tool_name":null,"tool_invoked":false,"fast_convo":false,"warmup_state":"warm","is_first_turn":null,"cluster_region":"region-a","model_slug":"gpt-6-2","requested_model_experience":"thinking","product_experience":"chat","chat_work_merge_enabled":false,"harness":"Harmony","runtime_source":null,"region":null,"is_multimodal":null,"did_auto_switch_to_reasoning":false,"auto_switcher_race_winner":null,"is_autoswitcher_enabled":false,"is_search":null,"did_prompt_contain_image":false,"search_tool_call_count":null,"search_tool_query_types":null,"message_id":"77777777-7777-4777-8777-000000000002","request_id":"77777777-7777-4777-8777-000000000004","turn_exchange_id":"77777777-7777-4777-8777-000000000005","turn_trace_id":"77777777-7777-4777-8777-000000000011","a32e6ebcb":null,"resume_with_websockets":false,"low_turn_topic_ttl":false,"streaming_async_status":false,"replace_stream_status":false,"temporal_conversation_turn":false,"pro_mode_turn_topic_streaming":false,"turn_use_case":"thinking","turn_mode":"default"},"conversation_id":"77777777-7777-4777-8777-000000000001"}
+
+data: {"type":"message_stream_complete","conversation_id":"77777777-7777-4777-8777-000000000001"}
+
+data: {"type":"conversation_detail_metadata","banner_info":null,"blocked_features":[],"model_limits":[],"limits_progress":null,"default_model_slug":"gpt-6-2","intended_default_model_slug":"gpt-6-2","atlas_mode_enabled":null,"conversation_id":"77777777-7777-4777-8777-000000000001"}
+
+data: [DONE]
+

@@ -1,0 +1,49 @@
+event: delta_encoding
+data: "v1"
+
+data: {"type":"resume_conversation_token","kind":"topic","token":"FAKE.RESUME.TOKEN","conversation_id":"77777777-7777-4777-8777-000000000001"}
+
+event: delta
+data: {"p":"","o":"add","v":{"message":{"id":"77777777-7777-4777-8777-000000000002","author":{"role":"user","name":null,"metadata":{}},"create_time":1796200000.0,"update_time":null,"content":{"content_type":"text","parts":["Lucidio resume test. Write a long story about a sprint."]},"status":"finished_successfully","end_turn":null,"weight":1.0,"metadata":{"turn_id":"77777777-7777-4777-8777-000000000003","request_id":"77777777-7777-4777-8777-000000000004","message_source":null,"turn_exchange_id":"77777777-7777-4777-8777-000000000005","working_turn_id":"77777777-7777-4777-8777-000000000005"},"recipient":"all","channel":null},"conversation_id":"77777777-7777-4777-8777-000000000001","error":null,"error_code":null},"c":0}
+
+event: delta
+data: {"v":{"message":{"id":"77777777-7777-4777-8777-000000000006","author":{"role":"assistant","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"model_editable_context","model_set_context":"","repository":null,"repo_summary":null,"structured_context":null},"status":"finished_successfully","end_turn":null,"weight":1.0,"metadata":{"is_visually_hidden_from_conversation":true,"model_slug":"gpt-6-2","parent_id":"77777777-7777-4777-8777-000000000002","turn_exchange_id":"77777777-7777-4777-8777-000000000005","working_turn_id":"77777777-7777-4777-8777-000000000005","poll_freshness_max_mins":60,"poll_interval_ms":5000,"poll_on_websocket_inactivity_ms":15000,"poll_suppress_reconnect_banner":false,"turn_id":"77777777-7777-4777-8777-000000000007"},"recipient":"all","channel":null},"conversation_id":"77777777-7777-4777-8777-000000000001","error":null,"error_code":null},"c":1}
+
+event: delta
+data: {"v":{"message":{"id":"77777777-7777-4777-8777-000000000008","author":{"role":"assistant","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"thoughts","thoughts":[],"source_analysis_msg_id":"77777777-7777-4777-8777-000000000008"},"status":"finished_successfully","end_turn":false,"weight":1.0,"metadata":{"reasoning_status":"is_reasoning","chime_version":1,"thinking_effort":"standard","hide_inline_actions":false,"disable_turn_actions":false,"model_slug":"gpt-6-2","parent_id":"77777777-7777-4777-8777-000000000006","turn_exchange_id":"77777777-7777-4777-8777-000000000005","working_turn_id":"77777777-7777-4777-8777-000000000005","poll_freshness_max_mins":60,"poll_interval_ms":5000,"poll_on_websocket_inactivity_ms":15000,"poll_suppress_reconnect_banner":false,"turn_id":"77777777-7777-4777-8777-000000000007"},"recipient":"all","channel":null},"conversation_id":"77777777-7777-4777-8777-000000000001","error":null,"error_code":null},"c":2}
+
+data: {"type":"message_marker","conversation_id":"77777777-7777-4777-8777-000000000001","message_id":"77777777-7777-4777-8777-000000000009","marker":"cot_token","event":"first"}
+
+event: delta
+data: {"v":{"message":{"id":"77777777-7777-4777-8777-000000000009","author":{"role":"assistant","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"thoughts","thoughts":[{"summary":"Thinking","content":"","chunks":[],"finished":false}],"source_analysis_msg_id":"77777777-7777-4777-8777-000000000009"},"status":"finished_successfully","end_turn":false,"weight":1.0,"metadata":{"is_visually_hidden_from_conversation":false,"cot_version":"v5","tool_icons":[],"tool_hide_expanded_content":false,"reasoning_status":null,"open_thread_summary":false,"chime_version":1,"thinking_effort":"standard","hide_inline_actions":false,"disable_turn_actions":false,"model_slug":"gpt-6-2","parent_id":"77777777-7777-4777-8777-000000000008","turn_exchange_id":"77777777-7777-4777-8777-000000000005","working_turn_id":"77777777-7777-4777-8777-000000000005","poll_freshness_max_mins":60,"poll_interval_ms":5000,"poll_on_websocket_inactivity_ms":15000,"poll_suppress_reconnect_banner":false,"turn_id":"77777777-7777-4777-8777-000000000007"},"recipient":"all","channel":null},"conversation_id":"77777777-7777-4777-8777-000000000001","error":null,"error_code":null},"c":3}
+
+event: delta
+data: {"v":{"message":{"id":"77777777-7777-4777-8777-000000000010","author":{"role":"assistant","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"in_progress","end_turn":null,"weight":1.0,"metadata":{"cot_version":"v5","thinking_effort":"standard","model_slug":"gpt-6-2","parent_id":"77777777-7777-4777-8777-000000000009","turn_exchange_id":"77777777-7777-4777-8777-000000000005","working_turn_id":"77777777-7777-4777-8777-000000000005","poll_freshness_max_mins":60,"poll_interval_ms":5000,"poll_on_websocket_inactivity_ms":15000,"poll_suppress_reconnect_banner":false,"turn_id":"77777777-7777-4777-8777-000000000007"},"recipient":"all","channel":"final"},"conversation_id":"77777777-7777-4777-8777-000000000001","error":null,"error_code":null},"c":4}
+
+event: delta
+data: {"o":"patch","v":[{"p":"/message/content/thoughts/0/summary","o":"replace","v":"Drafts"},{"p":"/message/content/thoughts/0/finished","o":"replace","v":true},{"p":"/message/metadata/is_visually_hidden_from_conversation","o":"replace","v":true}],"c":3}
+
+data: {"type":"message_marker","conversation_id":"77777777-7777-4777-8777-000000000001","message_id":"77777777-7777-4777-8777-000000000010","marker":"user_visible_token","event":"first","server_request_to_marker_emitted_ms":1500.5}
+
+data: {"type":"message_marker","conversation_id":"77777777-7777-4777-8777-000000000001","message_id":"77777777-7777-4777-8777-000000000010","marker":"final_channel_token","event":"first"}
+
+event: delta
+data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"O"},{"p":"/message/metadata/open_thread_summary","o":"add","v":false}],"c":4}
+
+event: delta
+data: {"p":"/message/content/parts/0","o":"append","v":"nce upon a time, a team"}
+
+event: delta
+data: {"v":" chose"}
+
+data: {"type":"title_generation","title":"A story of a sprint","conversation_id":"77777777-7777-4777-8777-000000000001"}
+
+event: delta
+data: {"v":" a short sprint."}
+
+event: delta
+data: {"v":" On the first day, they wrote the plan."}
+
+event: delta
+data: {"v":" On the second day, the network stopped."}
+

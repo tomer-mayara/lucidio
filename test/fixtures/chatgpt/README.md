@@ -42,6 +42,7 @@ An answer comes as the HTTP response of the conversation request, with the conte
 | Code tool calls after a hand-off | The prompt "Summarize this file in one sentence" with an attached CSV file. The answer has two tool calls to `container.exec`, each an assistant message with `content_type: "code"`, and two tool responses from `container.exec` with `content_type: "execution_output"`. The answer has a `sandbox:` link to the file. | `conversation-handoff-code-tool.response.sse`, `conversation-handoff-code-tool.frames.json` |
 | Answer after a hand-off | The response of the conversation request of `conversation-new-chat.request.json`, with a `stream_handoff`. Then the frames that the page received on the WebSocket, from the subscribe reply to the unsubscribe reply. Two frames of other kinds are added: a presence reply and a message of the `conversations` topic. | `conversation-handoff.response.sse`, `conversation-handoff.frames.json` |
 | Answer with a subagent | The response of the conversation request of `conversation-follow-up.request.json`. The model starts the subagent `/root/story_review`, and the subagent ends before the answer starts. The stream has the start marker and the end marker of the subagent (see "Samples of 2 December 2026"), then the answer and `message_stream_complete`. | `conversation-subagent.response.sse` |
+| Answer after a broken stream | The response of the conversation request breaks before its end. Then the page sends `POST https://chatgpt.com/backend-api/f/conversation/resume`, JSON, and gets the rest of the answer in its response. See "An answer after a broken stream". | `conversation-broken.response.sse`, `conversation-resume.request.json`, `conversation-resume.response.sse` |
 
 In the request, the prompt is in `messages[0].content.parts`, and the model is in `model`. The text of the prompt is the parts that are a text, joined in order with nothing between them, as for the text of a message in the stream. A prompt with text only has `content_type: "text"` and one part. A prompt with an image has `content_type: "multimodal_text"`: first an object for each image (`content_type: "image_asset_pointer"`, with `asset_pointer`, `size_bytes`, `width` and `height`), and then the text. The image is also in `messages[0].metadata.attachments`. See `conversation-with-image.request.json`. That fixture does not come from a sample of the owner's account: it has the form that public descriptions of ChatGPT's web page give. The live run (item 11) checks it.
 
@@ -94,7 +95,7 @@ On 2 December 2026, a live check with the model `gpt-6-pro` showed a new form. T
 4. Each `encoded_item` is a piece of the answer stream, in the form that this README describes above: the new messages, the appends with their path, `message_stream_complete` and `[DONE]`. A last message has `"type": "done"` in the place of the stream item.
 5. The socket also carries other topics, for example `conversations` and presence messages. The frames that the page sends can carry its sign-in. Read only the frames that the page receives for the topic of the hand-off.
 
-The page did not use `resume_sse_endpoint` in the live check. The hand-off fixtures come from the live check, with fake IDs, and with simple values for `plan_type`, `region` and the request IDs. The frames file keeps each frame as JSON. The page gets each frame as text.
+The page did not use `resume_sse_endpoint` in the live check. After a stream that broke with no hand-off, the page asks for the rest of the answer at `POST /backend-api/f/conversation/resume` (see "An answer after a broken stream"). The samples do not show if `resume_sse_endpoint` names this address, or if the page uses this address after a hand-off. The hand-off fixtures come from the live check, with fake IDs, and with simple values for `plan_type`, `region` and the request IDs. The frames file keeps each frame as JSON. The page gets each frame as text.
 
 ## Samples of 2 December 2026
 
@@ -109,3 +110,50 @@ The page did not use `resume_sse_endpoint` in the live check. The hand-off fixtu
   - One turn can start more than one subagent at the same time. On 4 December 2026, the start markers of two subagents came first, and then their end markers.
 - **Citation markers.** A citation in the text is `\ue200cite\ue202turn…search12\ue201`: private-use characters around the word `cite` and a reference. The page shows a link.
 - **The reservation upload flow.** These samples had only the reservation flow. The sample of 4 December 2026 showed that the create flow (`POST /backend-api/files`) is also in use (see "An attached file"). The response of `claim_and_finish` came in full, with one JSON object for each line: `file.processing.started`, `file.processing.file_ready` and `file.processing.completed`.
+
+## An answer after a broken stream
+
+On 18 December 2026, the owner made two traffic recordings (step G2b of the plan of more AI products). In each one, the owner turned Wi-Fi off during a long answer. The stream of the answer broke, and the page asked for the rest of the answer at `POST https://chatgpt.com/backend-api/f/conversation/resume`. In the two recordings, the answer came in the response of the conversation request, with no hand-off. The three samples come from one break of the second recording, with fake IDs and a short invented text.
+
+**The stream that broke** (`conversation-broken.response.sse`). The response of the conversation request has the status 200 and `text/event-stream`. It stops with the browser error `net::ERR_NETWORK_CHANGED`. The sample has the 18 events that the page got: the delta encoding, the `resume_conversation_token` event, the user message, a `model_editable_context` message, two `thoughts` messages, the answer message on the `final` channel, the markers, a `title_generation` event, and the first parts of the text. It has no `message_stream_complete`, no `stream_handoff` and no `[DONE]`. The last event is complete: the break came between two events.
+
+- In the second recording, the stream broke about 7 seconds after the request. The prompt started a new conversation. The user message came as a `delta` event with `"o": "add"`, and not as an `input_message` event.
+- In the first recording, the stream broke about 4 seconds after the request. The prompt was the second prompt of a conversation. The user message came as an `input_message` event.
+
+**The request of the resume** (`conversation-resume.request.json`). A JSON body with two fields:
+
+- `conversation_id`: the conversation of the answer. For a new conversation, the page takes it from the stream, because the conversation request has none.
+- `offset`: the count of the events that the page got in the stream that broke. The count includes the `delta_encoding` event and each event with no `event:` line. In the two recordings, the offset is the count of the events of the stream that broke.
+
+The request does not name the message, the turn, or the token of the `resume_conversation_token` event. Each try of the page sends the same body.
+
+**The response of the resume** (`conversation-resume.response.sse`). The status is 200, and the content type is `text/event-stream`. It has only the rest of the answer, from the offset. It has no `delta_encoding` event and no `resume_conversation_token` event, and it does not add the messages again.
+
+- **The text.** The first events are appends in the short form `{"v": "…"}`. They repeat the path and the op of the last event before the break (`/message/content/parts/0`, `append`). Thus they add text to the message that the stream that broke added last. To read a resume, the reader needs the state of the stream that broke: the last message, the last path and the last op.
+- **The title again.** The response has the `title_generation` event of the stream that broke again, with the same title. In the recording, it came after 23 appends.
+- **The end.** A `patch` event with the last append, `/message/status` `finished_successfully` and `/message/end_turn` `true`. Then the marker `last_token` with the ID of the answer message, `server_ste_metadata`, `message_stream_complete`, `conversation_detail_metadata` and `[DONE]`. After `[DONE]`, the page aborts the request (`net::ERR_ABORTED`), as after a complete answer.
+- **The IDs.** Each `conversation_id` in the response is the conversation of the stream that broke. The `turn_exchange_id` of `server_ste_metadata` is the turn of the stream that broke, and its `message_id` is the user message.
+- **The size.** In the second recording, the response had 504 events, and it was open for about 110 seconds. The sample is short.
+
+**The tries, in the second recording.** The page sent six requests to the resume address. The first five failed at once with `net::ERR_INTERNET_DISCONNECTED` and got no status: at about 0.4, 1.0, 1.7, 3.1 and 4.4 seconds after the break. The sixth request went about 5 seconds after the break, and its status came about 3 seconds later. Its response ended the answer. The WebSocket carried no part of the answer.
+
+**After the resume, in the second recording.** About 1 second before the end of the resume, the page sent `GET /backend-api/conversations/<id>` for the same conversation, with `POST /backend-api/f/conversation/prepare` and `POST /backend-api/codex-app-server/prediction`. After `[DONE]`, the WebSocket had two frames of the `conversations` topic for that conversation: `conversation-created` (`conversation_id`), and `conversation-turn-complete` (`conversation_id` and `current_message_id`). Then the page sent `GET /backend-api/conversations` two times, `GET /backend-api/conversations/<id>`, `GET /backend-api/pins/content` and `POST /backend-api/conversation/init`. Each response had the status 200. The page did not ask for the status of the stream.
+
+**When each try fails, in the first recording.** The network came back only about 61 seconds after the break.
+
+1. The page sent 12 requests to the resume address, from about 0.4 to about 28 seconds after the break. Each wait was longer than the one before. Each request failed at once with `net::ERR_INTERNET_DISCONNECTED`.
+2. Then, about every 10 seconds, the page asked for `GET /backend-api/conversation/<id>/stream_status`, `GET /backend-api/conversations/<id>` and `GET /backend-api/conversation/<id>`. These requests failed until the network came back.
+3. After the network came back, the page sent no request to the resume address. About every 11 seconds, it asked for `GET /backend-api/conversation/<id>/stream_status` and `GET /backend-api/conversations/<id>`, with the status 200.
+4. About 130 seconds after the break, a frame of the `conversations` topic had the type `conversation-turn-complete` for that conversation. The page then loaded the conversation again, asked for the status of the stream one more time, and stopped these requests. The body of that load was about two times as large as before.
+
+Thus, when each try fails, the rest of the answer comes only in a load of the conversation, with no stream. The WebSocket carried no part of the answer. No sample has the body of `stream_status` or of a load of a conversation: the worker of the samples did not read them.
+
+**What the recordings do not show.**
+
+- A resume that breaks again, or that hands the answer off.
+- If the page uses the resume address after a hand-off, when the WebSocket breaks.
+- A try that gets an error status, for example 404 or 410.
+- A break inside an event. In the two recordings, the last event before the break was complete.
+- A resume that adds a new message after the break, for example a tool call.
+- Why the response of the resume has the `title_generation` event again.
+- The bodies of `stream_status` and of a load of a conversation.
