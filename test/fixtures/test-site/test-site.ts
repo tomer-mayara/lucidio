@@ -135,8 +135,9 @@ export class TestSite {
   /**
    * Starts to answer the next prompt, and waits for the prompt if it has not
    * come yet. The site sends the answer up to its first text, `firstPart`,
-   * and then nothing more until the employee stops the answer. Resolves with
-   * the event stream that the site sent, when the answer has ended.
+   * and then nothing more until the employee stops the answer, or until the
+   * stream breaks (see `breakAnswer()`). Resolves with the event stream that
+   * the site sent, when the answer has ended.
    */
   startAnswer(firstPart: string): Promise<string> {
     return this.backend.startAnswer(firstPart);
@@ -166,9 +167,20 @@ export class TestSite {
     this.backend.refusePrompts(status);
   }
 
-  /** Drops the connection of each next prompt after the start of the answer stream, before the answer. */
+  /** Drops the connection of each next prompt before the response, so that the answer stream does not start. */
   dropPrompts(): void {
     this.backend.dropPrompts();
+  }
+
+  /**
+   * Breaks the conversation stream of the answer that the site sends now,
+   * after its first part (ticket T34). The page then asks for the rest at the
+   * resume address. With `rest`, the site sends the rest of the answer there.
+   * Without it, each try of the resume fails. The promise of `startAnswer()`
+   * resolves when the stream has broken.
+   */
+  breakAnswer(rest?: string): void {
+    this.backend.breakAnswer(rest);
   }
 
   /**

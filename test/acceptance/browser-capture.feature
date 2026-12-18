@@ -165,8 +165,7 @@ Feature: Browser capture in the Lucidio app
       | drops the connection                                | network  | the browser's error text |
 
   # Ticket T34, with the owner's rules of 18 December 2026. The samples of T33 show the traffic of a resume:
-  # see "An answer after a broken stream" in test/fixtures/chatgpt/README.md. T34 removes the tag @wip.
-  @wip
+  # see "An answer after a broken stream" in test/fixtures/chatgpt/README.md.
   Scenario: In ChatGPT, an answer that goes on at the resume address after a broken stream is recorded in one complete response line
     Given the AI product started to answer the prompt "Write a long story"
     And the AI product sent the first part "Once upon a time"
@@ -175,7 +174,6 @@ Feature: Browser capture in the Lucidio app
     And the response line has the complete text "Once upon a time there was a sprint."
     And the event log has no error line and no gap line
 
-  @wip
   Scenario: In ChatGPT, an answer whose tries of the resume all fail keeps its text so far and gets one error line
     Given the AI product started to answer the prompt "Write a long story"
     And the AI product sent the first part "Once upon a time"

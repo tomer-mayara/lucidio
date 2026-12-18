@@ -222,7 +222,15 @@ test("a stop, an abort, a reload, a failed connection and an HTTP error of an an
       types: ["prompt", "error"],
     },
     { name: "an abort, as at a reload", end: (harness) => failAnswer(harness, "net::ERR_ABORTED"), types: ["prompt"] },
-    { name: "a failed connection", end: (harness) => failAnswer(harness, "net::ERR_CONNECTION_RESET"), types: ["prompt", "error"] },
+    {
+      // The answer waits for a resume until the stop of the capture (ticket T34).
+      name: "a failed connection, with no resume",
+      end: (harness) => {
+        failAnswer(harness, "net::ERR_CONNECTION_RESET");
+        harness.feed.captureStopped("quit");
+      },
+      types: ["prompt", "error"],
+    },
     {
       name: "an HTTP error",
       end: (harness) => {

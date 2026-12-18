@@ -69,7 +69,9 @@ export type AnswerDelivery = "conversation-stream" | "handoff";
 
 /**
  * How the backend fails each next prompt: it refuses the prompt with an HTTP
- * status, or it drops the connection after the start of the answer stream.
+ * status, or it drops the connection before the response. A break after the
+ * start of the answer stream makes the answer wait for a resume: see
+ * `ChatBackend.breakAnswer()`.
  */
 type PromptFailure = { readonly status: number } | "drop-connection";
 
@@ -80,7 +82,25 @@ type AnswerText = readonly [string, string, string];
 interface AnswerEvents {
   readonly first: readonly string[];
   readonly rest: readonly string[];
+  /** The events of the rest of the answer with another text after the first part, in the form of `rest`. */
+  readonly restWith: (text: string) => readonly string[];
 }
+
+/**
+ * A break of the conversation stream of an answer (ticket T34). With `rest`,
+ * the backend sends the rest of the answer at the resume address. Without
+ * it, each try of the resume fails.
+ */
+interface StreamBreak {
+  readonly rest: string | undefined;
+}
+
+/**
+ * How the answer that the backend sends now in the conversation stream goes
+ * on after its first part: with the rest, with the stop of the employee, or
+ * with a break of the stream.
+ */
+type AnswerEnd = "rest" | "stopped" | StreamBreak;
 
 /**
  * The backend of the test AI product. It sends ChatGPT's requests and
@@ -113,6 +133,15 @@ interface AnswerEvents {
  * - `sendTooLargeEvent()` writes an event over the limit of the app for one
  *   event to the conversation stream of each answer that the backend sends
  *   now (ticket ER28).
+ * - `breakAnswer()` breaks the conversation stream of the answer that the
+ *   backend sends now, after its first part (ticket T34). Then
+ *   `POST /backend-api/f/conversation/resume` gives the rest of the answer,
+ *   as in conversation-resume.response.sse: the body names the conversation
+ *   and the count of the events that the page got (`offset`), and the
+ *   response has the events of the answer stream from that count. After
+ *   `[DONE]`, the backend keeps the connection open, and the page aborts the
+ *   request. The backend can also drop the connection of each try of the
+ *   resume. A resume of another conversation gets the status 404.
  * - After `refusePrompts()` or `dropPrompts()`, the backend fails each next
  *   prompt. No sample shows the body of an HTTP error of ChatGPT, so the
  *   backend sends a short JSON body. The capture never reads it.
@@ -126,6 +155,8 @@ export class ChatBackend {
   static readonly accountPath = "/backend-api/me";
   static readonly conversationPath = "/backend-api/f/conversation";
   static readonly stopPath = "/backend-api/stop_conversation";
+  /** The address at which the page asks for the rest of an answer whose stream broke (ticket T34). */
+  static readonly resumePath = "/backend-api/f/conversation/resume";
   /** The JSON body of the response to a stop request. */
   static readonly stopResponse = { status: "ok", last_message_id: null };
   /** The resume token in each answer stream. It is fake. ChatGPT sends a real token here. */
@@ -141,6 +172,14 @@ export class ChatBackend {
   private readonly stops = new Map<string, PromiseWithResolvers<void>>();
   /** The conversation stream of the answer that the backend sends now, for each conversation. */
   private readonly answerStreams = new Map<string, ServerResponse>();
+  /** The break of the answer that the backend sends now in the conversation stream, for each conversation. `breakAnswer()` resolves it. */
+  private readonly breaks = new Map<string, PromiseWithResolvers<StreamBreak>>();
+  /**
+   * For each conversation whose answer stream broke: the events of the whole
+   * answer stream, from its start, for the resume. "fail" when each try of
+   * the resume fails.
+   */
+  private readonly resumes = new Map<string, readonly string[] | "fail">();
   private delivery: AnswerDelivery = "conversation-stream";
   /** How the backend fails each next prompt. Undefined when it answers the prompts. */
   private failure: PromptFailure | undefined;
@@ -171,6 +210,10 @@ export class ChatBackend {
       this.receiveStop(request, response).catch(() => response.destroy());
       return true;
     }
+    if (request.method === "POST" && path === ChatBackend.resumePath) {
+      this.receiveResume(request, response).catch(() => response.destroy());
+      return true;
+    }
     return false;
   }
 
@@ -194,9 +237,26 @@ export class ChatBackend {
     this.failure = { status };
   }
 
-  /** Drops the connection of each next prompt after the start of the answer stream, before the answer. */
+  /**
+   * Drops the connection of each next prompt before the response, so that the
+   * answer stream does not start. The page then sends no resume.
+   */
   dropPrompts(): void {
     this.failure = "drop-connection";
+  }
+
+  /**
+   * Breaks the conversation stream of the answer that the backend sends now,
+   * after its first part (ticket T34): the backend drops the connection. The
+   * page then asks for the rest of the answer at the resume address. With
+   * `rest`, the backend sends the rest of the answer there: the text after
+   * the first part. Without it, the backend drops the connection of each try
+   * of the resume. Throws when no answer runs in the conversation stream.
+   */
+  breakAnswer(rest?: string): void {
+    const [broken] = this.breaks.values();
+    if (broken === undefined) throw new Error("The test AI product sends no answer in the conversation stream now.");
+    broken.resolve({ rest });
   }
 
   /**
@@ -220,12 +280,12 @@ export class ChatBackend {
   /**
    * Starts to answer the next prompt, and waits for the prompt if it has not
    * come yet. The backend sends the answer up to its first text,
-   * `firstPart`, and then nothing more until the employee stops the answer.
-   * Resolves with the conversation stream that the backend sent, when the
-   * answer has ended.
+   * `firstPart`, and then nothing more until the employee stops the answer,
+   * or until the stream breaks (see `breakAnswer()`). Resolves with the
+   * conversation stream that the backend sent, when the answer has ended.
    */
   startAnswer(firstPart: string): Promise<string> {
-    // The rest does not come. Only the stop of the employee ends this answer.
+    // The rest does not come. Only the stop of the employee or a break of the stream ends this answer.
     return this.sendAnswer([firstPart, "", ""], new Promise(() => {}));
   }
 
@@ -255,17 +315,39 @@ export class ChatBackend {
     const stop = Promise.withResolvers<void>();
     this.stops.set(prompt.conversationId, stop);
     this.answerStreams.set(prompt.conversationId, prompt.response);
-    const stopped = Promise.race([stop.promise.then(() => true), rest.then(() => false)]);
+    const end = Promise.race([stop.promise.then((): AnswerEnd => "stopped"), rest.then((): AnswerEnd => "rest")]);
     try {
       // ChatGPT keeps the connection open after [DONE]. The page aborts the request.
-      if (this.delivery === "handoff") return prompt.started + (await this.handOff(prompt, answer, stopped));
-      let sent = prompt.started + (await ChatBackend.send(prompt.response, answer.first));
-      // After a stop, the page has aborted the request.
-      if (!(await stopped)) sent += await ChatBackend.send(prompt.response, answer.rest);
-      return sent;
+      if (this.delivery === "handoff") return prompt.started + (await this.handOff(prompt, answer, end.then((value) => value === "stopped")));
+      return prompt.started + (await this.stream(prompt, answer, end));
     } finally {
       this.stops.delete(prompt.conversationId);
       this.answerStreams.delete(prompt.conversationId);
+    }
+  }
+
+  /**
+   * Sends the answer in the conversation stream. After the first part, it
+   * waits for `end`, or for a break of the stream (see `breakAnswer()`).
+   * Resolves with the events that it sent after the start of the stream.
+   */
+  private async stream(prompt: WaitingPrompt, answer: AnswerEvents, end: Promise<AnswerEnd>): Promise<string> {
+    const { conversationId } = prompt;
+    const broken = Promise.withResolvers<StreamBreak>();
+    this.breaks.set(conversationId, broken);
+    try {
+      const sent = await ChatBackend.send(prompt.response, answer.first);
+      const after = await Promise.race([end, broken.promise]);
+      if (after === "rest") return sent + (await ChatBackend.send(prompt.response, answer.rest));
+      // After a stop, the page has aborted the request.
+      if (after === "stopped") return sent;
+      const { rest } = after;
+      const events = [...ChatBackend.streamStart(conversationId), ...answer.first, ...(rest === undefined ? [] : answer.restWith(rest))];
+      this.resumes.set(conversationId, rest === undefined ? "fail" : events);
+      prompt.response.destroy();
+      return sent;
+    } finally {
+      this.breaks.delete(conversationId);
     }
   }
 
@@ -321,24 +403,57 @@ export class ChatBackend {
   /**
    * Starts the answer stream of the prompt, and keeps the prompt until the
    * test gives the answer. When the backend fails the prompts, it refuses the
-   * prompt, or drops the connection after the start of the stream.
+   * prompt, or drops the connection before the response.
    */
   private async receivePrompt(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const fields = await ChatBackend.readBody(request);
     const { failure } = this;
-    if (failure !== undefined && failure !== "drop-connection") {
-      response.writeHead(failure.status, { "content-type": "application/json" }).end(JSON.stringify({ detail: "The test AI product refused the request." }));
-      return;
-    }
-    const conversationId = typeof fields.conversation_id === "string" ? fields.conversation_id : randomUUID();
-    const messages = Array.isArray(fields.messages) ? fields.messages : [];
-    response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
-    const started = await ChatBackend.send(response, ChatBackend.streamStart(conversationId));
     if (failure === "drop-connection") {
       response.destroy();
       return;
     }
+    if (failure !== undefined) {
+      ChatBackend.sendError(response, failure.status, "The test AI product refused the request.");
+      return;
+    }
+    const conversationId = typeof fields.conversation_id === "string" ? fields.conversation_id : randomUUID();
+    const messages = Array.isArray(fields.messages) ? fields.messages : [];
+    ChatBackend.startEventStream(response);
+    const started = await ChatBackend.send(response, ChatBackend.streamStart(conversationId));
     this.waiting.push({ response, conversationId, inputMessage: messages[0] ?? null, started });
+  }
+
+  /**
+   * Answers a resume (ticket T34). When the answer stream of the conversation
+   * broke, the response has its events from the offset, as in
+   * conversation-resume.response.sse, with no start of the stream again. When
+   * each try of the resume fails, the backend drops the connection before the
+   * response. Else the status is 404.
+   */
+  private async receiveResume(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const { conversation_id, offset } = await ChatBackend.readBody(request);
+    const events = typeof conversation_id === "string" ? this.resumes.get(conversation_id) : undefined;
+    if (events === "fail") {
+      response.destroy();
+      return;
+    }
+    if (events === undefined || typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > events.length) {
+      ChatBackend.sendError(response, 404, "The test AI product has no answer to resume.");
+      return;
+    }
+    ChatBackend.startEventStream(response);
+    // As ChatGPT does: the connection stays open after [DONE]. The page aborts the request.
+    await ChatBackend.send(response, events.slice(offset));
+  }
+
+  /** Sends an HTTP error with a short JSON body. */
+  private static sendError(response: ServerResponse, status: number, detail: string): void {
+    response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ detail }));
+  }
+
+  /** Sends the head of an event stream with the status 200. */
+  private static startEventStream(response: ServerResponse): void {
+    response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
   }
 
   /** Stops the answer of the conversation that the body names, if the backend sends it now, and answers the stop request. */
@@ -404,6 +519,13 @@ export class ChatBackend {
     return [piece(0, first), piece(first, second), piece(second)];
   }
 
+  /** The text in two pieces of about the same length, split by characters as in `thirds()`. */
+  private static halves(text: string): readonly [string, string] {
+    const characters = Array.from(text);
+    const middle = Math.ceil(characters.length / 2);
+    return [characters.slice(0, middle).join(""), characters.slice(middle).join("")];
+  }
+
   /**
    * The events of a complete answer, after the start of the stream, in the
    * form of conversation-complete.response.sse. The first part ends with the
@@ -446,9 +568,9 @@ export class ChatBackend {
       ChatGptStreamEvents.data({ ...marker, marker: "final_channel_token", event: "first" }),
       ChatGptStreamEvents.delta({ o: "patch", v: [append(first)] }),
     ];
-    const rest = [
-      ChatGptStreamEvents.delta(append(second)),
-      ChatGptStreamEvents.delta({ v: third }),
+    const restOf = (secondPart: string, thirdPart: string) => [
+      ChatGptStreamEvents.delta(append(secondPart)),
+      ChatGptStreamEvents.delta({ v: thirdPart }),
       ChatGptStreamEvents.delta({
         p: "",
         o: "patch",
@@ -461,7 +583,7 @@ export class ChatBackend {
       ChatGptStreamEvents.data({ type: "message_stream_complete", conversation_id }),
       ChatBackend.doneEvent,
     ];
-    return { first: start, rest };
+    return { first: start, rest: restOf(second, third), restWith: (text) => restOf(...ChatBackend.halves(text)) };
   }
 
   /** A message of an answer stream, with no text yet, in the form of the fixtures. */

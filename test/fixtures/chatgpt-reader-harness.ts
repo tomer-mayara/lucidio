@@ -117,6 +117,15 @@ export class ChatGptReaderHarness {
     return sent;
   }
 
+  /**
+   * Sends a request of the page to the resume address (ticket T34), by
+   * default with the body of conversation-resume.request.json. The request
+   * does not end. Gives the time of the request.
+   */
+  sendResume(requestId: string, body = ChatGptFixtures.text("conversation-resume.request.json")): string {
+    return this.feed.request(requestId, "POST", ChatBackend.resumePath, body);
+  }
+
   /** Sends frames that the page received on its WebSocket. Gives the time of each frame. */
   receiveFrames(frames: readonly string[]): string[] {
     return frames.map((frame) => this.feed.frame(ChatGptReaderHarness.socketId, frame));
