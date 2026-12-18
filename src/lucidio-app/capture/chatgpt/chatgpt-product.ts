@@ -26,11 +26,14 @@ export class ChatGptProduct implements WebProduct {
    * The page sends its sign-in on its requests to `/backend-api/`: a Bearer
    * token in `authorization`, the `chatgpt-account-id` header and the `oai-*`
    * headers. The only address that the app requests itself is the final
-   * response of a subagent (browser capture plan, rules 1 and 18).
+   * response of a subagent (browser capture plan, rules 1 and 18). The page
+   * tells its account on `GET /backend-api/me`: the reader checks the account
+   * there.
    */
   readonly ownRequests: OwnRequests = {
     apiPath: "/backend-api/",
     paths: ["/backend-api/flora/subagent/thread/turns"],
+    accountCheckPath: "/backend-api/me",
     tokenHeader: "authorization",
     signInHeaders: ["chatgpt-account-id"],
     signInHeaderStarts: ["oai-"],
@@ -41,6 +44,6 @@ export class ChatGptProduct implements WebProduct {
   readonly availability = "released";
 
   reader(address: URL, sink: RecordSink, sequence: SeqCounter, requests: ProductRequests, reportError: (error: unknown) => void): NetworkReader {
-    return new ChatGptReader(this.id, address, sink, sequence, requests, reportError);
+    return new ChatGptReader(this.id, address, this.ownRequests.accountCheckPath, sink, sequence, requests, reportError);
   }
 }

@@ -236,6 +236,48 @@ type CommandResult =
   | { readonly ok: true; readonly result: JsonObject | undefined }
   | { readonly ok: false; readonly error: unknown; readonly cause: Extract<LostCause, "timeout" | "browser"> };
 
+/** How the delivery of a request event to the reader ended: see `RequestObserver.requestTurnEnded()`. */
+export type RequestDelivery = "delivered" | "threw";
+
+/**
+ * Gets each request that the page sends, from the tap (ticket ER29, and the
+ * review of PR 218). The shell wires it: the own requests of the page keep
+ * the sign-in of a request here (see `SignedInRequests`). The tap knows
+ * nothing of the sign-in, and reads no header for it.
+ *
+ * The tap gives three signals for each CDP `Network.requestWillBeSent` event
+ * that has a `request` object, with the arrival number of the event: 1 for
+ * the first such event of the tap, then 2, 3 and on, in the order in which
+ * CDP gave the events. After the stop for "quit", the tap gets no more
+ * events, so it gives no new arrival. Only the turns of the earlier events
+ * start and end.
+ */
+export interface RequestObserver {
+  /**
+   * CDP gave the event with this arrival number. `request` is its `request`
+   * object, with the address and the headers of the request. The tap calls
+   * this at once, in its listener, before the event waits in its queue. The
+   * observer can keep facts of the request here, but the reader did not get
+   * the request yet.
+   */
+  requestArrived(arrival: number, request: JsonObject): void;
+
+  /** The turn of the event with this arrival number starts in the queue of the tap. The reader gets the event in its turn. */
+  requestTurnStarted(arrival: number): void;
+
+  /**
+   * The turn of the event with this arrival number ends: the reader got all
+   * that the event gives, and the next event did not start. That is the
+   * request, a redirect and the new request, or nothing when the reader does
+   * not read the address. `delivery` is `threw` when the delivery of the
+   * event threw, for example when the reader threw for the event, and else
+   * `delivered`. A request body that the tap did not get
+   * is a `lost` event for the reader, so it ends the turn as `delivered`. So
+   * does a request body whose command a stop of the capture stopped.
+   */
+  requestTurnEnded(arrival: number, delivery: RequestDelivery): void;
+}
+
 /**
  * Reads the network traffic of a page through its debugger, and gives it to
  * a reader as network events. It wraps `webContents.debugger` and the CDP
@@ -245,7 +287,9 @@ type CommandResult =
  * - It gives events only for the requests that the reader reads. For each of
  *   these requests, it gets only the bodies that the reader names: the
  *   request body, the response body, both or none. It keeps no header, and
- *   gives no header to the reader.
+ *   gives no header to the reader. Only the request observer gets the
+ *   headers of a request, with the start and the end of the turn of its
+ *   event: see `RequestObserver`.
  * - It gives the bodies as text, or as bytes when the reader asks for the
  *   bytes of a request (`ReadBodies.bytes`, plan of more AI products, rule
  *   14). The reader asks for each request, so one reader can get text for
@@ -304,6 +348,8 @@ type CommandResult =
 export class NetworkTap {
   /** The longest wait for a CDP command, in ms. */
   static readonly timeLimit = 5000;
+  /** A request observer that ignores the requests. */
+  private static readonly noObserver: RequestObserver = { requestArrived: () => {}, requestTurnStarted: () => {}, requestTurnEnded: () => {} };
   /** The opcode of a text frame. See RFC 6455, section 5.2. */
   private static readonly textFrame = 1;
 
@@ -327,8 +373,10 @@ export class NetworkTap {
   private stopsInQueue = 0;
   /** True after the stop for "quit": then the tap gives no more events. */
   private quit = false;
+  /** The number of request events that CDP gave: the arrival number of the latest event. See `RequestObserver`. */
+  private arrivals = 0;
   /** Puts each event of the debugger in the queue. */
-  private readonly listener = (_event: unknown, method: string, params: unknown): void => this.enqueue(method, params);
+  private readonly listener = (_event: unknown, method: string, params: unknown): void => this.enqueue(method, JsonObject.from(params));
 
   /**
    * Starts to listen to the debugger of the page. It gets events only when
@@ -340,6 +388,8 @@ export class NetworkTap {
     private readonly reportError: (error: unknown) => void,
     /** The longest wait for a CDP command, in ms. */
     private readonly timeLimit = NetworkTap.timeLimit,
+    /** Gets each request of the page, and the start and the end of its turn: see `RequestObserver`. The default ignores them. */
+    private readonly requestObserver: RequestObserver = NetworkTap.noObserver,
   ) {
     session.on("message", this.listener);
   }
@@ -440,10 +490,40 @@ export class NetworkTap {
       .catch((error: unknown) => this.reportError(error));
   }
 
-  private enqueue(method: string, params: unknown): void {
+  /**
+   * Puts the event in the queue. A request event gets its arrival number
+   * now, and the request observer gets the request now, in the order of CDP:
+   * see `RequestObserver`.
+   */
+  private enqueue(method: string, params: JsonObject | undefined): void {
+    const request = method === "Network.requestWillBeSent" ? params?.object("request") : undefined;
+    const arrival = request === undefined ? undefined : this.arrive(request);
     this.queue = this.queue
-      .then(() => this.handle(method, JsonObject.from(params)))
+      .then(() => (arrival === undefined ? this.handle(method, params) : this.requestTurn(arrival, method, params)))
       .catch((error: unknown) => this.reportError(error));
+  }
+
+  /** Gives the request event its arrival number, and the request to the request observer. An error of the observer goes to `reportError`, and the event still goes in the queue. */
+  private arrive(request: JsonObject): number {
+    this.arrivals += 1;
+    try {
+      this.requestObserver.requestArrived(this.arrivals, request);
+    } catch (error) {
+      this.reportError(error);
+    }
+    return this.arrivals;
+  }
+
+  /** The turn of a request event: tells the request observer its start, and its end with the result of the delivery to the reader. */
+  private async requestTurn(arrival: number, method: string, params: JsonObject | undefined): Promise<void> {
+    let delivery: RequestDelivery = "threw";
+    try {
+      this.requestObserver.requestTurnStarted(arrival);
+      await this.handle(method, params);
+      delivery = "delivered";
+    } finally {
+      this.requestObserver.requestTurnEnded(arrival, delivery);
+    }
   }
 
   private async handle(method: string, params: JsonObject | undefined): Promise<void> {

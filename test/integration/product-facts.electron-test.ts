@@ -5,7 +5,7 @@ import { Poll } from "../fixtures/poll.ts";
 import { ProductPageHarness } from "../fixtures/product-page-harness.ts";
 import { ConnectCompressions } from "../fixtures/connect-compressions.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
-import { FakeSignIn } from "../fixtures/signed-in-requests-harness.ts";
+import { FakeSignIn } from "../fixtures/fake-sign-in.ts";
 import { TemporaryFolder } from "../fixtures/temporary-folder.ts";
 import { TestWebProduct } from "../fixtures/test-web-product.ts";
 import { type RecordedLine, TrafficRecordFile } from "../fixtures/traffic-record-file.ts";

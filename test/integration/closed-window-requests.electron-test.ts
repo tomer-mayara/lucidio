@@ -19,7 +19,8 @@ import { Poll } from "../fixtures/poll.ts";
 import { ProductPageHarness } from "../fixtures/product-page-harness.ts";
 import { ProductWindow } from "../fixtures/product-window.ts";
 import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
-import { FakeSignIn, HeldAnswers, RecordingServer, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
+import { FakeSignIn } from "../fixtures/fake-sign-in.ts";
+import { HeldAnswers, RecordingServer, ServerAnswer, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 
 // The scenario "A closed window sends no more requests of its own" (ticket ER14, owner's decision 8 of 17 December

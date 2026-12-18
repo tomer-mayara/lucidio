@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
+import { ChatGptProduct } from "../../src/lucidio-app/capture/chatgpt/chatgpt-product.ts";
 import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-reader.ts";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
 import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
-import { FakeSignIn, HeldFetches, SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
+import { FakeSignIn, HeldFetches } from "../fixtures/fake-sign-in.ts";
+import { SignedInRequestsHarness } from "../fixtures/signed-in-requests-harness.ts";
 import { ChatBackend } from "../fixtures/test-site/chat-backend.ts";
 
 // The scenario "A line of delayed work names the user who started the work" (ticket ER07), with the reader of ChatGPT
@@ -36,7 +38,8 @@ class ChatGptPage {
     /** The requests that the app sent. */
     readonly fetches: HeldFetches,
   ) {
-    const reader = new ChatGptReader("chatgpt-webapp", harness.product.url, this.sink, new RecordSequence(), harness.requests, (error) => this.errors.push(error));
+    const { accountCheckPath } = new ChatGptProduct().ownRequests;
+    const reader = new ChatGptReader("chatgpt-webapp", harness.product.url, accountCheckPath, this.sink, new RecordSequence(), harness.requests, (error) => this.errors.push(error));
     this.feed = new NetworkEventFeed(reader, harness.product.url.origin);
   }
 
@@ -47,12 +50,13 @@ class ChatGptPage {
 
   /**
    * The page sends GET /backend-api/me, with this sign-in, or with no sign-in
-   * after a sign-out. As in the app, the shell gets the request event first,
-   * and then the reader.
+   * after a sign-out. As in the app, the shell keeps the sign-in after the
+   * reader got the request event (ticket ER29). Here the shell gets the
+   * request event only then, and its whole turn at once.
    */
   startAccount(requestId: string, signIn?: FakeSignIn): void {
-    this.harness.emitRequestEvent(this.harness.product.page(ChatBackend.accountPath), signIn?.headers() ?? {});
     this.feed.request(requestId, "GET", ChatBackend.accountPath);
+    this.harness.emitRequestEvent(this.harness.product.page(ChatBackend.accountPath), signIn?.headers() ?? {});
   }
 
   /** The response of the account request ends with this email. An empty email is a sign-out. */

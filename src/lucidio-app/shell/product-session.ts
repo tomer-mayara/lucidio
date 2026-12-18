@@ -24,10 +24,14 @@ export interface PageReaders {
  * `CaptureSession` that keeps the tap on (browser capture plan, rule 14). The
  * traffic goes from the tap to the reader. `AppCapture` makes it.
  *
- * The own requests listen to the debugger of the page before the tap
- * attaches, so that they see the first requests of the page. Each page has
- * its own `SignedInRequests`, with its own limit of open requests. The
- * session stops them at its end (ticket ER14): see `end()`.
+ * The tap gives each request of the page to the own requests of the page,
+ * with the start and the end of the turn of its event in the queue of the
+ * tap (ticket ER29 and the review of PR 218, see `RequestObserver`). The own
+ * requests keep the sign-in of a request only at the end of the turn, after
+ * the reader got the request. Thus they never use a sign-in that the reader
+ * did not get yet. Each page has its own `SignedInRequests`, with its own
+ * limit of open requests. The session stops them at its end (ticket ER14):
+ * see `end()`.
  */
 export class ProductSession {
   private readonly requests: PageRequests;
@@ -44,10 +48,10 @@ export class ProductSession {
   constructor(page: ProductView, product: WebProduct, address: URL, readers: PageReaders, reportError: ConsoleReport) {
     const { debugger: pageDebugger, session } = page.webContents;
     const report = (operation: string, error?: unknown): void => reportError(operation, error, product.id);
-    this.requests = SignedInRequests.forPage(pageDebugger, session, { product: address, ownRequests: readers.sendOwnRequests ? product.ownRequests : undefined });
-    const tap = new NetworkTap(pageDebugger, readers.reader(product, address, this.requests), (error) => {
-      report("Lucidio could not read the network traffic.", error);
-    });
+    this.requests = SignedInRequests.forPage(session, { product: address, ownRequests: readers.sendOwnRequests ? product.ownRequests : undefined });
+    const reader = readers.reader(product, address, this.requests);
+    const reportTap = (error: unknown): void => report("Lucidio could not read the network traffic.", error);
+    const tap = new NetworkTap(pageDebugger, reader, reportTap, NetworkTap.timeLimit, this.requests);
     this.capture = new CaptureSession(page, tap, report);
   }
 

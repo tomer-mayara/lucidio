@@ -1000,7 +1000,9 @@ export class ChatGptReader implements NetworkReader {
 
   /**
    * `id` is the ID of the AI product on each line: `ChatGptProduct` gives it,
-   * as a value. `product` is the address of the AI product. The reader reads
+   * as a value. `product` is the address of the AI product. `accountPath` is
+   * the path of the account request, from the declaration of the product
+   * (`OwnRequests.accountCheckPath`). The reader reads
    * only requests to its origin, and the PUT of an upload to the upload
    * address that the AI product gives, for example on a storage host. Each line
    * takes its seq from `sequence`, the counter of the app, which the event
@@ -1019,6 +1021,7 @@ export class ChatGptReader implements NetworkReader {
   constructor(
     id: Product,
     product: URL,
+    accountPath: string,
     sink: RecordSink,
     sequence: SeqCounter,
     requests: ProductRequests,
@@ -1028,7 +1031,7 @@ export class ChatGptReader implements NetworkReader {
   ) {
     this.conversationUrl = new URL("/backend-api/f/conversation", product.origin).href;
     this.stopUrl = new URL("/backend-api/stop_conversation", product.origin).href;
-    this.accountUrl = new URL("/backend-api/me", product.origin).href;
+    this.accountUrl = new URL(accountPath, product.origin).href;
     this.processUploadUrl = new URL("/backend-api/files/process_upload_stream", product.origin).href;
     this.productOrigin = product.origin;
     this.productHost = product.hostname;
