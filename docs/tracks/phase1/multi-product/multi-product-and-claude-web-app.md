@@ -1,6 +1,6 @@
 # More than one AI product in the Lucidio app, and the Claude web app
 
-Plan · Version 30 · Status updated 18 December 2026 through PR #229
+Plan · Version 31 · Status updated 18 December 2026 through PR #231
 
 Lucidio can record ChatGPT Web and Claude Web, in the packaged app and in development. The packaged app offers the two web products since T25. Both builds skip the two disabled Mac apps before discovery. This plan covers recording in Lucidio's browser. Blocking and desktop capture are future work.
 
@@ -8,7 +8,7 @@ Lucidio can record ChatGPT Web and Claude Web, in the packaged app and in develo
 
 - **Windows.** The [title menu](title-bar-agent-switcher.md#which-destinations-appear) replaced the separate product row in PR #105. Since PR #111, development offers ChatGPT Web first and Claude Web second by default. The first window opens the last selected product if available. Opening the picker alone loads no other page.
 - **Claude capture.** The fourth sample supplied the fixtures in T35 (#104), and the fifth sample in T41 (#112). The reader now ignores connector requests matching `POST /v1/toolbox/shttp/mcp/<one nonempty segment>` (T32, #107) and separates thinking parts with one line feed (T36, #110). It records a file that the page sends inside a prompt (T38, #114). The development traffic recorder reads binary Connect streams (T40, #108). The prompt line has a text that a person pastes (T42, #220). A stream that lists the messages of a conversation gives no gap line, and the reader also reads a binary Connect stream (T37, #224). The output of a command is in its tool-response line (T39, #225).
-- **Remaining work.** The [live checks](#g2) of the owner after T36, T37, T38, T39 and T42 passed on 18 December 2026 (UTC). The documents (T24) are on `main` (#226). The packaged app offers Claude (T25, #228), and pull request 229 has the changes of its review. The next step is the release of the owner ([G3](#g3)). The ChatGPT resume issue (T34) can follow the release. It waits for T33, and T33 waits for a second recording of [G2b](#g2b): the first recording has no response of a resume. See [Work](#work) for the full order. The [Lucidio board](https://github.com/users/tomer-mayara/projects/1/views/1) has the status of each ticket.
+- **Remaining work.** The [live checks](#g2) of the owner after T36, T37, T38, T39 and T42 passed on 18 December 2026 (UTC). The documents (T24) are on `main` (#226). The packaged app offers Claude (T25, #228), and pull request 229 has the changes of its review. The next step is the release of the owner ([G3](#g3)). The samples of a resume are on `main` (T33, #231). The ChatGPT resume issue ([T34](#t34--an-answer-of-chatgpt-that-goes-on-after-a-broken-stream-is-recorded)) has its rules since version 31, and can start. It can also follow the release. See [Work](#work) for the full order. The [Lucidio board](https://github.com/users/tomer-mayara/projects/1/views/1) has the status of each ticket.
 - **Engineering review.** The [tickets of the review of 16 December 2026](../engineering-review/tickets-2026-12-16.md) are ER01 to ER29. Version 28 puts the rules of the merged ER tickets into this plan. The [change history](#changes-since-version-5) lists them.
 - **Before recording.** A local traffic file can contain personal information. Since ER01 (#117), the recorder leaves out the text of a file or a pasted text that the page of Claude sends inside a prompt. Since ER02 (#119), it removes the query and the fragment of each http, https, ws or wss address inside a body. Read the [recording precautions](#recording-precautions) before using the recorder.
 
@@ -630,10 +630,10 @@ An answer of ChatGPT that goes on after a broken stream (G2b, T33 and T34) has i
 
 | Constraint | Decision | Artifact | Check |
 |---|---|---|---|
-| Behavior | T33 changes only test files, so it has a specification: a unit test of the samples. T34 gets its scenario after T33. The manager then writes it into `browser-capture.feature`, with the tag `@wip` and with the facts of the sample. T34 has draft words of the scenario until then. | `test/unit/chatgpt-fixtures.test.ts` (new, T33). `test/acceptance/browser-capture.feature` (after T33). | `bun run test` |
-| Observability | The event log is the signal. Today, such an answer gives a `network` error line, a response line that is not complete, and an `unknown-request` gap line with the resume address. After T34, the log has the full text of the answer, and the resume address gives no gap line. The manager writes the exact lines after T33. No service objective: the app has no service. | The line contract and the log structure. A change of them is a decision of the owner, after T33. | The tests of T34. A live check of the owner: a stream that breaks. |
+| Behavior | T33 changes only test files, so it has a specification: a unit test of the samples. Since version 31, the two scenarios of T34 are in `browser-capture.feature`, with the tag `@wip`. T34 removes the tag. | `test/unit/chatgpt-fixtures.test.ts` (new, T33). `test/acceptance/browser-capture.feature` (version 31, T34). | `bun run test` |
+| Observability | The event log is the signal. Today, such an answer gives a `network` error line, a response line that is not complete, and an `unknown-request` gap line with the resume address. After T34, the log has the full text of the answer, and the resume address gives no gap line. [T34](#t34--an-answer-of-chatgpt-that-goes-on-after-a-broken-stream-is-recorded) has the exact lines, from the owner's decisions of 18 December 2026. No service objective: the app has no service. | The line contract and the log structure. The owner decided the change of the lines on 18 December 2026. The contract does not change. | The tests of T34. A live check of the owner: a stream that breaks. |
 | Architecture | No rule changes. T33 changes only test files. In `src/`, T34 changes only files of `capture/chatgpt/`. | [.dependency-cruiser.json](../../../../.dependency-cruiser.json), with no change | `bun run boundaries` |
-| Interface | The fixtures of ChatGPT and their README are the contract for the traffic of ChatGPT. T33 adds the samples of a resume. Before T34 starts, the manager compares the facts of T33 with the line contract. The manager also compares them with rules 7 and 11 to 13 of the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md). | `test/fixtures/chatgpt/` and its [README](../../../../test/fixtures/chatgpt/README.md) (T33) | `bun run test`. `bun run contracts`. |
+| Interface | The fixtures of ChatGPT and their README are the contract for the traffic of ChatGPT. T33 adds the samples of a resume. The manager compared the facts of T33 with the line contract: T34 needs no new field and no new reason. The manager also compared them with rules 7 and 11 to 13 of the [browser capture plan](../browser-capture/lucidio-app-browser-capture.md). | `test/fixtures/chatgpt/` and its [README](../../../../test/fixtures/chatgpt/README.md) (T33) | `bun run test`. `bun run contracts`. |
 
 ## Work
 
@@ -720,7 +720,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **T42, T37 and T39** are on `main`, in this order: #220, #224 and #225. The owner did the live checks after T36, T37, T38, T39 and T42 on 18 December 2026 (UTC), and each one passed: see [G2](#g2).
 - **T24** is on `main` (#226). The log structure, the README and the team guide tell what the app does with Claude. The log structure has no note of an open live check, because each check passed. See the end of [T24](#t24--the-documents-tell-what-the-app-records-in-claude).
 - **T25** is on `main` (#228). A packaged app offers ChatGPT Web and then Claude Web, and it ignores `LUCIDIO_PRODUCTS`. The review of the pull request gave pull request 229. The install check now opens Claude while the development settings are active, and the guides tell the same packaged default. See the end of [T25](#t25--the-packaged-app-offers-claude).
-- **G2b and T33.** The owner recorded the sample of G2b on 18 December 2026 (UTC). T33 started, and its worker stopped with no change: the page tried the resume 12 times, and no try got a response. T33 goes on with a second recording. See [G2b](#g2b).
+- **G2b and T33.** The owner recorded G2b two times on 18 December 2026 (UTC). The first recording has no response of a resume, so T33 stopped with no change. The second recording, with a shorter break, has one. T33 is on `main` (#231), and the owner deleted the recordings. On the same day, the owner accepted the four rules of [T34](#t34--an-answer-of-chatgpt-that-goes-on-after-a-broken-stream-is-recorded). See [G2b](#g2b).
 - **The owner can make a release from `main` at each time.** Since T25, it offers ChatGPT and Claude. After T01, it writes format version 2, and the notes of the release say so.
 
 ## Risks
@@ -761,9 +761,9 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **A value that the line contract does not have.** The traffic of Claude can need one. The manager compared the fixtures of T06 with the contract, and then the samples of T30: the contract has each value that the reader needs (the owner's decision 5, and "The decisions after T30"). A later change of `claude.ai` can still need a new value. Then the manager and the owner decide: a value of today, or a change of the contract. After a release with format version 2, such a change can need format version 3.
 - **The output of a tool of a connector.** The output of such a tool is a message with no schema, and each tool has its own fields (F26). The owner decided (decision 2 of "The decisions after T30"): its tool-response line names the tool and has no output. Thus the event log does not have the data that a connector gave to Claude. The log structure says so (T24).
 - **The traffic between the page and a connector.** The page of Claude sends requests to each connector of the account (T32). After T32, the reader does not name these requests, and the event log has no line for them. The reader reads no body of them, so their content is not known. A tool call of an answer is in the answer stream, and T20 records it there. The page also sends such a request inside a conversation: in the fourth sample, four came before the upload of a file (see T32). Not known: if the page sends one when Claude uses a tool of a connector.
-- **An answer of ChatGPT that goes on after a broken stream.** The stream of an answer can break, and the page then gets the rest at `POST /backend-api/f/conversation/resume`. The reader does not read that address. Until T34, the log has the text so far, an error line, and an `unknown-request` gap line. The rest of the answer is not in the log. The released app has this limit today. The first recording of [G2b](#g2b) shows a second case: each try of the resume fails, and the page gets the end of the answer from a load of the conversation. T34 has this case in its third open point.
+- **An answer of ChatGPT that goes on after a broken stream.** The stream of an answer can break, and the page then gets the rest at `POST /backend-api/f/conversation/resume`. The reader does not read that address. Until T34, the log has the text so far, an error line, and an `unknown-request` gap line. The rest of the answer is not in the log. The released app has this limit today. After T34, an answer that a resume completes has one complete response line. One case stays: each try of the resume fails, and the page gets the end of the answer from a load of the conversation. Then the log keeps the text so far and the error line (rule 4 of [T34](#t34--an-answer-of-chatgpt-that-goes-on-after-a-broken-stream-is-recorded)).
 - **The cause of a broken stream is not known.** In the live run, the browser gave `net::ERR_HTTP2_PROTOCOL_ERROR` after 68 seconds. The app does not end a request of a page. The page was not in view at that time, so the risk "A page in the background" can be the cause. Two tries of the owner show that a change of the product does not break an answer of about 20 seconds. Not checked: a stream of more than one minute in a page that is not in view.
-- **The sample of a resume.** A stop of the network during a long answer makes the page of ChatGPT call the resume address: the first recording of [G2b](#g2b) shows it. But no try got a response there. The network was off for about 61 seconds, and the page stops its tries after about 28 seconds. The second recording uses a shorter break. If it has no response of a resume, the manager and the owner decide the next step.
+- **The sample of a resume.** Solved: the second recording of [G2b](#g2b) has a resume with a response, and T33 (#231) has its samples. The recordings do not show a resume that breaks again, a resume after a hand-off, or a try that gets an error status. The general rules of T34 cover these cases: the hold of 60 seconds, no line for a try that fails, and one gap line for a resume that the reader cannot join.
 - **A stream that ends inside an answer.** The reader ends an answer that started when its conversation has no open stream any more (rule of the reader of Claude). In the third sample, the page aborted the first stream before the second prompt, and the new stream gave the other answers: no stream ended inside an answer. An answer that did not start stays open, so a new stream before the first event of an answer loses no line. But if the page opens a new stream after the first event of an answer, the response line is not complete, and the reader ignores the rest of the answer in the new stream. G2 has a prompt for a long answer in Claude. If it shows this case, the manager changes the rule.
 - **A stream that stays open at a stop of the capture.** After a detach of the debugger, or a failed `Network.enable`, the page does not load again, and it keeps its open stream of a conversation. The tap forgets each open request at a stop, so the reader reads no later answer in that stream. The deep review of the pull request of T15 showed it with a probe test: the next prompt of the conversation had its prompt line, and its answer had no line. The rule "A stream that the reader lost" is the answer, and T19 wrote its code: each such prompt gets a `not-available` gap line. The answers are still not in the log, until the page opens a new stream of the conversation. Two limits stay:
     - **A stream that the page opens while the capture is stopped.** The reader does not know that stream, so an answer in it gets no line, also after T19. This stops when the page opens a new stream of the conversation.
@@ -839,6 +839,7 @@ Read on 10 December 2026.
 - For version 29, the lines of the owner's run of 18 December 2026 (UTC) in the log service. The manager read only fields that are not a text, and compared each text inside a query. Also three pictures of the page from the owner, and the commits `cb59520`, `08f01c8`, `bdc333b` and `95b97b0` on `main`.
 - For version 30, pull request 228 of T25 at commit `70b5a70`, which is on `main` as `f365b0b`. Also pull request 229 at the commits `3144bea`, `9ea6144`, `1f6118b`, `b7acb67` and `6dde1a0`, which is on `main` as `fa26d4c`. Also the reports of the worker, and the review of pull request 228 of 18 December 2026 (UTC). Also a review of pull request 229 that the owner gave to the manager. The manager made wrong changes on a copy of each branch, and ran the tests: one change for T25, and four for pull request 229.
 - For the first recording of G2b, the owner's count of 18 December 2026 (UTC), and the report of the worker of T33. The report has only forms, counts, fixed words of the format and rounded times. The manager did not open the recording. The manager read only the name and the size of its file. For the kinds of lines of a traffic file, the manager read `traffic-record/traffic-recorder.ts` at commit `f365b0b`.
+- For version 31, pull request 231 of T33 at commit `4d3d3c5`, which is on `main` as `9fabe13`, and the reports of its worker. Also the output of the manager's cross-check script, which the worker ran: counts and words of the format only. Also `capture/chatgpt/chatgpt-reader.ts` at commit `9fabe13`: the end of an answer, a failed request, and the wait of 60 seconds after a hand-off. Also the owner's answer of 18 December 2026 to the four recommended rules of T34: "Accept all four".
 - The [Connect protocol](https://connectrpc.com/docs/protocol), read again on 16 December 2026, for T40. A streamed response has the content type `application/connect+` and the name of the codec: `application/connect+proto` for protobuf. Its body is one enveloped message or more: 1 byte of flags, 4 bytes of length in big-endian order, and the message. The last message has the second bit of its flags, and it is JSON.
 - A report in the [OpenAI community](https://community.openai.com/t/long-running-work-project-turns-fail-silently-resume-returns-404-410-while-backend-keeps-reporting-is-streaming-case-14822677-2-weeks-unresolved/1400586), read as the summary of a search on 16 December 2026: a long turn breaks with `ERR_HTTP2_PROTOCOL_ERROR`, and the page then calls its resume.
 
@@ -1127,6 +1128,14 @@ Version 30 has the status after T25 and its review, and the result of the first 
 - **T33** says that item 12 of the browser capture plan is its work item 12, the traffic recorder.
 - **The end of T24** no longer names a difference until T25.
 - **No contract changes,** no new rule for the log, and no change to the order of the release.
+
+Version 31 has the result of T33 and the rules of T34:
+
+- **T33 is done** (#231). The end of T33 has the result of its review and of the cross-check of the samples. G2b has the result of the second recording. The owner deleted the recordings.
+- **T34 has its rules, its scenarios and its rows.** The owner accepted the four rules on 18 December 2026 (UTC). The two scenarios are in `browser-capture.feature`, with the tag `@wip`. T34 can start.
+- **The current status, the implementation history, the four constraints and the risks** name T33 and the rules of T34. The header goes through PR #231. The Phase 1 checklist names T33 too.
+- **Two corrections.** The first stream of G2b broke about 4 seconds after the request: 3.6 seconds is the time after its status. T34 changes rules 11 and 13 of the browser capture plan, not rules 12 and 13.
+- **No contract changes.** The rules of T34 change what the log has for a resume, but they need no new field and no new reason. The order of the release does not change.
 
 The changes of version 6:
 
@@ -1429,12 +1438,12 @@ Rules for G2b:
 - **One start of the app.** Each start of the app makes a new traffic file. If the app must start again, the owner tells the manager which steps each file has.
 - **A count of 0.** Then the sample has no resume. The owner tells the manager what the page showed in step 2, and T33 does not start (see [Risks](#risks)).
 - **The file stays on the owner's laptop.** Only the worker of T33 reads it, where it is. The manager does not open it. No fixture, test, document, note or report gets a real value of it.
-- **The end.** After the review of T33, the owner deletes the folder `$HOME/lucidio-chatgpt-sample`.
+- **The end.** After the review of T33, the owner deletes the folder `$HOME/lucidio-chatgpt-sample`. Done: the owner deleted it on 18 December 2026 (UTC).
 
 **The first recording.** The owner recorded on 18 December 2026 (UTC), with one start of the app, and gave the count 12. T33 started. Its worker stopped before a change, and reported only forms, counts, fixed words of the format and rounded times:
 
 - **The file** is complete. The check found no email address, no cookie and no known form of a token.
-- **The break.** The stream of `POST /backend-api/f/conversation` broke 3.6 seconds after the request, with `net::ERR_NETWORK_CHANGED`. It has 12 events, and no event that ends the answer.
+- **The break.** The stream of `POST /backend-api/f/conversation` broke about 4 seconds after the request, and 3.6 seconds after its status, with `net::ERR_NETWORK_CHANGED`. It has 12 events, and no event that ends the answer.
 - **The tries.** The page sent 12 requests to the resume address, from 0.4 seconds to about 28 seconds after the break. Each wait was longer than the one before. Each request failed at once with `net::ERR_INTERNET_DISCONNECTED`, and got no response. The body of each one has the `conversation_id` and an `offset`. The offset is the count of the events that the page got in the stream that broke.
 - **After the tries.** The network came back about 61 seconds after the break. The page sent no more request to the resume address. About every 11 seconds, it asked for `GET /backend-api/conversation/<id>/stream_status` and for `GET /backend-api/conversations/<id>`.
 - **The end.** About 130 seconds after the break, a frame of the WebSocket had the type `conversation-turn-complete` for that conversation. Then the body of the conversation was about two times as large, and the page stopped these requests. The WebSocket carried no part of the answer.
@@ -1446,6 +1455,8 @@ Thus the first recording has the stream that broke and the request of a resume. 
 - **The break.** The owner turns Wi-Fi off, and turns it on again at once. The network must be back about 10 seconds after the break, because the page stops its tries after about 28 seconds.
 - **A count above 0 is not enough.** The count command counts each line that names the resume address, and a try that failed also gives such a line. Before the worker of T33 reads a body, a script counts the tries of the resume that have a response. It prints only counts. With 0, the worker stops again.
 - **The two files.** The first file has step 1, and a step 2 with no response of a resume. The second file has only a step 2. The worker of T33 reads the two files with the same rules.
+
+**The result of the second recording.** The owner recorded it on 18 December 2026 (UTC). The count script gave 6 tries of the resume: 1 with a good response, and 5 that failed with no response. The page sent the good try about 5 seconds after the break. T33 wrote its samples from this recording. The [README](../../../../test/fixtures/chatgpt/README.md#an-answer-after-a-broken-stream) of the fixtures of ChatGPT has the facts.
 
 #### G2c
 
@@ -2889,36 +2900,64 @@ It fails first because the samples do not exist.
 
 **Done when** the owner deleted the recording. Then the manager compares the facts with the line contract and with the rules of the browser capture plan. The manager writes the rule of T34, its scenario and its rows, and asks the owner for each point that changes what the log has.
 
+**Done.** Pull request 231 is on `main` since 18 December 2026 (UTC), as `9fabe13`. The owner deleted the recordings on the same day.
+
+- **The samples** come from one break of the second recording of G2b: the stream that broke (18 events), the request of the resume (`conversation_id` and `offset` 18), and the response of the resume. The [README](../../../../test/fixtures/chatgpt/README.md#an-answer-after-a-broken-stream) tells the facts. It also tells what the page does when each try fails, and what the recordings do not show.
+- **The test.** The manager made 12 wrong changes of the samples on a copy, one at a time. Each one made the test fail.
+- **No real value.** The owner asked for a cross-check before the merge. A script of the manager took each text value of the three samples, and printed the ones that are also in a recording. The worker ran it where the recordings were. 48 of the 75 values are also in a recording. Each one is a word of the format, a fixed word of the metadata, a fake value of the existing fixtures, or one of two short words of the invented text. No ID, name, prompt, title or text of an answer of a recording is in the samples.
+- **The facts for T34.** The request names its answer only by the conversation and the offset. The offset is the number of the events that the page got before the break. The response has only the rest of the answer, from the offset. Its first appends go on with the path and the operation of the last event before the break. It ends as a normal answer: `message_stream_complete`, and then `[DONE]`.
+
 #### T34 · An answer of ChatGPT that goes on after a broken stream is recorded
 
 **Outcome.** The stream of an answer of ChatGPT can break, and the page then gets the rest at the resume address. After T34, the event log has the full text of such an answer. The resume address gives no `unknown-request` gap line. The owner asked for this ticket on 16 December 2026.
 
-**What T34 must decide.** Today, at the break, the reader writes the error line of the failed request (rule 11 of the browser capture plan). It also writes the response line with the text so far, which is not complete (rule 12). At that time, the reader cannot know if a resume comes. Thus three points are open until T33:
+**The rules of T34.** The owner accepted these four rules on 18 December 2026 ("Accept all four"). They follow the [samples of T33](../../../../test/fixtures/chatgpt/README.md#an-answer-after-a-broken-stream) and the rule of a hand-off (rules 11 and 13 of the browser capture plan).
 
-1. **The link.** How the reader finds the answer of a resume: from the request to the resume address, or from the events of its response.
-2. **The lines.** If such an answer has one response line or two, and when the reader writes it.
-3. **No resume.** What the log has when the resume fails, or does not come.
+1. **A break holds the answer for 60 seconds.** The stream of a conversation request can fail before `message_stream_complete`, with no hand-off. Then the reader writes no line at the failure. It holds the lines of the answer and the error line.
+   - **A resume gets a response in that time.** The response has a status from 200 to 299, and it is an event stream. The reader reads its events as the rest of the same answer stream. The answer gets one response line, with the time of its first text. The line is complete when the resume has `message_stream_complete`. The failure gives no error line, because it lost no part of the answer.
+   - **No resume gets such a response in that time.** The reader writes the lines of today: the response line with the text so far, which is not complete, and then the error line with the time of the failure.
+   - As for a hand-off, the reader checks the 60 seconds at each later event that it gets, so the capture needs no timer. A stop of the capture writes the lines at once. The same rule applies when the stream of a resume fails.
+2. **A try that fails gives no line.** A request to the resume address can fail, or get a status that is not from 200 to 299. It gives no error line and no gap line. If no resume gets a response, the error line of the break tells the failure. The resume address never gives an `unknown-request` gap line.
+3. **A resume that the reader cannot join gives one gap line.** The reader joins a resume to a held answer when two facts agree. The `conversation_id` of the request is the thread of the answer. The `offset` is the number of the events of the answer stream that the reader got: each event, also the `delta_encoding` event and each event with no `event:` line. Else the reader reads no event of the resume. It writes one `unreadable-response` gap line at the time of the response, with the thread of the `conversation_id`. A held answer of that thread then gets the lines of a break with no resume, at once. As for a late topic, the gap line does not take the place of the response line.
+4. **The reader does not read the load of a conversation.** When each try fails, the page gets the end of the answer from a load of the conversation. T34 does not read it. Such an answer keeps the lines of a break with no resume, and the [log structure](../../../spec/log-structure.md) keeps this limit.
 
-**The manager's recommendation, before the facts.** One response line for each answer, as today. After a broken stream, the reader writes the error line at once, and keeps the response line. It writes the response line at the first of these events: the end of the resume, the next prompt of the conversation, a load or a close of the page, or a stop of the capture. The reader already holds a line in this way after a hand-off. The owner decides this point after T33.
+**What does not change.** The line contract: T34 needs no new field and no new reason. A stop of the employee while the reader holds the answer gives its `user-stopped` error line, as today (rule 12 of the browser capture plan).
 
-**What the first recording of G2b adds to point 3.** Each try of the resume can fail. In that recording, the page then got the end of the answer with no stream. It asked for the status of the stream until the turn was complete, and then it loaded the conversation (see [G2b](#g2b)). The reader of ChatGPT does not read the load of a conversation. The manager's recommendation, before the second recording: T34 does not read it. Then the response line of such an answer stays not complete, and the log tells that it does not have the rest of the answer. After T34, the reader names the resume address. Thus each try that fails gives an error line and no gap line (rules 11 and 13 of the browser capture plan). In the first recording, this gives 12 error lines for one break. The owner decides after T33 if one error line is enough.
-
-Draft words of the scenario. The feature file gets the scenario after T33:
+**The scenarios** are in `test/acceptance/browser-capture.feature`, with the tag `@wip`. T34 removes the tag:
 
 ```gherkin
-  Scenario: An answer of ChatGPT that goes on after a broken stream is recorded
-    Given the stream of an answer of ChatGPT broke after the first part "Once upon a time"
-    When ChatGPT sends the rest " there was a sprint." at the resume address
-    Then the event log has a response line with the complete text "Once upon a time there was a sprint."
-    And the event log has no gap line
+  Scenario: In ChatGPT, an answer that goes on at the resume address after a broken stream is recorded in one complete response line
+    Given the AI product started to answer the prompt "Write a long story"
+    And the AI product sent the first part "Once upon a time"
+    When the stream of the answer breaks, and the page gets the rest " there was a sprint." at the resume address
+    Then the event log has a prompt line and a complete response line, in this order
+    And the response line has the complete text "Once upon a time there was a sprint."
+    And the event log has no error line and no gap line
+
+  Scenario: In ChatGPT, an answer whose tries of the resume all fail keeps its text so far and gets one error line
+    Given the AI product started to answer the prompt "Write a long story"
+    And the AI product sent the first part "Once upon a time"
+    When the stream of the answer breaks, and each try of the resume fails
+    And the employee quits the Lucidio app
+    Then the event log has a prompt line, a response line and an error line, in this order
+    And the response line has the text "Once upon a time" and is not complete
+    And the error line has the category "network"
+    And the event log has only one error line and no gap line
 ```
 
-The manager writes the rows of T34 after T33. T34 does not start before the plan has them.
+| # | Level | Test first (red) | Then the code (green) |
+|---|---|---|---|
+| 1 | Unit | A test of the reader with the three samples of T33. The stream breaks, and the resume gets its response 5 seconds later. The answer has one complete response line, with the text of the two streams and the time of its first text. The log has no error line and no gap line. | The reader names `POST /backend-api/f/conversation/resume`, and reads its request body and its response (rule 2 of the browser capture plan). A held answer takes the events of a resume that it joins (rule 1). |
+| 2 | Unit | The stream breaks, and no resume gets a response. An event 59 seconds after the break gives no line. An event 61 seconds after the break gives the response line, with the text so far and not complete, and then the error line with the time of the break. A stop of the capture 10 seconds after the break gives the same two lines at once. | The hold of 60 seconds, checked at each later event, as after a hand-off (rule 1). |
+| 3 | Unit | Five tries of the resume fail with no response, and one gets the status 404. They give no line, and the resume address gives no `unknown-request` gap line. A later good try then gives the lines of row 1. | A try that fails gives no line (rule 2). |
+| 4 | Unit | A resume of a conversation with no held answer gives one `unreadable-response` gap line, with the thread of the conversation. A resume with another offset gives the same gap line, and the held answer gets its response line, not complete, and its error line at once. The reader reads no event of such a resume. | The checks of the join (rule 3). |
+| 5 | Acceptance | The two scenarios, with no `@wip` tag. | The test site of ChatGPT can break the stream of an answer, and can answer at the resume address. The step definitions. |
+| 6 | — | No test: a person reads the documents. | Rules 11 and 13 of the browser capture plan. The row of T34 in the [log structure](../../../spec/log-structure.md): an answer that a resume completes has one complete response line, and the limit of rule 4 stays. |
 
 These points apply to T34:
 
 - **The resume address** is `POST /backend-api/f/conversation/resume`. The reader names it, and reads the bodies that the rule of T34 needs (rule 2 of the browser capture plan).
-- **The rules of the browser capture plan change first.** T34 changes rules 12 and 13 of that plan, and its fixtures README is the reference for the form of the traffic.
+- **The rules of the browser capture plan change first.** T34 changes rules 11 and 13 of that plan, and its fixtures README is the reference for the form of the traffic.
 - **A resume that the reader cannot read** gives a gap line, as each other answer that the reader cannot read (rule 13).
 - **The log structure** tells the lines of such an answer. T34 has a row for it.
 

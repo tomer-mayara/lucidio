@@ -107,7 +107,7 @@ packaged app with Claude (T25) are on `main`. The owner's live checks
 passed on 18 December 2026 (UTC). The remaining
 [release step](multi-product/multi-product-and-claude-web-app.md#g3)
 is the owner's release (G3). The ChatGPT resume issue (T34) can follow
-the release: it waits for G2b and T33. The
+the release. Its samples (T33) are on `main`, and it has its rules. The
 [Lucidio board](https://github.com/users/tomer-mayara/projects/1/views/1)
 has the status of each ticket. This internal work closes no item in the
 customer checklist.
