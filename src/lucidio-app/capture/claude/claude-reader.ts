@@ -77,7 +77,7 @@ interface PromptLine {
 
 /**
  * The reader of Claude (plan of more AI products, tickets T07, T14, T15, T16,
- * T17, T18, T19, T22, T23, T31, T32 and T38).
+ * T17, T18, T19, T22, T23, T31, T32, T38 and T42).
  * The README of the fixtures of Claude gives the paths and the field numbers
  * that it reads. It reads these requests of the page, each with only the
  * body that it needs:
@@ -85,7 +85,9 @@ interface PromptLine {
  * - `POST …/ConversationService/PerformAction`: each change of a
  *   conversation. The reader reads the bytes of the request body (rule 14
  *   of the plan), and gives a prompt line for a prompt (see
- *   `ClaudePromptRequest`). A prompt with files gives an attachment line
+ *   `ClaudePromptRequest`). The text of the line is the text that the
+ *   person typed, and then each text that the person pasted, each after
+ *   one new line (ticket T42). A prompt with files gives an attachment line
  *   right after its prompt line, and then a file-upload line for each file
  *   that the page sends inside the prompt (see `writePrompt()`). A failed prompt
  *   request gives an error line (see
@@ -586,8 +588,10 @@ export class ClaudeReader implements NetworkReader {
   /**
    * True when `line` has an ID of the prompt message, and the same five
    * values as the last prompt line: the conversation ID, the ID of the
-   * prompt message, the text, the model and the files. A line with no model
-   * and a line with no model have the same model. See `sameFiles()` for the
+   * prompt message, the text, the model and the files. The text has the
+   * pasted texts (ticket T42), so a try with another pasted text makes a new
+   * prompt line. A line with no model and a line with no model have the
+   * same model. See `sameFiles()` for the
    * files: a file that moved from `2.4` to `2.15`, or from `2.15` to `2.4`,
    * makes a new prompt line.
    */

@@ -10,7 +10,7 @@ import type { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 import type { RecordingRecordSink } from "../fixtures/recording-record-sink.ts";
 
-// The reader of Claude (tickets T07, T14, T15, T16, T17, T18, T19, T23, T31, T32 and T38 of the plan of more AI
+// The reader of Claude (tickets T07, T14, T15, T16, T17, T18, T19, T23, T31, T32, T38 and T42 of the plan of more AI
 // products). It reads the prompts with their files, also the files that the page sends inside a prompt, the changes of
 // the model, the answers, the stops, the account and the sign-out, and writes an error line for a failed prompt
 // request, for a failed change of the model in field 27, for a failed stop and for a failed stream request. A stop of
@@ -1138,6 +1138,19 @@ function sendAgain(first: Uint8Array, again: Uint8Array): unknown[] {
   feed.response("p2", 200, "application/proto");
   feed.finished("p2");
   return sink.records.map((record) => (record.type === "attachment" ? [record.seq, record.type, record.files] : [record.seq, record.type]));
+}
+
+/**
+ * For each case, the page sends `first`, which fails, and then the body of
+ * the case again (see `sendAgain()`). The sink must have `lines`, and then
+ * the lines of the case. One comparison for all cases, so that a failure
+ * shows each case that fails.
+ */
+function assertTries(first: Uint8Array, lines: readonly unknown[], cases: readonly (readonly [string, Uint8Array, readonly unknown[]])[]): void {
+  assert.deepEqual(
+    cases.map(([name, again]) => [name, sendAgain(first, again)]),
+    cases.map(([name, , more]) => [name, [...lines, ...more]]),
+  );
 }
 
 test("a prompt with files that the page sends again with the same five values gives no new prompt line and no new attachment line", () => {
@@ -3687,7 +3700,8 @@ test("an event with 1.1.11 and 1.1.12 gives the same lines as the same event wit
 // Ticket T38: a file that the page sends inside a prompt, in 2.15 (the fourth sample). It gets a file-upload line with
 // the name, the size and the media type of 2.15, and no file ID, and a place in the attachment line of the prompt. The
 // file-upload line has the time of the prompt line, and comes right after the attachment line. The attachment line
-// lists the files of 2.4 first, and then the files of 2.15. The reader never reads the text of the file in 2.15.4.
+// lists the files of 2.4 first, and then the files of 2.15. The reader never reads the text of a file with a name in
+// 2.15.4. A file of 2.15 with no name is a pasted text (ticket T42, see the tests at the end of this file).
 
 /** The sample of the fourth sample with a PDF file in 2.4 and a markdown file in 2.15. */
 const twoFilesSample = "prompt-with-two-files.request.message.json";
@@ -3722,10 +3736,10 @@ function sendTwoFilesWith(feed: NetworkEventFeed, change: (prompt: Record<string
   return sendBody(feed, "p1", twoFilesWith(change));
 }
 
-/** The prompt line of `twoFilesSample` with the seq 1, and then its attachment line with these files. */
-function promptAndAttachment(time: string, files: readonly object[]): object[] {
+/** The prompt line of `twoFilesSample` with the seq 1 and this text, and then its attachment line with these files. */
+function promptAndAttachment(time: string, files: readonly object[], text = twoFilesText): object[] {
   return [
-    { ...twoFilesLine, time, seq: 1, type: "prompt", text: twoFilesText },
+    { ...twoFilesLine, time, seq: 1, type: "prompt", text },
     { ...twoFilesLine, time, seq: 2, type: "attachment", files },
   ];
 }
@@ -3761,7 +3775,8 @@ test("the files of 2.15 give file-upload lines in their order right after the at
   const sent = sendTwoFilesWith(feed, (prompt) => {
     prompt["15"] = [
       { 1: "third.md", 2: 10, 3: "text/markdown", 4: "# Third\n" },
-      // A file with no name is left out: it has no line, and no place in the attachment line.
+      // A file with no name is not a file: it has no line, and no place in the attachment line. It is a pasted text, so
+      // its text is in the prompt line (ticket T42).
       { 2: 6, 3: "txt", 4: "Pasted" },
       { 1: "fourth.txt", 2: 0 },
       { 1: "fifth.csv", 2: 4, 3: "", 4: "a,b\n" },
@@ -3769,7 +3784,7 @@ test("the files of 2.15 give file-upload lines in their order right after the at
   });
 
   assert.deepEqual(sink.records, [
-    ...promptAndAttachment(sent, [pdfFile, { name: "third.md" }, { name: "fourth.txt" }, { name: "fifth.csv" }]),
+    ...promptAndAttachment(sent, [pdfFile, { name: "third.md" }, { name: "fourth.txt" }, { name: "fifth.csv" }], `${twoFilesText}\nPasted`),
     fileInsideLine(sent, 3, "third.md", 10, "text/markdown"),
     fileInsideLine(sent, 4, "fourth.txt", 0),
     fileInsideLine(sent, 5, "fifth.csv", 4),
@@ -3786,36 +3801,14 @@ test("a prompt with a file only in 2.15 gets an attachment line, and then the fi
   assert.deepEqual(sink.records, [...promptAndAttachment(sent, [{ name: "second.md" }]), fileInsideLine(sent, 3, "second.md", 74, "text/markdown")]);
 });
 
-test("the pasted text of the fifth sample gives only its prompt line, with the text that the person typed: its file in 2.15 has no name", () => {
+test("no line has the text of a file with a name inside a prompt", () => {
   const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", twoFilesSample);
 
-  const sent = sendAction(feed, "p1", pastedTextSample);
-
-  assert.deepEqual(sink.records, [
-    {
-      ...lineBase,
-      time: sent,
-      seq: 1,
-      type: "prompt",
-      threadId: "00000000-0000-4000-8000-0000000c0005",
-      messageId: "00000000-0000-4000-8000-0000000a0027",
-      text: "Count the words of the pasted text.",
-    },
-  ]);
-});
-
-test("no line has the text of a file inside a prompt", () => {
-  for (const name of [twoFilesSample, pastedTextSample]) {
-    const { sink, feed } = claudeReader();
-    sendAction(feed, "p1", name);
-
-    const prompt = ClaudeFixtures.tree(name)["2"] as Record<string, Record<string, unknown>>;
-    const text = prompt["15"]?.["4"];
-    assert.ok(typeof text === "string" && text !== "", `${name} has no text in 2.15.4`);
-    const lines = JSON.stringify(sink.records);
-    for (const line of text.split("\n").filter((part) => part.trim() !== "")) {
-      assert.ok(!lines.includes(JSON.stringify(line).slice(1, -1)), `${name}: a line has the text "${line}" of 2.15.4`);
-    }
+  const text = ClaudeFixtures.textInside(twoFilesSample);
+  const lines = JSON.stringify(sink.records);
+  for (const line of text.split("\n").filter((part) => part.trim() !== "")) {
+    assert.ok(!lines.includes(JSON.stringify(line).slice(1, -1)), `A line has the text "${line}" of 2.15.4`);
   }
 });
 
@@ -3870,11 +3863,7 @@ test("a prompt with a file of 2.15 that the page sends again gives a new file-up
     ],
   ] as const;
 
-  // One comparison for all cases, so that a failure shows each case that fails.
-  assert.deepEqual(
-    cases.map(([name, again]) => [name, sendAgain(first, again)]),
-    cases.map(([name, , more]) => [name, [...lines, ...more]]),
-  );
+  assertTries(first, lines, cases);
 });
 
 test("a prompt that the page sends again with a file that moved between 2.4 and 2.15 gives a new prompt line, a new attachment line, and the file-upload line of a file of 2.15", () => {
@@ -3993,4 +3982,131 @@ test("A reload during a ChatGPT answer on the WebSocket gives the response line:
     sink.records.map((line) => line.seq),
     [1, 2, 3],
   );
+});
+
+// Ticket T42: "A text that a person pastes into a prompt of Claude is in the prompt line". A file of 2.15 with no name,
+// or with an empty name, is a text that the person pasted (the fifth sample). The text of the prompt line is the typed
+// text of 2.3, then one new line, then the pasted text. A pasted text gets no file-upload line and no place in the
+// attachment line. The rule of T18 compares the text of the prompt line, so it also compares the pasted text. A wrong
+// type of 2.15.4 of a pasted text makes a prompt request that the reader cannot read (ticket T19).
+
+/** The title of ticket T42, in the name of each test of the ticket. */
+const t42 = "A text that a person pastes into a prompt of Claude is in the prompt line";
+/** The conversation ID of `pastedTextSample`. */
+const conversationOfPastedText = "00000000-0000-4000-8000-0000000c0005";
+/** The fields of each line of `pastedTextSample` that has its thread ID and the ID of its prompt message. */
+const pastedTextLine = { ...lineBase, threadId: conversationOfPastedText, messageId: "00000000-0000-4000-8000-0000000a0027" } as const;
+/** The text that the person typed in 2.3 of `pastedTextSample`. */
+const typedText = "Count the words of the pasted text.";
+
+/** The body of `pastedTextSample` after `change` changed a copy of its prompt in field 2. */
+function pastedTextWith(change: (prompt: Record<string, unknown>) => void): Uint8Array {
+  return changedBody(pastedTextSample, (tree) => {
+    change(tree["2"] ?? {});
+  });
+}
+
+test(`${t42}: the sample gives one prompt line with the typed text, one new line and the pasted text, and no attachment line and no file-upload line`, () => {
+  const { sink, feed } = claudeReader();
+
+  const sent = sendAction(feed, "p1", pastedTextSample);
+
+  assert.deepEqual(sink.records, [{ ...pastedTextLine, time: sent, seq: 1, type: "prompt", text: `${typedText}\n${ClaudeFixtures.textInside(pastedTextSample)}` }]);
+});
+
+test(`${t42}: a prompt with no typed text, or with an empty typed text, and with a pasted text gives a prompt line with the pasted text, and no gap line`, () => {
+  for (const typed of [undefined, ""]) {
+    const { sink, feed } = claudeReader();
+
+    const sent = sendBody(
+      feed,
+      "p1",
+      pastedTextWith((prompt) => {
+        if (typed === undefined) delete prompt["3"];
+        else prompt["3"] = typed;
+      }),
+    );
+    feed.response("p1", 200, "application/proto");
+    feed.finished("p1");
+
+    assert.deepEqual(sink.records, [{ ...pastedTextLine, time: sent, seq: 1, type: "prompt", text: ClaudeFixtures.textInside(pastedTextSample) }], String(typed));
+  }
+});
+
+test(`${t42}: a try with the same typed text and the same pasted text gives no new prompt line, and a try with another pasted text gives a new prompt line`, () => {
+  const first = ClaudeFixtures.body(pastedTextSample);
+  const other = { 2: 10, 3: "txt", 4: "Other text" };
+  // The reader does not use the size or the word of 2.15.3 of a pasted text.
+  const cases = [
+    ["the same texts", first, []],
+    [
+      "another size and another word in 2.15.3",
+      pastedTextWith((prompt) => {
+        prompt["15"] = { ...(prompt["15"] as object), 2: 1, 3: "text" };
+      }),
+      [],
+    ],
+    [
+      "another pasted text",
+      pastedTextWith((prompt) => {
+        prompt["15"] = other;
+      }),
+      [[3, "prompt"]],
+    ],
+    [
+      "one more pasted text",
+      pastedTextWith((prompt) => {
+        prompt["15"] = [prompt["15"], other];
+      }),
+      [[3, "prompt"]],
+    ],
+    [
+      "no pasted text now",
+      pastedTextWith((prompt) => {
+        delete prompt["15"];
+      }),
+      [[3, "prompt"]],
+    ],
+  ] as const;
+
+  assertTries(first, [[1, "prompt"], [2, "error"]], cases);
+});
+
+test(`${t42}: a prompt with a file of 2.15 and a pasted text gives the lines of the file, and its prompt line has the pasted text`, () => {
+  const { sink, feed } = claudeReader();
+
+  const sent = sendTwoFilesWith(feed, (prompt) => {
+    prompt["15"] = [prompt["15"], { 2: 6, 3: "txt", 4: "Pasted" }];
+  });
+
+  assert.deepEqual(sink.records, [
+    ...promptAndAttachment(sent, [pdfFile, { name: "second.md" }], `${twoFilesText}\nPasted`),
+    fileInsideLine(sent, 3, "second.md", 74, "text/markdown"),
+  ]);
+});
+
+test(`${t42}: a wrong type of 2.15.4 of a pasted text, or more than one value, gives one unreadable-request gap line with the cause, and no prompt line`, () => {
+  // Each cause, with the values of 2.15.4 that give it.
+  const causes = new Map<string, readonly unknown[]>([
+    ["Field 2.15.4 is not a text.", [7, { bytes: 3 }]],
+    ["Field 2.15.4 has more than one value.", [["One", "Two"]]],
+  ]);
+
+  for (const [cause, texts] of causes) {
+    for (const text of texts) {
+      const { sink, feed } = claudeReader();
+
+      const sent = sendBody(
+        feed,
+        "p1",
+        pastedTextWith((prompt) => {
+          prompt["15"] = { 2: 3, 3: "txt", 4: text };
+        }),
+      );
+      feed.response("p1", 200, "application/proto");
+      feed.finished("p1");
+
+      assert.deepEqual(sink.records, [actionGap(sent, 1, "unreadable-request", cause, conversationOfPastedText)], JSON.stringify(text));
+    }
+  }
 });

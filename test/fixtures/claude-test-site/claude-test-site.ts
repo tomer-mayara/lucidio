@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { JsonObject } from "../../../src/lucidio-app/capture/json-object.ts";
-import { ProtobufMessage } from "../../../src/lucidio-app/capture/protobuf-message.ts";
+import { ProtobufMessage, type ProtobufField } from "../../../src/lucidio-app/capture/protobuf-message.ts";
 import { ClaudeFixtures } from "../claude/claude-fixtures.ts";
 import { Poll } from "../poll.ts";
 import { LocalServer } from "../test-site/local-server.ts";
@@ -18,9 +18,15 @@ import { ClaudeConversationStreams } from "./claude-conversation-streams.ts";
  */
 export type PromptFailure = { readonly status: number } | "close-connection";
 
-/** A file of `2.15` of a prompt request (ticket T38): the text of `2.15.1`, and the bytes of `2.15.4`. Each is undefined when the file has no such field. */
+/**
+ * A file of `2.15` of a prompt request (tickets T38 and T42): the text of
+ * `2.15.1`, the number of `2.15.2`, the text of `2.15.3`, and the bytes of
+ * `2.15.4`. Each is undefined when the file has no such field.
+ */
 export interface FileInsidePrompt {
   readonly name: string | undefined;
+  readonly size: bigint | undefined;
+  readonly type: string | undefined;
   readonly content: Uint8Array | undefined;
 }
 
@@ -103,7 +109,7 @@ export class ClaudeTestSite {
   /** The path of the change of the model. */
   private static readonly modelPath = `/api/organizations/${ClaudeTestSite.organizationId}/model_selector_state/chat`;
   /** The path of the upload of a file. */
-  private static readonly uploadPath = `/api/${ClaudeTestSite.organizationId}/upload`;
+  static readonly uploadPath = `/api/${ClaudeTestSite.organizationId}/upload`;
   /** The path of the account request of a page with the sign-in. */
   private static readonly appStartPath = `/edge-api/bootstrap/${ClaudeTestSite.organizationId}/app_start`;
   /** The path of the account request of a page with no sign-in. Claude sent it after the sign-out. */
@@ -389,12 +395,12 @@ export class ClaudeTestSite {
   }
 
   /**
-   * Each file of `2.15` of the prompt request with this body (ticket T38), in
-   * the order of the request. Empty when the prompt has no file in `2.15`.
-   * Undefined when the body is not a prompt request: a protobuf message with
-   * a message in field 2. Thus a test can check the files of each prompt, and
-   * the field that has the text of a file that the page sent inside the
-   * prompt.
+   * Each file of `2.15` of the prompt request with this body (tickets T38
+   * and T42), in the order of the request. Empty when the prompt has no file
+   * in `2.15`. Undefined when the body is not a prompt request: a protobuf
+   * message with a message in field 2. Thus a test can check the files of
+   * each prompt, and the fields of a file or of a pasted text that the page
+   * sent inside the prompt.
    */
   static filesInsidePrompt(body: Uint8Array): FileInsidePrompt[] | undefined {
     const prompts = ClaudeTestSite.lengthValues(body, 2);
@@ -403,8 +409,11 @@ export class ClaudeTestSite {
       .flatMap((prompt) => ClaudeTestSite.lengthValues(prompt, 15))
       .map((file) => {
         const [name] = ClaudeTestSite.lengthValues(file, 1);
+        const [size] = ClaudeTestSite.fields(file, 2).flatMap((field) => (field.wireType === "varint" ? [field.varint] : []));
+        const [type] = ClaudeTestSite.lengthValues(file, 3);
         const [content] = ClaudeTestSite.lengthValues(file, 4);
-        return { name: name === undefined ? undefined : ProtobufMessage.text(name), content };
+        const text = (bytes: Uint8Array | undefined) => (bytes === undefined ? undefined : ProtobufMessage.text(bytes));
+        return { name: text(name), size, type: text(type), content };
       });
   }
 
@@ -416,9 +425,13 @@ export class ClaudeTestSite {
 
   /** The bytes of each value with a length of the field with this number, in the order of the message. Empty when the bytes are not a message. */
   private static lengthValues(bytes: Uint8Array, number: number): Uint8Array[] {
+    return ClaudeTestSite.fields(bytes, number).flatMap((field) => (field.wireType === "length" ? [field.bytes] : []));
+  }
+
+  /** Each value of the field with this number, in the order of the message. Empty when the bytes are not a message. */
+  private static fields(bytes: Uint8Array, number: number): ProtobufField[] {
     const message = ProtobufMessage.read(bytes);
-    if (!(message instanceof ProtobufMessage)) return [];
-    return message.field(number).flatMap((field) => (field.wireType === "length" ? [field.bytes] : []));
+    return message instanceof ProtobufMessage ? message.field(number) : [];
   }
 
   /**

@@ -12,8 +12,8 @@ import { SiteSignIn } from "../fixtures/test-site/site-sign-in.ts";
 import { GapScenario } from "./browser-capture-gaps.steps.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
-// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31, T32, T36 and T38). The test site of Claude acts as
-// Claude.
+// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31, T32, T36, T38 and T42). The test site of Claude
+// acts as Claude.
 
 /** The state of a scenario of Claude. */
 interface ClaudeWorld extends BrowserCaptureWorld {
@@ -25,6 +25,8 @@ interface ClaudeWorld extends BrowserCaptureWorld {
   thinkingParts?: readonly [string, string];
   /** The files that the page kept for the next prompt, in their order (ticket T38). */
   keptFiles?: readonly TestFile[];
+  /** The texts that the employee pasted into the prompt box, which the page kept for the next prompt, in their order (ticket T42). */
+  pastedTexts?: readonly string[];
 }
 
 /** Only the test site of Claude acts as Claude. */
@@ -260,6 +262,19 @@ Given(
   },
 );
 
+// The page of the test Claude keeps each pasted text for the next prompt, as a file with no name (ticket T42). It sends
+// no upload request and no action of field 15 for it. The next prompt has the text in 2.15, as in
+// prompt-pasted-text.request.message.json. If no step before started the AI products and the app, the start page starts
+// them.
+Given(
+  "the employee pasted the text {string} into the prompt box of {product}, which the page keeps as a file with no name",
+  async function (this: ClaudeWorld, text: string, product: Product) {
+    assertClaude(product);
+    await ClaudeChatPage.pasteText(await this.startPage(product), text);
+    this.pastedTexts = [...(this.pastedTexts ?? []), text];
+  },
+);
+
 /** The policy file of the scenarios of Claude, and its model rule. */
 const claudePolicy = { id: "finance-2026-12-12", rule: "finance-claude-models" } as const;
 
@@ -480,6 +495,47 @@ Then("no line of the event log has the text of the file {string}", async functio
   );
   const log = await this.runningApp.eventLog.text();
   assert.ok(!log.includes(file.marker), `The event log has the text of ${name}`);
+});
+
+// The prompt line of the prompt that the employee sent after the paste (ticket T42). First the step checks that the page
+// sent the pasted text as the fifth sample shows: no upload request, also a failed one, which gives no line, and the
+// one prompt request has one file of 2.15 with no name, the size of the text in UTF-8 bytes in 2.15.2, the word "txt" in
+// 2.15.3 and the text in 2.15.4. The step looks at all prompt lines of the log, so that a second prompt line fails the
+// step.
+Then("the text of the prompt line is the typed text, one new line, and the pasted text", async function (this: ClaudeWorld) {
+  const typed = this.lastPrompt;
+  const [pasted, ...others] = this.pastedTexts ?? [];
+  assert.ok(typed !== undefined && pasted !== undefined && others.length === 0, "The employee did not paste one text and then send a prompt");
+  const received = await this.runningClaudeSite.takeReceivedRequests();
+  assert.deepEqual(
+    received.flatMap(({ method, target }) => (target === ClaudeTestSite.uploadPath ? [`${method} ${target}`] : [])),
+    [],
+    "The test Claude received an upload request",
+  );
+  const prompts = received.flatMap(({ method, target, body }) => {
+    const inside = method === "POST" && target === ClaudeTestSite.performActionPath ? ClaudeTestSite.filesInsidePrompt(body) : undefined;
+    return inside === undefined ? [] : [inside.map(({ content, ...fields }) => ({ ...fields, text: content === undefined ? undefined : Buffer.from(content).toString("utf8") }))];
+  });
+  assert.deepEqual(
+    prompts,
+    [[{ name: undefined, size: BigInt(Buffer.byteLength(pasted, "utf8")), type: "txt", text: pasted }]],
+    "The test Claude did not receive one prompt request with the pasted text as one file of 2.15 with no name, its size in UTF-8 bytes and the word txt",
+  );
+  const { eventLog } = this.runningApp;
+  this.lines = await eventLog.waitForLines("prompt line of Claude", [(line) => line.type === "prompt" && line.product === "claude-webapp"]);
+  const texts = (await eventLog.lines()).flatMap((line) => (line.type === "prompt" ? [line.text] : []));
+  assert.deepEqual(texts, [`${typed}\n${pasted}`], "The event log does not have one prompt line with the typed text, one new line and the pasted text");
+});
+
+// The step waits until the event log has not changed for a short time, so that it does not pass only because the app
+// has not written these lines yet (ticket T42).
+Then("the event log has no file-upload line and no attachment line", async function (this: BrowserCaptureWorld) {
+  const { eventLog } = this.runningApp;
+  await GapScenario.waitForQuietLog(eventLog);
+  assert.deepEqual(
+    (await eventLog.lines()).filter((line) => line.type === "file-upload" || line.type === "attachment"),
+    [],
+  );
 });
 
 Then("the event log has an error line with the category {string}", async function (this: BrowserCaptureWorld, category: string) {

@@ -35,6 +35,17 @@ export class ClaudeFixtures {
   }
 
   /**
+   * The text in `2.15.4` of a prompt sample with one value of `2.15`: all the text of a file that the page sends inside
+   * the prompt (ticket T38), or of a text that the person pasted (ticket T42). Throws when the sample has no such text.
+   */
+  static textInside(name: string): string {
+    const prompt = ClaudeFixtures.tree(name)["2"] as Record<string, Record<string, unknown> | undefined> | undefined;
+    const text = prompt?.["15"]?.["4"];
+    if (typeof text !== "string" || text === "") throw new Error(`${name} has no text in 2.15.4.`);
+    return text;
+  }
+
+  /**
    * The trees of the events of a stream sample (`.events.json`): a message, a compressed message, or an `UnreadEvent`
    * for each frame that the recorder did not read.
    */
