@@ -22,10 +22,17 @@ interface BreakingExchange extends Exchange {
 export interface BrokenAnswer extends BreakingExchange {
   /** The number of the events of the answer stream that the reader got. */
   readonly events: number;
-  /** A resume continues the answer stream, so the break lost no part of the answer: the answer forgets the error line that it holds. */
+  /**
+   * A resume continues the answer stream, so the break lost no part of the
+   * answer: the answer forgets the error line that it holds. It drops the
+   * part of an event that the break cut, because the resume sends that
+   * event again.
+   */
   resume(): void;
   /** No resume continues the answer: it writes the lines of a break with no resume. */
   release(): void;
+  /** The capture stopped: the answer writes the lines of a break with no resume, and the app requests no final response of a subagent. */
+  releaseAtStop(): void;
   /** The capture stopped while a resume continues the answer: the answer is cut off at `time`. */
   cutOff(time: string): void;
   /** The tap could not get the response body of the resume `endpoint` that continues the answer, at `time`, for `cause`. */
@@ -83,9 +90,10 @@ export class AnswerResumes {
     }
   }
 
-  /** The capture stopped: each answer that waits gets its lines at once. */
+  /** The capture stopped: each answer that waits gets its lines at once, with no request for the final response of a subagent. */
   captureStopped(): void {
-    for (const threadId of this.waiting.keys()) this.release(threadId);
+    for (const { answer } of this.waiting.values()) answer.releaseAtStop();
+    this.waiting.clear();
   }
 }
 

@@ -152,6 +152,43 @@ test("tries of the resume that fail with no response, or that get the status 404
   resumeAfter(harness, broken, 5_300);
 });
 
+test("when the stream breaks inside an event, the resume at the count of the whole events sends that event again, and the answer has all of its text", () => {
+  const harness = new ChatGptReaderHarness();
+  harness.sendPrompt("r1", newChat);
+  harness.feed.response("r1");
+  // The page got 17 whole events and the first half of the 18th event, the append of " On the second day, the network stopped."
+  const whole = brokenEvents.length - 1;
+  const cutEvent = brokenEvents.at(-1) ?? "";
+  const times = harness.stream("r1", brokenEvents.slice(0, whole));
+  harness.feed.data("r1", cutEvent.slice(0, Math.floor(cutEvent.length / 2)));
+  harness.feed.failed("r1", networkChanged);
+
+  harness.sendResume("u1", ChatGptFixtures.changed(resumeRequest, { offset: whole }));
+  harness.feed.response("u1");
+  harness.stream("u1", [cutEvent, ...resumeEvents]);
+  harness.feed.failed("u1", "net::ERR_ABORTED");
+
+  assert.deepEqual(harness.sink.records.slice(2), [completeAnswer(times)]);
+});
+
+test("a stop of the capture while an answer with a subagent waits for a resume gives the lines of a break with no resume, and the app asks for no final response of the subagent", () => {
+  const harness = new ChatGptReaderHarness();
+  const subagentEvents = ChatGptFixtures.events("conversation-subagent.response.sse");
+  const firstAnswerText = subagentEvents.findIndex((event) => event.includes("Here is your story."));
+  harness.sendPrompt("r1", "conversation-follow-up.request.json");
+  harness.feed.response("r1");
+  harness.stream("r1", subagentEvents.slice(0, firstAnswerText + 1));
+  harness.feed.failed("r1", networkChanged);
+
+  const stopped = harness.feed.captureStopped("crash");
+
+  assert.deepEqual(harness.requests.addresses, []);
+  assert.deepEqual(harness.sink.types(), ["prompt", "tool-call", "gap", "tool-response", "response", "error", "gap"]);
+  assert.deepEqual(harness.sink.records.at(-1), stopLines(stopped, 7, "crash")[0]);
+  const response = harness.sink.records[4];
+  assert.equal(response?.type === "response" && response.complete, false);
+});
+
 /** The unreadable-response gap line of a resume that the reader cannot join, at `time`, with this seq and thread. */
 function notJoined(time: string, seq: number, thread: string): object {
   const message = "The conversation_id and the offset of the request do not name an answer stream that broke.";

@@ -893,6 +893,23 @@ test("a failed connection after a hand-off gives no error line, because the answ
   }
 });
 
+test("a failed connection after a hand-off does not wait for a resume (ticket T34): it gives no error line, also 61 seconds later and at a stop of the capture", () => {
+  for (const errorText of lateFailures) {
+    const harness = new ChatGptReaderHarness();
+    harness.sendAnswer("r1", newChat, "conversation-handoff.response.sse");
+    const failed = harness.feed.failed("r1", errorText);
+    harness.receiveFrames(handoffFrames);
+    const lines = [...harness.sink.records];
+
+    harness.feed.waitUntil(ChatGptGapLines.after(failed, 61_000));
+    harness.feed.request("x1", "GET", "/backend-api/conversations");
+    assert.deepEqual(harness.sink.records, lines, errorText);
+    const stopped = harness.feed.captureStopped("crash");
+
+    assert.deepEqual(harness.sink.records, [...lines, ...ChatGptGapLines.stopLines(stopped, 4, "crash")], errorText);
+  }
+});
+
 test("a failed connection after finish_details of the type interrupted, with no message_stream_complete and no hand-off, gives an error line", () => {
   const harness = new ChatGptReaderHarness();
   const interrupted = { finish_details: { type: "interrupted", reason: "client_stopped" }, is_complete: true };

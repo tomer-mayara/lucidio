@@ -283,8 +283,8 @@ class ConversationExchange implements BrokenAnswer {
     "No stream item that the app can read and no done came on the WebSocket topic of the stream_handoff in 60 seconds.",
   );
 
-  /** The parser of the answer stream, with the limit of the app for one event (ticket ER28). */
-  private readonly parser = new EventStreamParser(EventStreamParser.appLimit);
+  /** The parser of the answer stream, with the limit of the app for one event (ticket ER28). A resume gets a new parser (see `resume()`). */
+  private parser = new EventStreamParser(EventStreamParser.appLimit);
   private readonly stream = new ChatGptAnswerStream();
   /** The IDs of the stream items that the exchange has from the topic of the hand-off. */
   private readonly streamItems = new Set<string>();
@@ -436,23 +436,49 @@ class ConversationExchange implements BrokenAnswer {
     return true;
   }
 
-  /** A resume continues the answer stream: the break lost no part of the answer, so it gives no error line. */
+  /**
+   * A resume continues the answer stream: the break lost no part of the
+   * answer, so it gives no error line. The page counts only whole events, so
+   * the resume sends an event that the break cut again, in full. Thus the
+   * exchange reads the resume with a new parser, which drops the part of the
+   * event that the break cut. The state of the answer stream stays: the last
+   * message, the last path and the last op.
+   */
   resume(): void {
     this.waitsSince = undefined;
+    this.parser = new EventStreamParser(EventStreamParser.appLimit);
   }
 
   /**
-   * No resume continued the answer: in 60 seconds, at a resume that the
-   * reader cannot join, or at a stop of the capture. The answer ends with no
-   * completion at the time of the break, as a failed request ends it: its
-   * response line has the text so far, and is not complete. Then the error
-   * line of the failure comes. It takes its seq now.
+   * No resume continued the answer: in 60 seconds, or at a resume that the
+   * reader cannot join. The answer ends with no completion at the time of
+   * the break, as a failed request ends it: its response line has the text
+   * so far, and is not complete. Then the error line of the failure comes.
+   * It takes its seq now.
    */
   release(): void {
+    this.endWait((time) => this.endAnswer(time, false));
+  }
+
+  /**
+   * The capture stopped while the answer waits for a resume. The answer gets
+   * the lines of a break with no resume at once, as in `release()`. As at a
+   * cut-off (see `cutOff()`), the app requests no final response of a
+   * subagent after the stop of the capture.
+   */
+  releaseAtStop(): void {
+    this.endWait((time) => {
+      this.close(time, "incomplete");
+      this.writeLines();
+    });
+  }
+
+  /** If the answer waits for a resume, it stops its wait, ends with `end` at the time of the break, and writes the error line of the break. */
+  private endWait(end: (time: string) => void): void {
     const { waitsSince } = this;
     if (waitsSince === undefined) return;
     this.waitsSince = undefined;
-    this.endAnswer(waitsSince.time, false);
+    end(waitsSince.time);
     waitsSince.error();
   }
 
