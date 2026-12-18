@@ -258,3 +258,25 @@ test(`${title}: when the capture stops while a stream of Claude that went over t
     endpoint: streamEndpoint,
   });
 });
+
+test("A stream of Claude that lists the messages of a conversation gives no gap line: a frame of more than 4 MiB in a response of the type application/connect+proto is an event over the limit of ticket ER28: the open answer gets its response line, not complete, then one unreadable-response gap line, and the next prompt in that stream gets the gap line of the stopped stream", () => {
+  const harness = new ClaudeReaderHarness();
+  sendAction(harness.feed, "p1", "prompt-new-conversation.request.message.json");
+  harness.feed.requestBytes("s1", "POST", streamPath, ClaudeFixtures.body("stream-open.request.frame.json"));
+  harness.feed.response("s1", 200, "application/connect+proto");
+  const answerFrames = ClaudeFixtures.framesOf(answerTrees);
+  const firstText = answerFrames.slice(0, firstTextEvent + 1).map((frame) => harness.feed.bytes("s1", frame))[firstTextEvent] ?? "";
+
+  // The flag 0, and a length of 4 MiB and one byte. The reader reads no later frame of the stream.
+  const over = harness.feed.bytes("s1", new Uint8Array([0, 0x00, 0x40, 0x00, 0x01]));
+  for (const frame of answerFrames.slice(partEvent)) harness.feed.bytes("s1", frame);
+  const second = sendAction(harness.feed, "p2", "prompt-next.request.message.json");
+
+  assert.deepEqual(harness.sink.records.slice(1), [
+    responseLine(firstText, 2, "Hello!", false),
+    tooLargeGap(over, 3),
+    harness.sink.records[3],
+    tooLargeGap(second, 5, stoppedStream),
+  ]);
+  assert.deepEqual(harness.sink.types(), ["prompt", "response", "gap", "prompt", "gap"]);
+});

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Page } from "playwright";
 import { JsonObject } from "../../../src/lucidio-app/capture/json-object.ts";
 import { ProtobufMessage, type ProtobufField } from "../../../src/lucidio-app/capture/protobuf-message.ts";
 import { ClaudeFixtures } from "../claude/claude-fixtures.ts";
@@ -32,7 +33,7 @@ export interface FileInsidePrompt {
 
 /**
  * A local web site that acts as the Claude web app (plan of more AI products,
- * tickets T07, T14, T15, T16, T17, T18, T19, T20, T22 and T32). It listens on 127.0.0.1, on a
+ * tickets T07, T14, T15, T16, T17, T18, T19, T20, T22, T32 and T37). It listens on 127.0.0.1, on a
  * free port. It uses the server code of the test site of ChatGPT:
  * `LocalServer`, the sign-in of `SiteSignIn` and the pages of `SitePage`.
  *
@@ -52,7 +53,8 @@ export interface FileInsidePrompt {
  *   `GET /edge-api/bootstrap/<org>/app_start`, and the response has the
  *   account of `useAccount()`, as app-start.response.json. With no sign-in,
  *   the request is `GET /edge-api/bootstrap`, and the response has no
- *   account, as bootstrap-signed-out.response.json.
+ *   account, as bootstrap-signed-out.response.json. When the request has
+ *   ended, the page shows `accountEndedText`: see `waitForAccountRequest()`.
  * - With the sign-in, the page has a sign-out button. The page then sends
  *   `POST /api/auth/logout`, with no body. The site answers as
  *   logout.response.json, and removes the sign-in cookie. Then the page
@@ -74,7 +76,10 @@ export interface FileInsidePrompt {
  * with `POST …/ConversationService/StreamTimeline`, and the site writes the
  * events of each prompt, and the answer of `answer()`, in the form of the
  * fixtures. The site can have a conversation before the page opens: see
- * `addConversation()`. The page lists it, and opens it from the list. An
+ * `addConversation()`. The page lists it, and opens it from the list. The
+ * page can also load at the address of that conversation (ticket T37): see
+ * `conversationAddress()`. A stream with no position of a conversation with
+ * messages lists them, as in Claude. An
  * answer can also start with a first part, and end later with a last part,
  * so that the employee can stop it between the two (ticket T17): see
  * `startAnswer()` and `endAnswer()`. At the stop, the site writes the events
@@ -100,6 +105,8 @@ export class ClaudeTestSite {
   static readonly connectorButton = "Call a connector";
   /** The text that the start page shows when the stream of the POST of a button has ended. */
   static readonly streamEndedText = "The stream ended.";
+  /** The text that the start page shows when its account request has ended: see `waitForAccountRequest()`. */
+  static readonly accountEndedText = "The account request ended.";
   /** The path of each action on a conversation (README of the fixtures of Claude, "The paths"). */
   static readonly performActionPath = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction";
   /** The path of the answer stream of a conversation (README of the fixtures of Claude, "The paths"). */
@@ -120,6 +127,8 @@ export class ClaudeTestSite {
   private static readonly connectorPath = "/v1/toolbox/shttp/mcp/00000000-0000-4000-8000-0000000c0001";
   /** The name of the sign-out button on the start page. */
   static readonly signOutButton = "Sign out";
+  /** The address of a conversation, as in Claude: `/chat/<conversation ID>`. The site sends the start page, which loads at that conversation (ticket T37). */
+  private static readonly conversationPath = /^\/chat\/([^/]+)$/;
   /** The events of the stream: each one is the data of one event. */
   private static readonly streamEvents = ['{"text":"Hello"}', '{"text":" from the test Claude."}', "[DONE]"];
 
@@ -171,6 +180,15 @@ export class ClaudeTestSite {
    */
   addConversation(model: string): string {
     return this.streams.add(model);
+  }
+
+  /**
+   * The address of the conversation with the title `title` that the site had
+   * before the page opened: `/chat/<conversation ID>`, as in Claude (ticket
+   * T37). The page that loads at this address shows that conversation.
+   */
+  conversationAddress(title: string): URL {
+    return new URL(`/chat/${this.streams.idOf(title)}`, this.url);
   }
 
   /**
@@ -301,10 +319,11 @@ export class ClaudeTestSite {
     this.receivedWithBodies.keep(request);
     const { pathname } = SitePage.urlOf(request);
     if (SiteSignIn.handle(response, pathname)) return;
-    if (pathname === "/") {
+    const loadAt = ClaudeTestSite.conversationPath.exec(pathname)?.[1];
+    if (pathname === "/" || loadAt !== undefined) {
       const signedIn = SiteSignIn.signedIn(request);
       const { performActionPath, streamPath, modelPath, uploadPath } = ClaudeTestSite;
-      const chat = ClaudeChatPage.html({ performActionPath, streamPath, modelPath, uploadPath }, this.streams.stored);
+      const chat = ClaudeChatPage.html({ performActionPath, streamPath, modelPath, uploadPath }, this.streams.stored, loadAt);
       const content = SiteSignIn.state(request) + ClaudeTestSite.accountPart(signedIn) + chat + ClaudeTestSite.streamRequests();
       SitePage.send(response, ClaudeTestSite.startPageTitle, ClaudeTestSite.startPageText, content);
       return;
@@ -468,27 +487,43 @@ export class ClaudeTestSite {
   }
 
   /**
+   * Resolves when the start page `page` shows that its account request has
+   * ended, with a response or not. A step that opens a new document in the
+   * page right after the start page has loaded waits for this first. If the
+   * new document starts to load before the response of the account request
+   * has come, the browser does not give the response body to the app, and
+   * the app then correctly writes a not-available gap line for the account
+   * request.
+   */
+  static async waitForAccountRequest(page: Page): Promise<void> {
+    await page.getByText(ClaudeTestSite.accountEndedText, { exact: true }).waitFor();
+  }
+
+  /**
    * The HTML of the account on the start page: the email of the account, and
    * the sign-out button when the employee is signed in. The page sends the
    * account request when it opens, and shows the email when the response
-   * has come. After the sign-out, it opens the start page again.
+   * has come. When the request has ended, with a response or not, it shows
+   * `accountEndedText`. After the sign-out, it opens the start page again.
    */
   private static accountPart(signedIn: boolean): string {
     const settings = {
       accountPath: signedIn ? ClaudeTestSite.appStartPath : ClaudeTestSite.bootstrapPath,
       logoutPath: ClaudeTestSite.logoutPath,
+      ended: ClaudeTestSite.accountEndedText,
     };
     const script = `"use strict";
 const accountSettings = ${JSON.stringify(settings)};
 fetch(accountSettings.accountPath)
   .then((response) => response.json())
-  .then((body) => { document.getElementById("account").textContent = body.account === null ? "" : body.account.email_address; });
+  .then((body) => { document.getElementById("account").textContent = body.account === null ? "" : body.account.email_address; })
+  .finally(() => { document.getElementById("account-state").textContent = accountSettings.ended; });
 document.getElementById("sign-out")?.addEventListener("click", async () => {
   await fetch(accountSettings.logoutPath, { method: "POST" });
   location.assign("/");
 });`;
     const signOut = signedIn ? `<button type="button" id="sign-out">${ClaudeTestSite.signOutButton}</button>` : "";
-    return `<p id="account"></p>${signOut}<script>${script}</script>`;
+    return `<p id="account"></p><p id="account-state"></p>${signOut}<script>${script}</script>`;
   }
 
   /**

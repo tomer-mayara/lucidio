@@ -1,5 +1,6 @@
 import { EventStreamParser } from "../event-stream-parser.ts";
-import { type MessageCompression, type NotRead, ProtobufFrame, ProtobufMessage } from "../protobuf-message.ts";
+import type { ResponseHead } from "../exchange.ts";
+import { type MessageCompression, type NotRead, ProtobufFrame, ProtobufFrameCutter, ProtobufMessage } from "../protobuf-message.ts";
 import { ProtobufFields, UnreadField } from "./protobuf-fields.ts";
 
 /** The conversation of an event (`1.1.2`): its ID, and its model when the event names one. */
@@ -97,6 +98,17 @@ export class AnswerEvent {
   ) {}
 }
 
+/**
+ * An event that lists the messages of its conversation: more than one
+ * message in `1.1.3` (ticket T37). The page shows these messages again, and
+ * Claude did not send them as a new answer. The class reads only the
+ * conversation in `1.1.2`: its ID and its model. It reads no message, no
+ * group, no block and no part of a list.
+ */
+export class MessageList {
+  constructor(readonly conversation: ConversationFact | undefined) {}
+}
+
 /** A frame that ends the stream: the flag 2 or 3. The class does not read its bytes. */
 export class StreamEnd {}
 
@@ -105,17 +117,93 @@ export class UnreadableEvent {
   constructor(readonly cause: string) {}
 }
 
-/** An event whose lines passed the limit of the app before the event ended (ticket ER28). The class reads no later piece of the stream. */
+/**
+ * An event whose lines passed the limit of the app before the event ended
+ * (ticket ER28), or a frame of a response of the type
+ * `application/connect+proto` with a length of more than 4 MiB (ticket T37).
+ * The class reads no later piece of the stream.
+ */
 export class TooLargeEvent {}
+
+/**
+ * Cuts the body of a stream response into the frame of each event, while
+ * the pieces of the body come. A cut between two pieces can be at each place
+ * of an event. After the result that stops it, a source gives no result.
+ */
+interface FrameSource {
+  /** The bytes at the start of a cause of a frame that is not correct, for example "The data of the event". */
+  readonly place: string;
+  /** The bytes of the frame of each event that the piece completes, or the result of an event that the class cannot read, in their order. */
+  push(piece: Uint8Array): (Uint8Array | UnreadableEvent | TooLargeEvent)[];
+}
+
+/**
+ * The frames of an event stream (ticket T15): the data of each event is
+ * base64 of a frame. The parser has the limit of the app for one event
+ * (ticket ER28): when the lines of an event pass it, the last result is the
+ * `TooLargeEvent`, and the source holds no part of the event.
+ */
+class EventStreamFrames implements FrameSource {
+  private static readonly notBase64 = new UnreadableEvent("The data of the event is not base64.");
+  private static readonly tooLarge = new TooLargeEvent();
+
+  readonly place = "The data of the event";
+  /** The text of the stream: the data of each event is base64, so the source keeps a character of UTF-8 that two pieces split. */
+  private readonly decoder = new TextDecoder();
+  private readonly parser = new EventStreamParser(EventStreamParser.appLimit);
+
+  push(piece: Uint8Array): (Uint8Array | UnreadableEvent | TooLargeEvent)[] {
+    if (this.parser.stopped) return [];
+    const frames = this.parser.push(this.decoder.decode(piece, { stream: true })).map((event) => EventStreamFrames.base64(event.data) ?? EventStreamFrames.notBase64);
+    return this.parser.stopped ? [...frames, EventStreamFrames.tooLarge] : frames;
+  }
+
+  /** The bytes of base64, or undefined when the data is not base64. */
+  private static base64(data: string): Uint8Array | undefined {
+    let binary: string;
+    try {
+      binary = atob(data);
+    } catch {
+      return undefined;
+    }
+    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  }
+}
+
+/**
+ * The frames of a response of the type `application/connect+proto` (ticket
+ * T37): the frames of the Connect protocol, one after the other, with no
+ * event and no base64. The general `ProtobufFrameCutter` cuts them. A frame
+ * with a length of more than 4 MiB is an event over the limit of the app, as
+ * in an event stream (ticket ER28): the last result is the `TooLargeEvent`,
+ * and the source reads no later frame. Bytes at the end that are not a
+ * complete frame give nothing.
+ */
+class ConnectFrames implements FrameSource {
+  private static readonly tooLarge = new TooLargeEvent();
+
+  readonly place = "The frame";
+  private readonly cutter = new ProtobufFrameCutter();
+
+  push(piece: Uint8Array): (Uint8Array | TooLargeEvent)[] {
+    if (this.cutter.stopped) return [];
+    const frames = this.cutter.push(piece);
+    return this.cutter.stopped ? [...frames, ConnectFrames.tooLarge] : frames;
+  }
+}
 
 /**
  * Reads the answer stream of Claude: the response of `StreamTimeline`
  * (ticket T15, and rule 15 of the plan of more AI products). The response is
  * an event stream, and the data of each event is base64 of a frame of the
- * Connect protocol. The flag 0 is a message, the flag 1 is a compressed
- * message, and the flags 2 and 3 end the stream. For each event, the class
- * gives what the reader needs, by the field numbers of the README of the
- * fixtures of Claude:
+ * Connect protocol. A response of the type `application/connect+proto` has
+ * the frames, one after the other, with no event and no base64: the class
+ * reads each frame as the frame of an event (ticket T37). The class compares
+ * the media type with no parameter and with no case of the letters, and
+ * reads each other response as an event stream. The flag 0 is a message, the
+ * flag 1 is a compressed message, and the flags 2 and 3 end the stream. For
+ * each event, the class gives what the reader needs, by the field numbers of
+ * the README of the fixtures of Claude:
  *
  * - `1.1.2` the conversation: `.1` its ID, and `.6.2` its model;
  * - `1.1.3` a message: `.1` its ID, `.3` its kind, and `.7` the end of the answer;
@@ -138,6 +226,10 @@ export class TooLargeEvent {}
  * ID is left out, a block with no name is not a tool block, and a part of
  * the thinking with no text is left out.
  *
+ * An event with more than one message in `1.1.3` lists the messages of its
+ * conversation (ticket T37). For such an event, the class gives a
+ * `MessageList` with the conversation in `1.1.2`, and reads no other field.
+ *
  * It gives the cause for an event that it cannot read: the data is not
  * base64 of a frame, the frame has a flag that the protocol does not name,
  * no compression gives the message of a compressed frame, the bytes are not
@@ -145,16 +237,18 @@ export class TooLargeEvent {}
  * more than one value. The class keeps the state of one stream: the pieces
  * of the response come in their order. It has no input or output.
  *
- * The parser has the limit of the app for one event (ticket ER28). When the
- * lines of an event pass the limit, the class gives a `TooLargeEvent` after
- * the events before it, and reads no later piece of the stream: it holds no
- * part of the event.
+ * The parser of an event stream has the limit of the app for one event
+ * (ticket ER28). When the lines of an event pass the limit, the class gives a
+ * `TooLargeEvent` after the events before it, and reads no later piece of
+ * the stream: it holds no part of the event. A frame of a response of the
+ * type `application/connect+proto` with a length of more than 4 MiB gives
+ * the same result (ticket T37).
  */
 export class ClaudeAnswerStream {
-  private static readonly notBase64 = new UnreadableEvent("The data of the event is not base64.");
+  /** The media type of a response with the frames one after the other (ticket T37). */
+  private static readonly framesType = "application/connect+proto";
   private static readonly unknownFlag: NotRead = { cause: "The frame has a flag that the Connect protocol does not name." };
   private static readonly streamEnd = new StreamEnd();
-  private static readonly tooLarge = new TooLargeEvent();
   private static readonly answerKind = 2n;
   private static readonly promptKind = 1n;
   /** `.8` of a tool block that is done. */
@@ -164,22 +258,26 @@ export class ClaudeAnswerStream {
   /** `.4` of a block that is complete. */
   private static readonly blockComplete = 1n;
 
-  /** The text of the stream: the data of each event is base64, so the class keeps a character of UTF-8 that two pieces split. */
-  private readonly decoder = new TextDecoder();
-  private readonly parser = new EventStreamParser(EventStreamParser.appLimit);
+  private readonly frames: FrameSource;
 
-  constructor(private readonly compression: MessageCompression) {}
+  /** `head` is the start of the response. With no head, the class reads an event stream. */
+  constructor(
+    private readonly compression: MessageCompression,
+    head?: ResponseHead,
+  ) {
+    this.frames = head?.hasMediaType(ClaudeAnswerStream.framesType) === true ? new ConnectFrames() : new EventStreamFrames();
+  }
 
   /**
    * Takes the next piece of the response body. Gives the result of each
    * event that the piece completes, in their order. When the lines of an
    * event pass the limit, the last result is the `TooLargeEvent`, and a later
-   * piece gives no result (ticket ER28).
+   * piece gives no result (ticket ER28). A frame of more than 4 MiB of a
+   * response of the type `application/connect+proto` gives the same result
+   * (ticket T37).
    */
-  push(piece: Uint8Array): (AnswerEvent | StreamEnd | UnreadableEvent | TooLargeEvent)[] {
-    if (this.parser.stopped) return [];
-    const results = this.parser.push(this.decoder.decode(piece, { stream: true })).map((event) => this.event(event.data));
-    return this.parser.stopped ? [...results, ClaudeAnswerStream.tooLarge] : results;
+  push(piece: Uint8Array): (AnswerEvent | MessageList | StreamEnd | UnreadableEvent | TooLargeEvent)[] {
+    return this.frames.push(piece).map((frame) => (frame instanceof Uint8Array ? this.event(frame) : frame));
   }
 
   /**
@@ -207,21 +305,26 @@ export class ClaudeAnswerStream {
     return message instanceof ProtobufMessage ? ProtobufFields.of(message) : { cause: `The message of the frame is not a protobuf message: ${message.cause}.` };
   }
 
-  /** The result of one event, from its data. */
-  private event(data: string): AnswerEvent | StreamEnd | UnreadableEvent {
-    const bytes = ClaudeAnswerStream.base64(data);
-    if (bytes === undefined) return ClaudeAnswerStream.notBase64;
-    const message = ClaudeAnswerStream.frameMessage(bytes, "The data of the event", this.compression);
+  /** The result of one event, from the bytes of its frame. */
+  private event(bytes: Uint8Array): AnswerEvent | MessageList | StreamEnd | UnreadableEvent {
+    const message = ClaudeAnswerStream.frameMessage(bytes, this.frames.place, this.compression);
     if (message instanceof StreamEnd) return message;
     if (!(message instanceof ProtobufFields)) return new UnreadableEvent(message.cause);
     const event = ClaudeAnswerStream.facts(message);
     return event instanceof UnreadField ? new UnreadableEvent(event.cause) : event;
   }
 
-  /** The facts of the message of an event, or the cause when a field that the class reads has the wrong type. */
-  private static facts(event: ProtobufFields): AnswerEvent | UnreadField {
+  /**
+   * The facts of the message of an event, or the cause when a field that the
+   * class reads has the wrong type. An event with more than one message in
+   * `1.1.3` is a list: the class reads only its conversation (ticket T37).
+   */
+  private static facts(event: ProtobufFields): AnswerEvent | MessageList | UnreadField {
     const conversation = ClaudeAnswerStream.conversation(event);
     if (conversation instanceof UnreadField) return conversation;
+    const messages = event.messages(1, 1, 3);
+    if (messages instanceof UnreadField) return messages;
+    if (messages.length > 1) return new MessageList(conversation);
     const message = ClaudeAnswerStream.message(event);
     if (message instanceof UnreadField) return message;
     const groups = ClaudeAnswerStream.groups(event);
@@ -384,16 +487,5 @@ export class ClaudeAnswerStream {
     const hasThinking = thinking !== undefined && thinking !== "";
     if (blockId === undefined || blockId === "" || (!hasText && !hasThinking)) return undefined;
     return { blockId, ...(hasText ? { text } : {}), ...(hasThinking ? { thinking } : {}) };
-  }
-
-  /** The bytes of base64, or undefined when the data is not base64. */
-  private static base64(data: string): Uint8Array | undefined {
-    let binary: string;
-    try {
-      binary = atob(data);
-    } catch {
-      return undefined;
-    }
-    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
   }
 }

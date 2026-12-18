@@ -17,7 +17,7 @@ export interface ChatPaths {
 
 /**
  * The chat part of the start page of the test Claude (plan of more AI
- * products, tickets T14, T15, T17, T22, T31 and T38). It acts as the page of Claude, in
+ * products, tickets T14, T15, T17, T22, T31, T37 and T38). It acts as the page of Claude, in
  * the form of the fixtures of Claude (see the README in
  * test/fixtures/claude/):
  *
@@ -86,8 +86,9 @@ export interface ChatPaths {
  *   conversation before, the frame has a position, as in
  *   stream-resume.request.frame.json. The page reads the stream to its end,
  *   but does not show the answer. It shows the count of the events that it
- *   read from the stream of the conversation that it shows:
- *   `streamEventsText()` (ticket T17).
+ *   read from the event stream of the conversation that it shows:
+ *   `streamEventsText()` (ticket T17). It does not count the frames of a
+ *   response of the type `application/connect+proto`.
  * - When the employee clicks `stopButton`, the page sends the stop of the
  *   answer of the last prompt of the conversation that it shows (ticket
  *   T17): the action of field 3 of `PerformAction`, as in
@@ -104,10 +105,23 @@ export interface ChatPaths {
  *   Claude before the page opens, and then each new conversation of the
  *   page, with the title `conversationTitle()`. When the employee opens a
  *   conversation of the list, the page aborts the stream of the conversation
- *   that it shows, and opens the stream of the other conversation. For a
- *   conversation of the test Claude, the page waits for the end of that
- *   stream: the stream gives the title and the model of the conversation.
+ *   that it shows, and opens the stream of the other conversation, with no
+ *   position, as in stream-from-list.request.frame.json (ticket T37). For a
+ *   conversation with messages, the stream lists them and ends: the page
+ *   waits for that end, and then opens the stream of the conversation with
+ *   the position of the list, as in stream-after-list.request.frame.json.
  *   Then the page shows `conversationOpenText()`.
+ * - The page can load at the address of a conversation of the test Claude,
+ *   `/chat/<conversation ID>` (ticket T37). Then its first stream request
+ *   has no position and no field 15, as in stream-reload.request.frame.json,
+ *   and the response lists the messages. The page waits for its end, opens
+ *   the stream with the position of the list, as in
+ *   stream-after-reload.request.frame.json, and shows
+ *   `conversationOpenText()`. At the start of the load, the page shows the
+ *   address of the start page again, with `history.replaceState()`: the
+ *   driver of the app finds the page of a product at its start address.
+ *   This is a rule of the test page only.
+ * - The positions of the streams are the fake positions of the samples.
  */
 export class ClaudeChatPage {
   /** The label of the model selector. */
@@ -213,6 +227,15 @@ export class ClaudeChatPage {
     await page.getByText(ClaudeChatPage.newConversationText, { exact: true }).waitFor();
   }
 
+  /**
+   * The employee loads the page at the address `address` of the conversation
+   * with the title `title` (ticket T37). Resolves when the page shows it.
+   */
+  static async loadAt(page: Page, address: URL, title: string): Promise<void> {
+    await page.goto(address.href);
+    await page.getByText(ClaudeChatPage.conversationOpenText(title), { exact: true }).waitFor();
+  }
+
   /** The employee opens the conversation with the title `title` from the list of the page. Resolves when the page shows it. */
   static async openConversation(page: Page, title: string): Promise<void> {
     await page.getByRole("button", { name: title, exact: true }).click();
@@ -253,8 +276,10 @@ export class ClaudeChatPage {
   /**
    * The HTML of the chat, with its script. The page sends its requests to
    * `paths`. The list has the conversations `stored` of the test Claude first.
+   * With `loadAt`, the page loads at the conversation with this ID (ticket
+   * T37).
    */
-  static html(paths: ChatPaths, stored: readonly StoredConversation[]): string {
+  static html(paths: ChatPaths, stored: readonly StoredConversation[], loadAt?: string): string {
     const options = ClaudeChatPage.models.map((model) => `<option>${model}</option>`).join("");
     return (
       `<button type="button" id="new-conversation">${ClaudeChatPage.newConversationButton}</button>` +
@@ -267,7 +292,7 @@ export class ClaudeChatPage {
       `</form>` +
       `<button type="button" id="stop">${ClaudeChatPage.stopButton}</button>` +
       `<p id="model-state"></p><p id="chat-state"></p><p id="stream-events"></p><p id="stop-state"></p><ul id="files-state"></ul>` +
-      `<script>${ClaudeChatPage.script(paths, stored)}</script>`
+      `<script>${ClaudeChatPage.script(paths, stored, loadAt)}</script>`
     );
   }
 
@@ -278,10 +303,11 @@ export class ClaudeChatPage {
     await page.getByRole("button", { name: ClaudeChatPage.sendButton, exact: true }).click();
   }
 
-  private static script(paths: ChatPaths, stored: readonly StoredConversation[]): string {
+  private static script(paths: ChatPaths, stored: readonly StoredConversation[], loadAt: string | undefined): string {
     const settings = {
       ...paths,
       stored,
+      loadAt: loadAt ?? null,
       modelSaved: ClaudeChatPage.modelSavedText("MODEL"),
       promptSent: ClaudeChatPage.promptSentText("TEXT"),
       noTextSent: ClaudeChatPage.noTextSentText,
@@ -302,6 +328,12 @@ export class ClaudeChatPage {
       modelChange: ClaudeFixtures.tree("model-change.request.message.json"),
       streamOpen: ClaudeFixtures.tree("stream-open.request.frame.json"),
       streamResume: ClaudeFixtures.tree("stream-resume.request.frame.json"),
+      // The stream requests of an open from the list and of a load of the page, and the stream requests after them, with the
+      // position of the list (ticket T37).
+      streamFromList: ClaudeFixtures.tree("stream-from-list.request.frame.json"),
+      streamAfterList: ClaudeFixtures.tree("stream-after-list.request.frame.json"),
+      streamReload: ClaudeFixtures.tree("stream-reload.request.frame.json"),
+      streamAfterReload: ClaudeFixtures.tree("stream-after-reload.request.frame.json"),
       stop: ClaudeFixtures.tree("stop.request.message.json"),
     };
     return `"use strict";
@@ -363,18 +395,40 @@ async function openConversation(conversation) {
   if (chat.current !== conversation) leave();
   chat.current = conversation;
   if (conversation.stream === undefined) {
-    const first = !conversation.streamed;
-    const { ended } = await openStream(conversation);
-    // The stream of a conversation of the test Claude gives its title and its model, and then ends.
-    if (conversation.stored && first) await ended;
+    if (hasMessages(conversation)) await listMessages(conversation, settings.streamFromList, settings.streamAfterList);
+    else await openStream(conversation);
   }
   state.textContent = settings.conversationOpen.replace("TITLE", conversation.title);
 }
 
-// Opens the answer stream of the conversation: with a position when the page had a stream of it before. Resolves when
-// the response came, with the promise of the end of the stream. Rejects when the request fails before the response.
-async function openStream(conversation) {
-  const frame = structuredClone(conversation.streamed ? settings.streamResume : settings.streamOpen);
+// True for a conversation with messages: a conversation of the test Claude before the page opened, or after a prompt.
+function hasMessages(conversation) {
+  return conversation.stored || conversation.counter > 0;
+}
+
+// As Claude does at an open from the list and at a load of the page (ticket T37): the stream with no position lists the
+// messages of the conversation, and ends. Then the page opens the stream with the position of the list.
+async function listMessages(conversation, listFrame, afterFrame) {
+  const { ended } = await openStream(conversation, listFrame);
+  await ended;
+  await openStream(conversation, afterFrame);
+}
+
+// The page loads at the address of a conversation of the test Claude (ticket T37). It shows the address of the start
+// page again: the driver of the app finds the page of a product at its start address.
+async function loadAtConversation(id) {
+  history.replaceState(null, "", "/");
+  const conversation = chat.conversations.find((stored) => stored.id === id);
+  chat.current = conversation;
+  await listMessages(conversation, settings.streamReload, settings.streamAfterReload);
+  document.getElementById("conversation-state").textContent = settings.conversationOpen.replace("TITLE", conversation.title);
+}
+
+// Opens the answer stream of the conversation, with the frame of this tree. The default tree has a position when the page
+// had a stream of the conversation before. Resolves when the response came, with the promise of the end of the stream.
+// Rejects when the request fails before the response.
+async function openStream(conversation, tree = conversation.streamed ? settings.streamResume : settings.streamOpen) {
+  const frame = structuredClone(tree);
   frame[1] = conversation.id;
   conversation.streamed = true;
   const controller = new AbortController();
@@ -385,16 +439,17 @@ async function openStream(conversation) {
 }
 
 // Reads the stream to its end, or until the page aborts it. The page does not show the answer. It counts the events of
-// the stream: each event ends with an empty line.
+// an event stream: each event ends with an empty line. It does not count the frames of another response (ticket T37).
 async function readStream(conversation, controller, response) {
   const decoder = new TextDecoder();
+  const eventStream = (response.headers.get("content-type") ?? "").startsWith("text/event-stream");
   let rest = "";
   conversation.events = 0;
   showEvents(conversation);
   try {
     const reader = response.body.getReader();
     for (let read = await reader.read(); !read.done; read = await reader.read()) {
-      const events = (rest + decoder.decode(read.value, { stream: true })).split("\\n\\n");
+      const events = eventStream ? (rest + decoder.decode(read.value, { stream: true })).split("\\n\\n") : [""];
       rest = events.pop();
       if (conversation.stream === controller) conversation.events += events.length;
       showEvents(conversation);
@@ -572,6 +627,9 @@ function varint(value) {
   }
   bytes.push(rest);
   return bytes;
-}`;
+}
+
+// The page loads at the address of a conversation (ticket T37).
+if (settings.loadAt !== null) loadAtConversation(settings.loadAt);`;
   }
 }

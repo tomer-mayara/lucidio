@@ -31,8 +31,17 @@ export class ResponseHead {
 
   /** True when the media type is text/event-stream. Its parameters, for example the charset, do not count. */
   get isEventStream(): boolean {
-    const [mediaType = ""] = this.contentType.split(";");
-    return mediaType.trim().toLowerCase() === ResponseHead.eventStreamType;
+    return this.hasMediaType(ResponseHead.eventStreamType);
+  }
+
+  /**
+   * True when the media type is `mediaType`, which has small letters and no
+   * parameter. The parameters of the media type of the response, for example
+   * the charset, do not count, and the case of its letters does not count.
+   */
+  hasMediaType(mediaType: string): boolean {
+    const [type = ""] = this.contentType.split(";");
+    return type.trim().toLowerCase() === mediaType;
   }
 }
 

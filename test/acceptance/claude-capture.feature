@@ -230,7 +230,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     Then the text of the prompt line is the typed text, one new line, and the pasted text
     And the event log has no file-upload line and no attachment line
 
-  @wip
   Scenario: A stream of Claude that lists the messages of a conversation gives no gap line
     Given the Lucidio app offers only Claude
     And Claude has a conversation with the model "claude-b"
@@ -241,7 +240,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the last prompt line has the model "claude-b"
     And the response line has the complete text "Here is one more."
 
-  @wip
   Scenario: A prompt after a load of the page of Claude at a conversation has the model of the conversation
     Given the Lucidio app offers only Claude
     And Claude has a conversation with the model "claude-b"

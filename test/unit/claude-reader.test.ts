@@ -1517,13 +1517,20 @@ test("each complete answer of the third sample gives one response line at its en
   }
 });
 
+/**
+ * The page sends the first prompt and opens the stream `s1`. Claude sends each event of answer-complete but the frame
+ * that ends the stream, so the stream stays open after the answer (ticket ER12).
+ */
+function answerInOpenStream(feed: NetworkEventFeed): void {
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 22);
+}
+
 test("the stream stays open after the answer, and one stream gives the answer of each prompt of its conversation", () => {
   const { sink, feed } = claudeReader();
 
-  sendAction(feed, "p1", firstPrompt);
-  openStream(feed, "s1");
-  // Each event of answer-complete but the frame that ends the stream.
-  sendEvents(feed, "s1", answerComplete, 0, 22);
+  answerInOpenStream(feed);
   sendAction(feed, "p2", promptAfterModelChange);
   sendEvents(feed, "s1", answerAfterModelChange);
 
@@ -2019,8 +2026,9 @@ test("A failed try of a Claude prompt does not end the answer of another try: a 
       endFirst(feed);
       sendAction(feed, "p3", nextPrompt);
 
-      // The events of the first answer come after the next prompt, and then the second try ends.
-      sendEvents(feed, "s1", answerComplete, 14);
+      // The events of the first answer come after the next prompt, and then the second try ends. The stream stays open:
+      // the frame with the flag 2 would end it (ticket ER12).
+      sendEvents(feed, "s1", answerComplete, 14, 22);
       endLate(feed);
       sendEventsOf(feed, "s1", answerCompleteFor("0002"));
 
@@ -2204,6 +2212,155 @@ test("a lost request body of the stream gives a not-available gap line with no t
   feed.finished("s2");
 
   assert.deepEqual(sink.records, [lostGap(lostRequest, 1, "request", streamEndpoint), { ...lostGap(lostResponse, 2, "response", streamEndpoint), threadId: conversation1 }]);
+});
+
+// Ticket ER09: the tap can lose the response body of a stream request, and still send the end of the request later.
+// The lost stream then no longer counts as a readable stream of its conversation, one time. When no readable stream of
+// the conversation is left, the conversation has a lost stream, as after a stop of the capture (ticket T19): each new
+// prompt gets one not-available gap line, until the next stream request of the conversation. The message is the
+// owner's decision 7 of 17 December 2026. The gap line of the lost body at the loss does not change.
+const er09Title = "A Claude stream whose body is lost does not hide the answers that come after it";
+const lostBodyMessage = "The app lost the answer stream of the conversation. The app cannot read this answer.";
+
+/** The not-available gap line of a prompt of `conversation1` whose stream lost its body (ticket ER09). */
+function lostBodyGap(time: string, seq: number): object {
+  return streamGap(time, seq, "not-available", lostBodyMessage, conversation1);
+}
+
+/** The not-available gap line of the lost response body of a stream of `conversation1`, at the loss (ticket T15). */
+function lostResponseGap(time: string, seq: number): object {
+  return { ...lostGap(time, seq, "response", streamEndpoint), threadId: conversation1 };
+}
+
+test(`${er09Title}: after the loss of the body of the only stream of a conversation, each prompt of the conversation gives its prompt line and one not-available gap line with the message of the loss`, () => {
+  const { sink, feed } = claudeReader();
+  openStream(feed, "s1");
+  const lost = feed.lost("s1", "response");
+  const first = sendAction(feed, "p1", firstPrompt);
+  // The page keeps the stream, and the answers come in it, but the tap gives no event of a stream whose body it lost.
+  const second = sendAction(feed, "p2", "prompt-next.request.message.json");
+  feed.finished("s1");
+
+  assert.deepEqual(typesAndReasons(sink), ["gap not-available", "prompt", "gap not-available", "prompt", "gap not-available"]);
+  assert.deepEqual(sink.records[0], lostResponseGap(lost, 1));
+  assert.deepEqual(sink.records[2], lostBodyGap(first, 3));
+  assert.deepEqual(sink.records[4], lostBodyGap(second, 5));
+});
+
+test(`${er09Title}: an answer that started in a stream that ended with its frame with the flag 2 ends with its response line, not complete, at the loss of the body of the next stream, before any byte of it, when no readable stream of the conversation is left`, () => {
+  // The tap gives the lost event in the place of the response body, so a stream whose body is lost gives no event, and
+  // no answer can start in it. An answer can go on in the next stream (ticket ER12), so it can wait for a lost stream.
+  const { sink, feed } = claudeReader();
+  const firstText = startAnswer(feed);
+  sendEventsOf(feed, "s1", ClaudeFixtures.events(answerComplete).slice(22));
+  openStream(feed, "s2", streamResume);
+  const lost = feed.lost("s2", "response");
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`, "gap"]);
+  assert.deepEqual(sink.records[1], responseLine(firstText, 2, conversation1, helloText, false));
+  assert.deepEqual(sink.records[2], lostResponseGap(lost, 3));
+});
+
+test(`${er09Title}: a new stream of the conversation that gives its response ends the loss, but when the new stream fails before its response or loses its body while the lost stream is open, the next prompt gets the gap line again`, () => {
+  const replacements: readonly (readonly [string, (feed: NetworkEventFeed) => void, readonly string[]])[] = [
+    [
+      "a failure before the response",
+      (feed) => {
+        feed.requestBytes("s2", "POST", streamPath, streamResume);
+        feed.failed("s2", "net::ERR_INTERNET_DISCONNECTED");
+      },
+      ["gap not-available", "error", "prompt", "gap not-available"],
+    ],
+    [
+      "a lost body",
+      (feed) => {
+        openStream(feed, "s2", streamResume);
+        feed.lost("s2", "response");
+      },
+      ["gap not-available", "gap not-available", "prompt", "gap not-available"],
+    ],
+  ];
+  for (const [name, replace, types] of replacements) {
+    const { sink, feed } = claudeReader();
+    openStream(feed, "s1");
+    feed.lost("s1", "response");
+    replace(feed);
+    const sent = sendAction(feed, "p1", firstPrompt);
+
+    assert.deepEqual(typesAndReasons(sink), types, name);
+    assert.deepEqual(sink.records[3], lostBodyGap(sent, 4), name);
+  }
+});
+
+/** The message of the gap line of a prompt whose answer can come only in a stream that an event over the limit of the app stopped (ticket ER28). */
+const stoppedStreamMessage = "An earlier event of the answer stream was larger than 4 MiB. The app cannot read this answer.";
+
+/** The two losses of the only stream `s1` of `conversation1`, each with the gap line of a prompt after it. */
+const losses: readonly (readonly [string, (feed: NetworkEventFeed) => void, (time: string, seq: number) => object])[] = [
+  [
+    "a lost body",
+    (feed) => {
+      openStream(feed, "s1");
+      feed.lost("s1", "response");
+    },
+    lostBodyGap,
+  ],
+  [
+    "an event over the limit of the app (ticket ER28)",
+    (feed) => {
+      feed.requestBytes("s1", "POST", streamPath, streamOpen);
+      feed.response("s1", 200, "application/connect+proto");
+      // The flag 0, and a length of 4 MiB and one byte.
+      feed.bytes("s1", new Uint8Array([0, 0x00, 0x40, 0x00, 0x01]));
+    },
+    (time, seq) => unreadableResponse(time, seq, stoppedStreamMessage),
+  ],
+];
+
+test(`${er09Title}: a replacement stream that fails before its response does not clear the loss, when the page aborts the lost stream before or after the failure: each of the next two prompts gets the gap line of the loss, and after a replacement that gives its response, the answers are normal again`, () => {
+  for (const [loss, lose, gapOf] of losses) {
+    for (const abortFirst of [true, false]) {
+      const name = `${loss}, the abort ${abortFirst ? "before" : "after"} the failure`;
+      const { sink, feed } = claudeReader();
+      lose(feed);
+      feed.requestBytes("s2", "POST", streamPath, streamResume);
+      if (abortFirst) feed.failed("s1", "net::ERR_ABORTED");
+      feed.failed("s2", "net::ERR_INTERNET_DISCONNECTED");
+      if (!abortFirst) feed.failed("s1", "net::ERR_ABORTED");
+      const first = sendAction(feed, "p1", firstPrompt);
+      const second = sendAction(feed, "p2", nextPrompt);
+      openStream(feed, "s3", streamResume);
+      sendBody(feed, "p3", promptOfConversation1("0003", "A third prompt."));
+      sendEventsOf(feed, "s3", answerCompleteFor("0003"));
+
+      assert.deepEqual(typesAndAnswers(sink), ["gap", "error", "prompt", "gap", "prompt", "gap", "prompt", `response complete: ${helloText}`], name);
+      assert.deepEqual(sink.records[3], gapOf(first, 4), name);
+      assert.deepEqual(sink.records[5], gapOf(second, 6), name);
+    }
+  }
+});
+
+test(`${er09Title}: after a new stream of the conversation that the reader reads, the answers are normal again`, () => {
+  const { sink, feed } = claudeReader();
+  openStream(feed, "s1");
+  feed.lost("s1", "response");
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s2", streamResume);
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+  sendEventsOf(feed, "s2", answerCompleteFor("0002"));
+
+  assert.deepEqual(typesAndAnswers(sink), ["gap", "prompt", "gap", "prompt", `response complete: ${helloText}`]);
+});
+
+test(`${er09Title}: the loss of the body of one of two open streams of the conversation, while the other stays readable, gives no gap line for the next prompt, and the answer comes in the other stream`, () => {
+  const { sink, feed } = claudeReader();
+  openStream(feed, "s1");
+  openStream(feed, "s2", streamResume);
+  feed.lost("s1", "response");
+  sendAction(feed, "p1", firstPrompt);
+  sendEvents(feed, "s2", answerComplete);
+
+  assert.deepEqual(typesAndAnswers(sink), ["gap", "prompt", `response complete: ${helloText}`]);
 });
 
 test("A gap line of a lost body tells the correct cause (ticket ER22): the gap line of a lost request body of PerformAction and of the stream, and of a lost response body of the stream, of the account request and of the sign-out, has the fixed message of the cause of the lost event", () => {
@@ -2771,7 +2928,8 @@ test("a second event that the reader cannot read gives no second gap line before
   const [other = ""] = sendEventsOf(feed, "s3", [unknownCompression]);
 
   sendAction(feed, "p2", "prompt-next.request.message.json");
-  sendEventsOf(feed, "s1", answerCompleteFor("0002"));
+  // The stream stays open after the answer: the frame with the flag 2 would end it (ticket ER12).
+  sendEventsOf(feed, "s1", answerCompleteFor("0002").slice(0, 22));
   const [afterNext = ""] = sendEventsOf(feed, "s1", [unknownCompression]);
 
   assert.deepEqual(typesAndAnswers(sink), ["prompt", "gap", "gap", "prompt", `response complete: ${helloText}`, "gap"]);
@@ -2901,9 +3059,7 @@ test("an answer that the stream does not name gives no gap line when the capture
 
 test("a prompt that the page sends again with the same IDs after its answer ended opens a new answer: when Claude sends the answer again, with the same ID of the answer message, it gives its response line", () => {
   const { sink, feed } = claudeReader();
-  sendAction(feed, "p1", firstPrompt);
-  openStream(feed, "s1");
-  sendEvents(feed, "s1", answerComplete);
+  answerInOpenStream(feed);
 
   // The page sends the prompt again with the same IDs (F9): no new prompt line. Claude sends the answer b0001 again.
   sendAction(feed, "p2", firstPrompt);
@@ -3320,21 +3476,34 @@ test("at an end of the answer, the reader writes the tool lines that wait in the
   assert.deepEqual(sink.records.slice(3, 5), [toolResponse(at(8), 4, "mcp__fake__prepare"), toolCall(at(12), 5, "lookup_weather")]);
 });
 
-test("an event that the reader cannot read ends the answer: the reader writes the tool lines that wait, and then the unreadable-response gap line", () => {
-  // The block of the web search is done with no output when the event comes.
-  const done = claudeReader();
-  startPromptOfConversation2(done.feed, "0006", "Search the web for the history of the lighthouses.");
-  const times = sendEvents(done.feed, "s1", answerWebSearch, 0, 9);
-  const [unread = ""] = sendEventsOf(done.feed, "s1", [unknownCompression]);
-  sendEvents(done.feed, "s1", answerWebSearch, 9);
+/**
+ * The page sends the prompt of answer-web-search.response.events.json, and Claude sends the answer up to its event 8,
+ * in which the block of the web search is done with no output. Then come the events `ending`, and the rest of the
+ * answer. Gives the time of each event of the answer before `ending`, and the time of the first event of `ending`.
+ */
+function webSearchEndedBy(feed: NetworkEventFeed, ending: readonly string[]): { readonly times: string[]; readonly ended: string } {
+  startPromptOfConversation2(feed, "0006", "Search the web for the history of the lighthouses.");
+  const times = sendEvents(feed, "s1", answerWebSearch, 0, 9);
+  const [ended = ""] = sendEventsOf(feed, "s1", ending);
+  sendEvents(feed, "s1", answerWebSearch, 9);
+  return { times, ended };
+}
 
-  assert.deepEqual(done.sink.records.slice(1), [
-    // Event 6 makes a thinking block complete (ticket T21).
+/** The lines that wait when the answer of `webSearchEndedBy()` ends: event 6 makes a thinking block complete (ticket T21), and the block of the web search is done. */
+function linesOfDoneSearch(times: readonly string[]): object[] {
+  return [
     thinkingLine(times[4] ?? "", 2, "I search the web for the history."),
     toolCall(times[6] ?? "", 3, "search_web", "history of the lighthouses"),
     toolResponse(times[8] ?? "", 4, "search_web"),
-    unreadableResponse(unread, 5, noCompression, conversation2),
-  ]);
+  ];
+}
+
+test("an event that the reader cannot read ends the answer: the reader writes the tool lines that wait, and then the unreadable-response gap line", () => {
+  // The block of the web search is done with no output when the event comes.
+  const done = claudeReader();
+  const { times, ended: unread } = webSearchEndedBy(done.feed, [unknownCompression]);
+
+  assert.deepEqual(done.sink.records.slice(1), [...linesOfDoneSearch(times), unreadableResponse(unread, 5, noCompression, conversation2)]);
 
   // The text of the answer took a seq before the event: the gap line takes it (ticket T19).
   const withText = claudeReader();
@@ -3982,6 +4151,350 @@ test("A reload during a ChatGPT answer on the WebSocket gives the response line:
     sink.records.map((line) => line.seq),
     [1, 2, 3],
   );
+});
+
+// Ticket T37: a stream of Claude can list the messages of its conversation (the fifth sample, F37 to F40). The README of
+// the fixtures of Claude tells the samples. Rule of the plan: a list gives no line and no gap line, and the reader takes
+// the model of the conversation from it. While the conversation of the stream has an open answer, a list gives one
+// unreadable-response gap line, and the answer ends with no response line. The reader also reads a stream response of
+// the type application/connect+proto: its frames, one after the other, each as the frame of an event.
+const listTitle = "A stream of Claude that lists the messages of a conversation gives no gap line";
+/** The conversation of the fifth sample, and the second conversation of its step 2. */
+const conversation5 = "00000000-0000-4000-8000-0000000c0005";
+const framesType = "application/connect+proto";
+const listFirst = "list-first.response.events.json";
+const answerAfterList = "answer-after-list.response.events.json";
+const answerAfterReload = "answer-after-reload.response.events.json";
+const reloadList = "reload-list.response.frames.json";
+
+/** The page opens a stream with the frame of this sample, and Claude starts the response with this media type. Returns the time of the request. */
+function openStreamOf(feed: NetworkEventFeed, requestId: string, frameSample: string, contentType = "text/event-stream"): string {
+  const sent = feed.requestBytes(requestId, "POST", streamPath, ClaudeFixtures.body(frameSample));
+  feed.response(requestId, 200, contentType);
+  return sent;
+}
+
+/** Claude sends these frames of a response of the type application/connect+proto, one piece for each frame. Returns the time of each frame. */
+function sendFrames(feed: NetworkEventFeed, requestId: string, frames: readonly Uint8Array[]): string[] {
+  return frames.map((frame) => feed.bytes(requestId, frame));
+}
+
+/** The frame of each item of the sample `name`: of a stream sample (`.events.json`) or of a `.frames.json` sample. */
+function framesOfSample(name: string): Uint8Array[] {
+  return ClaudeFixtures.framesOf(name.endsWith(".frames.json") ? ClaudeFixtures.frameTrees(name) : ClaudeFixtures.eventTrees(name));
+}
+
+/**
+ * The step of the fifth sample after the load of the page: the first stream has no position, and its response, with
+ * the media type `contentType`, lists the messages. The page aborts it after the frame with the flag 2, opens the
+ * stream with the position of the list, and sends a prompt after three heartbeats of the new stream.
+ */
+function promptAfterLoad(contentType: string): RecordingRecordSink {
+  const { sink, feed } = claudeReader();
+  openStreamOf(feed, "s1", "stream-reload.request.frame.json", contentType);
+  sendFrames(feed, "s1", framesOfSample(reloadList));
+  feed.failed("s1", "net::ERR_ABORTED");
+  openStreamOf(feed, "s2", "stream-after-reload.request.frame.json");
+  sendEvents(feed, "s2", answerAfterReload, 0, 4);
+  sendAction(feed, "p1", "prompt-after-reload.request.message.json");
+  sendEvents(feed, "s2", answerAfterReload, 4);
+  return sink;
+}
+
+test(`${listTitle}: an open from the list, then the stream with the position of the list, the prompt and its answer: the prompt line has the model of the list, the answer gives its lines, and the log has no gap line`, () => {
+  const { sink, feed } = claudeReader();
+  openStreamOf(feed, "s1", "stream-from-list.request.frame.json");
+  sendEvents(feed, "s1", listFirst);
+  // The page aborts the stream after its frame with the flag 2, and opens a stream with the position of the list.
+  feed.failed("s1", "net::ERR_ABORTED");
+  openStreamOf(feed, "s2", "stream-after-list.request.frame.json");
+  sendEvents(feed, "s2", answerAfterList, 0, 3);
+  sendAction(feed, "p1", "prompt-after-list.request.message.json");
+  sendEvents(feed, "s2", answerAfterList, 3);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "response complete: Green and grey."]);
+  assert.deepEqual(textsAndModels(sink), ["Two more colors, please. | claude-a"]);
+});
+
+test(`${listTitle}: each list stream of the fifth sample gives no line, also when the page aborts it after its frame with the flag 2, and the next prompt of its conversation has the model of the list`, () => {
+  // In list-second, only the list names the model.
+  const lists: readonly (readonly [string, string, string, string])[] = [
+    ["stream-from-list.request.frame.json", listFirst, conversation5, "claude-a"],
+    ["stream-from-list-second.request.frame.json", "list-second.response.events.json", "00000000-0000-4000-8000-0000000c0006", "claude-b"],
+    ["stream-from-list.request.frame.json", "list-first-again.response.events.json", conversation5, "claude-a"],
+  ];
+  for (const [request, list, conversation, model] of lists) {
+    const { sink, feed } = claudeReader();
+    openStreamOf(feed, "s1", request);
+    sendEvents(feed, "s1", list);
+    feed.failed("s1", "net::ERR_ABORTED");
+
+    assert.deepEqual(sink.records, [], list);
+    sendBody(feed, "p1", changedBody("prompt-after-list.request.message.json", (tree) => Object.assign(tree["1"] ?? {}, { 2: conversation })));
+    assert.deepEqual(textsAndModels(sink), [`Two more colors, please. | ${model}`], list);
+  }
+});
+
+test(`${listTitle}: after a load of the page, the list in the response of the type application/connect+proto gives the model of the next prompt, also with capital letters and a parameter in the media type, and the log has no gap line`, () => {
+  for (const contentType of [framesType, "APPLICATION/CONNECT+PROTO", "Application/Connect+Proto; charset=utf-8", " application/connect+proto ;x=1"]) {
+    const sink = promptAfterLoad(contentType);
+
+    assert.deepEqual(typesAndAnswers(sink), ["prompt", "response complete: Often green or brown."], contentType);
+    assert.deepEqual(textsAndModels(sink), ["And the color of a lake? | claude-a"], contentType);
+  }
+});
+
+test(`${listTitle}: a stream response with another media type is read as an event stream`, () => {
+  for (const contentType of ["text/event-stream; charset=utf-8", "application/connect+json", "application/proto", "application/connect+proto-x", ""]) {
+    const { sink, feed } = claudeReader();
+    sendAction(feed, "p1", firstPrompt);
+    feed.requestBytes("s1", "POST", streamPath, streamOpen);
+    feed.response("s1", 200, contentType);
+    sendEvents(feed, "s1", answerComplete);
+
+    assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`], contentType);
+  }
+  // The frames of a load of the page, with another media type, give no event: the model stays unknown.
+  assert.deepEqual(textsAndModels(promptAfterLoad("text/event-stream")), ["And the color of a lake? | no model"]);
+});
+
+test(`${listTitle}: an answer in a response of the type application/connect+proto gives the lines of the same answer in an event stream`, () => {
+  const samples: readonly (readonly [string, string, Uint8Array])[] = [
+    [answerComplete, firstPrompt, streamOpen],
+    [thinkingAndTool, "", streamOpen2],
+    [answerWebSearch, "", streamOpen2],
+  ];
+  for (const [answer, prompt, frame] of samples) {
+    /** The lines of the prompt and of its answer, with this media type of the stream response. */
+    const lines = (contentType: string): RecordingRecordSink => {
+      const { sink, feed } = claudeReader();
+      if (prompt === "") sendBody(feed, "p1", promptOfConversation2(answer === thinkingAndTool ? "0005" : "0006", "A prompt."));
+      else sendAction(feed, "p1", prompt);
+      feed.requestBytes("s1", "POST", streamPath, frame);
+      feed.response("s1", 200, contentType);
+      if (contentType === framesType) sendFrames(feed, "s1", framesOfSample(answer));
+      else sendEvents(feed, "s1", answer);
+      return sink;
+    };
+    const inFrames = lines(framesType);
+
+    assert.ok(typesAndAnswers(inFrames).some((type) => type.startsWith("response complete")), answer);
+    assert.deepEqual(inFrames.records, lines("text/event-stream").records, answer);
+  }
+});
+
+// Ticket T37, point 3 of the rule: a list while the conversation of the stream has an open answer. No sample has this
+// case. An open answer is an answer from its prompt to its end, also before the first event of the answer.
+const listWhileAnswer = "The stream lists the messages of the conversation while an answer is open.";
+
+/** An event that lists two messages of the conversation `conversation`, with the model `model`, in the form of event 0 of list-first. */
+function listEventOf(conversation: string, model: string): string[] {
+  return eventOf(listOf(conversation, model));
+}
+
+/** The message of the event of `listEventOf()`. */
+function listOf(conversation: string, model: string): MessageTree {
+  const messages: MessageTree[] = [
+    { 1: "00000000-0000-4000-8000-0000000a0091", 3: 1, 6: 1 },
+    { 1: "00000000-0000-4000-8000-0000000b0091", 3: 2, 6: 1, 7: 1 },
+  ];
+  return { 1: { 1: { 1: 1, 2: { 1: conversation, 3: 1, 6: { 2: model } }, 3: messages } } };
+}
+
+test(`${listTitle}: a list while the conversation of the stream has an open answer gives one unreadable-response gap line, before the first event of the answer and after its first text, and the answer gives no response line`, () => {
+  // The prompt went, and no event of its answer came.
+  const before = claudeReader();
+  sendAction(before.feed, "p1", firstPrompt);
+  openStream(before.feed, "s1");
+  const [listed = ""] = sendEventsOf(before.feed, "s1", listEventOf(conversation1, "claude-b"));
+  // The answer ended at the list, so the reader ignores the events of the answer.
+  sendEvents(before.feed, "s1", answerComplete);
+  before.feed.finished("s1");
+
+  assert.deepEqual(before.sink.records.slice(1), [unreadableResponse(listed, 2, listWhileAnswer)]);
+
+  // The text of the answer took the seq 2: the gap line takes it (ticket T19).
+  const after = claudeReader();
+  startAnswer(after.feed);
+  const [listedAfterText = ""] = sendEventsOf(after.feed, "s1", listEventOf(conversation1, "claude-b"));
+  sendEvents(after.feed, "s1", answerComplete, 18);
+  after.feed.finished("s1");
+
+  assert.deepEqual(after.sink.records.slice(1), [unreadableResponse(listedAfterText, 2, listWhileAnswer)]);
+});
+
+test(`${listTitle}: a list while an answer is open ends the answer: the reader writes the thinking lines and the tool lines that wait, and then the unreadable-response gap line`, () => {
+  const { sink, feed } = claudeReader();
+  const { times, ended: listed } = webSearchEndedBy(feed, listEventOf(conversation2, "claude-b"));
+
+  assert.deepEqual(sink.records.slice(1), [...linesOfDoneSearch(times), unreadableResponse(listed, 5, listWhileAnswer, conversation2)]);
+});
+
+test(`${listTitle}: a second list before the next prompt gives no second gap line, and the next prompt has the model of the last list`, () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  const [listed = ""] = sendEventsOf(feed, "s1", listEventOf(conversation1, "claude-b"));
+  sendEventsOf(feed, "s1", listEventOf(conversation1, "claude-c"));
+  sendAction(feed, "p2", promptAfterModelChange);
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "gap", "prompt"]);
+  assert.deepEqual(sink.records[1], unreadableResponse(listed, 2, listWhileAnswer));
+  assert.deepEqual(promptModels(sink), ["claude-a", "gap line", "claude-c"]);
+});
+
+// Ticket T37, row 6: guards with the other samples of the fifth sample. They pass before T37, and they must still pass.
+const answerAfterNetworkChange = "answer-after-network-change.response.events.json";
+const streamAfterNetworkChange = "stream-after-network-change.request.frame.json";
+
+test(`${listTitle}: in the break of the network of the fifth sample, the stream that ends with net::ERR_NETWORK_CHANGED after its events, with no open answer, gives no line, each stream request that fails before its response gives an error line, and the stream after the break gives no gap line`, () => {
+  const { sink, feed } = claudeReader();
+  openStreamOf(feed, "s1", "stream-after-reload.request.frame.json");
+  sendEvents(feed, "s1", answerAfterReload, 0, 4);
+  sendAction(feed, "p1", "prompt-after-reload.request.message.json");
+  sendEvents(feed, "s1", answerAfterReload, 4);
+  feed.failed("s1", "net::ERR_NETWORK_CHANGED");
+
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "response complete: Often green or brown."], "no line for the end of the stream");
+
+  // The page sends the same stream request again. The first four fail before their response.
+  const failures = ["s2", "s3", "s4", "s5"].map((requestId) => {
+    feed.requestBytes(requestId, "POST", streamPath, ClaudeFixtures.body(streamAfterNetworkChange));
+    return feed.failed(requestId, "net::ERR_INTERNET_DISCONNECTED");
+  });
+
+  assert.deepEqual(
+    sink.records.slice(2),
+    failures.map((time, index) => streamError(time, 3 + index, conversation5, { category: "network", detail: "net::ERR_INTERNET_DISCONNECTED" })),
+  );
+
+  // The fifth gets its response: it lists no message, and gives the prompt of step 4 and its answer.
+  openStreamOf(feed, "s6", streamAfterNetworkChange);
+  sendEvents(feed, "s6", answerAfterNetworkChange, 0, 1);
+  sendAction(feed, "p2", "prompt-after-network-change.request.message.json");
+  sendEvents(feed, "s6", answerAfterNetworkChange, 1);
+
+  assert.deepEqual(typesAndAnswers(sink).slice(6), ["prompt", "response complete: Yes, I can read your prompt again."]);
+});
+
+test(`${listTitle}: the small stream after-list gives no line, and the actions draft-before-prompt and open-from-list give no line`, () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "a1", "open-from-list.request.message.json");
+  openStreamOf(feed, "s1", "stream-after-list.request.frame.json");
+  sendEvents(feed, "s1", "after-list.response.events.json");
+  feed.failed("s1", "net::ERR_ABORTED");
+  sendAction(feed, "a2", "draft-before-prompt.request.message.json");
+
+  assert.deepEqual(sink.records, []);
+});
+
+// Ticket ER12: the frame with the flag 2 or 3 ends the count of its stream for the lost-stream rule (ticket T19), at
+// once and one time. A later HTTP end, failure or abort of the same request changes nothing. The answer stays open: the
+// page aborts the ended stream and opens the next stream at the same time, and an answer can go on in the next stream
+// (the fourth and fifth samples).
+const er12Title = "The last frame of a Claude stream ends its count for the lost-stream rule";
+/** The frame with the flag 2 at the end of answer-complete.response.events.json, as an event. */
+const lastFrame = ClaudeFixtures.events(answerComplete).slice(22);
+
+/** The prompt of prompt-after-list.request.message.json in the conversation `conversation`. */
+function promptAfterListIn(conversation: string): Uint8Array {
+  return changedBody("prompt-after-list.request.message.json", (tree) => Object.assign(tree["1"] ?? {}, { 2: conversation }));
+}
+
+test(`${er12Title}: a stream that ended with its frame with the flag 2 before a stop of the capture is not a lost stream, also when its request did not end: the next prompt of its conversation gets no gap line`, () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete);
+  assert.deepEqual(lastFrame.length, 1, "answer-complete ends with the frame with the flag 2");
+  feed.captureStopped("detach");
+  sendAction(feed, "p2", "prompt-next.request.message.json");
+
+  assert.deepEqual(typesAndReasons(sink), ["prompt", "response", "gap capture-stopped", "prompt"]);
+});
+
+test(`${er12Title}: each list stream of the fifth sample, which ends with the flag 2, gives no gap line when the page aborts it, or when the capture stops before the abort`, () => {
+  const lists: readonly (readonly [string, string, string, string])[] = [
+    ["stream-from-list.request.frame.json", listFirst, conversation5, "text/event-stream"],
+    ["stream-from-list-second.request.frame.json", "list-second.response.events.json", "00000000-0000-4000-8000-0000000c0006", "text/event-stream"],
+    ["stream-from-list.request.frame.json", "list-first-again.response.events.json", conversation5, "text/event-stream"],
+    ["stream-reload.request.frame.json", reloadList, conversation5, framesType],
+  ];
+  for (const [request, list, conversation, contentType] of lists) {
+    for (const end of ["abort", "stop"] as const) {
+      const { sink, feed } = claudeReader();
+      openStreamOf(feed, "s1", request, contentType);
+      sendFrames(feed, "s1", framesOfSample(list).map((frame) => (contentType === framesType ? frame : encoder.encode(`data: ${ProtobufBytes.base64(frame)}\n\n`))));
+      if (end === "abort") feed.failed("s1", "net::ERR_ABORTED");
+      else feed.captureStopped("detach");
+      sendBody(feed, "p1", promptAfterListIn(conversation));
+
+      assert.deepEqual(typesAndReasons(sink), end === "abort" ? ["prompt"] : ["gap capture-stopped", "prompt"], `${list}, ${end}`);
+    }
+  }
+});
+
+test(`${er12Title}: an answer that goes on in the next stream gives its complete response line, when the page opens the next stream before or after it aborts the stream that ended with the flag 2`, () => {
+  for (const nextFirst of [true, false]) {
+    const { sink, feed } = claudeReader();
+    startAnswer(feed);
+    sendEventsOf(feed, "s1", lastFrame);
+    if (nextFirst) openStream(feed, "s2", streamResume);
+    feed.failed("s1", "net::ERR_ABORTED");
+    if (!nextFirst) openStream(feed, "s2", streamResume);
+    sendEvents(feed, "s2", answerComplete, 18, 22);
+
+    assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`], `the next stream first: ${nextFirst}`);
+  }
+});
+
+test(`${er12Title}: a failure of a stream request after its frame with the flag 2 gives no error line, and an answer that no event names still gets its gap line at the next prompt, as after a finish or an abort of that request`, () => {
+  const ends: readonly (readonly [string, (feed: NetworkEventFeed) => void])[] = [
+    ["a failure", (feed) => feed.failed("s1", "net::ERR_NETWORK_CHANGED")],
+    ["a finish", (feed) => feed.finished("s1")],
+    ["an abort", (feed) => feed.failed("s1", "net::ERR_ABORTED")],
+  ];
+  for (const [name, end] of ends) {
+    const { sink, feed } = claudeReader();
+    openStream(feed, "s1");
+    sendEventsOf(feed, "s1", lastFrame);
+    openStream(feed, "s2", streamResume);
+    sendAction(feed, "p1", firstPrompt);
+    // A heartbeat of the next stream.
+    sendEvents(feed, "s2", answerComplete, 0, 1);
+    end(feed);
+    const next = sendAction(feed, "p2", nextPrompt);
+
+    assert.deepEqual(typesAndReasons(sink), ["prompt", "gap unreadable-response", "prompt"], name);
+    assert.deepEqual(sink.records[1], unreadableResponse(next, 2, unnamedMessage), name);
+  }
+});
+
+/** One piece of the body of a stream response with the media type `contentType`, with the events of these trees: an event stream, or the frames one after the other. */
+function pieceOf(contentType: string, trees: ReturnType<typeof ClaudeFixtures.eventTrees>): Uint8Array {
+  return contentType === framesType ? ProtobufBytes.frames(...ClaudeFixtures.framesOf(trees)) : encoder.encode(ClaudeFixtures.eventsOf(trees).join(""));
+}
+
+test(`${er12Title}: the reader reads no event of a stream after its frame with the flag 2: a list after that frame, in the same piece or in a later piece, of an event stream or of a response of the type application/connect+proto, gives no gap line, and the answer goes on in the next stream`, () => {
+  const trees = ClaudeFixtures.eventTrees(answerComplete);
+  // The frame with the flag 2, and then a list of the conversation.
+  const ending = trees.slice(22);
+  const list = listOf(conversation1, "claude-b");
+  for (const contentType of ["text/event-stream", framesType]) {
+    for (const pieces of [[[...ending, list]], [ending, [list]]]) {
+      const name = `${contentType}, ${pieces.length === 1 ? "one piece" : "two pieces"}`;
+      const { sink, feed } = claudeReader();
+      sendAction(feed, "p1", firstPrompt);
+      feed.requestBytes("s1", "POST", streamPath, streamOpen);
+      feed.response("s1", 200, contentType);
+      for (const tree of trees.slice(0, 18)) feed.bytes("s1", pieceOf(contentType, [tree]));
+      for (const piece of pieces) feed.bytes("s1", pieceOf(contentType, piece));
+      openStream(feed, "s2", streamResume);
+      sendEvents(feed, "s2", answerComplete, 18, 22);
+
+      assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`], name);
+    }
+  }
 });
 
 // Ticket T42: "A text that a person pastes into a prompt of Claude is in the prompt line". A file of 2.15 with no name,

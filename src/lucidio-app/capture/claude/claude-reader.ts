@@ -341,7 +341,10 @@ export class ClaudeReader implements NetworkReader {
    * `ClaudeAnswer.stopFailed()`). After a failed stream request, an answer
    * of its conversation that no event named gives no gap line at the next
    * prompt: the error line covers it (ticket T19, see
-   * `ClaudeConversations.streamFailed()`). An abort by the page is not a
+   * `ClaudeConversations.streamFailed()`). A failure that loses no data has
+   * no such effect, for example the failure of a stream request after its
+   * frame with the flag 2 or 3 (ticket ER12, see
+   * `ClaudeStreamRequest.failureLosesNoData`). An abort by the page is not a
    * failure. An abort of a stop request does not end the stop. An abort of a
    * prompt request ends its answer only as the last pending try after a
    * failed try (ticket ER10). An abort of a stream request ends the stream
@@ -363,10 +366,10 @@ export class ClaudeReader implements NetworkReader {
     const request = this.end(requestId, failure === undefined ? "unknown" : "failed");
     const losesNoData = request?.exchange.failureLosesNoData === true;
     request?.exchange.failed(time);
-    if (failure === undefined || request === undefined) return;
+    if (failure === undefined || request === undefined || losesNoData) return;
     if (request.stream !== undefined) this.conversations.streamFailed(request.stream.threadId);
     request.stopped?.stopFailed();
-    if (request.errorEndpoint === undefined || losesNoData) return;
+    if (request.errorEndpoint === undefined) return;
     this.lines.write(failure.line(this.lines.stamp(time, request.actor), request.errorEndpoint, request.exchange));
   }
 
