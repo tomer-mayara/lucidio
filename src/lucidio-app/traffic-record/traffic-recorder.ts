@@ -97,6 +97,8 @@ class LineTexts {
   static readonly encoder = new TextEncoder();
   /** The fields of a line for a text body larger than the limit of `BodyLimit`: `truncated: true`, and no text (ticket ER25). */
   static readonly tooLarge = { truncated: true, body: "" } as const;
+  /** The fields of a frame line for a text frame larger than the limit of `BodyLimit`, with its size: `truncated: true`, and no text (ticket ER28). */
+  static readonly tooLargeFrame = { truncated: true, data: "" } as const;
   /** The count of the UTF-16 code units that `bytes()` encodes at one time. */
   private static readonly countUnits = 16_384;
   /** The place where `bytes()` encodes a part of a text: 3 bytes for each code unit, the most that a code unit can need. */
@@ -154,13 +156,15 @@ type BodyFields = Pick<ResponseLine, "bytes" | "body" | "truncated" | "protobuf"
 
 /**
  * The limit of memory of the recorder for a body that it reads whole: as
- * text, or as the tree of one message (ticket ER25). It is 4 MiB, as for the
- * message of a frame. The recorder checks the size of a body before it makes
- * the text or the tree of the body, and it keeps no piece of a larger body.
- * The line of a larger body has only the size.
+ * text, or as the tree of one message (ticket ER25), and for the text of a
+ * WebSocket frame (ticket ER28). It is 4 MiB, as for the message of a frame:
+ * the number of the limit of the app for an event (`EventStreamParser.appLimit`).
+ * The recorder checks the size of a body before it makes the text or the
+ * tree of the body, and it keeps no piece of a larger body. The line of a
+ * larger body has only the size.
  */
 class BodyLimit {
-  static readonly maxBytes = 4_194_304;
+  static readonly maxBytes = EventStreamParser.appLimit.maxEventCharacters;
 
   /** True when a body of this count of bytes is larger than the limit. */
   static exceeds(bytes: number): boolean {
@@ -565,7 +569,8 @@ class OpenRequest {
  *
  * The recorder has a limit of memory (ticket ER25). It reads a body of
  * 4 MiB or less as text or as the tree of one message: the line of a larger
- * body has only its size. In an event stream, an event whose lines have
+ * body has only its size. So does a WebSocket text frame of more than
+ * 4 MiB (ticket ER28). In an event stream, an event whose lines have
  * more than 4 Mi characters stops the list, also when it does not end. A
  * value with two readings has only the count of its bytes when its size
  * times the count of its found values is more than 64 Mi. The other bodies
@@ -744,10 +749,17 @@ export class TrafficRecorder implements NetworkReader {
   /**
    * Writes the frame line. For a product that lists its paths, the line has
    * only the size of the frame, and its text does not go to the redaction.
+   * For another product, a frame of more than 4 MiB in UTF-8 also has only
+   * its size, with `truncated` and empty data (ticket ER28): the redaction
+   * gets no part of it, as for a text body over the limit of `BodyLimit`.
    */
   private frame(event: FrameReceived): void {
     const head = { kind: "frame", time: event.time, id: event.requestId } as const;
-    const line: FrameLine = this.pathsWithBody === undefined ? { ...head, ...this.texts.data(event.data) } : { ...head, bytes: LineTexts.bytes(event.data) };
+    const bytes = LineTexts.bytes(event.data);
+    let line: FrameLine;
+    if (this.pathsWithBody !== undefined) line = { ...head, bytes };
+    else if (BodyLimit.exceeds(bytes)) line = { ...head, bytes, ...LineTexts.tooLargeFrame };
+    else line = { ...head, ...this.texts.data(event.data) };
     this.sink.write(line);
   }
 }

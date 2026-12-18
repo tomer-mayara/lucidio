@@ -103,7 +103,7 @@ test("The recorder has a limit of memory: with a limit, each empty data line cou
   assert.deepEqual(parseInPieces(new EventStreamParser({ maxEventCharacters: 64 }), short, 1), { events: [{ name: "message", data: "a\n\n\nb" }], stopped: false });
 });
 
-test("The recorder has a limit of memory: with no limit, as the ChatGPT reader and the Claude answer stream use it, the parser gives each event as before, also an event of more than 4 Mi characters and an event of many empty data lines, for each cut of the pieces", () => {
+test("The recorder has a limit of memory: with no limit, the parser gives each event as before, also an event of more than 4 Mi characters and an event of many empty data lines, for each cut of the pieces", () => {
   const long = "x".repeat(4 * 1_048_576 + 1);
   const stream = `data: ${long}\n\n${"data:\n".repeat(100_000)}\nevent: last\ndata: y\n\n`;
   const expected = [

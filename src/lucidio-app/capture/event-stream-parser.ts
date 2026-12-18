@@ -26,10 +26,17 @@ export interface EventStreamLimit {
  * characters than the limit, before it joins or gives the event. Then it
  * holds nothing, and gives no later event. The count of the lines is the
  * same for each cut of the pieces, thus the parser gives the same events for
- * each cut. Only the traffic recorder gives a limit (ticket ER25). With no
+ * each cut. The traffic recorder (ticket ER25) and the readers of the answer
+ * streams (ticket ER28) give the limit of the app, `appLimit`. With no
  * limit, the parser holds each event until its end.
  */
 export class EventStreamParser {
+  /**
+   * The limit of the app: 4 Mi characters for the lines of one event
+   * (tickets ER25 and ER28). The traffic recorder also uses this number as
+   * its limit of a body that it reads whole, in bytes.
+   */
+  static readonly appLimit: Required<EventStreamLimit> = { maxEventCharacters: 4_194_304 };
   /** The name of an event with no `event:` line. */
   private static readonly defaultName = "message";
 
