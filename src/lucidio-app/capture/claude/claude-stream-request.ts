@@ -97,9 +97,15 @@ export class ClaudeStreamRequest implements Exchange {
     return this.gaveEvent && !this.conversations.hasOpenAnswer(this.threadId);
   }
 
-  /** The start of the response tells how to read its body: as an event stream, or as frames one after the other (ticket T37). */
+  /**
+   * The start of the response tells how to read its body: as an event
+   * stream, or as frames one after the other (ticket T37). The stream gave
+   * its response, so a loss of the conversation that waited goes away (ticket
+   * ER09, see `ClaudeConversations.streamOpened()`).
+   */
   response(_time: string, head: ResponseHead): void {
     this.stream = new ClaudeAnswerStream(this.compression, head);
+    this.conversations.streamResponded(this.threadId);
   }
 
   /** The reader reads the response as bytes, so no text comes. */

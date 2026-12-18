@@ -320,6 +320,13 @@ interface Conversation {
    * undefined.
    */
   lostStream: LostStream | undefined;
+  /**
+   * The lost stream at a stream request of the conversation, while no stream
+   * of the conversation has given its response after that request (ticket
+   * ER09): the loss waits for the response of its replacement (see
+   * `streamOpened()`). Else undefined.
+   */
+  waitingLoss: LostStream | undefined;
   /** True when the reader wrote the gap line of an event that it cannot read after the last prompt of the conversation (ticket T19). */
   unreadable: boolean;
 }
@@ -455,12 +462,26 @@ export class ClaudeConversations {
     return this.conversations.get(conversationId)?.answer !== undefined;
   }
 
-  /** A stream request of the conversation to `endpoint` came. The conversation no longer has a lost stream. */
+  /**
+   * A stream request of the conversation to `endpoint` came. The conversation
+   * no longer has a lost stream, but the loss waits (ticket ER09). When a
+   * stream of the conversation gives its response, the loss goes away (see
+   * `streamResponded()`). When each new stream request fails, or the page
+   * aborts it, before its response, and no readable stream of the
+   * conversation is left, the conversation has the lost stream again, with
+   * its gap line (see `streamLeft()`).
+   */
   streamOpened(conversationId: string, endpoint: string): void {
     const conversation = this.of(conversationId);
     conversation.streams += 1;
     conversation.streamEndpoint = endpoint;
+    conversation.waitingLoss = conversation.lostStream ?? conversation.waitingLoss;
     conversation.lostStream = undefined;
+  }
+
+  /** A stream of the conversation gave its response: a status that is not an HTTP error and not a redirect, and its headers. The loss that waited goes away (ticket ER09). */
+  streamResponded(conversationId: string): void {
+    this.of(conversationId).waitingLoss = undefined;
   }
 
   /**
@@ -575,7 +596,9 @@ export class ClaudeConversations {
    * conversation can come only in an open stream whose events the reader
    * does not read, or in a new stream. Then the newest open stream that the
    * reader does not read is the lost stream of the conversation, until its
-   * next stream request (see `lostStreamGap()`).
+   * next stream request (see `lostStreamGap()`). When no such stream is open,
+   * and a loss waits because no new stream request gave its response, that
+   * loss is the lost stream again (ticket ER09, see `streamOpened()`).
    */
   streamLeft(conversationId: string, exit: StreamExit): void {
     const conversation = this.of(conversationId);
@@ -586,8 +609,9 @@ export class ClaudeConversations {
     conversation.streams = Math.max(0, conversation.streams - 1);
     if (exit.way === "lost") conversation.unreadStreams.add(exit.stream);
     if (conversation.streams > 0) return;
-    const unread = [...conversation.unreadStreams].at(-1);
-    if (unread !== undefined) conversation.lostStream = unread;
+    const lost = [...conversation.unreadStreams].at(-1) ?? conversation.waitingLoss;
+    conversation.waitingLoss = undefined;
+    if (lost !== undefined) conversation.lostStream = lost;
     if (exit.way === "last-frame" || conversation.answer?.started !== true) return;
     conversation.answer.end(false);
     conversation.answer = undefined;
@@ -615,6 +639,7 @@ export class ClaudeConversations {
       if (open && conversation.streamEndpoint !== undefined) conversation.lostStream = { endpoint: conversation.streamEndpoint, gap: ClaudeConversations.lostStream };
       conversation.streams = 0;
       conversation.unreadStreams.clear();
+      conversation.waitingLoss = undefined;
     }
   }
 
@@ -626,7 +651,16 @@ export class ClaudeConversations {
   private of(conversationId: string): Conversation {
     let conversation = this.conversations.get(conversationId);
     if (conversation === undefined) {
-      conversation = { model: undefined, answer: undefined, streams: 0, unreadStreams: new Set(), streamEndpoint: undefined, lostStream: undefined, unreadable: false };
+      conversation = {
+        model: undefined,
+        answer: undefined,
+        streams: 0,
+        unreadStreams: new Set(),
+        streamEndpoint: undefined,
+        lostStream: undefined,
+        waitingLoss: undefined,
+        unreadable: false,
+      };
       this.conversations.set(conversationId, conversation);
     }
     return conversation;

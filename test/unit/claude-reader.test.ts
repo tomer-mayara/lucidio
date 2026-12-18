@@ -2248,7 +2248,7 @@ test(`${er09Title}: an answer that started in the stream ends with its response 
   assert.deepEqual(sink.records[2], lostResponseGap(lost, 3));
 });
 
-test(`${er09Title}: a new stream request of the conversation ends the loss, but when the new stream fails or loses its body while the lost stream is open, the next prompt gets the gap line again`, () => {
+test(`${er09Title}: a new stream of the conversation that gives its response ends the loss, but when the new stream fails before its response or loses its body while the lost stream is open, the next prompt gets the gap line again`, () => {
   const replacements: readonly (readonly [string, (feed: NetworkEventFeed) => void, readonly string[]])[] = [
     [
       "a failure before the response",
@@ -2276,6 +2276,54 @@ test(`${er09Title}: a new stream request of the conversation ends the loss, but 
 
     assert.deepEqual(typesAndReasons(sink), types, name);
     assert.deepEqual(sink.records[3], lostBodyGap(sent, 4), name);
+  }
+});
+
+/** The message of the gap line of a prompt whose answer can come only in a stream that an event over the limit of the app stopped (ticket ER28). */
+const stoppedStreamMessage = "An earlier event of the answer stream was larger than 4 MiB. The app cannot read this answer.";
+
+/** The two losses of the only stream `s1` of `conversation1`, each with the gap line of a prompt after it. */
+const losses: readonly (readonly [string, (feed: NetworkEventFeed) => void, (time: string, seq: number) => object])[] = [
+  [
+    "a lost body",
+    (feed) => {
+      openStream(feed, "s1");
+      feed.lost("s1", "response");
+    },
+    lostBodyGap,
+  ],
+  [
+    "an event over the limit of the app (ticket ER28)",
+    (feed) => {
+      feed.requestBytes("s1", "POST", streamPath, streamOpen);
+      feed.response("s1", 200, "application/connect+proto");
+      // The flag 0, and a length of 4 MiB and one byte.
+      feed.bytes("s1", new Uint8Array([0, 0x00, 0x40, 0x00, 0x01]));
+    },
+    (time, seq) => unreadableResponse(time, seq, stoppedStreamMessage),
+  ],
+];
+
+test(`${er09Title}: a replacement stream that fails before its response does not clear the loss, when the page aborts the lost stream before or after the failure: each of the next two prompts gets the gap line of the loss, and after a replacement that gives its response, the answers are normal again`, () => {
+  for (const [loss, lose, gapOf] of losses) {
+    for (const abortFirst of [true, false]) {
+      const name = `${loss}, the abort ${abortFirst ? "before" : "after"} the failure`;
+      const { sink, feed } = claudeReader();
+      lose(feed);
+      feed.requestBytes("s2", "POST", streamPath, streamResume);
+      if (abortFirst) feed.failed("s1", "net::ERR_ABORTED");
+      feed.failed("s2", "net::ERR_INTERNET_DISCONNECTED");
+      if (!abortFirst) feed.failed("s1", "net::ERR_ABORTED");
+      const first = sendAction(feed, "p1", firstPrompt);
+      const second = sendAction(feed, "p2", nextPrompt);
+      openStream(feed, "s3", streamResume);
+      sendBody(feed, "p3", promptOfConversation1("0003", "A third prompt."));
+      sendEventsOf(feed, "s3", answerCompleteFor("0003"));
+
+      assert.deepEqual(typesAndAnswers(sink), ["gap", "error", "prompt", "gap", "prompt", "gap", "prompt", `response complete: ${helloText}`], name);
+      assert.deepEqual(sink.records[3], gapOf(first, 4), name);
+      assert.deepEqual(sink.records[5], gapOf(second, 6), name);
+    }
   }
 });
 
