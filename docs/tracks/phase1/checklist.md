@@ -100,9 +100,14 @@ M1 to M11 on 10 December and added sign-in windows (M12) on 11 December.
 Development now offers ChatGPT Web and Claude Web by default, with a
 [title menu and pinned shortcuts](multi-product/title-bar-agent-switcher.md#which-destinations-appear).
 The [title-bar plan](multi-product/title-bar-agent-switcher.md) has this work.
-The packaged app offers only ChatGPT Web. Both builds skip Mac apps.
-The remaining [live checks and release steps](multi-product/multi-product-and-claude-web-app.md#work)
-include the pasted text (T42) and reopened streams (T37). The
+Since T25, the packaged app also offers ChatGPT Web and Claude Web, in this
+order. Both builds skip Mac apps. The pasted text (T42), the reopened
+streams (T37), the command output (T39), the documents (T24) and the
+packaged app with Claude (T25) are on `main`. The owner's live checks
+passed on 18 December 2026 (UTC). The remaining
+[release step](multi-product/multi-product-and-claude-web-app.md#work)
+is the owner's release (G3). The ChatGPT resume issue (T34) can follow
+the release: it waits for G2b and T33. The
 [Lucidio board](https://github.com/users/tomer-mayara/projects/1/views/1)
 has the status of each ticket. This internal work closes no item in the
 customer checklist.
