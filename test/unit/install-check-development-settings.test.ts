@@ -68,6 +68,17 @@ test("opens the app with a development value in each LUCIDIO variable, waits unt
   assert.equal(files.facts(folder), undefined);
 });
 
+test("tells the person to open Claude, because the window loads only the selected product, and to select ChatGPT again before the quit", async () => {
+  const { start: command, output } = start(mac(), tools());
+
+  await command.run();
+
+  // With only the address setting of Claude, the app would send Claude to port 9, and ChatGPT would still load.
+  assert.match(output.text, /^In the app, check ChatGPT\. Then open the title menu\. Under Web, it must have ChatGPT and Claude\.$/m);
+  assert.match(output.text, /^Select Claude\. Its page must load from https:\/\/claude\.ai, and not from http:\/\/127\.0\.0\.1:9\/\. You do not need to sign in to Claude\.$/m);
+  assert.match(output.text, /^Select ChatGPT again\. Then quit the app with Cmd\+Q\. The helper waits until the app stops\.$/m);
+});
+
 test("the development settings have each LUCIDIO variable of LaunchSettings, with the address setting of each product of the catalog", async () => {
   const source = readFileSync(RepositoryFolder.path("src", "lucidio-app", "shell", "launch-settings.ts"), "utf8");
   const commands = tools();

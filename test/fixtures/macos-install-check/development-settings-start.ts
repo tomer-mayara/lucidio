@@ -28,6 +28,13 @@ export interface DevelopmentSettingsParts {
  * window in the background, or send its records to port 9 of the policy file
  * in the folder. After the app stops, the helper checks that the folder has only
  * that policy file, and shows the runs of the event log of the check.
+ *
+ * A window loads only the product that it shows. The app shows ChatGPT at
+ * its first start, and then the last product that the person selected.
+ * Thus the helper tells the person to select Claude: an app that used only
+ * the address setting of Claude would send Claude to port 9, and ChatGPT
+ * would still load. Then the person selects ChatGPT again, so that the next
+ * start of the app shows ChatGPT.
  */
 export class DevelopmentSettingsStart {
   /** The policy file of the setting `LUCIDIO_POLICY_FILE`: another ID, no rules, and an OTEL address where no Collector listens. */
@@ -56,7 +63,9 @@ export class DevelopmentSettingsStart {
     const settings = this.settings(folder);
     console.line("The helper opens the app with a development value in each LUCIDIO variable. A packaged app must ignore each one:");
     for (const [name, value] of settings) console.line(`  ${name}=${name === "LUCIDIO_PLACEHOLDER_KEY" ? "<64 random hex digits>" : value}`);
-    console.line("Do the step in the app. Then quit the app with Cmd+Q. The helper waits until the app stops.");
+    console.line("In the app, check ChatGPT. Then open the title menu. Under Web, it must have ChatGPT and Claude.");
+    console.line("Select Claude. Its page must load from https://claude.ai, and not from http://127.0.0.1:9/. You do not need to sign in to Claude.");
+    console.line("Select ChatGPT again. Then quit the app with Cmd+Q. The helper waits until the app stops.");
     const result = await commands.run("open", ["-W", ...settings.flatMap(([name, value]) => ["--env", `${name}=${value}`]), app]);
     console.line(`open -W --env ... ${app}: exit ${result.exitCode}`);
     for (const line of `${result.stdout}\n${result.stderr}`.split("\n").filter((text) => text.trim() !== "")) console.line(`  ${line}`);
@@ -77,7 +86,10 @@ export class DevelopmentSettingsStart {
    * The name and the development value of each LUCIDIO variable
    * (`LaunchSettings`), with the address setting of each product of the
    * catalog. With `LUCIDIO_PRODUCTS=claude-webapp`, a development build
-   * offers only Claude, at an address where no server listens.
+   * offers only Claude, at an address where no server listens. The address
+   * setting of each product has port 9, so the person sees an error page
+   * for a product only when the app uses its setting. The person selects
+   * Claude to see the page of Claude: the window does not load it before.
    */
   private settings(folder: string): [string, string][] {
     return [

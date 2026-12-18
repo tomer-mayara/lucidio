@@ -70,6 +70,10 @@ Feature: The Lucidio app for macOS
     When the employee opens the app
     Then the app opens ChatGPT at "https://chatgpt.com"
     And the app captures the prompts in its own data folder
+    When the employee opens the title menu
+    Then Web lists "ChatGPT" and "Claude" with a check beside "ChatGPT"
+    When the employee selects "Claude" under Web in the title menu
+    Then the app opens Claude at "https://claude.ai"
 
   @macos-app
   Scenario: The packaged app does not start with a debug switch
