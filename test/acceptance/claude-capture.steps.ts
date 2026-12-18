@@ -123,12 +123,15 @@ When("the employee opens that conversation in {product}", async function (this: 
 
 // The page loads at the address of the conversation, as Claude after a load of the page (ticket T37). Its first stream has
 // no position, and the test Claude answers it with the type application/connect+proto. If no step before started the AI
-// products and the app, the start page starts them.
+// products and the app, the start page starts them. The load starts only when the account request of the start page has
+// ended: see `ClaudeTestSite.waitForAccountRequest()`.
 When("the employee loads the page of {product} at that conversation", async function (this: ClaudeWorld, product: Product) {
   assertClaude(product);
   const title = this.claudeConversation;
   assert.ok(this.claudeSite !== undefined && title !== undefined, "The test Claude has no conversation before the page opens");
-  await ClaudeChatPage.loadAt(await this.startPage(product), this.claudeSite.conversationAddress(title), title);
+  const page = await this.startPage(product);
+  await ClaudeTestSite.waitForAccountRequest(page);
+  await ClaudeChatPage.loadAt(page, this.claudeSite.conversationAddress(title), title);
 });
 
 When("the employee sends a prompt with the model {string} in {product}", async function (this: BrowserCaptureWorld, model: string, product: Product) {

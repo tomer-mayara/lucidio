@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Page } from "playwright";
 import { JsonObject } from "../../../src/lucidio-app/capture/json-object.ts";
 import { ProtobufMessage, type ProtobufField } from "../../../src/lucidio-app/capture/protobuf-message.ts";
 import { ClaudeFixtures } from "../claude/claude-fixtures.ts";
@@ -52,7 +53,8 @@ export interface FileInsidePrompt {
  *   `GET /edge-api/bootstrap/<org>/app_start`, and the response has the
  *   account of `useAccount()`, as app-start.response.json. With no sign-in,
  *   the request is `GET /edge-api/bootstrap`, and the response has no
- *   account, as bootstrap-signed-out.response.json.
+ *   account, as bootstrap-signed-out.response.json. When the request has
+ *   ended, the page shows `accountEndedText`: see `waitForAccountRequest()`.
  * - With the sign-in, the page has a sign-out button. The page then sends
  *   `POST /api/auth/logout`, with no body. The site answers as
  *   logout.response.json, and removes the sign-in cookie. Then the page
@@ -103,6 +105,8 @@ export class ClaudeTestSite {
   static readonly connectorButton = "Call a connector";
   /** The text that the start page shows when the stream of the POST of a button has ended. */
   static readonly streamEndedText = "The stream ended.";
+  /** The text that the start page shows when its account request has ended: see `waitForAccountRequest()`. */
+  static readonly accountEndedText = "The account request ended.";
   /** The path of each action on a conversation (README of the fixtures of Claude, "The paths"). */
   static readonly performActionPath = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction";
   /** The path of the answer stream of a conversation (README of the fixtures of Claude, "The paths"). */
@@ -483,27 +487,43 @@ export class ClaudeTestSite {
   }
 
   /**
+   * Resolves when the start page `page` shows that its account request has
+   * ended, with a response or not. A step that opens a new document in the
+   * page right after the start page has loaded waits for this first. If the
+   * new document starts to load before the response of the account request
+   * has come, the browser does not give the response body to the app, and
+   * the app then correctly writes a not-available gap line for the account
+   * request.
+   */
+  static async waitForAccountRequest(page: Page): Promise<void> {
+    await page.getByText(ClaudeTestSite.accountEndedText, { exact: true }).waitFor();
+  }
+
+  /**
    * The HTML of the account on the start page: the email of the account, and
    * the sign-out button when the employee is signed in. The page sends the
    * account request when it opens, and shows the email when the response
-   * has come. After the sign-out, it opens the start page again.
+   * has come. When the request has ended, with a response or not, it shows
+   * `accountEndedText`. After the sign-out, it opens the start page again.
    */
   private static accountPart(signedIn: boolean): string {
     const settings = {
       accountPath: signedIn ? ClaudeTestSite.appStartPath : ClaudeTestSite.bootstrapPath,
       logoutPath: ClaudeTestSite.logoutPath,
+      ended: ClaudeTestSite.accountEndedText,
     };
     const script = `"use strict";
 const accountSettings = ${JSON.stringify(settings)};
 fetch(accountSettings.accountPath)
   .then((response) => response.json())
-  .then((body) => { document.getElementById("account").textContent = body.account === null ? "" : body.account.email_address; });
+  .then((body) => { document.getElementById("account").textContent = body.account === null ? "" : body.account.email_address; })
+  .finally(() => { document.getElementById("account-state").textContent = accountSettings.ended; });
 document.getElementById("sign-out")?.addEventListener("click", async () => {
   await fetch(accountSettings.logoutPath, { method: "POST" });
   location.assign("/");
 });`;
     const signOut = signedIn ? `<button type="button" id="sign-out">${ClaudeTestSite.signOutButton}</button>` : "";
-    return `<p id="account"></p>${signOut}<script>${script}</script>`;
+    return `<p id="account"></p><p id="account-state"></p>${signOut}<script>${script}</script>`;
   }
 
   /**

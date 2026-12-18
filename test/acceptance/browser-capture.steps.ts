@@ -336,21 +336,31 @@ export class BrowserCaptureWorld extends World {
    */
   async startSignedIn(options?: TestSiteOptions, product?: Product): Promise<Page> {
     await this.start(options);
-    const page = await this.runningApp.startPage(product);
-    await page.getByRole("button", { name: TestSite.signInButton }).click();
-    await page.getByText(TestSite.signedInText, { exact: true }).waitFor();
-    return page;
+    return BrowserCaptureWorld.signIn(await this.runningApp.startPage(product));
   }
 
   /**
    * Starts the AI products and the app, and signs the employee in to Claude.
    * From then on, the account request of the test Claude gives the email
-   * `email` (ticket T16). Resolves with the start page of Claude.
+   * `email` (ticket T16). The sign-in opens a new document, so it starts
+   * only when the account request of the start page has ended: see
+   * `ClaudeTestSite.waitForAccountRequest()`. Resolves with the start page
+   * of Claude.
    */
   async startSignedInToClaude(email: string): Promise<Page> {
     this.claudeSite ??= await ClaudeTestSite.start();
     this.claudeSite.useAccount(email);
-    return this.startSignedIn(undefined, "claude-webapp");
+    await this.start();
+    const page = await this.runningApp.startPage("claude-webapp");
+    await ClaudeTestSite.waitForAccountRequest(page);
+    return BrowserCaptureWorld.signIn(page);
+  }
+
+  /** The employee signs in on the start page `page` of a test site. Resolves with the page when it shows that the employee is signed in. */
+  private static async signIn(page: Page): Promise<Page> {
+    await page.getByRole("button", { name: TestSite.signInButton }).click();
+    await page.getByText(TestSite.signedInText, { exact: true }).waitFor();
+    return page;
   }
 
   /** The line of this type among the lines that the last "the event log has" step found. */
