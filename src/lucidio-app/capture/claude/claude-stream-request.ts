@@ -62,9 +62,9 @@ export class ClaudeStreamRequest implements Exchange {
   /**
    * True after the frame with the flag 2 or 3 (ticket ER12) or the HTTP end
    * of the request: the stream is retired. The class tells the end to the
-   * conversation one time. After that frame, a later failure, abort or
-   * finish of the request has no effect on an answer (see
-   * `failureLosesNoData`).
+   * conversation one time. After that frame, the class reads no more bytes
+   * of the response (see `bytes()`), and a later failure, abort or finish of
+   * the request has no effect on an answer (see `failureLosesNoData`).
    */
   private ended = false;
   /** The stream as a lost stream, from when the reader reads no more of its events (see `leave()`). */
@@ -129,17 +129,23 @@ export class ClaudeStreamRequest implements Exchange {
    * piece completes goes to the conversation, with the cause of an event
    * that the class cannot read, and also an event that lists the messages of
    * a conversation (ticket T37). The class does not read the bytes of the
-   * frame that ends the stream: the stream ends there (ticket ER12). An
-   * event over the limit of the app goes to the conversation at the time of
-   * the piece in which its lines passed the limit (ticket ER28).
+   * frame that ends the stream: the stream ends there (ticket ER12). From
+   * that frame, the class reads nothing more of the response: no later
+   * event of the same piece, and no later piece. An event over the limit of
+   * the app goes to the conversation at the time of the piece in which its
+   * lines passed the limit (ticket ER28).
    */
   bytes(time: string, piece: Uint8Array): void {
+    if (this.ended) return;
     for (const event of this.stream.push(piece)) {
       this.gaveEvent = true;
+      if (event instanceof StreamEnd) {
+        this.leave("last-frame");
+        return;
+      }
       if (event instanceof AnswerEvent) this.conversations.streamEvent(this.threadId, this.endpoint, time, event);
       if (event instanceof MessageList) this.conversations.listEvent(this.threadId, this.endpoint, time, event, this.actor);
       if (event instanceof UnreadableEvent) this.conversations.unreadableEvent(this.threadId, this.endpoint, time, event.cause, this.actor);
-      if (event instanceof StreamEnd) this.leave("last-frame");
       if (event instanceof TooLargeEvent) {
         this.conversations.tooLargeEvent(this.threadId, this.endpoint, time, this.actor);
         this.leave(ClaudeStreamRequest.stoppedStream);

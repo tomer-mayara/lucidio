@@ -2019,8 +2019,9 @@ test("A failed try of a Claude prompt does not end the answer of another try: a 
       endFirst(feed);
       sendAction(feed, "p3", nextPrompt);
 
-      // The events of the first answer come after the next prompt, and then the second try ends.
-      sendEvents(feed, "s1", answerComplete, 14);
+      // The events of the first answer come after the next prompt, and then the second try ends. The stream stays open:
+      // the frame with the flag 2 would end it (ticket ER12).
+      sendEvents(feed, "s1", answerComplete, 14, 22);
       endLate(feed);
       sendEventsOf(feed, "s1", answerCompleteFor("0002"));
 
@@ -2915,7 +2916,8 @@ test("a second event that the reader cannot read gives no second gap line before
   const [other = ""] = sendEventsOf(feed, "s3", [unknownCompression]);
 
   sendAction(feed, "p2", "prompt-next.request.message.json");
-  sendEventsOf(feed, "s1", answerCompleteFor("0002"));
+  // The stream stays open after the answer: the frame with the flag 2 would end it (ticket ER12).
+  sendEventsOf(feed, "s1", answerCompleteFor("0002").slice(0, 22));
   const [afterNext = ""] = sendEventsOf(feed, "s1", [unknownCompression]);
 
   assert.deepEqual(typesAndAnswers(sink), ["prompt", "gap", "gap", "prompt", `response complete: ${helloText}`, "gap"]);
@@ -3047,7 +3049,8 @@ test("a prompt that the page sends again with the same IDs after its answer ende
   const { sink, feed } = claudeReader();
   sendAction(feed, "p1", firstPrompt);
   openStream(feed, "s1");
-  sendEvents(feed, "s1", answerComplete);
+  // The stream stays open after the answer: the frame with the flag 2 would end it (ticket ER12).
+  sendEvents(feed, "s1", answerComplete, 0, 22);
 
   // The page sends the prompt again with the same IDs (F9): no new prompt line. Claude sends the answer b0001 again.
   sendAction(feed, "p2", firstPrompt);
@@ -4277,11 +4280,16 @@ const listWhileAnswer = "The stream lists the messages of the conversation while
 
 /** An event that lists two messages of the conversation `conversation`, with the model `model`, in the form of event 0 of list-first. */
 function listEventOf(conversation: string, model: string): string[] {
+  return eventOf(listOf(conversation, model));
+}
+
+/** The message of the event of `listEventOf()`. */
+function listOf(conversation: string, model: string): MessageTree {
   const messages: MessageTree[] = [
     { 1: "00000000-0000-4000-8000-0000000a0091", 3: 1, 6: 1 },
     { 1: "00000000-0000-4000-8000-0000000b0091", 3: 2, 6: 1, 7: 1 },
   ];
-  return eventOf({ 1: { 1: { 1: 1, 2: { 1: conversation, 3: 1, 6: { 2: model } }, 3: messages } } });
+  return { 1: { 1: { 1: 1, 2: { 1: conversation, 3: 1, 6: { 2: model } }, 3: messages } } };
 }
 
 test(`${listTitle}: a list while the conversation of the stream has an open answer gives one unreadable-response gap line, before the first event of the answer and after its first text, and the answer gives no response line`, () => {
@@ -4450,6 +4458,33 @@ test(`${er12Title}: a failure of a stream request after its frame with the flag 
 
     assert.deepEqual(typesAndReasons(sink), ["prompt", "gap unreadable-response", "prompt"], name);
     assert.deepEqual(sink.records[1], unreadableResponse(next, 2, unnamedMessage), name);
+  }
+});
+
+/** One piece of the body of a stream response with the media type `contentType`, with the events of these trees: an event stream, or the frames one after the other. */
+function pieceOf(contentType: string, trees: ReturnType<typeof ClaudeFixtures.eventTrees>): Uint8Array {
+  return contentType === framesType ? ProtobufBytes.frames(...ClaudeFixtures.framesOf(trees)) : encoder.encode(ClaudeFixtures.eventsOf(trees).join(""));
+}
+
+test(`${er12Title}: the reader reads no event of a stream after its frame with the flag 2: a list after that frame, in the same piece or in a later piece, of an event stream or of a response of the type application/connect+proto, gives no gap line, and the answer goes on in the next stream`, () => {
+  const trees = ClaudeFixtures.eventTrees(answerComplete);
+  // The frame with the flag 2, and then a list of the conversation.
+  const ending = trees.slice(22);
+  const list = listOf(conversation1, "claude-b");
+  for (const contentType of ["text/event-stream", framesType]) {
+    for (const pieces of [[[...ending, list]], [ending, [list]]]) {
+      const name = `${contentType}, ${pieces.length === 1 ? "one piece" : "two pieces"}`;
+      const { sink, feed } = claudeReader();
+      sendAction(feed, "p1", firstPrompt);
+      feed.requestBytes("s1", "POST", streamPath, streamOpen);
+      feed.response("s1", 200, contentType);
+      for (const tree of trees.slice(0, 18)) feed.bytes("s1", pieceOf(contentType, [tree]));
+      for (const piece of pieces) feed.bytes("s1", pieceOf(contentType, piece));
+      openStream(feed, "s2", streamResume);
+      sendEvents(feed, "s2", answerComplete, 18, 22);
+
+      assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}`], name);
+    }
   }
 });
 
