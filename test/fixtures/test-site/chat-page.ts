@@ -56,6 +56,16 @@ import { UploadBackend, type UploadFlow } from "./upload-backend.ts";
  *   status that is not from 200 to 299. A failed connection gives the same
  *   message. When the Stop button aborts the answer stream, the page does
  *   not show the message.
+ * - When the answer stream breaks after it started, the page asks for the
+ *   rest of the answer at `POST /backend-api/f/conversation/resume`, as
+ *   ChatGPT does (ticket T34, see "An answer after a broken stream" in the
+ *   README of the fixtures). The body names the conversation and the count
+ *   of the events that the page got in the answer stream (`offset`). The
+ *   page reads the response as more of the same stream, and aborts it after
+ *   `[DONE]`. It tries again after a short wait when a try fails, gets a
+ *   status that is not from 200 to 299, or breaks. When each try fails, the
+ *   page keeps the text so far, and shows `resumeFailedMessage` in the
+ *   notice element.
  * - The site gives the page the form of the chat when the page loads: see
  *   `ChatForm`. The page sends each prompt to the address of the form, with
  *   the prompt in the field of the form. It shows the text of the answer
@@ -83,6 +93,14 @@ export class ChatPage {
   static readonly socketToken = "FAKE.SOCKET.TOKEN";
   /** The ID of the element that shows the answer. */
   static readonly answerId = "answer";
+  /** The ID of the element that shows a notice below the answer. */
+  static readonly noticeId = "notice";
+  /** The notice of the page when each try of the resume of a broken answer stream fails (ticket T34). */
+  static readonly resumeFailedMessage = "The connection stopped before the end of the answer.";
+  /** How many times the page tries the resume of a broken answer stream. */
+  private static readonly resumeTries = 3;
+  /** The wait before each try of the resume, in ms. */
+  private static readonly resumeWait = 100;
   /** The message that the page shows in the answer element when the conversation request fails. */
   private static readonly errorMessage = "Something went wrong. Try again.";
 
@@ -105,6 +123,7 @@ export class ChatPage {
       `</form>` +
       `<button type="button" id="stop">${ChatPage.stopButton}</button>` +
       `<p id="${ChatPage.answerId}"></p>` +
+      `<p id="${ChatPage.noticeId}"></p>` +
       `<script>${ChatPage.script(form, uploadFlow, conversationId)}</script>`
     );
   }
@@ -118,6 +137,11 @@ export class ChatPage {
       promptInText: form.promptInText,
       answerChannel: form.answerChannel,
       stopPath: ChatBackend.stopPath,
+      resumePath: ChatBackend.resumePath,
+      resumeTries: ChatPage.resumeTries,
+      resumeWait: ChatPage.resumeWait,
+      noticeId: ChatPage.noticeId,
+      resumeFailedMessage: ChatPage.resumeFailedMessage,
       socketPath: ChatSocket.path,
       socketToken: ChatPage.socketToken,
       answerId: ChatPage.answerId,
@@ -144,6 +168,7 @@ const settings = ${JSON.stringify(settings)};
 // attachments: for each file that the employee attached since the last prompt, the promise of its attachment, in the order of attaching.
 const chat = { conversationId: settings.conversationId, parentMessageId: "client-created-root", topic: undefined, streamItems: new Set(), stream: undefined, interrupted: false, showsAnswer: false, attachments: [] };
 const answer = document.getElementById(settings.answerId);
+const notice = document.getElementById(settings.noticeId);
 let commandId = 0;
 const socket = openSocket();
 const signIn = readSession();
@@ -220,6 +245,8 @@ async function send(model, text, search) {
   };
   const controller = new AbortController();
   chat.stream = controller;
+  // started: true when the answer stream started. events: the count of the events that the page got in the answer stream.
+  const stream = { started: false, events: 0 };
   try {
     const response = await fetch(settings.conversationPath, {
       method: "POST",
@@ -233,14 +260,42 @@ async function send(model, text, search) {
       return;
     }
     answer.textContent = "";
-    await readStream(response, controller);
+    notice.textContent = "";
+    stream.started = true;
+    await readStream(response, controller, stream);
   } catch (error) {
     // When the Stop button aborts the answer stream, the page does not show the error message.
-    if (error.name !== "AbortError") answer.textContent = settings.errorMessage;
+    if (error.name === "AbortError") return;
+    if (stream.started) await resume(stream);
+    else answer.textContent = settings.errorMessage;
   }
 }
 
-async function readStream(response, controller) {
+/**
+ * As ChatGPT does after an answer stream that broke: the page asks for the rest of the answer at the resume address,
+ * with the conversation and the count of the events that it got. The response goes on with the same stream. When a try
+ * fails, the page tries again after a short wait. When each try fails, the page keeps the text so far.
+ */
+async function resume(stream) {
+  for (let tries = 0; tries < settings.resumeTries; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, settings.resumeWait));
+    const controller = new AbortController();
+    chat.stream = controller;
+    try {
+      const response = await post(settings.resumePath, { conversation_id: chat.conversationId, offset: stream.events }, controller.signal);
+      if (response.ok) {
+        await readStream(response, controller, stream);
+        return;
+      }
+    } catch (error) {
+      if (error.name === "AbortError") return;
+    }
+  }
+  notice.textContent = settings.resumeFailedMessage;
+}
+
+/** Reads the events of an answer stream, and counts them in stream.events. */
+async function readStream(response, controller, stream) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
   for (;;) {
@@ -249,6 +304,7 @@ async function readStream(response, controller) {
     const events = split(pending + value);
     pending = events.rest;
     for (const data of events.data) {
+      stream.events += 1;
       if (data === "[DONE]") {
         // As ChatGPT does: the page aborts the answer stream after [DONE].
         controller.abort();

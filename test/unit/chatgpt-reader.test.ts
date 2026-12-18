@@ -719,6 +719,8 @@ test("an answer with no text yet that ends with no completion gives a response l
   harness.stream("r1", events.slice(0, stoppedFirstText));
 
   const failed = harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+  // With no resume, the end is the failure (ticket T34).
+  harness.feed.captureStopped("quit");
 
   assert.deepEqual(harness.sink.records[1], { ...base, time: failed, seq: 2, type: "response", threadId, text: "", complete: false });
 });
@@ -803,11 +805,14 @@ test("an HTTP error ends the request: the reader does not read the body, and the
   assert.deepEqual(harness.sink.records[1], { ...base, time: refused, seq: 2, type: "error", threadId: thread, category: "server", endpoint: conversationEndpoint, httpStatus: 500 });
 });
 
-test("a failed connection of the conversation request gives a network error line with the browser's error text, after the response line of the answer so far", () => {
+test("a failed connection of the conversation request with no resume in 60 seconds gives a network error line with the browser's error text, after the response line of the answer so far", () => {
   const harness = new ChatGptReaderHarness();
   harness.sendAnswer("r1", followUp, stoppedAnswer);
 
   const failed = harness.feed.failed("r1", "net::ERR_CONNECTION_RESET");
+  // The answer waits for a resume (ticket T34). The first event after 60 seconds ends the wait.
+  harness.feed.waitUntil(ChatGptGapLines.after(failed, 60_001));
+  harness.feed.request("x1", "GET", "/backend-api/conversations");
 
   assert.deepEqual(
     harness.sink.records.map((record) => [record.type, record.type === "response" && record.complete]),

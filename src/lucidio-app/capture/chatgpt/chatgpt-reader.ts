@@ -14,6 +14,7 @@ import { ChatGptAnswerStream, type ToolMessage } from "./chatgpt-answer-stream.t
 import { ConversationRequest } from "./chatgpt-conversation-request.ts";
 import { LatestAnswers, UserStop } from "./chatgpt-latest-answers.ts";
 import { ChatGptMarkers } from "./chatgpt-markers.ts";
+import { AnswerResumes, type BrokenAnswer, ResumeExchange, ResumeRequest } from "./chatgpt-resumes.ts";
 import type { ScratchPadEntry } from "./chatgpt-scratch-pad.ts";
 import { SubagentLines, SubagentResponses } from "./chatgpt-subagents.ts";
 import { ChatGptUploads } from "./chatgpt-uploads.ts";
@@ -216,7 +217,9 @@ type AnswerEnding = "complete" | "incomplete" | "cut-off";
  * (plan, rule 11). But a failed connection after the answer is complete, or
  * after the hand-off, gives no error line: the answer is complete, or it
  * continues on the topic, so the failure loses no part of it (see
- * `failureLosesNoData`).
+ * `failureLosesNoData`). An event stream that breaks before the end of the
+ * answer, with no hand-off, waits 60 seconds for a resume, which can
+ * continue it (see `broke()`, ticket T34).
  *
  * The response line has the time of the first text of the answer. The
  * reader writes it when the answer ends: complete, or with no completion
@@ -268,7 +271,7 @@ type AnswerEnding = "complete" | "incomplete" | "cut-off";
  * app's own requests for the subagents. The user-stopped error line names
  * the user at the stop request.
  */
-class ConversationExchange implements Exchange {
+class ConversationExchange implements BrokenAnswer {
   /** The start of the thread ID of a new conversation whose conversation ID did not come. */
   private static readonly newThread = "new:";
   /** The messages of the gap lines of an answer that the reader cannot read, apart from the reasons of the stream. */
@@ -286,6 +289,12 @@ class ConversationExchange implements Exchange {
   /** The IDs of the stream items that the exchange has from the topic of the hand-off. */
   private readonly streamItems = new Set<string>();
   private thread: string | undefined;
+  /** True when the response is an event stream with a status from 200 to 299. */
+  private streaming = false;
+  /** The number of the events of the answer stream that the parser gave. */
+  private received = 0;
+  /** While the answer waits for a resume: the time of the break, and the error line of the failure (see `broke()`). */
+  private waitsSince: { readonly time: string; readonly error: () => void } | undefined;
   /** True when the exchange gave the topic of its hand-off to the topics. */
   private handedOff = false;
   private answerStamp: RecordBase | undefined;
@@ -316,6 +325,7 @@ class ConversationExchange implements Exchange {
     private readonly topics: AnswerTopics,
     private readonly answers: LatestAnswers,
     responses: SubagentResponses,
+    private readonly resumes: AnswerResumes,
   ) {
     this.actor = lines.actor();
     this.document = topics.document;
@@ -330,6 +340,11 @@ class ConversationExchange implements Exchange {
   /** The thread of the answer, when it is known. */
   get threadId(): string | undefined {
     return this.thread;
+  }
+
+  /** The number of the events of the answer stream that the reader got, from the request and from each resume that continues it (ticket T34). */
+  get events(): number {
+    return this.received;
   }
 
   /**
@@ -369,6 +384,7 @@ class ConversationExchange implements Exchange {
   data(time: string, text: string): void {
     if (this.parser.stopped) return;
     for (const event of this.parser.push(text)) {
+      this.received += 1;
       this.stream.apply(event);
       this.update(time);
     }
@@ -388,6 +404,7 @@ class ConversationExchange implements Exchange {
 
   /** A response with a status from 200 to 299 that is not an event stream gives the gap line at the time of the response. */
   response(time: string, head: ResponseHead): void {
+    this.streaming = head.succeeded && head.isEventStream;
     if (!head.succeeded || head.isEventStream) return;
     this.stream.cannotRead(ConversationExchange.notEventStream);
     this.update(time);
@@ -399,6 +416,59 @@ class ConversationExchange implements Exchange {
 
   failed(time: string): void {
     this.end(time, false);
+  }
+
+  /**
+   * The connection of the answer stream failed at `time` (ticket T34, rule
+   * 1). When the stream broke before the end of the answer, with no
+   * hand-off, in a conversation of the AI product, the answer waits 60
+   * seconds for a resume, and gives true. Then the exchange writes no line
+   * now, and holds `error`, the error line of the failure. A resume can then
+   * continue the answer stream (see `resume()`). If none does, the answer
+   * gets the lines of a break with no resume (see `release()`). Else the
+   * answer does not wait, and this gives false. A stream in a `new:` thread
+   * does not wait, because a resume names a conversation of the AI product.
+   */
+  broke(time: string, error: () => void): boolean {
+    if (!this.streaming || this.ending !== undefined || this.handedOff || this.conversationId === undefined) return false;
+    this.waitsSince = { time, error };
+    this.resumes.hold(this.conversationId, this, time);
+    return true;
+  }
+
+  /** A resume continues the answer stream: the break lost no part of the answer, so it gives no error line. */
+  resume(): void {
+    this.waitsSince = undefined;
+  }
+
+  /**
+   * No resume continued the answer: in 60 seconds, at a resume that the
+   * reader cannot join, or at a stop of the capture. The answer ends with no
+   * completion at the time of the break, as a failed request ends it: its
+   * response line has the text so far, and is not complete. Then the error
+   * line of the failure comes. It takes its seq now.
+   */
+  release(): void {
+    const { waitsSince } = this;
+    if (waitsSince === undefined) return;
+    this.waitsSince = undefined;
+    this.endAnswer(waitsSince.time, false);
+    waitsSince.error();
+  }
+
+  /**
+   * The tap could not get the response body of the resume `endpoint` that
+   * continues the answer, at `time`, for `cause`. If the answer has not
+   * ended and has no gap line, it gets a not-available gap line with this
+   * time and the message of the cause. As the gap line of a late topic, the
+   * line takes its seq when it is written, and it does not take the place
+   * of the response line, which keeps the text so far.
+   */
+  resumeLost(time: string, cause: LostCause, endpoint: string): void {
+    if (this.gap !== undefined || this.ending !== undefined) return;
+    const line = (threadId: string) => RequestGap.lostResponse(cause).line(this.lines.stamp(time, this.actor), endpoint, { threadId });
+    this.gap = { line, replacesResponse: false };
+    this.writeLines();
   }
 
   /** A redirect ends the request with no answer. It gives the gap line at the time of the redirect. */
@@ -913,11 +983,12 @@ export class AnswerTopics {
 }
 
 /**
- * A request of the AI product that the reader reads. An unknown request is
+ * A request of the AI product that the reader reads. A resume asks for the
+ * rest of an answer whose stream broke (ticket T34). An unknown request is
  * another POST to the origin of the AI product: the reader names it only to
  * find an answer at an unknown address (plan, rule 13).
  */
-type RequestKind = "conversation" | "stop" | "account" | "upload" | "unknown";
+type RequestKind = "conversation" | "resume" | "stop" | "account" | "upload" | "unknown";
 
 /** A response event of the network tap. */
 type ResponseStarted = Extract<NetworkEvent, { kind: "response" }>;
@@ -938,8 +1009,10 @@ interface OpenRequest {
  * Changes the network events of ChatGPT's Chat mode into prompt,
  * attachment, response, tool-call, tool-response, thinking, file-upload, gap
  * and error lines. It reads these requests of the AI product, each with only
- * the bodies that it needs: the conversation request, the stop request, the
- * account request, and the upload requests (see `ChatGptUploads`). It also
+ * the bodies that it needs: the conversation request, the resume request
+ * that continues an answer stream that broke (see `AnswerResumes`, ticket
+ * T34), the stop request, the account request, and the upload requests (see
+ * `ChatGptUploads`). It also
  * reads the PUT of an upload to the upload address that the AI product
  * gives, with no body, and the frames of the WebSockets to the host of the
  * AI product and its subdomains, for the answers after a hand-off. Each line
@@ -977,12 +1050,14 @@ export class ChatGptReader implements NetworkReader {
   /** The bodies that the reader reads of each request, apart from the upload requests. The stop request and the account request need only one body. */
   private static readonly bodies: Readonly<Record<Exclude<RequestKind, "upload">, ReadBodies>> = {
     conversation: { requestBody: true, responseBody: true },
+    resume: { requestBody: true, responseBody: true },
     stop: { requestBody: true, responseBody: false },
     account: { requestBody: false, responseBody: true },
     unknown: { requestBody: false, responseBody: false },
   };
 
   private readonly conversationUrl: string;
+  private readonly resumeUrl: string;
   private readonly stopUrl: string;
   private readonly accountUrl: string;
   /** A POST that streams, but is not a prompt. The reader does not name it as an unknown request. */
@@ -1000,6 +1075,8 @@ export class ChatGptReader implements NetworkReader {
   private readonly held = new HeldRequest((event) => this.start(event));
   private readonly uploads: ChatGptUploads;
   private readonly subagents: SubagentResponses;
+  /** The answers whose stream broke, and that wait for a resume (ticket T34). */
+  private readonly resumes = new AnswerResumes();
 
   /**
    * `id` is the ID of the AI product on each line: `ChatGptProduct` gives it,
@@ -1033,6 +1110,7 @@ export class ChatGptReader implements NetworkReader {
     private readonly topics = new AnswerTopics(),
   ) {
     this.conversationUrl = new URL("/backend-api/f/conversation", product.origin).href;
+    this.resumeUrl = new URL("/backend-api/f/conversation/resume", product.origin).href;
     this.stopUrl = new URL("/backend-api/stop_conversation", product.origin).href;
     this.accountUrl = new URL(accountPath, product.origin).href;
     this.processUploadUrl = new URL("/backend-api/files/process_upload_stream", product.origin).href;
@@ -1060,8 +1138,9 @@ export class ChatGptReader implements NetworkReader {
 
   receive(event: NetworkEvent): void {
     const lostBody = this.held.release(event);
-    // The reader checks the time limit of the hand-off topics at each event, so the capture needs no timer.
+    // The reader checks the time limits of the hand-off topics and of the resumes at each event, so the capture needs no timer.
     this.topics.checkLimit(event.time);
+    this.resumes.checkLimit(event.time);
     if (lostBody !== undefined) {
       this.start(lostBody.request, lostBody.lost);
       return;
@@ -1128,6 +1207,7 @@ export class ChatGptReader implements NetworkReader {
     for (const { exchange } of this.requests.values()) exchange?.captureStopped(time);
     this.requests.clear();
     this.topics.captureStopped(time);
+    this.resumes.captureStopped();
     this.uploads.captureStopped();
     const stop = StopGap.of(cause);
     if (stop !== undefined) this.lines.write(stop.line(this.lines.stamp(time)));
@@ -1200,13 +1280,23 @@ export class ChatGptReader implements NetworkReader {
    * request gives no error line, or when the failure loses no data (see
    * `Exchange.failureLosesNoData`). The reader reads that property before the
    * exchange ends.
+   *
+   * A failed connection of an answer stream can make the answer wait for a
+   * resume (see `BreakingExchange.broke()`, ticket T34). Then the answer
+   * holds the error line, and writes it if no resume continues the answer.
+   * The error line takes its seq when it is written.
    */
   private failed(requestId: string, request: OpenRequest, time: string, failure: RequestFailure | undefined): void {
     this.requests.delete(requestId);
     const { exchange } = request;
+    const writeError = () => {
+      if (failure !== undefined) this.lines.write(failure.line(this.lines.stamp(time, request.actor), request.endpoint, exchange ?? {}));
+    };
+    const breaking = exchange instanceof ConversationExchange || exchange instanceof ResumeExchange;
+    if (failure !== undefined && breaking && exchange.broke(time, writeError)) return;
     const losesNoData = exchange?.failureLosesNoData === true;
     exchange?.failed(time);
-    if (failure !== undefined && request.errorLine && !losesNoData) this.lines.write(failure.line(this.lines.stamp(time, request.actor), request.endpoint, exchange ?? {}));
+    if (request.errorLine && !losesNoData) writeError();
   }
 
   /**
@@ -1217,6 +1307,8 @@ export class ChatGptReader implements NetworkReader {
     switch (kind) {
       case "conversation":
         return this.conversation(event, endpoint);
+      case "resume":
+        return new ResumeExchange(ResumeRequest.read(event), endpoint, this.lines, this.resumes);
       case "account":
         return new AccountExchange(endpoint, this.lines, this.accounts.request(), this.ownRequests.startAccountCheck());
       case "stop":
@@ -1238,7 +1330,7 @@ export class ChatGptReader implements NetworkReader {
    */
   private conversation(event: RequestSent, endpoint: string): Exchange {
     const request = ConversationRequest.read(event);
-    if (request instanceof ConversationRequest) return new ConversationExchange(request, event.time, this.lines, this.topics, this.answers, this.subagents);
+    if (request instanceof ConversationRequest) return new ConversationExchange(request, event.time, this.lines, this.topics, this.answers, this.subagents, this.resumes);
     const { gap, threadId } = request;
     this.lines.write(gap.line(this.lines.stamp(event.time), endpoint, { threadId }));
     return new LinkedRequest({ threadId });
@@ -1258,6 +1350,7 @@ export class ChatGptReader implements NetworkReader {
 
   private requestKind(method: string, url: string): RequestKind | undefined {
     if (method === "POST" && url === this.conversationUrl) return "conversation";
+    if (method === "POST" && url === this.resumeUrl) return "resume";
     if (method === "POST" && url === this.stopUrl) return "stop";
     if (method === "GET" && url === this.accountUrl) return "account";
     if (this.uploads.reads(method, url) !== undefined) return "upload";
