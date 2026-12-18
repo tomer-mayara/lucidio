@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AnswerEvent, ClaudeAnswerStream, MessageList, StreamEnd, type ThinkingFact, TooLargeEvent, type ToolFact, UnreadableEvent } from "../../src/lucidio-app/capture/claude/claude-answer-stream.ts";
+import { AnswerEvent, type BlockFact, ClaudeAnswerStream, MessageList, StreamEnd, type ThinkingFact, TooLargeEvent, type ToolFact, UnreadableEvent } from "../../src/lucidio-app/capture/claude/claude-answer-stream.ts";
 import { ResponseHead } from "../../src/lucidio-app/capture/exchange.ts";
 import { ZlibMessageCompression } from "../../src/lucidio-app/shell/message-compression.ts";
-import type { MessageTree, ProtobufTree } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
+import type { MessageTree, ProtobufTree, UnreadEvent } from "../../src/lucidio-app/traffic-record/traffic-line.ts";
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
@@ -271,7 +271,14 @@ function toolSummary(tool: ToolFact): string {
   const input = tool.input === undefined ? "no input" : `input "${tool.input}"`;
   const { output } = tool;
   const pages = output?.pages?.map((page) => `"${page.title ?? "(no title)"}" at ${page.address ?? "(no address)"}`);
-  const outputText = output === undefined ? "no output" : pages === undefined ? "output of another form" : `output: ${pages.join(", ") || "no page"}`;
+  const outputText =
+    output === undefined
+      ? "no output"
+      : output.text !== undefined
+        ? `output "${output.text}"`
+        : pages === undefined
+          ? "output of another form"
+          : `output: ${pages.join(", ") || "no page"}`;
   return `${tool.name}, ${input}, ${tool.done ? "done" : "runs"}, ${outputText}`;
 }
 
@@ -597,4 +604,121 @@ test(`${listTitle}: the frames of answer-after-list, one after the other, give t
   assert.ok(events.some((result) => result instanceof AnswerEvent && result.message?.end === true), "the event stream has the end of the answer");
   assert.deepEqual(readBytes(frames, Number.POSITIVE_INFINITY, framesType), events);
   assert.deepEqual(readBytes(frames, 1, framesType), events, "one byte at a time");
+});
+
+// Ticket T39, row 2: the text of a text block, and the output of a command. A block is a text block in an event when it
+// has 2 in .10.1: only a text block has text of the answer in .9. A tool block with a text in .9 and with 3 in .10.1 has
+// that text as its output: the output of the tool that runs a command (answer-command, the fourth sample). An output in
+// .13 stays as decision 2 after T30 says: for a block with the two forms, the output is the output of .13.
+const commandTitle = "The output of a command of Claude is in its tool-response line, and not in the response line";
+const answerCommand = "answer-command.response.events.json";
+
+/** The text blocks and the texts of each event of these results, in short lines: the index of the event, the block ID, if it is a text block, and its text. */
+function textLines(results: readonly Result[]): string[] {
+  return results.flatMap((result, index) => (result instanceof AnswerEvent ? result.blocks.flatMap((block) => textLine(index, block)) : []));
+}
+
+/** The line of `textLines()` for one block of the event `index`, or no line for a block that is not a text block and has no text. */
+function textLine(index: number, { id, textBlock, text }: BlockFact): string[] {
+  if (!textBlock && text === undefined) return [];
+  return [`${index} ${id}${textBlock ? " text block" : ""}${text === undefined ? "" : `: ${text}`}`];
+}
+
+/** The text in .9 of each block of each event of these trees, in the form of `textLines()` with no "text block". A list of the messages has no block (ticket T37). */
+function sampleTexts(trees: readonly (ProtobufTree | UnreadEvent)[]): string[] {
+  type Tree = Readonly<Record<string, unknown>>;
+  const list = (value: unknown): Tree[] => (value === undefined ? [] : Array.isArray(value) ? (value as Tree[]) : [value as Tree]);
+  return trees.flatMap((tree, index) => {
+    if ("unread" in tree) return [];
+    const message = (typeof tree.compressed === "string" ? tree.message : tree) as Tree;
+    const head = list(message["1"])[0]?.["1"] as Tree | undefined;
+    if (list(head?.["3"]).length > 1) return [];
+    return list(head?.["5"]).flatMap((block) => (typeof block["9"] === "string" ? [`${index} ${String(block["1"])}: ${block["9"]}`] : []));
+  });
+}
+
+test(`${commandTitle}: the class gives the text of a block only for a block with 2 in .10.1, a text block, also with no text in .9`, () => {
+  const blocks: readonly (readonly [MessageTree, readonly string[]])[] = [
+    [{ 10: { 1: 2 }, 9: "Hello!" }, ["0 blk_0032 text block: Hello!"]],
+    [{ 10: { 1: 2 }, 9: "" }, ["0 blk_0032 text block: "]],
+    [{ 10: { 1: 2 } }, ["0 blk_0032 text block"]],
+    // A block with no kind, with an empty .10, with the kind of the thinking, of the output of a command, or another kind.
+    [{ 9: "Hello!" }, []],
+    [{ 10: {}, 9: "Hello!" }, []],
+    [{ 10: { 1: 1 }, 9: "Hello!" }, []],
+    [{ 10: { 1: 3 }, 9: "Hello!" }, []],
+    [{ 10: { 1: 4 }, 9: "Hello!" }, []],
+    [{ 40: "run_command", 8: 2, 10: { 1: 3 }, 9: "12 note.md" }, []],
+  ];
+  assertBlockLines(blocks, textLines);
+});
+
+test(`${commandTitle}: in answer-command, only the text blocks give text, and the tool block of the command gives its text in .9 as its output`, () => {
+  const results = readSample(answerCommand);
+  assert.deepEqual(textLines(results), [
+    "4 blk_0097 text block: Count the words of your last answer with a command.",
+    "13 blk_0102 text block: Your last answer has 42 words, as the command counted.",
+    "14 blk_0102 text block: Your last answer has 42 words, as the command counted.",
+    "15 blk_0102 text block: Your last answer has 42 words, as the command counted.",
+  ]);
+  const command = `run_command, input "printf '%s' "$TEXT" | wc -w"`;
+  assert.deepEqual(toolLines(results), ["10 blk_0101 run_command, no input, runs, no output", `11 blk_0101 ${command}, runs, no output`, `12 blk_0101 ${command}, done, output "42"`]);
+});
+
+test(`${commandTitle}: only a tool block with 3 in .10.1 and a text in .9 has that text as its output, and an output in .13 comes first`, () => {
+  const done = { 40: "run_command", 8: 2 };
+  const blocks: readonly (readonly [MessageTree, readonly string[]])[] = [
+    [{ ...done, 9: "12 note.md", 10: { 1: 3 } }, ['0 blk_0032 run_command, no input, done, output "12 note.md"']],
+    [{ 40: "run_command", 9: "12 note.md", 10: { 1: 3 } }, ['0 blk_0032 run_command, no input, runs, output "12 note.md"']],
+    // An empty text is no output. A text with another kind, or with no kind, is no output.
+    [{ ...done, 9: "", 10: { 1: 3 } }, ["0 blk_0032 run_command, no input, done, no output"]],
+    [{ ...done, 9: "12 note.md", 10: { 1: 2 } }, ["0 blk_0032 run_command, no input, done, no output"]],
+    [{ ...done, 9: "12 note.md" }, ["0 blk_0032 run_command, no input, done, no output"]],
+    // The two forms: the output of .13, a list of pages or another form.
+    [
+      { ...done, 9: "12 note.md", 10: { 1: 3 }, 13: { 4: { 1: { 1: "Weather in Paris", 3: "https://example.com/paris" } } } },
+      ['0 blk_0032 run_command, no input, done, output: "Weather in Paris" at https://example.com/paris'],
+    ],
+    [{ ...done, 9: "12 note.md", 10: { 1: 3 }, 13: { 13: { 1: "Example Town" } } }, ["0 blk_0032 run_command, no input, done, output of another form"]],
+  ];
+  assertBlockLines(blocks, toolLines);
+});
+
+// The stream samples before T39: each sample of a stream other than answer-command. Before T39, the class gave the text
+// in .9 of each block. The list is fixed on purpose: a sample that comes after T39 can have the output of a command in
+// .9, and then the text of before is not its text. The test of answer-command above checks the exact text of the
+// output of a command.
+const samplesBeforeT39 = [
+  "after-list.response.events.json",
+  "answer-after-break.response.events.json",
+  "answer-after-list.response.events.json",
+  "answer-after-load.response.events.json",
+  "answer-after-model-change.response.events.json",
+  "answer-after-network-change.response.events.json",
+  "answer-after-reload.response.events.json",
+  "answer-complete.response.events.json",
+  "answer-page-read.response.events.json",
+  "answer-read-page-done.response.events.json",
+  "answer-reopened-conversation.response.events.json",
+  "answer-stopped-with-text.response.events.json",
+  "answer-stopped.response.events.json",
+  "answer-thinking-and-tool.response.events.json",
+  "answer-thinking-first.response.events.json",
+  "answer-thinking-second.response.events.json",
+  "answer-two-files.response.events.json",
+  "answer-web-search.response.events.json",
+  "conversation-opened.response.events.json",
+  "list-first-again.response.events.json",
+  "list-first.response.events.json",
+  "list-second.response.events.json",
+];
+
+test(`${commandTitle}: each stream sample before T39 gives the same text as before: the text in .9 of each block that has one`, () => {
+  for (const name of samplesBeforeT39) {
+    assert.deepEqual(
+      textLines(readSample(name)).map((line) => line.replace(" text block", "")),
+      sampleTexts(ClaudeFixtures.eventTrees(name)),
+      name,
+    );
+  }
 });

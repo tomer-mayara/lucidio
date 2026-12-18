@@ -20,14 +20,20 @@ export type TryResult = "succeeded" | "failed" | "unknown";
  * stream of its conversation: its message, its groups and its blocks have
  * the ID of the answer message (F22). The answer takes its text only from
  * the text blocks of the groups of the answer message, so the text of the
- * prompt in the stream is not text of the answer.
+ * prompt in the stream is not text of the answer. A block is a text block in
+ * an event when it has 2 in `1.1.5.10.1` (ticket T39): another block, for
+ * example the tool block of a command with its output in `.9`, gives no text
+ * of the answer.
  *
  * The text of a block is its last `1.1.5.9`, and each part `1.2.2` of the
- * block that comes after it, in order (F21). The text of the answer is the
- * text of each block that has text, in the order of their first text, with
- * an empty line between two blocks. The response line has the time of the
- * first text, and takes its seq then (rule 12). A response line with no text
- * has the time of the first event of the answer message.
+ * block that comes after it, in order (F21). A part counts only for a block
+ * that an event of the answer gave as a text block, also the same event
+ * (ticket T39). The text of the answer is the text of each block that has
+ * text, in the order of their first text that is not empty, with an empty
+ * line between two blocks (ticket ER13). The response line has the time of
+ * the first text that is not empty, and takes its seq then (rule 12). A
+ * response line with no text has the time of the first event of the answer
+ * message.
  *
  * Each tool block of the answer gives tool lines (ticket T20): see
  * `ClaudeToolLines`. Each thinking block with text gives a thinking line
@@ -70,7 +76,9 @@ export class ClaudeAnswer {
   private readonly groups = new Set<string>();
   /** The IDs of the blocks of these groups. */
   private readonly blocks = new Set<string>();
-  /** The text of each block that has text, by its block ID, in the order of their first text. */
+  /** The IDs of the blocks that an event of the answer gave as a text block (ticket T39). */
+  private readonly textBlocks = new Set<string>();
+  /** The text of each block that has text, by its block ID, in the order of their first text that is not empty (ticket ER13). */
   private readonly texts = new Map<string, string>();
   /** The time of the first event of the answer message, or undefined before it. */
   private firstEvent: string | undefined;
@@ -135,10 +143,11 @@ export class ClaudeAnswer {
     // The thinking first: a thinking line takes its seq before the other lines of the event (ticket T21).
     this.thinking.take(time, blocks, part);
     for (const block of blocks) {
+      if (block.textBlock) this.textBlocks.add(block.id);
       if (block.text !== undefined) this.setText(time, block.id, block.text);
       if (block.tool !== undefined) this.tools.take(time, block.id, block.tool);
     }
-    if (part?.text !== undefined) this.setText(time, part.blockId, (this.texts.get(part.blockId) ?? "") + part.text);
+    if (part?.text !== undefined && this.textBlocks.has(part.blockId)) this.setText(time, part.blockId, (this.texts.get(part.blockId) ?? "") + part.text);
     if (ofAnswer) this.firstEvent ??= time;
     return message?.end === true;
   }
@@ -266,8 +275,13 @@ export class ClaudeAnswer {
     return this.lines.stamp(time, this.actor);
   }
 
-  /** The block has this text now. The first text that is not empty gives the time and the seq of the response line. */
+  /**
+   * The block has this text now. The first text that is not empty gives the
+   * time and the seq of the response line. An empty text does not give a new
+   * block its place in the order of the blocks (ticket ER13).
+   */
   private setText(time: string, blockId: string, text: string): void {
+    if (text === "" && !this.texts.has(blockId)) return;
     this.texts.set(blockId, text);
     if (text !== "") this.textStamp ??= this.lines.stamp(time, this.actor);
   }

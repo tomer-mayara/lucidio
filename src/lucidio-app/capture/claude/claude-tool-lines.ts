@@ -35,7 +35,8 @@ interface ToolBlock {
  * The output follows the owner's decision 2 after T30: a list of pages
  * gives one line for each page, with the title, ` — ` and the address. A page
  * with no title gives its address, and a page with no address gives no line.
- * Each other form of the output, and a list with no line, gives no output.
+ * The output of a command is its text, as it is (ticket T39). Each other form
+ * of the output, and a list with no line, gives no output.
  *
  * Each tool line names the user of the prompt of the answer (ticket ER07).
  */
@@ -84,8 +85,13 @@ export class ClaudeToolLines {
     this.lines.write({ ...stamp, type: "tool-response", threadId: this.threadId, tool: block.tool, ...(text === undefined ? {} : { output: text }) });
   }
 
-  /** The output of a list of pages: one line for each page with an address. Undefined for each other form, and for a list with no line. */
-  private static outputText({ pages = [] }: ToolOutputFact): string | undefined {
+  /**
+   * The output of a command: its text (ticket T39). The output of a list of
+   * pages: one line for each page with an address. Undefined for each other
+   * form, and for a list with no line.
+   */
+  private static outputText({ pages = [], text }: ToolOutputFact): string | undefined {
+    if (text !== undefined) return text;
     const lines = pages.flatMap(({ title, address }) => (address === undefined ? [] : [title === undefined ? address : `${title} — ${address}`]));
     return lines.length === 0 ? undefined : lines.join("\n");
   }

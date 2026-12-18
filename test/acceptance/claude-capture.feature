@@ -212,7 +212,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the file-upload line of the file "notes.md" comes right after the attachment line, with the time of the prompt line
     And no line of the event log has the text of the file "notes.md"
 
-  @wip
   Scenario: The output of a command of Claude is in its tool-response line, and not in the response line
     Given the Lucidio app offers only Claude
     When the employee sends a prompt in Claude that makes Claude run the command "wc -w note.md"
