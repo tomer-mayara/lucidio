@@ -233,7 +233,7 @@ A new component `macos-release`, in `src/macos-release/`, makes the package and 
 | `DownloadPage` | Makes the HTML page from the release list (rules 18 to 21). | — |
 | `DevelopmentApp` | Version 10. On a Mac, makes the copy of the `Electron.app` of `node_modules` with the name "Lucidio", and gives the program that starts the app. On another system, gives the Electron of `node_modules` (rule 25). | `node:fs`, `plutil` through `CommandRunner`, `InstalledElectron` |
 
-Entry points: `package-main.ts` (`bun run package:mac`), `release-main.ts` (`bun run release:mac`), `download-page-main.ts` (`bun run download-page`) and, since version 10, `development-app-main.ts` (`bun run app`).
+Entry points: `package-main.ts` (`bun run package:mac`), `download-page-main.ts` (`bun run download-page`) and, since version 10, `development-app-main.ts` (`bun run app`). `release-main.ts` (`bun run release:mac`) is planned work of stage B (work item 7). It does not exist yet.
 
 The app changes in three places: `LaunchSettings` (rules 4 and 7), `main.ts` (rules 4, 7 and 8) and a new `BundleWatch` class in `shell/` (rule 8).
 
