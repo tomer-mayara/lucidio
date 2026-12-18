@@ -88,7 +88,8 @@ export interface FileInsidePrompt {
  * of its answer stream, so that the app cannot read it (ticket T19): see
  * `changeAnswerStream()`. An answer can have a web search before its text
  * (ticket T20): see `searchWeb()`. An answer can have the thinking before its
- * text (ticket T21): see `showThinking()`. The site can send an event over
+ * text (ticket T21): see `showThinking()`. An answer can run a command before
+ * its text (ticket T39): see `runCommand()`. The site can send an event over
  * the limit of the app for one event (ticket ER28): see `sendTooLargeEvent()`.
  *
  * The site keeps each request that it receives, with its headers and its
@@ -253,6 +254,20 @@ export class ClaudeTestSite {
   /** The web search of the next answer finds the page `title` at `address` (ticket T20). */
   findPage(title: string, address: string): void {
     this.streams.findPage(title, address);
+  }
+
+  /**
+   * The next answer of `answer()` runs the command `input` before its text
+   * (ticket T39), in the form of answer-command.response.events.json. The
+   * command gives the output of `giveOutput()`.
+   */
+  runCommand(input: string): void {
+    this.streams.runCommand(input);
+  }
+
+  /** The command of the next answer gives the output `output`, as one text (ticket T39). */
+  giveOutput(output: string): void {
+    this.streams.giveOutput(output);
   }
 
   /**

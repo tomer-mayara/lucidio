@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { ProtobufFrame, ProtobufMessage } from "../../../src/lucidio-app/capture/protobuf-message.ts";
 import { EventLimitPieces } from "../event-limit-pieces.ts";
-import { ClaudeStreamEvents, type SearchPage, type StreamConversation, type StreamPrompt } from "./claude-stream-events.ts";
+import { ClaudeStreamEvents, type SearchPage, type StreamCommand, type StreamConversation, type StreamPrompt } from "./claude-stream-events.ts";
 
 /** A conversation of the test Claude. */
 interface SiteConversation extends StreamConversation {
@@ -110,6 +110,8 @@ class SiteFields {
  * `searchWeb()`, the next answer of `answer()` has a web search before its
  * text (ticket T20). After `showThinking()`, the next answer of `answer()`
  * has the thinking before its text and before a web search (ticket T21).
+ * After `runCommand()`, the next answer of `answer()` runs a command before
+ * its text, after a web search (ticket T39).
  */
 export class ClaudeConversationStreams {
   /** The media type of a response with the frames of the Connect protocol, one after the other (ticket T37). */
@@ -130,6 +132,8 @@ export class ClaudeConversationStreams {
   private search: { readonly query: string; readonly pages: SearchPage[] } | undefined;
   /** The parts of the thinking of the next answer, or undefined when the next answer has no thinking (tickets T21 and T36). */
   private thinking: readonly string[] | undefined;
+  /** The command of the next answer, with its output, or undefined when the next answer runs no command (ticket T39). */
+  private command: StreamCommand | undefined;
 
   constructor(
     /** The model of a new conversation before the first `PATCH` of the model. */
@@ -188,6 +192,17 @@ export class ClaudeConversationStreams {
   findPage(title: string, address: string): void {
     if (this.search === undefined) throw new Error("The next answer of the test Claude has no web search.");
     this.search.pages.push({ title, address });
+  }
+
+  /** The next answer of `answer()` runs the command `input` before its text (ticket T39), with an empty output until `giveOutput()`. */
+  runCommand(input: string): void {
+    this.command = { input, output: "" };
+  }
+
+  /** The command of the next answer gives the output `output`. Throws when the next answer runs no command. */
+  giveOutput(output: string): void {
+    if (this.command === undefined) throw new Error("The next answer of the test Claude runs no command.");
+    this.command = { ...this.command, output };
   }
 
   /** The page selected `model` in the `PATCH` of the model. It is the model of each next new conversation. */
@@ -261,8 +276,9 @@ export class ClaudeConversationStreams {
 
   /**
    * Writes the answer `text` of the last prompt to the open stream of its
-   * conversation, with the thinking of `showThinking()` and the web search
-   * of `searchWeb()` before its text when there are (tickets T21 and T20).
+   * conversation, with the thinking of `showThinking()`, the web search of
+   * `searchWeb()` and the command of `runCommand()` before its text when
+   * there are (tickets T21, T20 and T39).
    * Resolves when the site has written the
    * events, with the count of the events that the site wrote to that
    * stream. Rejects when no prompt came, or when its conversation has no
@@ -270,10 +286,11 @@ export class ClaudeConversationStreams {
    */
   async answer(text: string): Promise<number> {
     const { last, stream } = this.answering();
-    const { search, thinking } = this;
+    const { search, thinking, command } = this;
     this.search = undefined;
     this.thinking = undefined;
-    await this.writeAll(stream, ClaudeStreamEvents.answer(last.conversation, last.prompt, text, { thinking, search }));
+    this.command = undefined;
+    await this.writeAll(stream, ClaudeStreamEvents.answer(last.conversation, last.prompt, text, { thinking, search, command }));
     return this.written.get(stream) ?? 0;
   }
 

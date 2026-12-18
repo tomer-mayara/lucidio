@@ -2060,17 +2060,33 @@ function eventOf(message: MessageTree): string[] {
   return ClaudeFixtures.eventsOf([message]);
 }
 
-test("the text of an answer with two text blocks is the text of each block, in the order of their first text, with an empty line between them", () => {
+// Ticket ER13: the text of an answer is the text of each text block that has text, in the order of their first text
+// that is not empty, with an empty line between two blocks (the choices of T15). An empty text does not give a new
+// block its place in the order. Since T39, only a text block (2 in 1.1.5.10.1) gives text.
+const er13Title = "An empty block of Claude does not change the order of the paragraphs";
+
+/** An event with the text block `blockId` of the group grp_0002 of the answer b0001, with the text `text` in .9. */
+function textBlockEvent(blockId: string, text: string): string[] {
+  return eventOf({ 1: { 1: { 5: { 1: blockId, 2: "grp_0002", 9: text, 10: { 1: 2 } } } } });
+}
+
+test(`${er13Title}: block A comes empty, B gets "one", then A gets "two": the response is "one", an empty line and "two", and the first text of B gives the time and the seq`, () => {
   const { sink, feed } = claudeReader();
   sendAction(feed, "p1", firstPrompt);
   openStream(feed, "s1");
-  sendEvents(feed, "s1", answerComplete, 0, 19);
+  // The events of answer-complete to the answer message (b0001), before the first event of its group.
+  sendEvents(feed, "s1", answerComplete, 0, 15);
 
-  // A second text block in the group of the answer, after the first block is complete.
-  sendEventsOf(feed, "s1", eventOf({ 1: { 1: { 5: { 1: "blk_0003", 2: "grp_0002", 9: "Anything else?" } } } }));
-  sendEvents(feed, "s1", answerComplete, 19);
+  // The group of the answer, and the text block A with an empty text. Then a line of another conversation takes the
+  // next seq.
+  const answerGroup = { 1: "grp_0002", 2: "00000000-0000-4000-8000-0000000b0001" };
+  sendEventsOf(feed, "s1", eventOf({ 1: { 1: { 4: answerGroup, 5: { 1: "blk_000a", 2: "grp_0002", 9: "", 10: { 1: 2 } } } } }));
+  sendAction(feed, "p2", "prompt-other-model.request.message.json");
+  const [firstText = ""] = sendEventsOf(feed, "s1", textBlockEvent("blk_000b", "one"));
+  sendEventsOf(feed, "s1", [...textBlockEvent("blk_000a", "two"), ...eventOf({ 1: { 1: { 3: { 1: "00000000-0000-4000-8000-0000000b0001", 3: 2, 7: 1 } } } })]);
 
-  assert.deepEqual(typesAndAnswers(sink), ["prompt", `response complete: ${helloText}\n\nAnything else?`]);
+  assert.deepEqual(typesAndAnswers(sink), ["prompt", "prompt", "response complete: one\n\ntwo"]);
+  assert.deepEqual(sink.records[2], responseLine(firstText, 3, conversation1, "one\n\ntwo", true));
 });
 
 test("a stop of the capture forgets the open streams: after the stop, the end of the only stream that the reader reads ends an answer that started", () => {
@@ -2086,23 +2102,6 @@ test("a stop of the capture forgets the open streams: after the stop, the end of
   feed.finished("s2");
 
   assert.deepEqual(typesAndAnswers(sink), ["prompt", `response not complete: ${helloText}`, "gap", "prompt", `response not complete: ${helloText}`]);
-});
-
-test("only a text that is not empty gives the time and the seq of the response line", () => {
-  const { sink, feed } = claudeReader();
-  sendAction(feed, "p1", firstPrompt);
-  openStream(feed, "s1");
-  sendEvents(feed, "s1", answerComplete, 0, 15);
-
-  // The group and the text block of the answer, with an empty text, before the first text. Then a line of another
-  // conversation takes the next seq.
-  const answerGroup = { 1: "grp_0002", 2: "00000000-0000-4000-8000-0000000b0001" };
-  sendEventsOf(feed, "s1", eventOf({ 1: { 1: { 4: answerGroup, 5: { 1: "blk_0002", 2: "grp_0002", 9: "" } } } }));
-  sendAction(feed, "p2", "prompt-other-model.request.message.json");
-  const [firstText = ""] = sendEvents(feed, "s1", answerComplete, 15);
-
-  assert.deepEqual(typesAndAnswers(sink), ["prompt", "prompt", `response complete: ${helloText}`]);
-  assert.deepEqual(sink.records[2], responseLine(firstText, 3, conversation1, helloText, true));
 });
 
 test("the model of a conversation event goes to the conversation in 1.1.2.1, and not to the conversation of the stream", () => {
@@ -3304,12 +3303,19 @@ function startPromptOfConversation2(feed: NetworkEventFeed, number: string, text
   openStream(feed, "s1", streamOpen2);
 }
 
+/** The events of answer-web-search.response.events.json, after `change` changed a copy of the tool block of event 9, which has the output of the web search. */
+function webSearchWithOutputBlock(change: (block: { 13: { 4: { 1: unknown } } } & MessageTree) => void): string[] {
+  const trees = ClaudeFixtures.eventTrees(answerWebSearch);
+  const output = JSON.parse(JSON.stringify(trees[9])) as { message: { 1: { 1: { 5: { 13: { 4: { 1: unknown } } } & MessageTree } } } };
+  change(output.message[1][1][5]);
+  return ClaudeFixtures.eventsOf([...trees.slice(0, 9), output as unknown as MessageTree, ...trees.slice(10)]);
+}
+
 /** The events of answer-web-search.response.events.json, with these pages in the output of the web search, in event 9. */
 function webSearchWithPages(pages: readonly Record<string, string>[]): string[] {
-  const trees = ClaudeFixtures.eventTrees(answerWebSearch);
-  const output = JSON.parse(JSON.stringify(trees[9])) as { message: { 1: { 1: { 5: { 13: { 4: { 1: unknown } } } } } } };
-  output.message[1][1][5][13][4][1] = pages;
-  return ClaudeFixtures.eventsOf([...trees.slice(0, 9), output as unknown as MessageTree, ...trees.slice(10)]);
+  return webSearchWithOutputBlock((block) => {
+    block[13][4][1] = pages;
+  });
 }
 
 test("a tool block gives its tool-call line at the event that gives its input, with the time of the first event of the block, and its tool-response line at the event in which it is done and has its output", () => {
@@ -4622,4 +4628,72 @@ test(`${t42}: a wrong type of 2.15.4 of a pasted text, or more than one value, g
       assert.deepEqual(sink.records, [actionGap(sent, 1, "unreadable-request", cause, conversationOfPastedText)], JSON.stringify(text));
     }
   }
+});
+
+// Ticket T39: the output of a command of Claude (the fourth sample, F36). Only a text block (2 in 1.1.5.10.1) gives text
+// of the answer, and a part 1.2.2 counts only for a block that an event of the answer gave as a text block. A tool block
+// with a text in .9 and with 3 in .10.1 has that text as its output. Its tool-response line comes at the event of the
+// rule of T20: the block is done, and it has its output. An output in .13 stays as decision 2 after T30 says: for a
+// block with the two forms, the line has the output of .13.
+const commandTitle = "The output of a command of Claude is in its tool-response line, and not in the response line";
+const conversation4 = "00000000-0000-4000-8000-0000000c0004";
+/** The frame that opens the stream of `conversation4`. */
+const streamOpen4 = ProtobufBytes.frame(0, MessageTreeBytes.message({ ...ClaudeFixtures.tree("stream-open.request.frame.json"), 1: conversation4 }));
+
+test(`${commandTitle}: with prompt-command and answer-command, the response line has only the text of the text block, the tool-response line has the output, and the tool-call, tool-response and response lines have their seq in this order`, () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", "prompt-command.request.message.json");
+  openStream(feed, "s1", streamOpen4);
+  const times = sendEvents(feed, "s1", "answer-command.response.events.json");
+
+  // Event 7 starts the thinking block. Event 10 makes it complete, and starts the tool block of the command. Event 11 gives
+  // the input, and event 12 makes the block done with its output in .9. Event 13 gives the first text of the answer.
+  const inConversation4 = (line: object): object => ({ ...line, threadId: conversation4 });
+  assert.deepEqual(sink.records.slice(1), [
+    inConversation4(thinkingLine(times[7] ?? "", 2, "I will count the words with a command.\nThe command counts the words of a file.")),
+    inConversation4(toolCall(times[10] ?? "", 3, "run_command", `printf '%s' "$TEXT" | wc -w`)),
+    inConversation4(toolResponse(times[12] ?? "", 4, "run_command", "42")),
+    responseLine(times[13] ?? "", 5, conversation4, "Your last answer has 42 words, as the command counted.", true),
+  ]);
+});
+
+test(`${commandTitle}: a part 1.2.2 counts only for a block that an event of the answer gave as a text block, also in the same event, and a block with text in .9 and with no kind gives no text`, () => {
+  const { sink, feed } = claudeReader();
+  sendAction(feed, "p1", firstPrompt);
+  openStream(feed, "s1");
+  sendEvents(feed, "s1", answerComplete, 0, 19);
+
+  // In the group of the answer: a block with no kind and with a text in .9, the tool block of a command, and a thinking
+  // block, each with a part 1.2.2. Then a text block with no text in .9, with its part in the same event.
+  const partOf = (blockId: string, text: string): MessageTree => ({ 1: { 2: { 1: blockId, 2: text } } });
+  const blockOf = (blockId: string, fields: MessageTree): MessageTree => ({ 1: { 1: { 5: { 1: blockId, 2: "grp_0002", ...fields } } } });
+  const events = ClaudeFixtures.eventsOf([
+    blockOf("blk_0003", { 9: "A text with no kind." }),
+    partOf("blk_0003", " A part of a block with no kind."),
+    blockOf("blk_0004", { 40: "run_command", 8: 2, 9: "12 note.md", 10: { 1: 3 } }),
+    partOf("blk_0004", " A part of the output."),
+    blockOf("blk_0005", { 10: { 1: 1 } }),
+    partOf("blk_0005", " A part of a thinking block."),
+    { 1: { 1: { 5: { 1: "blk_0006", 2: "grp_0002", 10: { 1: 2 } } }, 2: { 1: "blk_0006", 2: "Anything else?" } } },
+  ]);
+  sendEventsOf(feed, "s1", events);
+  sendEvents(feed, "s1", answerComplete, 19);
+
+  assert.deepEqual(typesAndTools(sink), ["prompt", "tool-call run_command", "tool-response run_command", `response complete: ${helloText}\n\nAnything else?`]);
+});
+
+test(`${commandTitle}: a tool block with pages in .13, and with a text in .9 and 3 in .10.1, has the output of the pages, and its text is no text of the answer`, () => {
+  const { sink, feed } = claudeReader();
+  startPromptOfConversation2(feed, "0006", "Search the web for the history of the lighthouses.");
+
+  const times = sendEventsOf(
+    feed,
+    "s1",
+    webSearchWithOutputBlock((block) => {
+      Object.assign(block, { 9: "A text of the tool.", 10: { 1: 3 } });
+    }),
+  );
+
+  assert.deepEqual(sink.records[3], toolResponse(times[9] ?? "", 4, "search_web", lighthousePages));
+  assert.deepEqual(sink.records[5], responseLine(times[14] ?? "", 6, conversation2, webSearchText, true));
 });

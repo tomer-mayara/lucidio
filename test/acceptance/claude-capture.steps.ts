@@ -12,7 +12,7 @@ import { SiteSignIn } from "../fixtures/test-site/site-sign-in.ts";
 import { GapScenario } from "./browser-capture-gaps.steps.ts";
 import type { BrowserCaptureWorld } from "./browser-capture.steps.ts";
 
-// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31, T32, T36, T37, T38 and T42). The test site of
+// The capture of Claude (plan of more AI products, tickets T07, T14 to T23, T31, T32, T36 to T39 and T42). The test site of
 // Claude acts as Claude.
 
 /** The state of a scenario of Claude. */
@@ -156,6 +156,25 @@ When(
 // The web search of the prompt before finds this page (ticket T20).
 When("the search finds the page {string} at {string}", function (this: BrowserCaptureWorld, title: string, address: string) {
   this.runningClaudeSite.findPage(title, address);
+});
+
+// The test Claude answers the prompt with the command `command` before the text of the answer (ticket T39), in the form of
+// answer-command.response.events.json. The answer comes in the step "Claude answers". If no step before started the AI
+// products and the app, the start page starts them.
+When(
+  "the employee sends a prompt in {product} that makes {product} run the command {string}",
+  async function (this: BrowserCaptureWorld, product: Product, running: Product, command: string) {
+    assertClaude(product);
+    assert.equal(running, product, "The AI product of the page answers the prompt");
+    await this.startPage(product);
+    this.runningClaudeSite.runCommand(command);
+    await this.sendPrompt(`Run the command ${command}.`, false, { product });
+  },
+);
+
+// The command of the prompt before gives this output, as one text (ticket T39).
+When("the command gives the output {string}", function (this: BrowserCaptureWorld, output: string) {
+  this.runningClaudeSite.giveOutput(output);
 });
 
 // The test Claude shows the thinking before the text of the answer of the last prompt (ticket T21). The step ends when it

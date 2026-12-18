@@ -26,11 +26,18 @@ export interface StreamSearch {
   readonly pages: readonly SearchPage[];
 }
 
-/** What the answer of the test Claude has before its text: the thinking (ticket T21), and then a web search (ticket T20). */
+/** A command that the test Claude runs before the text of an answer (ticket T39): its input, and its output as one text. */
+export interface StreamCommand {
+  readonly input: string;
+  readonly output: string;
+}
+
+/** What the answer of the test Claude has before its text: the thinking (ticket T21), then a web search (ticket T20), and then a command (ticket T39). */
 export interface BeforeText {
   /** The parts of the thinking, or undefined when the answer has no thinking. */
   readonly thinking?: readonly string[] | undefined;
   readonly search?: StreamSearch | undefined;
+  readonly command?: StreamCommand | undefined;
 }
 
 /** A prompt of the page, as the stream names it. */
@@ -79,6 +86,12 @@ export interface StreamPrompt {
  *   of the test. The tool block comes first, and its input comes in the next
  *   event. Then the block is done, and its output comes in a compressed
  *   frame. The text block of the answer comes after it.
+ * - A command before the text of an answer (ticket T39): the tool block of
+ *   answer-command.response.events.json, with the input and the output of
+ *   the test. The tool block comes first, and its input comes in the next
+ *   event, in a compressed frame. Then a compressed frame makes the block
+ *   done, with the output as one text in `.9` and 3 in `.10.1`. The text
+ *   block of the answer comes after it.
  * - The events after a stop (ticket T17): `1.14` and `1.5` with the ID of the
  *   page and the counter of the stop, and the second `1.5` with `1.5.4` = 1,
  *   as in answer-stopped-with-text.response.events.json.
@@ -122,6 +135,14 @@ export class ClaudeStreamEvents {
   private static readonly thinkingEvents = { start: 4, part: 5, complete: 6 } as const;
   /** The ID of the first thinking block in `searched`, and the ID of its group. */
   private static readonly thinkingBlock = { id: "blk_0031", groupId: "grp_0031" } as const;
+  /** The events of an answer with a command, from the start of the stream to its end (ticket T39). */
+  private static readonly commanded = ClaudeFixtures.eventTrees("answer-command.response.events.json");
+  /** The index of each event of the command in `commanded`: the start of the block, the block with its input, and the block that is done with its output. */
+  private static readonly commandEvents = { start: 10, input: 11, done: 12 } as const;
+  /** The ID of the tool block of the command in `commanded`, and the ID of its group. */
+  private static readonly commandBlock = { id: "blk_0101", groupId: "grp_0100" } as const;
+  /** The fake values of answer-command.response.events.json that the test replaces. */
+  private static readonly commandSample = { answerId: "00000000-0000-4000-8000-0000000b0018", input: "printf '%s' \"$TEXT\" | wc -w", output: "42" } as const;
   /** The fake values of answer-web-search.response.events.json that the test replaces. */
   private static readonly searchSample = {
     conversationId: "00000000-0000-4000-8000-0000000c0002",
@@ -199,11 +220,11 @@ export class ClaudeStreamEvents {
 
   /**
    * The events of the answer of a prompt with the text `text`: the answer
-   * message, the thinking and the web search of `before` when the answer has
-   * them (tickets T21 and T20), the text block with the first word, one part
-   * for each other word, the complete text block, the limits, the event that
-   * ends the answer, and a heartbeat. The stream stays open: no frame with
-   * the flag 2 comes.
+   * message, the thinking, the web search and the command of `before` when
+   * the answer has them (tickets T21, T20 and T39), the text block with the
+   * first word, one part for each other word, the complete text block, the
+   * limits, the event that ends the answer, and a heartbeat. The stream
+   * stays open: no frame with the flag 2 comes.
    */
   static answer(conversation: StreamConversation, prompt: StreamPrompt, text: string, before: BeforeText = {}): string[] {
     const [first = "", ...others] = ClaudeStreamEvents.words(text);
@@ -216,16 +237,18 @@ export class ClaudeStreamEvents {
 
   /**
    * The events at the start of the answer of a prompt: the answer message,
-   * the thinking and the web search of `before` when the answer has them
-   * (tickets T21 and T20), and the text block with the first part `part`.
+   * the thinking, the web search and the command of `before` when the
+   * answer has them (tickets T21, T20 and T39), and the text block with the
+   * first part `part`.
    */
-  static answerStart(conversation: StreamConversation, prompt: StreamPrompt, part: string, { thinking, search }: BeforeText = {}): string[] {
+  static answerStart(conversation: StreamConversation, prompt: StreamPrompt, part: string, { thinking, search, command }: BeforeText = {}): string[] {
     const { complete, answerIndex } = ClaudeStreamEvents;
     const blockStart = ClaudeStreamEvents.replaced(complete[answerIndex + 1], new Map([[ClaudeStreamEvents.blockText(complete[answerIndex + 1]), part]]));
     return [
       ...ClaudeStreamEvents.ofPrompt([complete[answerIndex]], conversation, prompt),
       ...(thinking === undefined ? [] : ClaudeStreamEvents.thinking(conversation, prompt, thinking)),
       ...(search === undefined ? [] : ClaudeStreamEvents.webSearch(conversation, prompt, search)),
+      ...(command === undefined ? [] : ClaudeStreamEvents.command(prompt, command)),
       ...ClaudeStreamEvents.ofPrompt([blockStart], conversation, prompt),
     ];
   }
@@ -305,6 +328,29 @@ export class ClaudeStreamEvents {
     const [samplePage] = output13[4][1];
     output13[4][1] = search.pages.map(({ title, address }) => ({ ...samplePage, 1: title, 2: new URL(address).host, 3: address }));
     return ClaudeFixtures.eventsOf([start, input, done, output].filter((event) => event !== undefined));
+  }
+
+  /**
+   * The events of the command `command` in the answer of a prompt (ticket
+   * T39), in the form of answer-command.response.events.json: the start of
+   * the tool block `run_command`, the compressed event with its input, and
+   * the compressed event that makes it done, with the output in `.9` and 3
+   * in `.10.1`. In the sample, the event that starts the block also makes a
+   * thinking block complete. The test leaves that thinking block and its
+   * group out.
+   */
+  private static command(prompt: StreamPrompt, command: StreamCommand): string[] {
+    const { commanded, commandEvents, commandBlock, commandSample } = ClaudeStreamEvents;
+    const values = new Map([
+      [commandSample.answerId, prompt.answerId],
+      [commandSample.input, command.input],
+      [commandSample.output, command.output],
+    ]);
+    const [start, input, done] = [commandEvents.start, commandEvents.input, commandEvents.done].map((index) => ClaudeStreamEvents.replaced(commanded[index], values));
+    const head = ClaudeStreamEvents.record(start, ["1", "1"]);
+    head["4"] = ClaudeStreamEvents.withId(head["4"], commandBlock.groupId);
+    head["5"] = ClaudeStreamEvents.withId(head["5"], commandBlock.id);
+    return ClaudeFixtures.eventsOf([start, input, done]);
   }
 
   /** The tool block in `1.1.5` of an event of the web search. The event is a copy, so a change of the block changes only that copy. */
