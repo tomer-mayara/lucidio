@@ -29,4 +29,11 @@ export class ScriptedWindowLayout {
       layout: { id: 1, bounds, width: 1200, height: frame.content },
     };
   }
+
+  /** The `[innerWidth, innerHeight]` of the document: it has the size of the page of the last measurement. */
+  async document(): Promise<readonly number[]> {
+    const frame = this.frames[this.reads - 1];
+    if (frame === undefined) throw new Error("No layout measurement before the document.");
+    return [1200, frame.page];
+  }
 }

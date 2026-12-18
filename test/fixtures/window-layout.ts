@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Poll } from "./poll.ts";
 
 /** The heights of an app window in pixels. */
@@ -46,6 +47,27 @@ export class WindowLayout {
       },
       timeout,
     );
+  }
+
+  /**
+   * Return the page layout from `waitForPage` when the document of the page
+   * also has the size of the page. The document gets each new size a short
+   * time after its page. `documentSize` gives `[innerWidth, innerHeight]` of
+   * the document.
+   */
+  static async waitForDocument<T extends { readonly bounds: PageBounds & { readonly width: number } }>(
+    measure: () => Promise<{ heights: WindowHeights; layout: T }>,
+    documentSize: () => Promise<unknown>,
+    timeout: number,
+  ): Promise<T> {
+    const layout = await WindowLayout.waitForPage(measure, timeout);
+    const { width, height } = layout.bounds;
+    await Poll.until(
+      "document of the size of its page",
+      async () => (isDeepStrictEqual(await documentSize(), [width, height]) ? true : undefined),
+      timeout,
+    );
+    return layout;
   }
 
   /**
