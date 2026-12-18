@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
 import { test } from "node:test";
 import { AnswerEvent, type BlockFact, ClaudeAnswerStream, MessageList, StreamEnd, type ThinkingFact, TooLargeEvent, type ToolFact, UnreadableEvent } from "../../src/lucidio-app/capture/claude/claude-answer-stream.ts";
 import { ResponseHead } from "../../src/lucidio-app/capture/exchange.ts";
@@ -8,7 +7,6 @@ import type { MessageTree, ProtobufTree, UnreadEvent } from "../../src/lucidio-a
 import { ClaudeFixtures } from "../fixtures/claude/claude-fixtures.ts";
 import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
-import { RepositoryFolder } from "../fixtures/repository-folder.ts";
 
 // The answer stream of Claude (ticket T15 of the plan of more AI products, row 2). The response of StreamTimeline is an
 // event stream. Each event has base64 of a frame of the Connect protocol: the flag 0 is a message, the flag 1 is a
@@ -686,16 +684,40 @@ test(`${commandTitle}: only a tool block with 3 in .10.1 and a text in .9 has th
   assertBlockLines(blocks, toolLines);
 });
 
-test(`${commandTitle}: each stream sample other than answer-command gives the same text as before: the text in .9 of each block that has one`, () => {
-  const folder = RepositoryFolder.path("test", "fixtures", "claude");
-  const names = readdirSync(folder).filter((name) => name.endsWith(".events.json"));
-  assert.ok(names.length > 20, "the fixtures have the stream samples");
-  for (const name of names) {
-    const before = sampleTexts(ClaudeFixtures.eventTrees(name));
-    const expected = name === answerCommand ? before.filter((line) => line !== "12 blk_0101: 42") : before;
+// The stream samples before T39: each sample of a stream other than answer-command. Before T39, the class gave the text
+// in .9 of each block. The list is fixed on purpose: a sample that comes after T39 can have the output of a command in
+// .9, and then the text of before is not its text. The test of answer-command above checks the exact text of the
+// output of a command.
+const samplesBeforeT39 = [
+  "after-list.response.events.json",
+  "answer-after-break.response.events.json",
+  "answer-after-list.response.events.json",
+  "answer-after-load.response.events.json",
+  "answer-after-model-change.response.events.json",
+  "answer-after-network-change.response.events.json",
+  "answer-after-reload.response.events.json",
+  "answer-complete.response.events.json",
+  "answer-page-read.response.events.json",
+  "answer-read-page-done.response.events.json",
+  "answer-reopened-conversation.response.events.json",
+  "answer-stopped-with-text.response.events.json",
+  "answer-stopped.response.events.json",
+  "answer-thinking-and-tool.response.events.json",
+  "answer-thinking-first.response.events.json",
+  "answer-thinking-second.response.events.json",
+  "answer-two-files.response.events.json",
+  "answer-web-search.response.events.json",
+  "conversation-opened.response.events.json",
+  "list-first-again.response.events.json",
+  "list-first.response.events.json",
+  "list-second.response.events.json",
+];
+
+test(`${commandTitle}: each stream sample before T39 gives the same text as before: the text in .9 of each block that has one`, () => {
+  for (const name of samplesBeforeT39) {
     assert.deepEqual(
       textLines(readSample(name)).map((line) => line.replace(" text block", "")),
-      expected,
+      sampleTexts(ClaudeFixtures.eventTrees(name)),
       name,
     );
   }
