@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
+import { ChatGptProduct } from "../../src/lucidio-app/capture/chatgpt/chatgpt-product.ts";
 import { ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-reader.ts";
 import { ChatGptFixtures } from "../fixtures/chatgpt/chatgpt-fixtures.ts";
 import { NetworkEventFeed } from "../fixtures/network-event-feed.ts";
@@ -37,7 +38,8 @@ class ChatGptPage {
     /** The requests that the app sent. */
     readonly fetches: HeldFetches,
   ) {
-    const reader = new ChatGptReader("chatgpt-webapp", harness.product.url, this.sink, new RecordSequence(), harness.requests, (error) => this.errors.push(error));
+    const { accountCheckPath } = new ChatGptProduct().ownRequests;
+    const reader = new ChatGptReader("chatgpt-webapp", harness.product.url, accountCheckPath, this.sink, new RecordSequence(), harness.requests, (error) => this.errors.push(error));
     this.feed = new NetworkEventFeed(reader, harness.product.url.origin);
   }
 
@@ -48,8 +50,9 @@ class ChatGptPage {
 
   /**
    * The page sends GET /backend-api/me, with this sign-in, or with no sign-in
-   * after a sign-out. As in the app, the reader gets the request event first,
-   * and then the shell (ticket ER29).
+   * after a sign-out. As in the app, the shell keeps the sign-in after the
+   * reader got the request event (ticket ER29). Here the shell gets the
+   * request event only then, and its whole turn at once.
    */
   startAccount(requestId: string, signIn?: FakeSignIn): void {
     this.feed.request(requestId, "GET", ChatBackend.accountPath);

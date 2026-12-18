@@ -3,13 +3,15 @@ import { test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import type { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import type { CaptureStop, NetworkEvent, NetworkReader, ReadBodies } from "../../src/lucidio-app/capture/network-event.ts";
-import { NetworkTap } from "../../src/lucidio-app/shell/network-tap.ts";
+import { NetworkTap, type RequestObserver } from "../../src/lucidio-app/shell/network-tap.ts";
 import { FakeNetworkPage } from "../fixtures/fake-network-page.ts";
 import { Poll } from "../fixtures/poll.ts";
 
-// Ticket ER29. The tap gives each `Network.requestWillBeSent` of the page to the request observer that the shell
-// wires, at the turn of the event in the queue of the tap: after the reader got all that the event gives, and before
-// the next event. Thus the shell keeps the sign-in of a request only after the reader got the request.
+// Ticket ER29 and the review of PR 218. The tap gives each `Network.requestWillBeSent` of the page to the request
+// observer that the shell wires, with its arrival number, when CDP gives it. It also tells the start and the end of the
+// turn of the event in the queue of the tap: the reader gets all that the event gives between them. At the end, it tells
+// whether the reader threw. Thus the shell keeps the sign-in of a request only after the reader got the request, and
+// holds its own requests during the turn.
 
 const ticket = "A ChatGPT lookup does not go between new sign-in headers and the account check";
 const address = new URL("https://product.example.test/");
@@ -19,16 +21,21 @@ const noBodies: ReadBodies = { requestBody: false, responseBody: false };
 const requestBody: ReadBodies = { requestBody: true, responseBody: false };
 
 /**
- * A reader and a request observer with one log: `reader <kind> <path>` for each event that the reader got, and
- * `observer <path>` for each request that the observer got. The reader reads the requests of `read`, by their method
- * and path. It throws for the request event of the path `throwsFor`, after it logged the event.
+ * A reader and a request observer with one log: `reader <kind> <path>` for each event that the reader got, and for the
+ * request observer `arrived <arrival> <path>`, `turn <arrival> start`, and `turn <arrival> <delivery>`. The reader reads
+ * the requests of `read`, by their method and path. It throws for the request event of the path `throwsFor`, after it
+ * logged the event.
  */
 class TapLog implements NetworkReader {
   readonly entries: string[] = [];
   /** The error that the reader throws. */
   readonly readerError = new Error("The reader failed.");
   /** The request observer of the tap. */
-  readonly observer = { requestSent: (request: JsonObject): void => void this.entries.push(`observer ${TapLog.path(request.string("url"))}`) };
+  readonly observer: RequestObserver = {
+    requestArrived: (arrival: number, request: JsonObject): void => void this.entries.push(`arrived ${arrival} ${TapLog.path(request.string("url"))}`),
+    requestTurnStarted: (arrival) => void this.entries.push(`turn ${arrival} start`),
+    requestTurnEnded: (arrival, delivery) => void this.entries.push(`turn ${arrival} ${delivery}`),
+  };
   /** The path of each request that the reader reads, by its request ID. */
   private readonly paths = new Map<string, string>();
 
@@ -75,7 +82,7 @@ async function settle(): Promise<void> {
   for (let turn = 0; turn < 3; turn += 1) await nextTurn();
 }
 
-test(`${ticket}: the tap gives each request of the page to the request observer after the reader got all that the event gives, also a redirect, and before the next event`, async () => {
+test(`${ticket}: the tap gives each request of the page to the request observer when CDP gives it, and the turn of its event starts before and ends after all that the reader gets of the event, also a redirect`, async () => {
   const log = new TapLog({ "GET /backend-api/me": noBodies, "GET /backend-api/account": noBodies });
   const { page, errors } = tapOn(log);
 
@@ -87,20 +94,26 @@ test(`${ticket}: the tap gives each request of the page to the request observer 
   await settle();
 
   assert.deepEqual(log.entries, [
+    "arrived 1 /backend-api/me",
+    "arrived 2 /backend-api/conversations",
+    "arrived 3 /backend-api/account",
+    "turn 1 start",
     "reader request /backend-api/me",
-    "observer /backend-api/me",
-    "observer /backend-api/conversations",
+    "turn 1 delivered",
+    "turn 2 start",
+    "turn 2 delivered",
+    "turn 3 start",
     "reader response /backend-api/me",
     "reader finished /backend-api/me",
     "reader request /backend-api/account",
-    "observer /backend-api/account",
+    "turn 3 delivered",
     "reader response /backend-api/account",
     "reader finished /backend-api/account",
   ]);
   assert.deepEqual(errors, []);
 });
 
-test(`${ticket}: the tap gives the request to the request observer also when the reader throws for it, and when the browser does not give its body`, async () => {
+test(`${ticket}: the turn of a request event ends as threw when the reader throws for it, and as delivered when the browser does not give its body`, async () => {
   const log = new TapLog({ "GET /backend-api/me": noBodies, "POST /backend-api/failed": requestBody, "POST /backend-api/late": requestBody }, "/backend-api/me");
   const { page, errors } = tapOn(log, 50);
 
@@ -112,22 +125,33 @@ test(`${ticket}: the tap gives the request to the request observer also when the
   // The browser never ends the command for the body: the tap stops to wait at its time limit.
   page.probe.holdNext("Network.getRequestPostData", new Promise<void>(() => {}));
   page.request("p3", { method: "POST", path: "/backend-api/late", body: "{}", bodyByCommand: true });
-  await Poll.until("the request observer gets the late request", () => (log.entries.includes("observer /backend-api/late") ? true : undefined));
+  await Poll.until("the end of the turn of the late request", () => (log.entries.includes("turn 3 delivered") ? true : undefined));
 
-  assert.deepEqual(log.entries, [
-    "reader request /backend-api/me",
-    "observer /backend-api/me",
-    "reader request /backend-api/failed",
-    "reader lost /backend-api/failed",
-    "observer /backend-api/failed",
-    "reader request /backend-api/late",
-    "reader lost /backend-api/late",
-    "observer /backend-api/late",
-  ]);
+  // The third request event comes while the tap handles the second, so only the order of each kind is certain.
+  assert.deepEqual(
+    log.entries.filter((entry) => entry.startsWith("arrived")),
+    ["arrived 1 /backend-api/me", "arrived 2 /backend-api/failed", "arrived 3 /backend-api/late"],
+  );
+  assert.deepEqual(
+    log.entries.filter((entry) => !entry.startsWith("arrived")),
+    [
+      "turn 1 start",
+      "reader request /backend-api/me",
+      "turn 1 threw",
+      "turn 2 start",
+      "reader request /backend-api/failed",
+      "reader lost /backend-api/failed",
+      "turn 2 delivered",
+      "turn 3 start",
+      "reader request /backend-api/late",
+      "reader lost /backend-api/late",
+      "turn 3 delivered",
+    ],
+  );
   assert.equal(errors[0], log.readerError);
 });
 
-test(`${ticket}: after the stop for the quit, the tap gives no request to the request observer`, async () => {
+test(`${ticket}: after the stop for the quit, the tap gives no request to the request observer, and the turn of an earlier request ends`, async () => {
   const log = new TapLog({ "GET /backend-api/me": noBodies });
   const { page, tap } = tapOn(log);
 
@@ -137,5 +161,5 @@ test(`${ticket}: after the stop for the quit, the tap gives no request to the re
   page.request("p3", { method: "GET", path: "/backend-api/conversations" });
   await settle();
 
-  assert.deepEqual(log.entries, ["reader request /backend-api/me", "observer /backend-api/me", "reader stop quit"]);
+  assert.deepEqual(log.entries, ["arrived 1 /backend-api/me", "turn 1 start", "reader request /backend-api/me", "turn 1 delivered", "reader stop quit"]);
 });

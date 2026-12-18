@@ -25,10 +25,13 @@ export interface PageReaders {
  * traffic goes from the tap to the reader. `AppCapture` makes it.
  *
  * The tap gives each request of the page to the own requests of the page,
- * after the reader got the request (ticket ER29, see `RequestObserver`).
- * Thus the own requests never use a sign-in that the reader did not get
- * yet. Each page has its own `SignedInRequests`, with its own limit of open
- * requests. The session stops them at its end (ticket ER14): see `end()`.
+ * with the start and the end of the turn of its event in the queue of the
+ * tap (ticket ER29 and the review of PR 218, see `RequestObserver`). The own
+ * requests keep the sign-in of a request only at the end of the turn, after
+ * the reader got the request. Thus they never use a sign-in that the reader
+ * did not get yet. Each page has its own `SignedInRequests`, with its own
+ * limit of open requests. The session stops them at its end (ticket ER14):
+ * see `end()`.
  */
 export class ProductSession {
   private readonly requests: PageRequests;

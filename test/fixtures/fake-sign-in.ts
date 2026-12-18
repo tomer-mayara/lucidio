@@ -39,6 +39,11 @@ export class HeldFetches {
     this.result(index).resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
   }
 
+  /** The call with this index, from 0, ends with this HTTP status and no body, as when the AI product refuses the sign-in with 401 or 403. */
+  refuse(index: number, status: number): void {
+    this.result(index).resolve(new Response(null, { status }));
+  }
+
   /** The call with this index, from 0, fails, as when the connection fails. */
   fail(index: number): void {
     this.result(index).reject(new TypeError("net::ERR_CONNECTION_RESET"));

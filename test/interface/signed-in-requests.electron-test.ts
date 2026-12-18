@@ -29,7 +29,14 @@ const refusal = ServerAnswer.json(401, '{"detail":"Unauthorized"}');
 /** The path that the app may request in a product other than ChatGPT. */
 const ownPath = "/api/v2/own";
 /** The own requests of a product other than ChatGPT: another start of the API paths, other header names and another path. */
-const otherOwnRequests: OwnRequests = { apiPath: "/api/v2/", paths: [ownPath], tokenHeader: "x-api-token", signInHeaders: ["x-api-account"], signInHeaderStarts: ["api-"] };
+const otherOwnRequests: OwnRequests = {
+  apiPath: "/api/v2/",
+  paths: [ownPath],
+  accountCheckPath: "/api/v2/account",
+  tokenHeader: "x-api-token",
+  signInHeaders: ["x-api-account"],
+  signInHeaderStarts: ["api-"],
+};
 /** The headers of the sign-in of that product, as its page writes them. */
 const otherHeaderNames = { token: "X-Api-Token", account: "X-Api-Account", device: "Api-Device" };
 
@@ -372,12 +379,20 @@ for (const { name, ownRequests } of declaredHeaders) {
   });
 }
 
-test("refuses a declaration with an empty token header, or with an API path or a path that does not start with /", (t) => {
+test("refuses a declaration with an empty token header, or with an API path, a path of the account check or a path that does not start with /", (t) => {
   const product = new URL("http://127.0.0.1/");
   const window = new ProductWindow(ProductWindow.newStorage(product));
   t.after(() => window.close());
   const { session } = window.page.webContents;
-  const wrongValues: readonly Partial<OwnRequests>[] = [{ tokenHeader: "" }, { apiPath: "" }, { apiPath: "api/v2/" }, { paths: [ownPath, "api/v2/own"] }, { paths: [""] }];
+  const wrongValues: readonly Partial<OwnRequests>[] = [
+    { tokenHeader: "" },
+    { apiPath: "" },
+    { apiPath: "api/v2/" },
+    { accountCheckPath: "" },
+    { accountCheckPath: "api/v2/account" },
+    { paths: [ownPath, "api/v2/own"] },
+    { paths: [""] },
+  ];
 
   for (const wrong of wrongValues) {
     const ownRequests = { ...otherOwnRequests, ...wrong };

@@ -18,6 +18,7 @@ test("the declaration of ChatGPT has the values of today: the sign-in hosts, the
       ownRequests: {
         apiPath: "/backend-api/",
         paths: ["/backend-api/flora/subagent/thread/turns"],
+        accountCheckPath: "/backend-api/me",
         tokenHeader: "authorization",
         signInHeaders: ["chatgpt-account-id"],
         signInHeaderStarts: ["oai-"],

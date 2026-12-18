@@ -131,6 +131,7 @@ export class TestWebProduct implements WebProduct {
   readonly ownRequests: OwnRequests = {
     apiPath: TestWebProduct.apiPath,
     paths: [TestWebProduct.ownRequestPath],
+    accountCheckPath: TestWebProduct.accountPath,
     tokenHeader: TestWebProduct.signInHeaders.token,
     signInHeaders: [TestWebProduct.signInHeaders.account],
     signInHeaderStarts: ["test-"],

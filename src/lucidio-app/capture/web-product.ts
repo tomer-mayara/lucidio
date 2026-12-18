@@ -16,6 +16,14 @@ export interface OwnRequests {
   readonly apiPath: string;
   /** The paths that the app may request. Each path starts with `/`. */
   readonly paths: readonly string[];
+  /**
+   * The path of the account request of the page, for example
+   * `/backend-api/me`. It starts with `/`. The reader of the product checks
+   * the account at this request (see `ProductRequests.startAccountCheck()`).
+   * While such a request with a new sign-in waits in the queue of the tap,
+   * the app does not use that sign-in (review of PR 218).
+   */
+  readonly accountCheckPath: string;
   /** The header whose value is the Bearer token of the sign-in. It is not empty. A request of the page with no Bearer token in it has no sign-in. */
   readonly tokenHeader: string;
   /** The names of the other headers of the sign-in. */

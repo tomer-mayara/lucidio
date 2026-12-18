@@ -6,7 +6,7 @@ import { DebuggerProbe } from "./debugger-probe.ts";
 /** A request that the page of a `FakeNetworkPage` sends. */
 export interface FakePageRequest {
   readonly method: string;
-  /** The path on the origin of the page, with no query. */
+  /** The path on the origin of the page, with a query or none. */
   readonly path: string;
   /** The request headers, as the page writes them. The default is none. */
   readonly headers?: Readonly<Record<string, string>>;

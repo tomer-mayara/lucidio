@@ -187,9 +187,10 @@ export interface SignedInRequestsHarnessOptions {
  *
  * The harness attaches the debugger of the page and enables the `Network`
  * domain, as `NetworkTap` does in the app. It has no tap and no reader: in
- * the place of the tap, it gives `SignedInRequests` the request of each
- * `Network.requestWillBeSent` event of the page at once, at the event (see
- * `RequestObserver`).
+ * the place of the tap, it gives `SignedInRequests` each
+ * `Network.requestWillBeSent` event of the page at once, at the event: its
+ * arrival, and the start and the end of its turn, as for a reader that got
+ * the request (see `RequestObserver`).
  */
 export class SignedInRequestsHarness {
   /** The only path that the app may request: the turns of a subagent. */
@@ -206,6 +207,8 @@ export class SignedInRequestsHarness {
   readonly requests: PageRequests;
   private readonly window: ProductWindow;
   private readonly probe: DebuggerProbe;
+  /** The number of request events of the page, as the tap numbers them. */
+  private arrivals = 0;
 
   private constructor(
     /** The AI product. */
@@ -282,10 +285,14 @@ export class SignedInRequestsHarness {
     return url;
   }
 
-  /** Gives the request of a `Network.requestWillBeSent` event to `SignedInRequests`, in the place of the tap. */
+  /** Gives a `Network.requestWillBeSent` event to `SignedInRequests`, in the place of the tap: its arrival, and its whole turn. */
   private giveRequest(method: string, params: unknown): void {
     const request = JsonObject.from(params)?.object("request");
-    if (method === "Network.requestWillBeSent" && request !== undefined) this.requests.requestSent(request);
+    if (method !== "Network.requestWillBeSent" || request === undefined) return;
+    this.arrivals += 1;
+    this.requests.requestArrived(this.arrivals, request);
+    this.requests.requestTurnStarted(this.arrivals);
+    this.requests.requestTurnEnded(this.arrivals, "delivered");
   }
 
   private async enableNetwork(): Promise<void> {

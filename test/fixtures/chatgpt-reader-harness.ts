@@ -1,5 +1,6 @@
 import { RecordSequence } from "../../src/lucidio-app/audit-log/record-sequence.ts";
 import { LatestAnswers } from "../../src/lucidio-app/capture/chatgpt/chatgpt-latest-answers.ts";
+import { ChatGptProduct } from "../../src/lucidio-app/capture/chatgpt/chatgpt-product.ts";
 import { AnswerTopics, ChatGptReader } from "../../src/lucidio-app/capture/chatgpt/chatgpt-reader.ts";
 import { JsonObject } from "../../src/lucidio-app/capture/json-object.ts";
 import { ChatGptFixtures } from "./chatgpt/chatgpt-fixtures.ts";
@@ -55,6 +56,7 @@ export class ChatGptReaderHarness {
   readonly reader = new ChatGptReader(
     "chatgpt-webapp",
     ChatGptReaderHarness.product,
+    new ChatGptProduct().ownRequests.accountCheckPath,
     this.sink,
     this.sequence,
     this.requests,

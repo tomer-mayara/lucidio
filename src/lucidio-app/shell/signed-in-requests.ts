@@ -3,7 +3,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 import type { JsonObject } from "../capture/json-object.ts";
 import type { ProductRequests, ProductResponse } from "../capture/product-request.ts";
 import type { OwnRequests } from "../capture/web-product.ts";
-import type { RequestObserver } from "./network-tap.ts";
+import type { RequestDelivery, RequestObserver } from "./network-tap.ts";
 import { WebAddress } from "./web-address.ts";
 
 /** Where and how long the app may send its own requests. */
@@ -16,8 +16,25 @@ interface SignedInRequestsOptions {
   readonly timeLimit?: number;
 }
 
-/** The headers of the page's sign-in, with names in lower case. */
-type SignIn = Readonly<Record<string, string>>;
+/** A sign-in of the page. */
+interface SignIn {
+  /** The sign-in headers of a request of the page, with names in lower case. An own request sends them. */
+  readonly headers: Readonly<Record<string, string>>;
+  /**
+   * The values of the token header and of the other sign-in headers that the
+   * product names, in one text (review of PR 218). The app compares two
+   * sign-ins by this key. It has no header whose name only starts as the
+   * product declares: such a header can change from one request to the next.
+   */
+  readonly key: string;
+}
+
+/** The sign-in of a request of the page that CDP gave, until the end of the turn of its event (see `RequestObserver`). */
+interface ArrivedSignIn {
+  readonly signIn: SignIn;
+  /** True for a request to the path of the account check (`OwnRequests.accountCheckPath`). */
+  readonly accountCheck: boolean;
+}
 
 /** Why the app sent no request. */
 type NotSentReason = Extract<ProductResponse, { kind: "not-sent" }>["reason"];
@@ -27,8 +44,9 @@ type CancelReason = Extract<NotSentReason, "account-changed" | "capture-stopped"
 
 /**
  * The own requests of one page, as the shell keeps them: the port of the
- * reader, the request observer of the `NetworkTap` of the page (ticket ER29),
- * and their stop when the capture of the page ends for good (ticket ER14).
+ * reader, the request observer of the `NetworkTap` of the page (ticket ER29
+ * and the review of PR 218), and their stop when the capture of the page ends
+ * for good (ticket ER14).
  * `ProductSession` owns them.
  */
 export interface PageRequests extends ProductRequests, RequestObserver {
@@ -146,33 +164,42 @@ class RequestQueue {
  * page (plan, rules 1 and 18, the security review of item 5b, and the review
  * of 6 December 2026). It wraps `fetch` of the session of the page. It reads
  * the request of each CDP event `Network.requestWillBeSent`, which
- * `NetworkTap` gives it. It is the only code that reads the sign-in headers
- * of a request of the page. The app reads one other header of such a
- * request: `NetworkTap` reads `Content-Encoding`, only when the reader reads
- * the bodies of the request as bytes (plan of more AI products, rule 14).
+ * `NetworkTap` gives it (see `RequestObserver`). It is the only code that
+ * reads the sign-in headers of a request of the page. The app reads one
+ * other header of such a request: `NetworkTap` reads `Content-Encoding`, only
+ * when the reader reads the bodies of the request as bytes (plan of more AI
+ * products, rule 14).
  * The AI product declares its paths and the names of its headers
  * (`OwnRequests`, plan of more AI products, rule 2):
  *
  * - It does not listen to the debugger of the page. `NetworkTap` gives it
- *   each request of the page in the order of the queue of the tap, after the
- *   reader got the request (ticket ER29, see `requestSent()`). Thus it never
- *   sends a request with a sign-in that the reader did not get yet. The page
- *   sends its sign-in on its requests to the API of the AI product. These
- *   requests go to the origin of the AI product, to a path that starts with
- *   the API path that the product declares. For each such request with a
- *   Bearer token in the token header, it keeps the token header, the other
+ *   each request of the page when CDP gives it, and the start and the end of
+ *   the turn of its event in the queue of the tap (ticket ER29 and the review
+ *   of PR 218). It keeps the sign-in of a request only at the end of that
+ *   turn, after the reader got the request (see `requestTurnEnded()`). Thus
+ *   it never sends a request with a sign-in that the reader did not get yet.
+ *   The page sends its sign-in on its requests to the API of the AI product.
+ *   These requests go to the origin of the AI product, to a path that starts
+ *   with the API path that the product declares. For each such request with
+ *   a Bearer token in the token header, it keeps the token header, the other
  *   sign-in headers that the product names, and each header whose name
  *   starts as the product declares. It compares the names in lower case. It
  *   keeps no other header. Each such request replaces all of the kept
- *   headers. It never reads a response, a cookie or another CDP event. After
- *   the stop, it keeps no sign-in.
+ *   headers, unless its turn keeps nothing (see `requestTurnEnded()`). It
+ *   compares two sign-ins by the values of the token header and of the
+ *   other sign-in headers that the product names. It never reads a
+ *   response, a cookie or another CDP event. After the stop, it keeps no
+ *   sign-in.
  * - A Bearer token is `Bearer `, and then a token with no white space. A
  *   request with another value in the token header does not replace the
  *   kept headers. An example is `Bearer ` with no token.
- * - It forgets the kept headers that an own request used, when the AI
- *   product answers that request with HTTP 401 or 403. Headers from a newer
- *   request of the page stay. Until the page sends a Bearer token again, the
- *   result of each request is `no-sign-in`.
+ * - It forgets the kept headers when the AI product answers an own request
+ *   with HTTP 401 or 403, and the kept headers have the sign-in of that
+ *   request. Headers with a newer sign-in of the page stay. Until the page
+ *   sends a Bearer token again, the result of each request is `no-sign-in`.
+ *   A request of the page that CDP gave before the refusal, with the refused
+ *   sign-in, does not make the sign-in usable again (review of PR 218). A
+ *   request that CDP gave after the refusal can.
  * - It keeps the headers in memory only, in an ECMAScript private field.
  *   Only the members with a `#` name touch them. It gives them only to its
  *   own `fetch`. No result, error, log, event or file gets them.
@@ -186,8 +213,10 @@ class RequestQueue {
  *   headers only when it goes, and it leaves the queue only then. When the
  *   reader tells that the account of the page changed, each waiting request
  *   does not go (see `accountChanged()`). While the reader checks the
- *   account of the page, no request goes (see `startAccountCheck()`). When
- *   the capture of the page stops, each waiting request does not go (see
+ *   account of the page, no request goes (see `startAccountCheck()`). During
+ *   the turn of each request event of the page in the queue of the tap, no
+ *   request goes either (see `requestTurnStarted()`). When the capture of
+ *   the page stops, each waiting request does not go (see
  *   `captureStopped()`). When the capture of the page ends for good, at the
  *   close of its window or at the quit, no request goes again, and the
  *   requests that went end as usual (see `stop()`).
@@ -219,8 +248,18 @@ export class SignedInRequests implements PageRequests {
   private static readonly failed = "net::ERR_FAILED";
   private static readonly timedOut = "net::ERR_TIMED_OUT";
 
-  /** The sign-in of the latest request of the page that the tap gave. Undefined before the first one, after the AI product refused it, and after the stop. */
+  /** The sign-in of the latest request of the page whose turn kept it. Undefined before the first one, after the AI product refused it, and after the stop. */
   #signIn: SignIn | undefined;
+  /** The sign-in of each request of the page to the API that CDP gave, until the end of its turn, by the arrival number of its event. */
+  readonly #arrived = new Map<number, ArrivedSignIn>();
+  /** The key of each sign-in that waits for the turn of its account request: see `requestArrived()`. */
+  readonly #pending = new Set<string>();
+  /** The key of each sign-in that the AI product refused, with the arrival number of the latest request event at the time of the refusal. */
+  readonly #refused = new Map<string, number>();
+  /** The arrival number of the latest request event that CDP gave. */
+  private latestArrival = 0;
+  /** The end of the hold of the queue for the turn of each request event, by its arrival number. */
+  private readonly turnHolds = new Map<number, () => void>();
   private readonly queue = new RequestQueue(SignedInRequests.openLimit);
   /** The requests that wait or are open, until they end. */
   private readonly unfinished = new Set<Promise<ProductResponse>>();
@@ -228,6 +267,7 @@ export class SignedInRequests implements PageRequests {
   private stopped = false;
   private readonly origin: string;
   private readonly apiPath: string;
+  private readonly accountCheckPath: string;
   private readonly paths: ReadonlySet<string>;
   /** The names of the declared headers, in lower case, as `#signInOf()` compares them. */
   private readonly tokenHeader: string;
@@ -243,13 +283,14 @@ export class SignedInRequests implements PageRequests {
     ownRequests: OwnRequests,
     timeLimit: number | undefined,
   ) {
-    const { apiPath, paths, tokenHeader, signInHeaders, signInHeaderStarts } = ownRequests;
+    const { apiPath, paths, accountCheckPath, tokenHeader, signInHeaders, signInHeaderStarts } = ownRequests;
     // The path of each http or https address starts with "/". A path with no "/" at the start matches no address, and an empty API path matches each path.
-    if (tokenHeader === "" || ![apiPath, ...paths].every((path) => path.startsWith("/"))) {
+    if (tokenHeader === "" || ![apiPath, accountCheckPath, ...paths].every((path) => path.startsWith("/"))) {
       throw new Error("The own requests of the AI product are wrong: the token header is empty, or a path does not start with /.");
     }
     this.origin = product.origin;
     this.apiPath = apiPath;
+    this.accountCheckPath = accountCheckPath;
     this.paths = new Set(paths);
     this.tokenHeader = tokenHeader.toLowerCase();
     this.signInHeaders = new Set(signInHeaders.map((name) => name.toLowerCase()));
@@ -261,7 +302,7 @@ export class SignedInRequests implements PageRequests {
    * The own requests of the page of the AI product. `session` is the session
    * of the page, for example `webContents.session`. Give them to the
    * `NetworkTap` of the page as its request observer, so that they get the
-   * requests of the page (see `requestSent()`).
+   * requests of the page (see `RequestObserver`).
    *
    * A product that declares no own requests gets requests that ignore the
    * requests of the page. Thus the app keeps no header of the page. Each
@@ -272,7 +313,8 @@ export class SignedInRequests implements PageRequests {
    * line for `not-allowed`, but no line for `capture-stopped`.
    *
    * Throws when the declaration is wrong: the token header is empty, or the
-   * API path or a path does not start with `/`.
+   * API path, the path of the account check or a path does not start with
+   * `/`.
    */
   static forPage(session: Pick<Session, "fetch">, options: SignedInRequestsOptions): PageRequests {
     const { product, ownRequests, timeLimit } = options;
@@ -280,7 +322,9 @@ export class SignedInRequests implements PageRequests {
       let reason: NotSentReason = "not-allowed";
       return {
         get: () => Promise.resolve(SignedInRequests.notSent(reason)),
-        requestSent: () => {},
+        requestArrived: () => {},
+        requestTurnStarted: () => {},
+        requestTurnEnded: () => {},
         accountChanged: () => {},
         startAccountCheck: () => () => {},
         captureStopped: () => {},
@@ -321,15 +365,52 @@ export class SignedInRequests implements PageRequests {
   }
 
   /**
-   * The page sent `request`, and the reader got all that its CDP event gives
-   * (ticket ER29, see `RequestObserver`). Keeps the sign-in of a request to
-   * the API of the AI product. Thus the sign-in of an account request comes
+   * CDP gave the request event with this arrival number (see
+   * `RequestObserver`). Notes the sign-in of a request to the API of the AI
+   * product, but does not use it yet: see `requestTurnEnded()`. When the
+   * request goes to the path of the account check, and its sign-in is not
+   * the kept sign-in, the sign-in waits for the turn of this account request
+   * (review of PR 218). Until the first turn of such an account request,
+   * another request with that sign-in does not make it usable. After the
+   * stop, notes nothing.
+   */
+  requestArrived(arrival: number, request: JsonObject): void {
+    this.latestArrival = arrival;
+    if (!this.stopped) this.#arrive(arrival, request);
+  }
+
+  /**
+   * The turn of the request event with this arrival number starts (review of
+   * PR 218). Until the turn ends, no request goes, as during an account
+   * check: the turn can end an account check and start the next one, as at a
+   * redirect, or give a new sign-in. The turn also lasts while the tap waits
+   * for a request body, up to the time limit of the tap. A request that went
+   * is not changed.
+   */
+  requestTurnStarted(arrival: number): void {
+    this.turnHolds.set(arrival, this.queue.hold());
+  }
+
+  /**
+   * The turn of the request event with this arrival number ends: the reader
+   * got all that the event gives (ticket ER29 and the review of PR 218). Then
+   * the sign-in of the request becomes the kept sign-in, and after that the
+   * requests that wait can go. Thus the sign-in of an account request comes
    * after the reader started to check the account (see
    * `startAccountCheck()`), and a request that waits does not go with it
-   * before the check ends. After the stop, keeps nothing.
+   * before the check ends. The turn keeps nothing:
+   *
+   * - when the reader threw for the event (`delivery` is `threw`);
+   * - when the sign-in waits for the turn of its account request, and this
+   *   request is not an account request (see `requestArrived()`);
+   * - when the AI product refused the sign-in after CDP gave this event;
+   * - after the stop.
    */
-  requestSent(request: JsonObject): void {
-    if (!this.stopped) this.#keep(request);
+  requestTurnEnded(arrival: number, delivery: RequestDelivery): void {
+    this.#endTurn(arrival, delivery === "delivered");
+    const endHold = this.turnHolds.get(arrival);
+    this.turnHolds.delete(arrival);
+    endHold?.();
   }
 
   /**
@@ -347,8 +428,9 @@ export class SignedInRequests implements PageRequests {
   /**
    * The reader starts to check the account of the page (review of PR 124).
    * Until the check ends, no request goes. The sign-in of the account
-   * request comes to `requestSent()` after this call, while the check holds
-   * the queue (ticket ER29). Then a request that waits goes with the newest
+   * request becomes usable after this call, at the end of the turn of its
+   * request event, while the check holds the queue (ticket ER29, see
+   * `requestTurnEnded()`). Then a request that waits goes with the newest
    * sign-in, unless the reader told a change of the account before the end.
    * Gives the end of the check. See `ProductRequests.startAccountCheck()`.
    */
@@ -360,11 +442,13 @@ export class SignedInRequests implements PageRequests {
    * The capture of the page stopped (owner's decision of 17 December 2026).
    * Each request that waits in the queue does not go, also while an account
    * check holds the queue, and resolves with `not-sent` and the reason
-   * `capture-stopped`. An open request is not changed. See
+   * `capture-stopped`. An open request is not changed. No sign-in waits for
+   * the turn of its account request any more (see `requestArrived()`). See
    * `ProductRequests.captureStopped()`.
    */
   captureStopped(): void {
     this.queue.cancelWaiting("capture-stopped");
+    this.#pending.clear();
   }
 
   /**
@@ -378,17 +462,43 @@ export class SignedInRequests implements PageRequests {
     if (!this.stopped) {
       this.stopped = true;
       this.#signIn = undefined;
+      this.#arrived.clear();
+      this.#pending.clear();
+      this.#refused.clear();
       this.queue.cancelWaiting("capture-stopped");
     }
     return Promise.allSettled(this.unfinished).then(() => undefined);
   }
 
-  /** Keeps the sign-in of a request that the page sends to the API of the AI product. */
-  #keep(request: JsonObject): void {
+  /** Notes the sign-in of a request that the page sends to the API of the AI product, until the end of its turn. See `requestArrived()`. */
+  #arrive(arrival: number, request: JsonObject): void {
     const url = WebAddress.parse(request.string("url"));
     if (url?.origin !== this.origin || !url.pathname.startsWith(this.apiPath)) return;
     const signIn = this.#signInOf(request.field("headers"));
-    if (signIn !== undefined) this.#signIn = signIn;
+    if (signIn === undefined) return;
+    const accountCheck = url.pathname === this.accountCheckPath;
+    if (accountCheck && signIn.key !== this.#signIn?.key) this.#pending.add(signIn.key);
+    this.#arrived.set(arrival, { signIn, accountCheck });
+  }
+
+  /**
+   * Keeps the sign-in of the request event with this arrival number, at the
+   * end of its turn, unless a rule of `requestTurnEnded()` stops it. Each
+   * request event that CDP gave before this one had its turn.
+   */
+  #endTurn(arrival: number, delivered: boolean): void {
+    const arrived = this.#arrived.get(arrival);
+    this.#arrived.delete(arrival);
+    const refusedAt = arrived === undefined ? undefined : this.#refused.get(arrived.signIn.key);
+    // Each request event that CDP gave before a refusal had its turn now, so the refusal stops no later turn.
+    for (const [key, latest] of this.#refused) if (latest <= arrival) this.#refused.delete(key);
+    if (arrived === undefined) return;
+    const { signIn, accountCheck } = arrived;
+    const pending = this.#pending.has(signIn.key);
+    // The first turn of an account request with the sign-in ends its wait, also when the reader threw.
+    if (accountCheck) this.#pending.delete(signIn.key);
+    if (!delivered || this.stopped || (pending && !accountCheck)) return;
+    if (refusedAt === undefined || arrival > refusedAt) this.#signIn = signIn;
   }
 
   /**
@@ -406,14 +516,14 @@ export class SignedInRequests implements PageRequests {
     try {
       const response = await this.session.fetch(url.href, {
         method: "GET",
-        headers: signIn,
+        headers: signIn.headers,
         // The page's cookies, as the page's own request has them.
         credentials: "include",
         // A redirect could take the sign-in to another host, or to another path.
         redirect: "error",
         signal: timeLimit.signal,
       });
-      if (SignedInRequests.refusals.includes(response.status)) this.#forget(signIn);
+      if (SignedInRequests.refusals.includes(response.status)) this.#refuse(signIn);
       const body = await SignedInRequests.body(response);
       return { kind: "response", time: SignedInRequests.now(), status: response.status, body };
     } catch (error) {
@@ -424,9 +534,15 @@ export class SignedInRequests implements PageRequests {
     }
   }
 
-  /** Forgets the sign-in that the AI product refused, if the app still keeps it. A newer sign-in of the page stays. */
-  #forget(refused: SignIn): void {
-    if (this.#signIn === refused) this.#signIn = undefined;
+  /**
+   * Forgets the sign-in that the AI product refused, if the app still keeps
+   * it, by value. A newer sign-in of the page stays. Notes the refusal with
+   * the arrival number of the latest request event, so that no request event
+   * that CDP gave before the refusal makes the sign-in usable again.
+   */
+  #refuse(refused: SignIn): void {
+    this.#refused.set(refused.key, this.latestArrival);
+    if (this.#signIn?.key === refused.key) this.#signIn = undefined;
   }
 
   /**
@@ -442,7 +558,9 @@ export class SignedInRequests implements PageRequests {
       const lowerName = name.toLowerCase();
       if (typeof value === "string" && this.isSignInHeader(lowerName)) signIn.set(lowerName, value);
     }
-    return SignedInRequests.bearerToken.test(signIn.get(this.tokenHeader) ?? "") ? Object.fromEntries(signIn) : undefined;
+    if (!SignedInRequests.bearerToken.test(signIn.get(this.tokenHeader) ?? "")) return undefined;
+    const key = JSON.stringify([this.tokenHeader, ...this.signInHeaders].map((name) => signIn.get(name) ?? null));
+    return { headers: Object.fromEntries(signIn), key };
   }
 
   private isSignInHeader(name: string): boolean {
