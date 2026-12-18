@@ -152,6 +152,42 @@ test("tries of the resume that fail with no response, or that get the status 404
   resumeAfter(harness, broken, 5_300);
 });
 
+/** Sends a request of the page to the resume address whose request body the tap could not get. The request does not end. */
+function sendResumeWithLostBody(harness: ChatGptReaderHarness, requestId: string): void {
+  harness.feed.request(requestId, "POST", ChatBackend.resumePath);
+  harness.feed.lost(requestId, "request");
+}
+
+// Review of PR 233, P2: rule 2 applies also to a try whose request body is lost.
+test("tries of the resume whose request body the tap could not get give no line when they get the status 404 or fail with no response, and a later good try continues the answer", () => {
+  const harness = new ChatGptReaderHarness();
+  const broken = breakStream(harness);
+
+  sendResumeWithLostBody(harness, "t1");
+  harness.feed.response("t1", 404, "application/json");
+  harness.feed.finished("t1");
+  sendResumeWithLostBody(harness, "t2");
+  harness.feed.failed("t2", "net::ERR_INTERNET_DISCONNECTED");
+  assert.deepEqual(harness.sink.types(), ["prompt", "thinking"]);
+
+  resumeAfter(harness, broken, 5_000);
+});
+
+test("a resume whose request body the tap could not get, and that gets a response with a status from 200 to 299, gives one not-available gap line at the time of the response, with no thread; the reader reads no event of it, and the answer still waits", () => {
+  const harness = new ChatGptReaderHarness();
+  const { times } = breakStream(harness);
+
+  sendResumeWithLostBody(harness, "u1");
+  const responded = harness.feed.response("u1");
+  harness.stream("u1", resumeEvents);
+  harness.feed.failed("u1", "net::ERR_ABORTED");
+
+  const lost = { ...base, time: responded, seq: 4, type: "gap", reason: "not-available", message: LostBodyMessages.request.timeout, endpoint: resumeEndpoint };
+  assert.deepEqual(harness.sink.records.slice(2), [lost]);
+  resume(harness, "u2");
+  assert.deepEqual(harness.sink.records.slice(3), [completeAnswer(times)]);
+});
+
 test("when the stream breaks inside an event, the resume at the count of the whole events sends that event again, and the answer has all of its text", () => {
   // The page got the 18 events of the sample, and a part of the first event of the resume, the append of " On the third
   // day, it came back.": its first half, or all of it but the last line end (review of PR 233).

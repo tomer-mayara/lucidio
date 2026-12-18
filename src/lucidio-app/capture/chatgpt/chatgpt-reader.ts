@@ -1271,9 +1271,12 @@ export class ChatGptReader implements NetworkReader {
    * reader knows. The gap line takes the place of the lines that need the
    * body: for a conversation request, the prompt line and the response line.
    * The reader reads no more of the request, but a failure of the request
-   * gives its error line.
+   * gives its error line. A resume is not such a request: a try that fails
+   * gives no line, so its gap line waits for its response (see
+   * `ResumeExchange`, ticket T34).
    */
-  private bodyLost(kind: RequestKind, event: RequestSent, endpoint: string, lost: BodyLost): LinkedRequest {
+  private bodyLost(kind: RequestKind, event: RequestSent, endpoint: string, lost: BodyLost): Exchange {
+    if (kind === "resume") return new ResumeExchange(ResumeRequest.lostBody(lost.cause), endpoint, this.lines, this.resumes);
     const links = kind === "upload" ? this.uploads.requestLost(event) : {};
     this.lines.write(RequestGap.lostRequest(lost.cause).line(this.lines.stamp(lost.time), endpoint, links));
     return new LinkedRequest(links);

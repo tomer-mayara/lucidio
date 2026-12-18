@@ -102,12 +102,15 @@ export class AnswerResumes {
  * answer, and the number of the events that the page got before the break
  * (see "An answer after a broken stream" in test/fixtures/chatgpt/README.md).
  * A field that is not a text, or an offset that is not a whole number, is
- * absent.
+ * absent. When the tap could not get the body, both are absent, and the
+ * request has the cause of the loss.
  */
 export class ResumeRequest {
   private constructor(
     readonly conversationId: string | undefined,
     readonly offset: number | undefined,
+    /** The cause, when the tap could not get the body. */
+    readonly lost?: LostCause,
   ) {}
 
   /** The body of the request event, if the tap gave one. */
@@ -115,6 +118,11 @@ export class ResumeRequest {
     const body = event.body === undefined ? undefined : JsonObject.parse(event.body);
     const offset = body?.number("offset");
     return new ResumeRequest(body?.text("conversation_id"), offset !== undefined && Number.isInteger(offset) && offset >= 0 ? offset : undefined);
+  }
+
+  /** A request whose body the tap could not get, for `cause`. */
+  static lostBody(cause: LostCause): ResumeRequest {
+    return new ResumeRequest(undefined, undefined, cause);
   }
 }
 
@@ -135,6 +143,11 @@ export class ResumeRequest {
  *   response line.
  * - A try that fails, or that gets another status, gives no line (rule 2):
  *   its failure loses no data.
+ * - A try whose request body the tap could not get joins no answer. A
+ *   response with a status from 200 to 299 then gives one not-available gap
+ *   line at the time of the response, with no thread ID, in the place of the
+ *   gap line of a resume that the reader cannot join (plan, rule 14). A try
+ *   that fails gives no line (rule 2).
  *
  * A resume that joins the answer ends the answer as a conversation request
  * does. Its break makes the answer wait for a resume again (rule 1). The gap
@@ -171,12 +184,17 @@ export class ResumeExchange implements BreakingExchange {
 
   response(time: string, head: ResponseHead): void {
     if (!head.succeeded) return;
-    const { conversationId, offset } = this.request;
+    const { conversationId, offset, lost } = this.request;
     this.answer = head.isEventStream ? this.resumes.join(conversationId, offset) : undefined;
     if (this.answer !== undefined) return;
-    const gap = head.isEventStream ? ResumeExchange.notJoined : ResumeExchange.notEventStream;
-    this.lines.write(gap.line(this.lines.stamp(time, this.actor), this.endpoint, { threadId: conversationId }));
+    this.lines.write(this.gap(head, lost).line(this.lines.stamp(time, this.actor), this.endpoint, { threadId: conversationId }));
     if (conversationId !== undefined) this.resumes.release(conversationId);
+  }
+
+  /** The gap line of a resume that joined no answer: for its lost request body, or for its response. */
+  private gap(head: ResponseHead, lost: LostCause | undefined): RequestGap {
+    if (lost !== undefined) return RequestGap.lostRequest(lost);
+    return head.isEventStream ? ResumeExchange.notJoined : ResumeExchange.notEventStream;
   }
 
   data(time: string, text: string): void {
