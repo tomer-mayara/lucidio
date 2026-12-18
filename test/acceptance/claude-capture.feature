@@ -2,8 +2,8 @@ Feature: Capture of the Claude web app in the Lucidio app
 
   The Lucidio app records the Claude web app as it records ChatGPT. The event
   log has the same line types for the two AI products. Each line names its
-  product: "claude-webapp" for the Claude web app. Until the packaged app
-  offers Claude, only a development build can offer it.
+  product: "claude-webapp" for the Claude web app. The packaged app and a
+  development build offer Claude.
 
   The scenarios run against a local test site that acts as Claude. Its page
   sends requests, and its server answers, in the same form as Claude.

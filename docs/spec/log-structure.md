@@ -6,10 +6,10 @@ Lucidio records activity in its own browser on the employee's laptop. It evaluat
 
 | Build | Web products offered by default | Default event log folder on macOS |
 |---|---|---|
-| Packaged app | ChatGPT Web | `~/Library/Application Support/Lucidio/event-log/` |
+| Packaged app | ChatGPT Web and Claude Web | `~/Library/Application Support/Lucidio/event-log/` |
 | Development app (`bun run app`) | ChatGPT Web and Claude Web | `~/Library/Application Support/Lucidio Development/event-log/` |
 
-The packaged app offers only ChatGPT Web. In development, `LUCIDIO_PRODUCTS` can restrict the list. An unset or empty value offers both web products. Mac apps are disabled in both builds.
+The packaged app offers ChatGPT Web and Claude Web, and ignores `LUCIDIO_PRODUCTS`. In development, `LUCIDIO_PRODUCTS` can restrict the list. An unset or empty value offers both web products. Mac apps are disabled in both builds.
 
 Each window loads only the selected product at first. Once a page loads, capture continues when the employee switches to another product. All pages in one run share the policy, event log and sequence counter. Each page tracks its own account, even when two windows share a product's sign-in.
 

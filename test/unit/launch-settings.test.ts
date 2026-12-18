@@ -9,9 +9,10 @@ import { TestWebProduct } from "../fixtures/test-web-product.ts";
 
 /**
  * Two test products, with the IDs of the contract and start pages of their
- * own. Thus no test uses the start page of a real product. As in the catalog
- * of the app, the first product is released, and the second is a product of
- * a development build (plan of more AI products, rule 3).
+ * own. Thus no test uses the start page of a real product. The first product
+ * is released, and the second is a product of a development build, so the
+ * tests cover the two availabilities (plan of more AI products, rule 3). In
+ * the catalog of the app, both products are released (ticket T25).
  */
 const chatGpt = new TestWebProduct("chatgpt-webapp", "ChatGPT", "https://chatgpt.example/");
 const claude = new TestWebProduct("claude-webapp", "Claude", "https://claude.example/", "development");
