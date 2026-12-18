@@ -1,6 +1,5 @@
 import { once } from "node:events";
 import type { TestContext } from "node:test";
-import { isDeepStrictEqual } from "node:util";
 import { BaseWindow, WebContentsView, type Rectangle, type WebContents } from "electron";
 import { ProductBar } from "../../src/lucidio-app/shell/product-bar.ts";
 import type { BarProduct } from "../../src/lucidio-app/shell/product-bar-page.ts";
@@ -68,6 +67,8 @@ export class ProductBarHarness {
   };
   /** The longest wait for the bar to load its page again after a click or a selection, in ms. */
   private static readonly loadTimeout = 5_000;
+  /** The longest wait for the last layout of a new window and its page, in ms. */
+  private static readonly layoutTimeout = 10_000;
 
   /** The ID of each selection of the bar, in their order. */
   readonly selections: string[] = [];
@@ -157,21 +158,22 @@ export class ProductBarHarness {
   /**
    * Waits until the window and the page have their last size, so that a point
    * that a test measures in the page stays on its target: the window has its
-   * last layout (see `WindowLayout`), and the document of the page has the
-   * size of its view. The document gets each new size a short time after its
-   * view.
+   * last layout, the page fills the content of the window, and the document
+   * of the page has the size of its view (see `WindowLayout.waitForDocument`).
    */
   private static async waitForLayout(window: BaseWindow, view: WebContentsView, page: TestSitePage): Promise<void> {
-    await Poll.until("last size of the window and the page", async () => {
-      const heights = {
-        menuBarVisible: process.platform === "linux" && window.isMenuBarVisible(),
-        window: window.getBounds().height,
-        content: window.contentView.getBounds().height,
-      };
-      if (!WindowLayout.isLast(heights)) return undefined;
-      const { width, height } = view.getBounds();
-      return isDeepStrictEqual(await page.runInPage("[innerWidth, innerHeight]"), [width, height]) ? true : undefined;
-    });
+    await WindowLayout.waitForDocument(
+      async () => ({
+        heights: {
+          menuBarVisible: process.platform === "linux" && window.isMenuBarVisible(),
+          window: window.getBounds().height,
+          content: window.contentView.getBounds().height,
+        },
+        layout: { bounds: view.getBounds() },
+      }),
+      () => page.runInPage("[innerWidth, innerHeight]"),
+      ProductBarHarness.layoutTimeout,
+    );
   }
 
   /** The page of the bar. */
