@@ -69,5 +69,7 @@ test(`${t42}: with a policy that turns off the text, the prompt line has no text
     [["prompt", false, true]],
   );
   const json = JSON.stringify(lines);
-  for (const part of [typedText, ...pastedText.split("\n")]) assert.ok(!json.includes(JSON.stringify(part).slice(1, -1)), `A line has the text "${part}"`);
+  // A blank line of the text gives an empty part, and each JSON text has an empty part. Thus the test does not look for it.
+  const parts = [typedText, ...pastedText.split("\n")].filter((part) => part.trim() !== "");
+  for (const part of parts) assert.ok(!json.includes(JSON.stringify(part).slice(1, -1)), `A line has the text "${part}"`);
 });
