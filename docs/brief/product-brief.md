@@ -12,6 +12,7 @@ AI security harness · Product and engineering · 7 December 2026 · Version 15
 - [Customer and requirements](#customer-and-requirements)
   - [Three facts about one action](#three-facts-about-one-action)
 - [Threats](#threats)
+  - [Threats and detections](#threats-and-detections)
 - [Principles](#principles)
   - [What we must not claim](#what-we-must-not-claim)
   - [What can remove the advantage](#what-can-remove-the-advantage)
@@ -269,6 +270,35 @@ What the records show:
 | An attacker who controls a Lucidio service: the download page of the app (from phase 1), the relay or the control service (from phase 2). | Partly | Signed app versions. The relay holds no tool tokens. Short token lives, and blocking from phase 3. See "Risks". |
 | An employee who attacks the Lucidio app on purpose. | No | The employee controls the laptop. |
 | An attack on the vendor or on the model. | No | The vendor's responsibility. |
+
+### Threats and detections
+
+This table shows which detection finds which threat, and the first phase of each. "Detections" describes each detection.
+
+| Detection | A compromised AI agent | An AI agent outside its task | An employee's mistake |
+|---|---|---|---|
+| A secret or personal data in the text | — | — | Phase 1.25, in the browser |
+| A bulk upload, or an unusual volume | Phase 2, for tool calls at the proxy | Phase 2, for tool calls at the proxy | Phase 1.25, in the browser |
+| A model or an action that the policy does not permit | Phase 2, the action at the proxy | Phase 2, the action at the proxy | Phase 1.25, the model in the browser |
+| A tool call that is different from the approved action | Phase 2, at the proxy | Phase 2, at the proxy | — |
+| Suspicious tool calls by the agent | Phase 1.25, in the browser, after the event. Phase 2, at the proxy | — | — |
+| A change in the tools of a tool server | Phase 2, at the proxy | — | — |
+
+"—" means that the detection is not for that threat.
+
+The two threats that the plan covers partly have no detection:
+
+- **An AI agent or an extension in the employee's usual browser.** The detections run only in the Lucidio app. They do not see other browsers.
+- **An attacker who controls a Lucidio service.** No detection is for this threat. But a false tool call from the relay also goes to the proxy on the laptop. Thus from phase 2, the proxy detections also check it.
+
+What the detections do not find:
+
+- **Before phase 1.25.** No detection runs. A secret in a prompt reaches the log tools as it is. See "Risks".
+- **Before phase 2.** The browser sees only the tool calls that the page receives, and only after the event. Thus most detections against a compromised agent come with the proxy. See "What phase 1 shows and does not show".
+- **Built-in connectors.** Their calls do not go through the proxy. Thus the proxy detections do not check them. The admin turns off the built-in connector for each tool that needs the check.
+- **An action with no approval question.** The vendor decides when the product asks. With no approval, the detection "A tool call that is different from the approved action" has nothing to compare.
+- **The content of an upload.** The app records only the name, size and type of an upload. Thus the detection of secrets and personal data does not check the file.
+- **Before phase 3.** No detection stops an action. The vendor gets the prompt, and the tool call runs.
 
 ## Principles
 
@@ -659,7 +689,7 @@ A detection in one product changes the level in all products.
 
 ### Detections
 
-This is the list. The detections in the browser come in phase 1.25, and the detections at the proxy in phase 2. Open decision 9 sets their limits and definitions.
+This is the list. The detections in the browser come in phase 1.25, and the detections at the proxy in phase 2. Open decision 9 sets their limits and definitions. "Threats and detections" shows which threat each detection finds.
 
 | Detection | Browser | MCP proxy | Proposed response, later |
 |---|---|---|---|
