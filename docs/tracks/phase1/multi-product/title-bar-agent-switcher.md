@@ -70,10 +70,12 @@ Use initials if a logo is missing.
 ## Which destinations appear
 
 In development, `bun run app` offers ChatGPT Web and Claude Web by default.
-The packaged app still offers only ChatGPT Web. Mac apps remain disabled.
+Since T25, the packaged app also offers ChatGPT Web and Claude Web, in this
+order. Mac apps remain disabled.
 
 - **One destination** keeps the native title and full page, even with a saved pin.
-- **Two or more** enable the switcher.
+- **Two or more** enable the switcher. Thus the packaged app and the default
+  development app have the switcher.
 - **Sign-in windows and traffic recording** always omit the switcher.
 
 ### Development defaults

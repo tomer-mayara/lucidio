@@ -2,7 +2,7 @@
 
 Plan · Version 29 · Status updated 18 December 2026 through PR #226
 
-Lucidio can record ChatGPT Web and Claude Web in development. The packaged app still offers only ChatGPT Web. Both builds skip the two disabled Mac apps before discovery. This plan covers recording in Lucidio's browser. Blocking and desktop capture are future work.
+Lucidio can record ChatGPT Web and Claude Web, in the packaged app and in development. The packaged app offers the two web products since T25. Both builds skip the two disabled Mac apps before discovery. This plan covers recording in Lucidio's browser. Blocking and desktop capture are future work.
 
 ## Current status
 
@@ -141,7 +141,7 @@ Each web app has a folder in `capture/`, with a class that implements `WebProduc
 | `reader(…)` | A `ChatGptReader` | A `ClaudeReader` | The capture of a page |
 | `ownRequests` (optional) | The start of the API paths (`/backend-api/`), the path of the subagent request, the path of the account check (`/backend-api/me`, ticket ER29) and the names of the sign-in headers | None | `SignedInRequests` |
 | `recordingRules` | No body of `/api/auth/session` | A body only of the paths that Claude lists (rule 15) | The traffic recorder |
-| `availability` | `released` | `development`, until T25 | The catalog (rule 3) |
+| `availability` | `released` | `released`, since T25 | The catalog (rule 3) |
 
 The shell does the work with these values. No code outside a product folder asks "is this product Claude?".
 
@@ -236,7 +236,7 @@ its own product ID, policy checks and event log records.
 
 1. **One web catalog.** `shell/product-catalog.ts` defines web products in display order. Only this file can import a product folder from outside `capture/` in `src/`. Product folders cannot import each other. Tests can import product folders.
 2. **A product declares, and the shell acts.** A host, a path or a header name of a product is in its product folder, and nowhere else in `src/`. The product IDs are in the contract and in the one list of `capture-record.ts`.
-3. **Web eligibility.** The packaged app offers released web products. Development builds offer the full web catalog by default (rule 10). Until T25, Claude Web is a development product. Both builds skip `disabled` Mac entries before discovery.
+3. **Web eligibility.** The packaged app offers released web products. Development builds offer the full web catalog by default (rule 10). Since T25, Claude Web is a released product. Both builds skip `disabled` Mac entries before discovery.
 4. **One storage partition for each product.** Each page of a product, in each window, uses the partition of its product. Thus the windows share the sign-in of a product, and the sign-in of one product does not sign in another product. An employee who uses Google sign-in for the two products signs in to Google two times.
 5. **Load a product on first selection in each window.** A window starts with the last selected product if the build still offers it. Otherwise it starts with the first product in the list. The page stays open until the window closes. A product that the employee never selects receives no request.
 6. **One event log.** All pages use one event log, one seq counter and one policy. A page that is not visible keeps its capture.
@@ -719,7 +719,7 @@ The [tickets](#appendix-tickets) are the work. Each ticket starts with its accep
 - **Shared files.** Work on one change at a time when tickets edit the same reader, test site or fixture guide. The order after T38 is T42, T37, then T39 (version 27). T42 follows T38 because both change the prompt request class. T37 precedes T39 because T24 and T25 wait for T37 and not for T39. T37 and T39 change the same answer stream class, so they do not go at the same time. Version 27 has the rule and the tests of T37, from the T41 evidence.
 - **T42, T37 and T39** are on `main`, in this order: #220, #224 and #225. The owner did the live checks after T36, T37, T38, T39 and T42 on 18 December 2026 (UTC), and each one passed: see [G2](#g2).
 - **T24** is on `main` (#226). The log structure, the README and the team guide tell what the app does with Claude. The log structure has no note of an open live check, because each check passed. See the end of [T24](#t24--the-documents-tell-what-the-app-records-in-claude).
-- **The owner can make a release from `main` at each time.** Until T25, it offers only ChatGPT. After T01, it writes format version 2, and the notes of the release say so.
+- **The owner can make a release from `main` at each time.** Since T25, it offers ChatGPT and Claude. After T01, it writes format version 2, and the notes of the release say so.
 
 ## Risks
 

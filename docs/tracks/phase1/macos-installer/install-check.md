@@ -1,6 +1,6 @@
 # Items 5 and 9: the install check on the owner's Mac
 
-Steps · Updated 16 December 2026 · Work items 5 and 9 of [The Lucidio app for macOS](macos-installer-and-signed-versions.md).
+Steps · Updated 18 December 2026 · Work items 5 and 9 of [The Lucidio app for macOS](macos-installer-and-signed-versions.md).
 
 The owner and the manager run this check on an isolated test Mac. They install two Stage A packages, check the resulting files and permissions, then restore the original state. The manager records the results in the plan. Step 6 checks the removal of text before export (P12). Steps 4 and 9 check the `postinstall` script (I19).
 
@@ -340,13 +340,16 @@ Scenario "The installed app does not use the development settings". The app made
    2. Write down if macOS asks for the keychain password, or asks to let Lucidio use "Lucidio Safe Storage".
    3. Check that you are still signed in to ChatGPT. If not, sign in.
    4. Send the prompt "Hello". Wait for the answer.
-   5. Quit the app with Command-Q.
+   5. Click "ChatGPT" in the title of the window to open the title menu. Expected: under "Web", it has ChatGPT with a check, and then Claude. If the app used `LUCIDIO_PRODUCTS=claude-webapp`, it would offer only Claude.
+   6. Under "Web", click "Claude". Expected: the page of Claude loads from `https://claude.ai`: its sign-in page, or its start page when you are signed in. It does not show an error page of `http://127.0.0.1:9/`. You do not need to sign in to Claude for this check. A window loads Claude only when you select it. Thus this sub-step is the only check that the app does not use the development address of Claude.
+   7. Open the title menu again, and click "ChatGPT". The app opens the product that you selected last. Thus the next start of the app shows ChatGPT, as step 8 expects.
+   8. Quit the app with Command-Q.
 
 Terminal 1 must show "PASS: the app made nothing in the folder of the development settings." The event log must show a run of version 1. The run can have no line file because the app deletes each file when OTEL accepts its lines.
 
 **Expected in terminal 3:** the records of the prompt, with `decision: would-block`, `rule: install-check-models` and `textRemoved: true`. Thus the app used the policy of the system, not the development policy with port 9.
 
-**Record:** the outputs, what the window showed, and each prompt of the keychain.
+**Record:** the outputs, what the window showed for ChatGPT and for Claude, and each prompt of the keychain.
 
 ## 8. Try to change the policy and the app as the employee
 
