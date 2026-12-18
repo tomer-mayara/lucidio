@@ -214,17 +214,75 @@ test("the JSON Schema refuses a textRemoved that is not true, and a lostLines th
   }
 });
 
-test("each JSON example of the log structure matches the JSON Schema", () => {
-  const examples = SpecDocument.jsonBlocks("log-structure.md").flatMap((block) => block.split("\n").filter((line) => line.trim() !== ""));
+/**
+ * The JSON example lines of a Markdown text, for example the log structure.
+ * Each example must match the JSON Schema, and the examples together must
+ * have each line type and each product of the contract (ticket T24).
+ */
+class ExampleLines {
+  /** The line types of the contract, in the order of the alphabet. */
+  private static readonly lineTypes = ["attachment", "error", "file-upload", "gap", "prompt", "response", "thinking", "tool-call", "tool-response"];
 
-  const types = new Set<unknown>();
-  for (const example of examples) {
-    const line: unknown = JSON.parse(example);
-    assert.equal(schema.errors(line), undefined, example);
-    if (typeof line === "object" && line !== null && "type" in line) types.add(line.type);
+  private constructor(private readonly lines: readonly string[]) {}
+
+  /** The example lines of the log structure. */
+  static ofLogStructure(): ExampleLines {
+    return ExampleLines.ofBlocks(SpecDocument.jsonBlocks("log-structure.md"));
   }
-  assert.deepEqual(
-    [...types].sort(),
-    ["attachment", "error", "file-upload", "gap", "prompt", "response", "thinking", "tool-call", "tool-response"],
-  );
+
+  /** The example lines of each JSON block of a Markdown text: each line of a block that is not empty. */
+  static of(markdown: string): ExampleLines {
+    return ExampleLines.ofBlocks(SpecDocument.jsonBlocksIn(markdown));
+  }
+
+  /** A Markdown text with one JSON block, with one line of JSON for each of these lines. */
+  static markdown(lines: readonly CaptureRecord[]): string {
+    return ["```json", ...lines.map((line) => JSON.stringify(line)), "```", ""].join("\n");
+  }
+
+  private static ofBlocks(blocks: readonly string[]): ExampleLines {
+    return new ExampleLines(blocks.flatMap((block) => block.split("\n").filter((line) => line.trim() !== "")));
+  }
+
+  /**
+   * Throws an AssertionError when an example does not match the JSON Schema,
+   * or when no example has a line type or a product of the contract. The
+   * message of a missing product names it.
+   */
+  check(): void {
+    const types = new Set<unknown>();
+    const named = new Set<unknown>();
+    for (const example of this.lines) {
+      const line: unknown = JSON.parse(example);
+      assert.equal(schema.errors(line), undefined, example);
+      if (typeof line !== "object" || line === null) continue;
+      if ("type" in line) types.add(line.type);
+      if ("product" in line) named.add(line.product);
+    }
+    assert.deepEqual([...types].sort(), ExampleLines.lineTypes, "The examples do not have each line type.");
+    const missing = products.filter((product) => !named.has(product));
+    assert.deepEqual(missing, [], `No example line has the product ${missing.join(" or ")}.`);
+  }
+}
+
+// Ticket T24, the scenario "The log structure has an example line of each product".
+test("The log structure has an example line of each product: each JSON example matches the JSON Schema, and the examples have each line type and each product", () => {
+  ExampleLines.ofLogStructure().check();
+});
+
+test("The log structure has an example line of each product: examples with each line type and no line of one product fail for that product", () => {
+  for (const missing of products) {
+    const other = products.find((product) => product !== missing);
+    assert.ok(other !== undefined, "The contract has only one product");
+    const lines = records.map((record) => ({ ...record, product: other }));
+
+    assert.throws(
+      () => ExampleLines.of(ExampleLines.markdown(lines)).check(),
+      (error: unknown) => error instanceof assert.AssertionError && error.message.includes(missing),
+      `Examples with no line of ${missing}`,
+    );
+    // The same examples, with one more line of the missing product, pass: the check failed only for the product.
+    const [prompt] = records;
+    ExampleLines.of(ExampleLines.markdown([...lines, { ...prompt, product: missing }])).check();
+  }
 });

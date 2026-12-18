@@ -101,7 +101,7 @@ model Prompt {
   /** The ID of the prompt's message. The attachment line of the prompt has the same ID. */
   messageId?: Text;
 
-  /** The model that the request names. */
+  /** The model that the request names. When the request of Claude names no model, the last model that the page named for the conversation of the prompt. Absent when no model is known. */
   `model`?: Text;
 
   /** The text. Absent when the employee asks for a new answer to the same prompt, and when the policy removed the text. */
@@ -193,7 +193,7 @@ model ToolResponse {
   /** The name of the tool. */
   tool: Text;
 
-  /** The result of the tool. Absent when there is no result, and when the policy removed the text. */
+  /** The result of the tool, as text. Absent when there is no result or the result is empty, when the reader does not read the form of the result, and when the policy removed the text. For Claude, the reader reads only a list of pages and the output of a command. */
   output?: string;
 
   /** The name of the subagent, for example "/root/story_review". Only on the lines of the start and the end of a subagent. */
@@ -235,19 +235,25 @@ model Thinking {
   textRemoved?: true;
 }
 
-/** A file that went to the AI product. It has no thread: its attachment line links it by `fileId`. */
+/**
+ * A file that went to the AI product. It has no thread: its attachment line links it by `fileId`.
+ * A file that the page of Claude sent inside the prompt has no `fileId`, and has the time of the prompt line.
+ * The lines of these files come in the order of the request, right after the attachment line of the prompt,
+ * or right after the prompt line when the prompt has no message ID. In the attachment line, these files are
+ * the last items, after the uploaded files, in the same order. The line never has the text of the file.
+ */
 model FileUpload {
   ...Record<never>;
   ...RecordBase;
   type: "file-upload";
 
-  /** The AI product's ID of the file. */
+  /** The AI product's ID of the file. Absent when the AI product gave none: a file that the page of Claude sent inside the prompt, or a Claude upload whose response has no file ID. */
   fileId?: Text;
 
   /** The file name. */
   name: Text;
 
-  /** The size of the file, in bytes. */
+  /** The size of the file, in bytes. 0 for a file that the page of Claude sent inside the prompt with no size. */
   @minValue(0)
   sizeBytes: safeint;
 
