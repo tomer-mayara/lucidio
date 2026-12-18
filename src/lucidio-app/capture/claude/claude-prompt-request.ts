@@ -17,6 +17,16 @@ type FileInside = Pick<Extract<CaptureRecord, { type: "file-upload" }>, "name" |
 type PromptFile = UploadedFile | FileInside;
 
 /**
+ * What `2.15` of a prompt has (tickets T38 and T42): each file with a name,
+ * and the text of each text that the person pasted, each list in the order
+ * of the request.
+ */
+interface InsidePrompt {
+  readonly files: readonly FileInside[];
+  readonly pastedTexts: readonly string[];
+}
+
+/**
  * A body of `PerformAction` that the reader cannot read, and the cause. The
  * cause is a fixed text. It names field numbers only, never a value of the
  * request.
@@ -88,7 +98,7 @@ interface NotAPrompt {
 
 /**
  * The facts of one prompt of Claude (plan of more AI products, rule 12, and
- * tickets T14, T17, T19, T31 and T38). The page sends each change of a
+ * tickets T14, T17, T19, T31, T38 and T42). The page sends each change of a
  * conversation as `POST …/ConversationService/PerformAction`, with one
  * protobuf message as its body. The class reads the body with no schema, by
  * the field numbers of the README of the fixtures of Claude. Field 1 is the
@@ -99,7 +109,7 @@ interface NotAPrompt {
  * - `1.2` is the conversation ID;
  * - `2.1` is the ID of the prompt message;
  * - `2.2` is the ID of the answer message (ticket T15);
- * - `2.3` is the text;
+ * - `2.3` is the text that the person typed;
  * - `2.7.2` is the model, only in the first prompt of a new conversation;
  * - `2.4` is each file that the page uploaded: `2.4.1` its file ID, and
  *   `2.4.2` its name;
@@ -107,6 +117,15 @@ interface NotAPrompt {
  *   `2.15.1` its name, `2.15.2` its size in bytes, and `2.15.3` its media
  *   type. An absent size is 0, because protobuf can leave out a number that
  *   is 0. `2.15.4` is all the text of the file: the class never reads it.
+ *   A file of `2.15` whose name is absent or empty is a text that the person
+ *   pasted (ticket T42): `2.15.4` is its text. It is not a file of the
+ *   prompt. The class reads its `2.15.2` and its `2.15.3` only to check
+ *   their type.
+ *
+ * The text of the prompt is the text of `2.3`, and then the text of each
+ * pasted text, each after one new line (U+000A), in the order of `2.15`
+ * (ticket T42). With no text in `2.3`, the text starts with the first
+ * pasted text. A pasted text with no text adds nothing, and no new line.
  *
  * In a change of the model, `1.2` is the conversation ID, and `27.1.2` is
  * the model (see `ModelChange`). In a stop, `1.2` is the conversation ID,
@@ -149,6 +168,7 @@ export class ClaudePromptRequest {
     readonly answerId: string | undefined,
     /** The model of the request. Only the first prompt of a new conversation has it. */
     readonly model: string | undefined,
+    /** The text of `2.3`, and then each pasted text after one new line (ticket T42). It is not empty. */
     readonly text: string,
     /** The files of the prompt: each file of `2.4`, and then each file of `2.15`, each list in the order of the request. */
     readonly files: readonly PromptFile[],
@@ -161,7 +181,8 @@ export class ClaudePromptRequest {
    * class knows, an `UnknownAction` when the class does not know the action,
    * or the cause when the class cannot read the body: the request has no body
    * or a body of 0 bytes, the body is not a protobuf message, the body has
-   * only field 1, the prompt has no conversation ID or no text, the change of
+   * only field 1, the prompt has no conversation ID, or no text in `2.3` and
+   * no pasted text with a text (ticket T42), the change of
    * the model has no model or no conversation ID, the stop has no ID of the
    * answer message, a file inside the prompt has a size that is too large
    * (ticket T38), or a field that the class reads has the wrong type or more
@@ -174,8 +195,8 @@ export class ClaudePromptRequest {
    * 3 comes before the fields 9 and 15 (ticket T17). Else a field 9 or 15
    * tells another action that the class knows. A field that the class does
    * not know next to the field of a known action does not change the action.
-   * An empty ID, model or name counts as absent. A file with no name is left
-   * out.
+   * An empty ID, model or name counts as absent. A file of `2.4` with no
+   * name is left out, and a file of `2.15` with no name is a pasted text.
    */
   static read(request: RequestSent): ClaudePromptRequest | ModelChange | Stop | NotAPrompt | UnknownAction | UnreadablePrompt {
     // A body of 0 bytes is a protobuf message with no field: it has no field 1 either.
@@ -246,29 +267,28 @@ export class ClaudePromptRequest {
     return prompt instanceof UnreadField ? new UnreadablePrompt(prompt.cause, conversationId) : prompt;
   }
 
-  /** The facts of a prompt in the conversation with this ID, or the cause. */
+  /**
+   * The facts of a prompt in the conversation with this ID, or the cause.
+   * The class reads the files before it knows if the prompt has a text: a
+   * prompt with no text in `2.3` can have a pasted text (ticket T42).
+   */
   private static promptIn(body: ProtobufFields, conversationId: string): ClaudePromptRequest | UnreadField {
-    const text = body.text(2, 3);
-    if (text instanceof UnreadField) return text;
-    if (text === undefined || text === "") return ClaudePromptRequest.noText;
+    const typed = body.text(2, 3);
+    if (typed instanceof UnreadField) return typed;
     const messageId = body.text(2, 1);
     if (messageId instanceof UnreadField) return messageId;
     const answerId = body.text(2, 2);
     if (answerId instanceof UnreadField) return answerId;
     const model = body.text(2, 7, 2);
     if (model instanceof UnreadField) return model;
-    const files = ClaudePromptRequest.filesOf(body);
-    if (files instanceof UnreadField) return files;
-    const [message, answer, requestModel] = [messageId, answerId, model].map((value) => ClaudePromptRequest.nonEmpty(value));
-    return new ClaudePromptRequest(conversationId, message, answer, requestModel, text, files);
-  }
-
-  /** The files in `2.4`, and then the files in `2.15`, each list in its order. A file with no name is left out. */
-  private static filesOf(body: ProtobufFields): PromptFile[] | UnreadField {
     const uploaded = ClaudePromptRequest.uploadedFiles(body);
     if (uploaded instanceof UnreadField) return uploaded;
-    const inside = ClaudePromptRequest.filesInside(body);
-    return inside instanceof UnreadField ? inside : [...uploaded, ...inside];
+    const inside = ClaudePromptRequest.inside(body);
+    if (inside instanceof UnreadField) return inside;
+    const text = [typed ?? "", ...inside.pastedTexts].filter((part) => part !== "").join("\n");
+    if (text === "") return ClaudePromptRequest.noText;
+    const [message, answer, requestModel] = [messageId, answerId, model].map((value) => ClaudePromptRequest.nonEmpty(value));
+    return new ClaudePromptRequest(conversationId, message, answer, requestModel, text, [...uploaded, ...inside.files]);
   }
 
   /** The files in `2.4`, in their order. A file with no name is left out. */
@@ -288,18 +308,22 @@ export class ClaudePromptRequest {
   }
 
   /**
-   * The files in `2.15`, in their order (ticket T38), or the cause. The class
-   * reads the name, the size and the media type of each file, also of a file
-   * with no name, and never the text in `2.15.4`. A file with no name is left
-   * out. A media type that is absent or empty is not in the file. An absent
-   * size is 0, because protobuf can leave out a number that is 0: an empty
-   * file can come with no size. A file with a name must have a size that a
-   * line can have: a whole number up to `Number.MAX_SAFE_INTEGER`.
+   * The files in `2.15` (ticket T38), and the texts that the person pasted
+   * (ticket T42), each list in its order, or the cause. The class reads the
+   * name, the size and the media type of each value of `2.15`, also of a
+   * pasted text. A value with a name is a file: the class never reads its
+   * text in `2.15.4`. A media type that is absent or empty is not in the
+   * file. An absent size is 0, because protobuf can leave out a number that
+   * is 0: an empty file can come with no size. A file must have a size that
+   * a line can have: a whole number up to `Number.MAX_SAFE_INTEGER`. A value
+   * with no name, or with an empty name, is a pasted text: the class reads
+   * its text in `2.15.4`, which can be absent or empty.
    */
-  private static filesInside(body: ProtobufFields): FileInside[] | UnreadField {
+  private static inside(body: ProtobufFields): InsidePrompt | UnreadField {
     const messages = body.messages(2, 15);
     if (messages instanceof UnreadField) return messages;
     const files: FileInside[] = [];
+    const pastedTexts: string[] = [];
     for (const file of messages) {
       const name = file.text(1);
       if (name instanceof UnreadField) return name;
@@ -307,13 +331,18 @@ export class ClaudePromptRequest {
       if (size instanceof UnreadField) return size;
       const mediaType = file.text(3);
       if (mediaType instanceof UnreadField) return mediaType;
-      if (name === undefined || name === "") continue;
+      if (name === undefined || name === "") {
+        const pasted = file.text(4);
+        if (pasted instanceof UnreadField) return pasted;
+        if (pasted !== undefined) pastedTexts.push(pasted);
+        continue;
+      }
       const sizeBytes = size ?? 0n;
       if (sizeBytes > BigInt(Number.MAX_SAFE_INTEGER)) return ClaudePromptRequest.largeFileSize;
       const type = ClaudePromptRequest.nonEmpty(mediaType);
       files.push({ name, sizeBytes: Number(sizeBytes), ...(type === undefined ? {} : { mediaType: type }) });
     }
-    return files;
+    return { files, pastedTexts };
   }
 
   private static nonEmpty(value: string | undefined): string | undefined {

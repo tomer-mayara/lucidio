@@ -65,6 +65,16 @@ export interface ChatPaths {
  *   read waits for it. Thus the file is in that prompt, and not in the next
  *   one. This is a rule of the test page only: the rule of the page of
  *   Claude is not known. Each other file goes to the upload path.
+ * - The page keeps each text that the employee pastes into the prompt box
+ *   for the next prompt, as a file with no name (ticket T42). It sends no
+ *   upload request and no action of field 15 for it, and the text does not
+ *   go into the prompt box. It shows `textPastedText()`. The next prompt has
+ *   the text in `2.15`, in the order of the files that the page keeps, as in
+ *   prompt-pasted-text.request.message.json: no name, the size of the UTF-8
+ *   text in bytes, the word `txt` and all the text, and the flag `2.63`. The
+ *   page of Claude did this with a text of more than 5,000 characters. The
+ *   test page does it with each pasted text: that is a rule of the test page
+ *   only.
  * - The page makes the conversation ID and the IDs of the two messages of
  *   each prompt with `crypto.randomUUID()`. The ID of the page, the 32 bytes
  *   of `1.15` and the position of a stream are the fake values of the
@@ -157,6 +167,11 @@ export class ClaudeChatPage {
     return `Failed: ${text}`;
   }
 
+  /** The text that the page shows when it keeps the pasted text `text` for the next prompt (ticket T42). */
+  static textPastedText(text: string): string {
+    return `Pasted: ${text}`;
+  }
+
   /** The employee selects `model` on the page. Resolves when the test Claude saved it. */
   static async selectModel(page: Page, model: string): Promise<void> {
     await page.getByLabel(ClaudeChatPage.modelLabel).selectOption(model);
@@ -214,6 +229,21 @@ export class ClaudeChatPage {
   }
 
   /**
+   * The employee pastes `text` into the prompt box (ticket T42): the box gets
+   * a paste event with the text, as from the clipboard. The test does not use
+   * the clipboard of the computer. Resolves when the page shows that it keeps
+   * the text for the next prompt.
+   */
+  static async pasteText(page: Page, text: string): Promise<void> {
+    await page.getByLabel(ClaudeChatPage.promptLabel).evaluate((box, pasted) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", pasted);
+      box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, text);
+    await page.getByText(ClaudeChatPage.textPastedText(text), { exact: true }).waitFor();
+  }
+
+  /**
    * The HTML of the chat, with its script. The page sends its requests to
    * `paths`. The list has the conversations `stored` of the test Claude first.
    */
@@ -250,6 +280,7 @@ export class ClaudeChatPage {
       noTextSent: ClaudeChatPage.noTextSentText,
       promptFailed: ClaudeChatPage.promptFailedText("TEXT"),
       fileAttached: ClaudeChatPage.fileAttachedText("NAME"),
+      textPasted: ClaudeChatPage.textPastedText("TEXT"),
       conversationTitle: ClaudeChatPage.conversationTitle(0).replace("0", "NUMBER"),
       conversationOpen: ClaudeChatPage.conversationOpenText("TITLE"),
       newConversation: ClaudeChatPage.newConversationText,
@@ -271,8 +302,9 @@ const settings = ${JSON.stringify(settings)};
 const encoder = new TextEncoder();
 // conversations: each conversation of the list. current: the conversation that the page shows, or undefined before the
 // first prompt or the first attached file of a new conversation. files: the uploaded files of the draft, each in the form
-// of 2.4 of a prompt. kept: the reads of the files that the page keeps for the next prompt, in the order of the
-// selection; each read gives its file in the form of 2.15 of a prompt (ticket T38). A conversation has: its id and its
+// of 2.4 of a prompt. kept: the reads of the files that the page keeps for the next prompt, and the pasted texts, in the
+// order of the selection and of the pastes; each gives its file in the form of 2.15 of a prompt (tickets T38 and T42). A
+// conversation has: its id and its
 // title; stored: true for a conversation of the test Claude before the page opened; counter: the counter of the page in
 // 1.1.2 of each prompt, of each stop and of each change of the model in the conversation, 0 until its first prompt;
 // streamed: true when the page had a stream of it; stream: the AbortController of its open stream, or undefined; events:
@@ -461,6 +493,19 @@ async function keep(file) {
   showAttached(file.name);
   return { 1: file.name, 2: encoder.encode(text).length, 3: file.type, 4: text };
 }
+
+// As the page of Claude did with a long pasted text (the fifth sample): the text does not go into the prompt box, and
+// the page sends no upload and no action of field 15. The next prompt has the text in 2.15, as a file with no name and
+// with the word "txt" (ticket T42).
+document.querySelector("textarea[name=prompt]").addEventListener("paste", (event) => {
+  const text = event.clipboardData?.getData("text/plain") ?? "";
+  if (text === "") return;
+  event.preventDefault();
+  chat.kept.push(Promise.resolve({ 2: encoder.encode(text).length, 3: "txt", 4: text }));
+  const item = document.createElement("li");
+  item.textContent = settings.textPasted.replace("TEXT", text);
+  document.getElementById("files-state").append(item);
+});
 
 async function attach(file) {
   const form = new FormData();

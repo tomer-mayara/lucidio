@@ -8,12 +8,12 @@ import { MessageTreeBytes } from "../fixtures/message-tree-bytes.ts";
 import { ProtobufBytes } from "../fixtures/protobuf-bytes.ts";
 
 // The prompt request of Claude (ticket T14 of the plan of more AI products, row 1, ticket T19, row 1, ticket T31, row 2,
-// ticket T17, row 2, ticket T38, rows 2 and 4, and rule 12). The class gets a request of PerformAction with the bytes of
+// ticket T17, row 2, ticket T38, rows 2 and 4, ticket T42, rows 2 and 4, and rule 12). The class gets a request of PerformAction with the bytes of
 // its body, and gives the facts of the prompt.
 // The README of the fixtures of Claude gives the field numbers: 1.2 the conversation ID, 2.1 the ID of the prompt
 // message, 2.3 the text, 2.7.2 the model, 2.4 each uploaded file, with its file ID in 2.4.1 and its name in 2.4.2, and
 // 2.15 each file that the page sends inside the prompt, with its name, its size and its media type in 2.15.1 to
-// 2.15.3. The field after the head in field 1 tells the action: 2 a prompt, 3 a stop, 9 a setting of the conversation,
+// 2.15.3. A file of 2.15 with no name is a text that the person pasted, with its text in 2.15.4. The field after the head in field 1 tells the action: 2 a prompt, 3 a stop, 9 a setting of the conversation,
 // 15 the settings of the draft, and 27 a change of the model inside a conversation, with the model in 27.1.2. A stop
 // names the answer message in 3.1.
 
@@ -458,7 +458,8 @@ test("a body with field 2 and field 3 is a prompt, and a body with field 27 and 
 // Ticket T38, row 2: a file that the page sends inside the prompt, in 2.15 (the fourth sample). 2.15.1 is the name,
 // 2.15.2 the size in bytes of its UTF-8 text, 2.15.3 the media type, and 2.15.4 all the text of the file. It has no file
 // ID. The class gives the files of 2.4 first, and then the files of 2.15, each list in its order. A file of 2.15 with no
-// name is left out, as a file of 2.4 with no name is (ticket T23). The class never reads 2.15.4.
+// name is not a file, as a file of 2.4 with no name is not (ticket T23): it is a pasted text (ticket T42, see the tests at
+// the end of this file). The class never reads 2.15.4 of a file with a name.
 
 /** The sample of the fourth sample with a PDF file in 2.4 and a markdown file in 2.15. */
 const twoFilesSample = "prompt-with-two-files.request.message.json";
@@ -481,19 +482,11 @@ function withFilesInside(files: unknown): RequestSent {
   });
 }
 
-/** The text of the file in 2.15.4 of the sample with this name. */
-function textInside(name: string): string {
-  const prompt = ClaudeFixtures.tree(name)["2"] as Record<string, Record<string, unknown>>;
-  const text = prompt["15"]?.["4"];
-  assert.ok(typeof text === "string" && text !== "", `${name} has no text in 2.15.4`);
-  return text;
-}
-
 test("the prompt with two files of the fourth sample gives the file of 2.4 with its name and its file ID, and then the file of 2.15 with its name, its size and its media type, and no file ID", () => {
   assert.deepEqual(facts(sample(twoFilesSample)), { ...twoFilesFacts, files: [pdfFile, { name: "second.md", sizeBytes: 74, mediaType: "text/markdown" }] });
 });
 
-test("the files of 2.15 come after the files of 2.4, each list in its order, a file of 2.15 with no name or an empty name is left out, and an absent or empty media type is not in the file", () => {
+test("the files of 2.15 come after the files of 2.4, each list in its order, a file of 2.15 with no name or an empty name is not a file, and an absent or empty media type is not in the file", () => {
   const request = changedSample(twoFilesSample, (tree) => {
     tree["2"] = {
       ...tree["2"],
@@ -512,6 +505,8 @@ test("the files of 2.15 come after the files of 2.4, each list in its order, a f
 
   assert.deepEqual(facts(request), {
     ...twoFilesFacts,
+    // A file of 2.15 with no name or an empty name is a pasted text (ticket T42): its text comes after the typed text.
+    text: `${twoFilesFacts.text}\nPasted\nTen`,
     files: [
       { name: "first.csv", fileId: "file-1" },
       { name: "second.png" },
@@ -537,25 +532,13 @@ test("a prompt with files only in 2.15 gives them in their order", () => {
   });
 });
 
-test("the pasted text of the fifth sample has no name in 2.15, so the prompt gives the text that the person typed and no file", () => {
-  assert.deepEqual(facts(sample(pastedTextSample)), {
-    conversationId: "00000000-0000-4000-8000-0000000c0005",
-    messageId: "00000000-0000-4000-8000-0000000a0027",
-    answerId: "00000000-0000-4000-8000-0000000b0027",
-    text: "Count the words of the pasted text.",
-    files: [],
-  });
-});
-
-test("the class gives no text of 2.15.4", () => {
-  for (const name of [twoFilesSample, pastedTextSample]) {
-    const read = JSON.stringify(ClaudePromptRequest.read(sample(name)));
-    const lines = textInside(name)
-      .split("\n")
-      .filter((line) => line.trim() !== "");
-    assert.ok(lines.length > 0, name);
-    for (const line of lines) assert.ok(!read.includes(JSON.stringify(line).slice(1, -1)), `${name}: the result has the line "${line}" of 2.15.4`);
-  }
+test("the class gives no text of 2.15.4 of a file with a name", () => {
+  const read = JSON.stringify(ClaudePromptRequest.read(sample(twoFilesSample)));
+  const lines = ClaudeFixtures.textInside(twoFilesSample)
+    .split("\n")
+    .filter((line) => line.trim() !== "");
+  assert.ok(lines.length > 0);
+  for (const line of lines) assert.ok(!read.includes(JSON.stringify(line).slice(1, -1)), `The result has the line "${line}" of 2.15.4`);
 });
 
 // Ticket T38, row 4: a field of 2.15 that the class cannot read makes a prompt request that the reader cannot read, as
@@ -613,11 +596,107 @@ test("a file of 2.15 with a name and with no size gives the file with the size 0
   });
 });
 
-test("the class does not read 2.15.4: a 2.15.4 of any type, or with more than one value, gives no cause", () => {
+test("the class does not read 2.15.4 of a file with a name: a 2.15.4 of any type, or with more than one value, gives no cause", () => {
   for (const text of [7, { bytes: 3 }, ["# One\n", "# Two\n"]]) {
     assert.deepEqual(facts(withFilesInside({ 1: "notes.md", 2: 10, 3: "text/markdown", 4: text })), {
       ...twoFilesFacts,
       files: [pdfFile, { name: "notes.md", sizeBytes: 10, mediaType: "text/markdown" }],
     });
+  }
+});
+
+// Ticket T42, rows 2 and 4: "A text that a person pastes into a prompt of Claude is in the prompt line". A file of 2.15
+// whose name in 2.15.1 is absent or empty is a text that the person pasted (the fifth sample). The text of the prompt is
+// the typed text of 2.3, then one new line, then the text of 2.15.4 of each pasted text, each after one new line, in the
+// order of 2.15. With no typed text, the text starts with the first pasted text. A pasted text with no text adds nothing.
+// A pasted text is not a file of the prompt. A wrong type of 2.15.4 of a pasted text, or more than one value, gives the
+// cause, as each other field of a prompt (ticket T19).
+
+/** The title of ticket T42, in the name of each test of the ticket. */
+const t42 = "A text that a person pastes into a prompt of Claude is in the prompt line";
+/** The facts of `pastedTextSample` other than the text and the files. */
+const pastedTextFacts = {
+  conversationId: "00000000-0000-4000-8000-0000000c0005",
+  messageId: "00000000-0000-4000-8000-0000000a0027",
+  answerId: "00000000-0000-4000-8000-0000000b0027",
+} as const;
+/** The text that the person typed in 2.3 of `pastedTextSample`. */
+const typedText = "Count the words of the pasted text.";
+
+/** The request event of `pastedTextSample` with `files` in 2.15, and with the text `typed` in 2.3, or no 2.3 when `typed` is undefined. */
+function withPastedTexts(files: unknown, typed: string | undefined): RequestSent {
+  return changedSample(pastedTextSample, (tree) => {
+    tree["2"] = { ...tree["2"], 3: typed, 15: files };
+    if (typed === undefined) delete tree["2"]["3"];
+  });
+}
+
+test(`${t42}: the pasted text of the fifth sample comes after the typed text and one new line, and the prompt gives no file`, () => {
+  assert.deepEqual(facts(sample(pastedTextSample)), { ...pastedTextFacts, text: `${typedText}\n${ClaudeFixtures.textInside(pastedTextSample)}`, files: [] });
+});
+
+test(`${t42}: two pasted texts come in the order of 2.15, each after one new line, and an empty name also makes a pasted text`, () => {
+  const request = withPastedTexts(
+    [
+      { 2: 9, 3: "txt", 4: "First one" },
+      { 1: "", 2: 10, 3: "txt", 4: "Second one" },
+    ],
+    typedText,
+  );
+
+  assert.deepEqual(facts(request), { ...pastedTextFacts, text: `${typedText}\nFirst one\nSecond one`, files: [] });
+});
+
+test(`${t42}: a prompt with no typed text, or with an empty typed text, has the pasted text with no new line before it`, () => {
+  for (const typed of [undefined, ""]) {
+    assert.deepEqual(facts(withPastedTexts({ 2: 6, 3: "txt", 4: "Pasted" }, typed)), { ...pastedTextFacts, text: "Pasted", files: [] }, String(typed));
+    const two = withPastedTexts([{ 2: 3, 3: "txt", 4: "One" }, { 2: 3, 3: "txt", 4: "Two" }], typed);
+    assert.deepEqual(facts(two), { ...pastedTextFacts, text: "One\nTwo", files: [] }, String(typed));
+  }
+});
+
+test(`${t42}: a pasted text with no text, or with an empty text, adds nothing to the text and no new line`, () => {
+  const request = withPastedTexts([{ 2: 0, 3: "txt" }, { 2: 3, 3: "txt", 4: "Two" }, { 2: 0, 3: "txt", 4: "" }], typedText);
+
+  assert.deepEqual(facts(request), { ...pastedTextFacts, text: `${typedText}\nTwo`, files: [] });
+  assert.deepEqual(facts(withPastedTexts({ 2: 0, 3: "txt", 4: "" }, typedText)), { ...pastedTextFacts, text: typedText, files: [] });
+});
+
+test(`${t42}: a prompt with no typed text and no pasted text that has a text gives the cause, with the conversation ID`, () => {
+  for (const files of [{ 2: 0, 3: "txt" }, { 2: 0, 3: "txt", 4: "" }, { 1: "notes.md", 2: 10, 3: "text/markdown", 4: "# Notes\n" }]) {
+    for (const typed of [undefined, ""]) {
+      const expected = { cause: "The prompt has no text in field 2.3.", conversationId: pastedTextFacts.conversationId };
+      assert.deepEqual(causeAndConversation(withPastedTexts(files, typed)), expected, `${JSON.stringify(files)} ${String(typed)}`);
+    }
+  }
+});
+
+test(`${t42}: a file with a name next to a pasted text gives its file, and only the text of the pasted text is in the text of the prompt`, () => {
+  const request = withFilesInside([
+    { 1: "second.md", 2: 74, 3: "text/markdown", 4: "# Second file\n" },
+    { 2: 6, 3: "txt", 4: "Pasted" },
+    { 1: "third.md", 2: 10, 3: "text/markdown", 4: "# Third\n" },
+  ]);
+
+  assert.deepEqual(facts(request), {
+    ...twoFilesFacts,
+    text: `${twoFilesFacts.text}\nPasted`,
+    files: [pdfFile, { name: "second.md", sizeBytes: 74, mediaType: "text/markdown" }, { name: "third.md", sizeBytes: 10, mediaType: "text/markdown" }],
+  });
+});
+
+test(`${t42}: a wrong type of 2.15.4 of a pasted text, or more than one value, gives the cause, with the conversation ID`, () => {
+  const cases: readonly (readonly [unknown, string])[] = [
+    [7, "Field 2.15.4 is not a text."],
+    // Three zero bytes are not a text: a text has no control character other than a tab and the end of a line.
+    [{ bytes: 3 }, "Field 2.15.4 is not a text."],
+    [["One", "Two"], "Field 2.15.4 has more than one value."],
+  ];
+
+  for (const [text, expected] of cases) {
+    for (const name of [undefined, ""]) {
+      const file = { ...(name === undefined ? {} : { 1: name }), 2: 3, 3: "txt", 4: text };
+      assert.deepEqual(causeAndConversation(withPastedTexts(file, typedText)), { cause: expected, conversationId: pastedTextFacts.conversationId }, JSON.stringify(file));
+    }
   }
 });

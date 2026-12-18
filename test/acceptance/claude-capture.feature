@@ -223,7 +223,6 @@ Feature: Capture of the Claude web app in the Lucidio app
     And the tool-response line has the output "12 note.md"
     And the response line has the complete text "Your note has 12 words."
 
-  @wip
   Scenario: A text that the employee pastes into a prompt of Claude is in the prompt line
     Given the Lucidio app offers only Claude
     And the employee pasted the text "The report has four parts." into the prompt box of Claude, which the page keeps as a file with no name
