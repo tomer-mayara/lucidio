@@ -231,16 +231,23 @@ export class ClaudeChatPage {
   /**
    * The employee pastes `text` into the prompt box (ticket T42): the box gets
    * a paste event with the text, as from the clipboard. The test does not use
-   * the clipboard of the computer. Resolves when the page shows that it keeps
-   * the text for the next prompt.
+   * the clipboard of the computer. Resolves when the page shows, in the item
+   * that this paste adds to the list of files, that it keeps the text for the
+   * next prompt. Thus a second paste of the same text waits for its own item.
    */
   static async pasteText(page: Page, text: string): Promise<void> {
-    await page.getByLabel(ClaudeChatPage.promptLabel).evaluate((box, pasted) => {
+    const index = await page.getByLabel(ClaudeChatPage.promptLabel).evaluate((box, pasted) => {
+      const count = box.ownerDocument.querySelectorAll("#files-state > li").length;
       const data = new DataTransfer();
       data.setData("text/plain", pasted);
       box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      return count;
     }, text);
-    await page.getByText(ClaudeChatPage.textPastedText(text), { exact: true }).waitFor();
+    await page
+      .locator("#files-state > li")
+      .nth(index)
+      .and(page.getByText(ClaudeChatPage.textPastedText(text), { exact: true }))
+      .waitFor();
   }
 
   /**
@@ -298,6 +305,8 @@ export class ClaudeChatPage {
       stop: ClaudeFixtures.tree("stop.request.message.json"),
     };
     return `"use strict";
+// Each text of the page that has a text or a name of the employee gives it to replace() in a function, so that a "$&" or
+// a "$1" of it stays as it is.
 const settings = ${JSON.stringify(settings)};
 const encoder = new TextEncoder();
 // conversations: each conversation of the list. current: the conversation that the page shows, or undefined before the
@@ -471,9 +480,9 @@ async function send(model, text) {
     if (conversation.stream === undefined) await openStream(conversation);
     await performAction(draft);
     await performAction(prompt);
-    state.textContent = text === "" ? settings.noTextSent : settings.promptSent.replace("TEXT", text);
+    state.textContent = text === "" ? settings.noTextSent : settings.promptSent.replace("TEXT", () => text);
   } catch {
-    state.textContent = settings.promptFailed.replace("TEXT", text);
+    state.textContent = settings.promptFailed.replace("TEXT", () => text);
   }
 }
 
@@ -503,7 +512,7 @@ document.querySelector("textarea[name=prompt]").addEventListener("paste", (event
   event.preventDefault();
   chat.kept.push(Promise.resolve({ 2: encoder.encode(text).length, 3: "txt", 4: text }));
   const item = document.createElement("li");
-  item.textContent = settings.textPasted.replace("TEXT", text);
+  item.textContent = settings.textPasted.replace("TEXT", () => text);
   document.getElementById("files-state").append(item);
 });
 
@@ -524,7 +533,7 @@ async function attach(file) {
 
 function showAttached(name) {
   const item = document.createElement("li");
-  item.textContent = settings.fileAttached.replace("NAME", name);
+  item.textContent = settings.fileAttached.replace("NAME", () => name);
   document.getElementById("files-state").append(item);
 }
 
