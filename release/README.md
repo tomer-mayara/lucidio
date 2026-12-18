@@ -27,7 +27,7 @@ Read the [notice](notice.md). The owner also sends it to you in a private messag
 The most important points:
 
 - The owner can read each prompt and each answer that you send in the Lucidio window.
-- The app records only the Lucidio window, and only while the app runs. For a conversation that the owner must not read, use ChatGPT in another browser.
+- The app records only the Lucidio windows, and only while the app runs. For a conversation that the owner must not read, use ChatGPT or Claude in another browser.
 - If you do not agree, do not install the app.
 
 ## 2. What you need
@@ -121,10 +121,10 @@ Do not use TextEdit for this file. TextEdit can change the quotes, and then the 
 ## 6. Open the app and sign in
 
 1. Open Lucidio from the Applications folder in Finder, or with Spotlight. Do not start it from the Terminal with an argument: then the app stops.
-2. The window shows ChatGPT the first time. Sign in to your personal ChatGPT account.
+2. The window shows ChatGPT the first time. If you use ChatGPT, sign in to your personal ChatGPT account.
 3. To use Claude, click "ChatGPT" in the title of the window. Under "Web", click "Claude". Then sign in to your personal Claude account in one of two ways:
-   - **With Google.** Click "Continue with Google". The Google sign-in opens in a small window of Lucidio. Sign in in that window. The window closes at the end of the sign-in.
-   - **With a link in an email.** Claude sends you an email with a link. Open the link. It opens in your default browser and shows a code. Type the code in the Lucidio window.
+   - **With Google.** Click "Continue with Google". The Google sign-in opens in a separate window of Lucidio. Sign in in that window. The window closes at the end of the sign-in. If Google asks for a passkey with Touch ID, read the paragraph about the passkey below.
+   - **With a link in an email.** On the page of Claude in the Lucidio window, type the email address of your Claude account, and ask for the email. Claude sends you an email with a link. Open the link. It opens in your default browser and shows a code. Type the code in the Lucidio window.
 4. Use ChatGPT and Claude in the Lucidio window when you want the app to record them.
 
 Each AI product has its own sign-in in Lucidio. A sign-in in your other browsers does not sign you in to Lucidio. The app records nothing in the Google window.
@@ -154,19 +154,19 @@ The app keeps the lines on your Mac, and sends them when the problem is gone. Af
 
 ## 8. Daily use
 
-- The app records only what you do in its window, and only while it runs.
+- The app records only what you do in its windows, and only while it runs.
 - To stop the records, quit the app with Command-Q.
-- To change the AI product, click its name in the title of the window, and click the other product under "Web". Or push Command-1 for ChatGPT and Command-2 for Claude. A page that you opened stays open in its window, and the app records it while the app runs.
-- To change the product with one click, open the menu of the title, and click "Pin menu". The title then shows a button for each product. The pin is only for this window. A new window, and the next start of the app, use your last pin choice. To unpin, click "Unpin menu" or the filled pin.
-- To open one more window, push Command-N. The app records each Lucidio window. The windows of one product share its sign-in.
-- For a conversation that the owner must not read, use ChatGPT in another browser.
+- To change the AI product, click its name in the title of the window, and click the other product under "Web". Or push Command-1 for ChatGPT and Command-2 for Claude. A page that you opened stays open in its window until you close that window, and the app records it while the app runs.
+- To change the product with one click, open the menu of the title, and click "Pin menu". The title then shows a button for each product. The pin is only for this window. A new window, and the next start of the app, use your last pin choice. To unpin, click the filled pin in the title, or click "Unpin menu" in the open menu.
+- To open one more window, push Command-N. The app records each Lucidio window that shows ChatGPT or Claude. The windows of one product share its sign-in.
+- For a conversation that the owner must not read, use ChatGPT or Claude in another browser.
 
 ## 9. Install a new version
 
 1. The owner sends the link, the version and the SHA-256 of the new version.
 2. Do parts 3 and 4 with the new package. macOS blocks each package that you download, also a version that you installed before. Thus you click "Open Anyway" each time.
 3. Open the app. macOS asks for the password of your Mac account, to let Lucidio use "Lucidio Safe Storage" in your keychain. This occurs one time for each new version, because each test version has a new code signature. Type the password, and click "Always Allow". When you go back to a version that you used before, macOS can open the app with no prompt.
-4. Make sure that you are still signed in. If the app asks you to sign in, sign in again.
+4. Make sure that you are still signed in to each AI product that you use. If the app asks you to sign in, sign in again.
 
 The policy file stays. You do not do part 5 again.
 

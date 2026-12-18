@@ -62,7 +62,7 @@ Each window loads only the selected product at first. Once a page loads, capture
    - Group conversations by `product` and `threadId`. Each product assigns its own IDs.
    - Within a conversation, match the attachment line to its prompt by `messageId`. A response has no `messageId`.
    - Within a product, match a file-upload line to an attachment by `fileId` when both have it. File names alone can be ambiguous.
-   - A Claude file-upload line with no `fileId` follows the attachment line of its prompt, or the prompt line when the prompt has no message ID (see [File references](#how-to-read-a-conversation)).
+   - A Claude file-upload line with no `fileId` and with the time of a prompt line is a file that the page sent inside that prompt (see [File references](#how-to-read-a-conversation)). A Claude upload line has no `fileId` only when the upload response gave none.
    - The error line of a failed upload has the `fileId` of the file, when the app knows it.
    - A ChatGPT subagent has its own thread. Its start and end appear in the conversation with a `subagentThreadId`. Its own lines use that ID as `threadId` and the conversation ID as `parentThreadId`.
 4. **No null values.** An optional field that has no value is absent. It is never `null`.
@@ -91,8 +91,8 @@ Each page has its own reader, and each reader keeps the email of the last accoun
 
 - **Claude.** A successful sign-out, an account response with a null account or an account with no email resets `user` to `"unknown"`. A sign-out with a status from 200 to 299 resets it also when the browser did not give its body. Then a `not-available` gap comes first.
 - **ChatGPT.** An empty email resets the user, but a missing email field leaves it unchanged.
-- **The order.** A late response of an account request that started before a sign-out or a newer account request does not change the user.
-- **Work that ends later.** A line names the user at the start of its work, also when the line comes after a sign-out or a change of account. The lines of an answer name the user of its prompt line. An error line names the user at its request. A Claude upload line names the user at the upload request.
+- **The order.** A late response of an account request does not change the user after a Claude sign-out that succeeded after its request. It also does not change the user when the response of a newer account request already set the user. A newer request that failed or gave no user does not stop it.
+- **Work that ends later.** A line names the user at the start of its work, also when the line comes after a sign-out or a change of account. The lines of an answer name the user of its prompt line. An error line names the user at its request. The lines of the app's own request for the result of a ChatGPT subagent name the user of the turn. A Claude upload line names the user at the upload request.
 
 ## Line types
 
@@ -115,7 +115,7 @@ The employee sends a prompt or asks for another answer. The time is when the bro
 
 **ChatGPT** can send an empty text part with an image. Then `text` is empty. A request for another answer or a message with no text parts has no `text`. With web search on, the text can start with `@Web search `.
 
-**Claude** sends the text that the employee typed. When the employee pastes a long text, the page of Claude can show it as an attached file and send it inside the prompt with no name. The `text` then has the typed text, one line feed (`\n` in JSON) and the pasted text. Two pasted texts come in the order of the request, each after one line feed. A pasted text gets no attachment line and no file-upload line. A prompt line needs text: a request with no typed text and no pasted text gives an `unreadable-request` gap. A prompt with only a pasted text gives a prompt line whose text starts with the pasted text.
+**Claude** sends the text that the employee typed. When the employee pastes a long text, the page of Claude can show it as an attached file and send it inside the prompt with no name. The `text` then has the typed text, one line feed (`\n` in JSON) and the pasted text. Two pasted texts come in the order of the request, each after one line feed. A pasted text gets no attachment line and no file-upload line. It is not known from which length the page sends a pasted text in this way. A prompt line needs text: a request with no typed text and no pasted text gives an `unreadable-request` gap. A prompt with files and no text gives only this gap: its files get no attachment line, and a file inside the prompt gets no file-upload line. A prompt with only a pasted text gives a prompt line whose text starts with the pasted text.
 
 When the request omits the model, the reader uses the last model it saw for this conversation on this page. It takes the model from a prompt, a model change, a conversation event, or a list of the messages of the conversation (see [gap](#gap)). It omits `model` if none is known. A failed model change gives an error line and the reader keeps the requested model. Later decisions can therefore use a model the service did not apply.
 
@@ -141,7 +141,7 @@ In this example, the model is outside the allowed list and the policy turns off 
 
 The reader writes one attachment line when the prompt has a message ID and at least one recognized file with a name. The line takes the prompt's time and the next `seq`. Files without names are omitted.
 
-In Claude, the page uploads some files and sends others inside the prompt. The line lists the uploaded files first, and then the files sent inside the prompt, each in the order of the request. A file sent inside the prompt has no `fileId`. A prompt with only such files also gets an attachment line. A text that the employee pasted is part of the prompt's `text`, not a file.
+In Claude, the page uploads some files and sends others inside the prompt. The line lists the uploaded files first, and then the files sent inside the prompt, each in the order of the request. A file sent inside the prompt has no `fileId`. A prompt with a message ID and only such files also gets an attachment line. A text that the employee pasted is part of the prompt's `text`, not a file.
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
@@ -174,17 +174,16 @@ The app writes the response when the answer ends. Its time is when the first non
 
 The final response of a ChatGPT subagent has its own thread. Its time is when the subagent ended, or when the main answer ended if the app missed the subagent's end. The app requests the result at the end of the main answer. Its `seq` can therefore be higher than the `seq` of later events.
 
-**Claude** takes the text of the response only from the text blocks of the answer. Two text blocks are separated by an empty line (`\n\n` in JSON), in the order of their first nonempty text. The output of a command goes to its [tool-response](#tool-response) line and not to the response (see [Limits of format version 2](#limits-of-format-version-2)).
+**Claude** takes the text of the response only from the text blocks of the answer. Two text blocks are separated by an empty line (`\n\n` in JSON), in the order of their first nonempty text. The output of a command goes to its [tool-response](#tool-response) line and not to the response.
 
 An [error](#error) in the same conversation can explain an incomplete answer. Closing the page or quitting during an answer can give a partial response without an error. A page crash also gives a `capture-stopped` gap. An unreadable event can replace the response with a [gap](#gap). In ChatGPT and Claude, an event of the answer stream that is larger than 4 MiB also ends the answer: the response has the text so far, `complete` is `false`, and one `unreadable-response` [gap](#gap) follows in the same thread.
 
-In Claude, an answer that started but did not finish gets its response with the text so far and `complete: false` in three cases:
+In Claude, an answer that started but did not finish gets its response with the text so far and `complete: false` in four cases:
 
-- No open stream of its conversation that the reader can read is left, because the last one ended, failed, was aborted or was [lost](#gap).
-- The next prompt of the conversation comes.
+- No open stream of its conversation that the reader can read is left, because the last one ended, failed, was aborted or was [lost](#gap). A stream that sent its last frame no longer counts, and its later end or abort does not end the answer: the page opens the next stream at the same time, and the answer can go on in it.
+- An event of the answer stream is larger than 4 MiB (see above).
+- The next prompt of the conversation comes with another answer message ID. A try of the same prompt keeps the answer open.
 - Capture stops.
-
-A stream that sends its last frame does not end the answer. The page opens the next stream at the same time, and the answer can go on in it.
 
 ```json
 {"formatVersion":2,"time":"2026-12-01T14:05:14.270Z","seq":23,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"response","threadId":"11111111-1111-4111-8111-111111111111","text":"expenses.csv has 54 data rows. budget, final.xlsx has 12.","complete":true}
@@ -231,7 +230,7 @@ A tool gives its result to the AI agent. Use the product, conversation, tool nam
 - **A list of pages,** for example of a web search or of the tool that reads a page. Each page with an address gives one line of text in the form `title — address`, or the address alone if the title is missing.
 - **The output of a command,** as one text. The tool-call line has the command as its `input`.
 
-Other forms give no `output`. The output of a tool of a connector is such a form, so the log does not have the data that a connector gave to Claude. The tools that write or edit a file also give no `output`.
+The reader does not read other forms, so their lines have no `output`. Such forms are the output of a tool of a connector, so the log does not have the data that a connector gave to Claude, and the output of a tool that writes or edits a file. An empty output, a list with no page that has an address, and a block that finishes with no output also give no `output`.
 
 ```json
 {"formatVersion":2,"time":"2026-12-01T14:03:10.250Z","seq":13,"product":"chatgpt-webapp","source":"browser","user":"alex@example.com","type":"tool-response","threadId":"11111111-1111-4111-8111-111111111111","tool":"web.run","output":"genui_run result of <WeatherLiveSource location \"Paris, France\" />:\n\nParis, France: cloudy, 7 °C (45 °F)."}
@@ -264,8 +263,8 @@ The browser starts to upload a file. The file can go to the product even if the 
 
 - **ChatGPT** can have both a file-upload line and an error for the same file. The upload line alone does not establish success.
 - **Claude** sends a file in one of two ways.
-  - **An upload.** The reader gets the name, size and optional file ID and media type from the upload response. It writes the line at the end of the response and assigns its `seq` then. A failed upload gives an error with no `fileId` and no file-upload line.
-  - **Inside the prompt.** The page sends the file in the prompt request, with no upload. The line has the name, size and optional media type from the request, and no `fileId`. It has the time of the prompt line. It comes right after the attachment line of the prompt, or right after the prompt line when the prompt has no message ID. Two such files give their lines in the order of the request. A file with no size in the request has `sizeBytes` 0. The log does not have the text of the file. See [File references](#how-to-read-a-conversation) to link the line to its prompt.
+  - **An upload.** The reader gets the name, size and optional file ID and media type from the upload response. It writes the line at the end of the response and assigns its `seq` then. The line has the time of the upload. A response with no file ID gives a line with no `fileId`. A failed upload gives an error with no `fileId` and no file-upload line.
+  - **Inside the prompt.** The page sends the file in the prompt request, with no upload. The line has the name, size and optional media type from the request, and no `fileId`. It has the time of the prompt line. The lines of these files come in the order of the request, right after the attachment line of the prompt, or right after the prompt line when the prompt has no message ID. A file with no size in the request has `sizeBytes` 0. The log does not have the text of the file. See [File references](#how-to-read-a-conversation) to link the line to its prompt.
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
@@ -286,8 +285,8 @@ An error line records a request failure or an attempt to stop an answer. The tim
 
 **Claude** sends the prompt and receives the answer on separate requests.
 
-- The page can send a failed prompt again with the same IDs. Each failed attempt gives its own error line. Before the answer starts, a failed attempt drops the pending answer only when no other attempt is pending and none succeeded. Then the answer gets no line. If the answer already started, the reader keeps reading the stream. The log can then have both an error and a complete response.
-- A stop affects only an open answer with the matching answer message ID. The first stop gives a `user-stopped` error. The reader keeps any later text and marks the response incomplete. If no event identifies that answer, the `user-stopped` error is the only line of the answer: the stop gives no response and no gap for the missing answer. A stop after the answer ended gives no `user-stopped` error.
+- The page can send a failed prompt again with the same IDs. Each failed attempt gives its own error line. Before the answer starts, a failed attempt drops the pending answer only when no other attempt is pending and none succeeded. After a failed attempt, the reader also drops it when the last pending attempt ends with an abort, a redirect or a status that is not from 200 to 299. Then the answer gets no line. If the answer already started, the reader keeps reading the stream. The log can then have both an error and a complete response.
+- A stop affects only an open answer with the matching answer message ID. The first stop gives a `user-stopped` error. The reader keeps any later text and marks the response incomplete. If no event identifies that answer, the stop gives no response line and no gap for the missing answer. An event that the reader cannot read, or a list of the messages while the answer is open, still gives its gap. A stop after the answer ended gives no `user-stopped` error.
 - A failed stop request gives its own error. If all stops fail before the answer ends, the answer can finish normally. The original `user-stopped` error stays in the log, and a new stop gives another `user-stopped` error. A failure after the answer ended leaves the response unchanged.
 - A failed account or sign-out request gives no error line. A failed stream that already delivered an event gives no error if its conversation has no open answer. A failed stream that already sent its last frame gives no error.
 - In a break of the network, each stream request that fails before it delivers an event gives an error with the category `network`, also when the app lost no data. The page tries again while the network is off, so a long break can give many error lines.
@@ -344,14 +343,14 @@ A gap identifies data that the reader missed or the sender lost. The app cannot 
 | `unreadable-request` | A known request has an unexpected form. A prompt that the app cannot read gives no prompt or response line. A ChatGPT upload with no name or size can give this gap. |
 | `unreadable-response` | A response or event has an unexpected form. The gap can replace an answer. A ChatGPT upload can lack an ID or upload address. A successful Claude upload response can lack a valid name or size. An event of an answer stream that is larger than 4 MiB also gives this gap. So do a missing Claude answer and a list of the messages of a Claude conversation while an answer is open (see below). |
 | `capture-stopped` | The page crashed, its debugger detached or capture could not start. This gap covers outstanding requests at that stop. A started answer can give a partial response. At quit, this gap occurs only for a ChatGPT upload still awaiting a claim. It has the `fileId`. |
-| `not-available` | The product did not supply the data, or the app could not get or decode a body. For a lost body, the message names the cause: the browser did not give the body in 5 seconds, the browser did not give the body, the body has a content encoding that the app cannot read, or the body is larger than 16 MiB. Only the first message names a time. A prompt in a Claude conversation whose answer stream the app lost also gives this gap (see below). So does the result of a ChatGPT subagent that the app did not get (see [Subagent results](#how-to-read-a-conversation)). |
+| `not-available` | The product did not supply the data, or the app could not get or decode a body. For a lost body, the message names the cause: the browser did not give the body in 5 seconds, the browser did not give the body, the body has a content encoding that the app cannot read, or the body is larger than 16 MiB. Only the first message names a time. A prompt in a Claude conversation whose answer stream the app lost also gives this gap (see below). So does the result of a ChatGPT subagent that the app did not ask for (see [Subagent results](#how-to-read-a-conversation)). |
 | `log-full` | The event log on the laptop was full, so the app did not keep some lines. It keeps the earlier lines. `lostLines` tells how many lines the app did not keep. |
 | `refused-by-otel` | Your log tool refused some lines that the app sent through OpenTelemetry (OTEL), and the app must not send them again. `lostLines` tells how many lines the log tool refused. The lines can be from an earlier run of the app. Then the hole in `seq` is in that earlier run. |
 
 The first three reasons can indicate that a product changed its site. An event that is larger than 4 MiB is an exception. The time of a gap can differ from the time of the original request.
 
 - **ChatGPT hand-off.** If a WebSocket sends no readable item or end signal within 60 seconds of a hand-off, the reader can write an `unreadable-response` gap with the hand-off time. A late answer can still give a response. An unreadable subagent marker gives a gap without suppressing the main answer.
-- **ChatGPT reload after a hand-off.** When the page loads a new document after the hand-off, for example at a reload, the new page can continue the answer. If no readable item or end signal comes within 60 seconds of the new document, the answer is cut off: its response has the text so far and `complete: false`. The cut-off itself gives no gap.
+- **ChatGPT reload after a hand-off.** When the page loads a new document after the hand-off, for example at a reload, the new page can continue the answer. If no readable item or end signal comes within 60 seconds of the new document, the answer is cut off: its response has the text so far and `complete: false`. The cut-off itself gives no gap. If nothing readable came on the topic since the hand-off, the answer also gets the `unreadable-response` gap of the hand-off, with the hand-off time. An answer with no text gets no response line.
 - **Claude stream events.** An event that the reader cannot read, for a reason other than its size, gives an `unreadable-response` gap and ends any open answer in that conversation without a response line. The reader suppresses further such gaps until the next prompt request in that conversation.
 - **A list of the messages of a Claude conversation.** An event with more than one message lists the earlier messages of its conversation. In the samples, the page asked for such a list when the employee opened a conversation from the list or loaded the page. The list gives no line, because the page only shows these messages again, and the reader takes the model of the conversation from it. If the conversation has an open answer, from its prompt to its end, the list gives an `unreadable-response` gap with the message "The stream lists the messages of the conversation while an answer is open." That answer ends without a response line.
 - **A binary Claude stream.** At a load of the page, the stream can come as binary frames of the type `application/connect+proto`, with no event stream. The reader reads each frame as an event. No line tells which form a stream had.
@@ -461,14 +460,14 @@ If the request for the subagent's final response fails, its thread has an error 
 
 **Subagent results**
 
-- When an answer ends, the app tries to get the final response of each subagent that the answer started or ended. It skips this step if capture ended first, and it sends no request that still waits when capture stops or the window closes. If the app lacks the conversation ID or cannot send the request, it writes a `not-available` gap. It also writes one, and sends no request, when the account of the page changed after the turn started. A later answer can start the same subagent again. Its thread can therefore have several gap lines and response lines.
+- When an answer ends, the app asks for the final response of each subagent that the answer started or ended. It skips this step, with no line, when the answer is cut off: at a stop of capture, at a new document of the page with no readable answer in 60 seconds, or at an event larger than 4 MiB. A request that still waits when capture stops or the window closes does not go, and gives no line. The app writes a `not-available` gap, and sends no request, when it does not know the conversation ID, has no sign-in of the page, may not send the request, or when the account of the page changed after the turn started. A failed request gives an error line, as in the example above. A later answer can start the same subagent again. Its thread can therefore have several gap lines and response lines.
 - If the app cannot read the start or the end of a subagent, the conversation has an `unreadable-response` gap line at that time. The app writes no other line for that start or end. The answer has its other lines as usual.
 
 **File references**
 
 To find which prompt used a file, look for the upload's `fileId` in the `files` of attachment lines for that product. Match the attachment to a prompt with the same `product`, `threadId` and `messageId`. If a retry reused the message ID, use the matching time and consecutive sequence numbers to distinguish the attempts.
 
-A Claude file-upload line with no `fileId` is for a file that the page sent inside the prompt. It belongs to the file with the same name in the attachment line right before it, with the same time. When the prompt has no message ID, there is no attachment line, and the file-upload line comes right after the prompt line.
+A Claude file-upload line with no `fileId` and with the time of a prompt line is for a file that the page sent inside that prompt. The lines of these files come in the order of the request, right after the attachment line of the prompt. In the `files` of that attachment line, these files are the last items, after the uploaded files, in the same order. Match the lines and the items by this order, because two files can have the same name. When the prompt has no message ID, there is no attachment line, and these lines come right after the prompt line. A Claude upload line has no `fileId` only when the upload response gave none. It then has the time of the upload, not of a prompt.
 
 ## Records in OTEL
 
@@ -546,22 +545,18 @@ The event log omits request and response headers, the content of files and query
 
 - A personal account and a company account with the same email look the same. Each page keeps its own user: after a sign-out in one window, a second window of the same product keeps its user until its next account request. Treat `user` as the reader's attribution (see [the user of a line](#the-user-of-a-line)).
 - The `thinking` line is for scratch pad entries intended for display. Hidden model reasoning is outside the contract. The log alone cannot confirm exactly which entries appeared on screen.
-- A tool may give no readable input or output. ChatGPT omits the input of its web search and the task and steps of a subagent. The latter gives a `not-available` gap in the subagent's thread. Claude gives no output for a tool of a connector, or for a tool that writes or edits a file.
+- A tool may give no readable input or output. ChatGPT omits the input of its web search and the task and steps of a subagent. The latter gives a `not-available` gap in the subagent's thread. Claude sends the output of a tool of a connector and of a tool that writes or edits a file, but the reader does not read these forms, so their tool-response lines have no `output`.
 - A Claude response has only the text of the text blocks that the samples show. If Claude adds another kind of block with text of the answer, the response does not have that text, and no line shows it.
 - The log has no fingerprint of a file's content. Event times depend on the laptop's clock.
 
 **Known limits of the current readers**
 
-The [multi-product plan](../tracks/phase1/multi-product/multi-product-and-claude-web-app.md) tracks these observations. A missing line does not prove that the employee or the product took no action. Some fixes pass their tests but still wait for a check of the owner with Claude. Their rows tell what the tests show.
+The [multi-product plan](../tracks/phase1/multi-product/multi-product-and-claude-web-app.md) tracks these observations. A missing line does not prove that the employee or the product took no action.
 
 | Case | What the log can show |
 |---|---|
 | ChatGPT Chat mode, interrupted HTTP answer (T34) | A network error, an incomplete response with the first part of the text and an `unknown-request` gap for `POST /backend-api/f/conversation/resume`. The log misses the continuation. |
-| Claude thinking (T36) | Each part of a thinking block starts on a new line of the thinking line. A thinking block with no text gives no line and no gap. The live check is open: it compares the thinking on the page with the thinking lines. |
-| Claude conversation opened again or page loaded (T37) | The list of the earlier messages gives no line, and the next prompt has the model of the conversation (see [gap](#gap)). The rest of an answer that ended while the employee was in another conversation is in no line: its response has `complete: false`. The live check is open. |
-| Claude files inside a prompt (T38) | Each file has a file-upload line with no `fileId`, and a place in the attachment line. The log does not have the text of the file. The live check is open. |
-| Claude pasted text (T42) | The prompt line has the pasted text after the typed text and one line feed. It is not known from which length the page sends a pasted text as a file. The live check is open. |
-| Claude command output (T39) | The tests show the output of a command in its tool-response line, and not in the response. The samples have one command. The live check is open. Until it passes, a response can still start with the output of a command, and the tool-response line can then have no `output`. |
+| Claude answer that the employee leaves (T37) | When the employee goes to another conversation during an answer, the page stops the stream of the answer. An answer that started then has its response with the text so far and `complete: false`. The list of the messages, when the employee opens the conversation again, gives no line, so the rest of the answer is in no line. An answer with no event yet stays open: the list then gives the gap "The stream lists the messages of the conversation while an answer is open." and the answer gets no response line (see [gap](#gap)). |
 | Claude network break | Each stream request that fails before it delivers an event gives an error line, also when the app lost no data. A long break can give many error lines. |
 | Claude answer that ends with an error | No sample shows such an answer. If no event identifies it, the next prompt can give the gap "No event of the answer stream names the answer message of the prompt." although Claude gave no answer. |
 
